@@ -1,0 +1,16 @@
+[package]
+name = "x24-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command-line control for the MSI MPG 322UR QD-OLED X24"
+
+[[bin]]
+name = "x24"
+path = "src/main.rs"
+
+[dependencies]
+x24-protocol = { path = "../x24-protocol" }
+x24-hid = { path = "../x24-hid" }
+serde_json = "=1.0.154"

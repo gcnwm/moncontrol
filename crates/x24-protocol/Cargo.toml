@@ -1,0 +1,13 @@
+[package]
+name = "x24-protocol"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure (I/O-free) protocol model for the MSI MPG 322UR QD-OLED X24 combined settings report"
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "=1.0.154"

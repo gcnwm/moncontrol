@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/x24-protocol", "crates/x24-hid", "crates/moncontrol-server", "crates/x24-cli"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"

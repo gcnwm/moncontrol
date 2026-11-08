@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSI X24 control</title>
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 1.5rem auto; max-width: 52rem; padding: 0 1rem; color: #1b1b1b; background: #fafafa; }
+  h1 { font-size: 1.3rem; } h2 { font-size: 1.05rem; margin-top: 1.6rem; text-transform: capitalize; }
+  .row { display: grid; grid-template-columns: 14rem 1fr auto; gap: .6rem; align-items: center; padding: .3rem 0; border-bottom: 1px solid #e3e3e3; }
+  .note { color: #555; font-size: .85rem; grid-column: 1 / -1; }
+  .warn { color: #8a4b00; } .blocked { color: #777; }
+  #status { min-height: 1.4em; } button, input, select { font: inherit; }
+  :focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<h1>MSI MPG 322UR QD-OLED X24</h1>
+<form id="auth">
+  <label for="token">API token</label>
+  <input id="token" type="password" autocomplete="off" required>
+  <button type="submit">Connect</button>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+<main id="settings"></main>
+<script>
+const $ = s => document.querySelector(s);
+let token = sessionStorage.getItem("x24token") || "";
+$("#token").value = token;
+const say = (msg, warn) => { const s = $("#status"); s.textContent = msg; s.className = warn ? "warn" : ""; };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" } });
+  const body = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, body };
+}
+
+function control(s) {
+  const id = "f-" + s.id, d = s.domain;
+  let el;
+  if (d.kind === "enum" || d.kind === "bool") {
+    el = document.createElement("select");
+    const opts = d.kind === "bool" ? [[0, "Off"], [1, "On"]] : d.options;
+    for (const [v, label] of opts) el.add(new Option(label, v));
+    el.value = s.value;
+  } else {
+    el = document.createElement("input");
+    el.type = "number";
+    el.min = d.kind === "range" ? d.min : 0;
+    el.max = d.kind === "range" ? d.max : d.kind === "color" ? 255 : d.max;
+    el.value = s.value;
+  }
+  el.id = id;
+  el.disabled = !s.writable;
+  return el;
+}
+
+async function apply(s, el) {
+  const value = parseInt(el.value, 10);
+  let r = await api("/api/v1/settings/" + s.id, { method: "POST", body: JSON.stringify({ value }) });
+  if (r.status === 428) {
+    const fx = (r.body.detail.effects || []).map(e => `${e.id}: ${e.from} → ${e.to}`).join("\n");
+    if (!confirm(`${s.label} also changes:\n${fx || s.notes}\n\nApply anyway?`)) { say("Cancelled."); return load(); }
+    r = await api("/api/v1/settings/" + s.id, { method: "POST", body: JSON.stringify({ value, confirm: true }) });
+  }
+  if (!r.ok) say(r.body.message || ("Error " + r.status), true);
+  else if (r.body.applied && !r.body.verified) say(`${s.label}: monitor did not confirm the change.`, true);
+  else say(`${s.label} set.`);
+  load();
+}
+
+async function load() {
+  const r = await api("/api/v1/state");
+  if (!r.ok) { say(r.body.message || ("Error " + r.status), true); return; }
+  const root = $("#settings"); root.replaceChildren();
+  if (r.body.hdr_active) say("HDR is active: changes are disabled.", true);
+  const groups = {};
+  for (const s of r.body.settings) (groups[s.group] ||= []).push(s);
+  for (const [g, list] of Object.entries(groups)) {
+    const sec = document.createElement("section");
+    const h = document.createElement("h2"); h.textContent = g.replace("_", " "); sec.append(h);
+    for (const s of list) {
+      const row = document.createElement("div"); row.className = "row" + (s.writable ? "" : " blocked");
+      const lab = document.createElement("label"); lab.textContent = s.label; lab.htmlFor = "f-" + s.id;
+      const el = control(s);
+      const btn = document.createElement("button"); btn.type = "button"; btn.textContent = "Apply";
+      btn.disabled = !s.writable || r.body.hdr_active;
+      btn.setAttribute("aria-label", "Apply " + s.label);
+      btn.onclick = () => apply(s, el);
+      row.append(lab, el, btn);
+      if (s.notes || !s.available) {
+        const n = document.createElement("div"); n.className = "note" + (s.risk !== "safe" ? " warn" : "");
+        n.textContent = (!s.available ? "Currently unavailable on the monitor. " : "") + s.notes;
+        row.append(n);
+      }
+      sec.append(row);
+    }
+    root.append(sec);
+  }
+}
+
+$("#auth").onsubmit = e => { e.preventDefault(); token = $("#token").value.trim(); sessionStorage.setItem("x24token", token); load(); };
+if (token) load();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+/target/
+
+# Installed skills (local tooling, not project code)
+.agents/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
