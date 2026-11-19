@@ -1,0 +1,267 @@
+//! Safe write planning for the MPG322UR X24.
+//!
+//! A [`Plan`] is computed purely from a fresh device snapshot plus the requested change.
+//! It reproduces what Gaming Intelligence would send (`UpdateBehavior` → `SetLongCommand` →
+//! `SyncDataBeforeSendLongCommand`) and then applies an independent safety review on the
+//! bytes that would actually go on the wire. Nothing is sent here.
+
+use super::codec::{self, Payload};
+use super::fields::cmd::CUR_MODE;
+use super::load_state;
+use super::profile::{ModeList, Profile};
+use super::settings::{self, Target, SETTINGS, TARGETS};
+use crate::catalog::{Risk, SettingView};
+use crate::error::CodecError;
+use crate::model::ModelId;
+use crate::plan::{ByteChange, Context, Effect, Plan, Refusal};
+
+const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+
+/// Payload offset of the picture-mode byte (`0x30 + Mode::index`).
+pub const MODE_OFFSET: usize = 71;
+
+/// Payload offsets that must never change as a side effect of a high-level write.
+/// (Input source, Type-C power delivery, KVM routing, PBP, presence sensing & its timers,
+/// picture mode, hotkey bindings, OSD rotate.) Only [`plan_switch_mode`] may change
+/// [`MODE_OFFSET`].
+pub const PROTECTED_OFFSETS: &[(usize, &str)] = &[
+    (22, "presence_sensing"),
+    (23, "presence_mode"),
+    (24, "wake_on_approach"),
+    (25, "wake_timer"),
+    (26, "lock_on_leave"),
+    (27, "lock_timer"),
+    (32, "kvm_upstream"),
+    (33, "kvm_type_c"),
+    (MODE_OFFSET, "picture_mode"),
+    (89, "input_source"),
+    (90, "type_c_pd_charge"),
+    (105, "pip_display_switch"),
+    (106, "pip_audio_switch"),
+    (107, "pbp"),
+    (108, "pbp_mode"),
+    (109, "pbp_custom"),
+    (110, "pbp_source"),
+    (111, "pbp_display_switch"),
+    (112, "pbp_audio_switch"),
+    (142, "osd_rotate"),
+    (147, "hotkey_up"),
+    (148, "hotkey_down"),
+    (149, "hotkey_left"),
+    (150, "hotkey_right"),
+];
+
+pub fn read_setting(t: Target, p: &Profile) -> i32 {
+    match t {
+        Target::Cmd(c) => p.value(c),
+        Target::Num(n) => p.num(n),
+    }
+}
+
+/// Whether the app would currently write this field (i.e. not 0xFF).
+pub fn setting_available(t: Target, p: &Profile) -> bool {
+    match t {
+        Target::Cmd(c) => p.enabled(c),
+        Target::Num(_) => true,
+    }
+}
+
+fn effects(before: &Profile, after: &Profile, except: &str) -> Vec<Effect> {
+    SETTINGS
+        .iter()
+        .zip(TARGETS)
+        .filter(|(s, _)| s.id != except)
+        .filter_map(|(s, &t)| {
+            let (a, b) = (read_setting(t, before), read_setting(t, after));
+            (a != b).then_some(Effect { id: s.id, from: a, to: b })
+        })
+        .collect()
+}
+
+/// Independent byte-level review of what will actually be sent: the bytes that differ from
+/// the current values report (ignoring 0xFF = "not applied"), refusing any protected offset.
+/// `allow_mode_byte` exempts only [`MODE_OFFSET`].
+fn review(values: &Payload, payload: &Payload, allow_mode_byte: bool) -> Result<Vec<ByteChange>, Refusal> {
+    let wire_changes: Vec<ByteChange> = (0..codec::PAYLOAD_LEN)
+        .filter(|&i| payload[i] != 0xFF && payload[i] != values[i] && !(9..=11).contains(&i) && i < codec::VALUES_CR)
+        .map(|i| ByteChange { offset: i, from: values[i], to: payload[i] })
+        .collect();
+    for ch in &wire_changes {
+        if allow_mode_byte && ch.offset == MODE_OFFSET {
+            continue;
+        }
+        if let Some((_, name)) = PROTECTED_OFFSETS.iter().find(|(o, _)| *o == ch.offset) {
+            return Err(Refusal::ProtectedFieldTouched { offset: ch.offset, name });
+        }
+    }
+    Ok(wire_changes)
+}
+
+/// The app runs SyncDataBeforeSendLongCommand after building; if it wants a preliminary
+/// "switch conflicting features off" write followed by a 5 s wait, we do not support it.
+fn refuse_two_step(p: &Profile, values: &Payload, status: &Payload) -> Result<(), Refusal> {
+    let mut q = p.clone();
+    if codec::pre_send_sync(&mut q, values, status, 0)?.preliminary.is_some() {
+        return Err(Refusal::PreliminaryWriteRequired);
+    }
+    Ok(())
+}
+
+fn hdr_refusal(status: &Payload, ctx: Context) -> Result<(), Refusal> {
+    // The app runs a different, HDR-specific path (pre-send disables most image fields).
+    // Not ported: refuse unless HDR is known to be off.
+    if ctx.hdr_active != Some(false) || hdr_from_status(status) {
+        return Err(Refusal::HdrActive);
+    }
+    Ok(())
+}
+
+fn finish(id: &'static str, value: i32, values: &Payload, payload: Payload, effects: Vec<Effect>, wire_changes: Vec<ByteChange>) -> Plan {
+    let mut expected_values = *values;
+    for ch in &wire_changes {
+        expected_values[ch.offset] = ch.to;
+    }
+    Plan {
+        model: MODEL,
+        id,
+        value,
+        payload: payload.to_vec(),
+        expected_values: expected_values.to_vec(),
+        effects,
+        wire_changes,
+    }
+}
+
+/// Plan a single high-level change. `confirm_side_effects` must be true for
+/// [`Risk::SideEffects`] settings or for any change that alters another setting.
+pub fn plan_set(
+    values: &Payload,
+    status: &Payload,
+    ctx: Context,
+    id: &str,
+    value: i32,
+    confirm_side_effects: bool,
+) -> Result<Plan, Refusal> {
+    let (s, target) = settings::find(id).ok_or_else(|| Refusal::UnknownSetting { id: id.to_string() })?;
+    if s.risk == Risk::Blocked {
+        return Err(Refusal::Blocked { id: s.id, reason: s.notes });
+    }
+    if !s.domain.contains(value) {
+        return Err(Refusal::OutOfDomain { id: s.id, value });
+    }
+    hdr_refusal(status, ctx)?;
+
+    let (before, _) = load_state(values, status)?;
+    if !setting_available(target, &before) {
+        return Err(Refusal::NotAvailable { id: s.id });
+    }
+    let (mut p, mut modes): (Profile, ModeList) = load_state(values, status)?;
+
+    // Exactly what a UI handler does before PageCtrlViewModel.LongCommand.
+    match target {
+        Target::Cmd(c) => {
+            p.set_value(c, value);
+            super::behavior::update_behavior(&mut p, &mut modes, Profile::command_type(c), value);
+        }
+        Target::Num(n) => p.set_num(n, value),
+    }
+    let payload = codec::build_values(&p)?;
+    refuse_two_step(&p, values, status)?;
+    let wire_changes = review(values, &payload, false)?;
+
+    let fx = effects(&before, &p, s.id);
+    if (s.risk == Risk::SideEffects || !fx.is_empty()) && !confirm_side_effects {
+        return Err(Refusal::NeedsConfirmation { id: s.id, effects: fx });
+    }
+    Ok(finish(s.id, value, values, payload, fx, wire_changes))
+}
+
+/// Plan a picture-mode switch that also restores the stored profile of the target mode.
+///
+/// Only catalogued, non-blocked setting *values* are taken from `target`; availability
+/// (`enabled`) stays as the device reports it, so fields the device currently disables are
+/// still sent as 0xFF, exactly like [`plan_set`] refuses them. Every other field keeps the
+/// device's current value. Besides those settings' bytes, only [`MODE_OFFSET`] may change.
+/// Always requires `confirm_side_effects`, since a mode switch changes other settings.
+pub fn plan_switch_mode(
+    values: &Payload,
+    status: &Payload,
+    ctx: Context,
+    target: &Profile,
+    confirm_side_effects: bool,
+) -> Result<Plan, Refusal> {
+    hdr_refusal(status, ctx)?;
+    let (cur, mut modes) = load_state(values, status)?;
+    if !modes.get(target.mode) || !target.mode.allowed_while_hdr() {
+        return Err(Refusal::ModeUnavailable { mode: target.mode.key() });
+    }
+
+    let mut p = cur.clone();
+    p.mode = target.mode;
+    p.set_value(CUR_MODE, target.mode.index());
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        if s.risk == Risk::Blocked {
+            continue;
+        }
+        match t {
+            Target::Cmd(c) => p.set_value(c, target.value(c)),
+            Target::Num(n) => p.set_num(n, target.num(n)),
+        }
+    }
+    super::behavior::update_all_behavior(&mut p, &mut modes);
+    super::behavior::update_behavior(&mut p, &mut modes, Profile::command_type(CUR_MODE), target.mode.index());
+    let payload = codec::build_values(&p)?;
+    refuse_two_step(&p, values, status)?;
+    let wire_changes = review(values, &payload, true)?;
+
+    let fx = effects(&cur, &p, "mode");
+    if !confirm_side_effects {
+        return Err(Refusal::NeedsConfirmation { id: "mode", effects: fx });
+    }
+    Ok(finish("mode", target.mode.index(), values, payload, fx, wire_changes))
+}
+
+/// Verify the device's post-write values report against the plan.
+/// Returns offsets whose value differs from what we expected.
+pub fn verify(plan: &Plan, after: &[u8]) -> Vec<usize> {
+    (6..codec::VALUES_CR)
+        .filter(|&i| !(9..=11).contains(&i))
+        .filter(|&i| plan.payload[i] != 0xFF && !is_reserved(i))
+        .filter(|&i| after.get(i) != plan.expected_values.get(i))
+        .collect()
+}
+
+fn is_reserved(i: usize) -> bool {
+    i == 39 || (161..=173).contains(&i) || i == 175 || (181..=192).contains(&i) || (194..=196).contains(&i)
+}
+
+pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, CodecError> {
+    let (p, _) = load_state(values, status)?;
+    Ok(SETTINGS
+        .iter()
+        .zip(TARGETS)
+        .map(|(s, &t)| {
+            let v = read_setting(t, &p);
+            let available = setting_available(t, &p);
+            SettingView {
+                id: s.id,
+                label: s.label,
+                group: s.group,
+                value: v,
+                ui_value: v + s.ui_offset,
+                available,
+                writable: available && s.risk != Risk::Blocked,
+                risk: s.risk,
+                domain: s.domain,
+                notes: s.notes,
+            }
+        })
+        .collect())
+}
+
+/// Cross-check from the availability report: in every captured HDR-on sample the
+/// DisplayHDR (26) and HDR Brightness (115) items become available, and never otherwise.
+/// Used only as a second opinion next to the dedicated HDR read (CommandType 83).
+pub fn hdr_from_status(status: &Payload) -> bool {
+    codec::status_item_enabled(status[26]) || codec::status_item_enabled(status[115])
+}

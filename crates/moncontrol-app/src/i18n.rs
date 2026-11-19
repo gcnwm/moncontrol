@@ -1,0 +1,386 @@
+//! Chinese and English interface text. The language follows the system unless the user picks
+//! one (`prefs.language`). Setting, option and picture-mode labels cover every registered
+//! model's catalog; anything unknown falls back to the catalog's English label.
+
+use nsh_core::prelude::*;
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Lang {
+    Zh,
+    #[default]
+    En,
+}
+
+/// The language in effect: a global signal, so text read in a binding follows a change and
+/// listeners and tasks can read it too.
+pub fn current() -> Lang {
+    global::<Lang>().get()
+}
+
+pub fn set_current(lang: Lang) {
+    global::<Lang>().set(lang);
+}
+
+/// `"system"`, `"zh"` or `"en"` → the language to use.
+pub fn resolve(pref: &str, system_locale: Option<&str>) -> Lang {
+    match pref {
+        "zh" => Lang::Zh,
+        "en" => Lang::En,
+        _ if system_locale.is_some_and(|l| l.to_ascii_lowercase().starts_with("zh")) => Lang::Zh,
+        _ => Lang::En,
+    }
+}
+
+macro_rules! keys {
+    ($($key:ident => $zh:literal, $en:literal;)*) => {
+        #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+        pub enum Key { $($key),* }
+        impl Key {
+            pub const ALL: &'static [Key] = &[$(Key::$key),*];
+        }
+        pub fn text(key: Key, lang: Lang) -> &'static str {
+            match (key, lang) {
+                $((Key::$key, Lang::Zh) => $zh, (Key::$key, Lang::En) => $en,)*
+            }
+        }
+    };
+}
+
+keys! {
+    AppName => "MonControl", "MonControl";
+    NotConnected => "未连接显示器", "No monitor connected";
+    NotFound => "未检测到支持的显示器", "No supported monitor found";
+    Retry => "重试", "Retry";
+    Busy => "显示器正被 MSI Gaming Intelligence 占用，请退出该程序", "MSI Gaming Intelligence is using the monitor. Quit it and try again.";
+    Timeout => "显示器没有响应", "The monitor did not respond";
+    Unsupported => "此型号不支持该操作", "This model does not support that";
+    HdrActive => "HDR 开启时不能修改设置", "Settings can't be changed while HDR is on";
+    NotAvailable => "该设置在当前模式下不可用", "Not available in the current mode";
+    ModeUnavailable => "当前无法切换到该模式", "Can't switch to that mode now";
+    WrongModel => "该配置属于其他型号", "That profile is for another model";
+    Mismatch => "已发送，但读回有 {n} 处与预期不同", "Sent, but {n} values read back differently";
+    Communicating => "正在与显示器通信", "Talking to the monitor…";
+    SaveFailed => "保存失败：存储空间不足", "Couldn't save: storage is full";
+    CleanScreen => "屏幕清洁", "Clean screen";
+    OpenApp => "打开主程序", "Open MonControl";
+    Quit => "退出", "Quit";
+    SinceCleanTip => "自上次屏幕清洁后的使用时间", "Use since the last screen cleaning";
+    NeedsImport => "导入 GI 配置后可用", "Import a GI profile to enable";
+    BlockedInHdr => "HDR 开启时不可用", "Unavailable while HDR is on";
+    ModeDisabled => "显示器当前不提供该模式", "The monitor doesn't offer this mode now";
+    CleanTitle => "开始屏幕清洁？", "Start screen cleaning?";
+    CleanBody => "屏幕会黑屏几分钟，完成后自动恢复。期间请勿关闭显示器电源。", "The screen goes dark for a few minutes and comes back by itself. Keep the monitor powered on.";
+    CleanStart => "开始清洁", "Start cleaning";
+    Cancel => "取消", "Cancel";
+    Apply => "应用", "Apply";
+    CleanStarted => "屏幕清洁已开始", "Screen cleaning started";
+    Cleaning => "正在清洁，约 {n} 分钟后可调整", "Cleaning — controls return in about {n} min";
+    ScreenBack => "屏幕已恢复", "Screen is back";
+    ConfirmSetTitle => "修改“{label}”会同时改变其他设置", "Changing “{label}” also changes other settings";
+    ConfirmModeTitle => "切换到“{mode}”会改变 {n} 项设置", "Switching to “{mode}” changes {n} settings";
+    Overview => "概览", "Overview";
+    MonitorSettings => "显示器设置", "Monitor settings";
+    ModesImport => "模式与导入", "Modes & import";
+    Preferences => "偏好设置", "Preferences";
+    Gallery => "组件库", "Components";
+    TotalUse => "总用时", "Total use";
+    RecordedByApp => "本应用记录", "Recorded by this app";
+    SinceClean => "距上次清洁", "Since last cleaning";
+    LastClean => "上次清洁", "Last cleaning";
+    NoRecord => "尚无记录", "No record yet";
+    Heatmap => "屏幕老化热力图", "Burn-in heatmap";
+    HeatmapIntro => "记录各区域的亮度累积，用于观察烧屏风险。需要屏幕录制权限，数据只保存在本机。", "Records how much light each area of the screen emits, to spot burn-in risk. Needs screen recording permission; data stays on this computer.";
+    StartRecording => "开启记录", "Start recording";
+    Collecting => "正在收集数据（{n}/30）", "Collecting data ({n}/30)";
+    Cumulative => "累计", "Cumulative";
+    Latest => "当前", "Current";
+    HottestRatio => "最亮区域约为平均的 {x} 倍", "The brightest area is about {x}× the average";
+    NoPermission => "未获得屏幕录制权限，请在系统设置中允许后重试", "Screen recording isn't allowed. Allow it in System Settings, then retry.";
+    NoDisplay => "未找到 {name} 屏幕", "Couldn't find the {name} screen";
+    PanelCare => "面板保护", "Panel care";
+    HdrBanner => "HDR 已开启：为安全起见暂不支持修改设置", "HDR is on: settings are read-only for safety";
+    SixAxis => "六轴颜色", "Six-axis color";
+    Imported => "导入", "Imported";
+    FromMonitor => "从显示器读取", "Read from monitor";
+    NoProfile => "无", "None";
+    CurrentMode => "当前", "Current";
+    Switch => "切换", "Switch";
+    ImportGi => "导入 Gaming Intelligence 配置…", "Import Gaming Intelligence profiles…";
+    ImportOtherModel => "该配置属于 {name}，与当前显示器不符", "These profiles are for {name}, not the connected monitor";
+    ImportPreviewTitle => "选择要导入的模式", "Choose modes to import";
+    ImportDone => "已导入 {n} 个模式", "Imported {n} modes";
+    ApplyNowTitle => "立即把“{mode}”应用到显示器？", "Apply “{mode}” to the monitor now?";
+    ImportJson => "文件不是有效的 JSON", "The file isn't valid JSON";
+    ImportNotGi => "这不是 Gaming Intelligence 导出的配置", "This isn't a Gaming Intelligence profile export";
+    ImportEmpty => "文件中没有配置", "The file contains no profiles";
+    ImportUnknownModel => "不支持该显示器型号", "That monitor model isn't supported";
+    ImportMixed => "文件包含多个型号的配置", "The file mixes several monitor models";
+    ImportBadProfile => "文件中的配置已损坏", "A profile in the file is damaged";
+    QuickControls => "控制菜单", "Quick controls";
+    QuickControlsHint => "选中的设置显示在托盘面板中", "Selected settings appear in the tray panel";
+    MoveUp => "上移", "Move up";
+    MoveDown => "下移", "Move down";
+    Language => "语言", "Language";
+    FollowSystem => "跟随系统", "System";
+    HeatmapRecording => "热力图记录", "Heatmap recording";
+    Brightness => "亮度", "Brightness";
+    Group => "组", "Group";
+    ReadOnly => "只读", "Read-only";
+}
+
+/// `text` with `{name}` placeholders filled.
+pub fn fmt(key: Key, lang: Lang, args: &[(&str, &str)]) -> String {
+    let mut s = text(key, lang).to_string();
+    for (name, value) in args {
+        s = s.replace(&format!("{{{name}}}"), value);
+    }
+    s
+}
+
+pub fn t(key: Key) -> &'static str {
+    text(key, current())
+}
+
+pub fn tf(key: Key, args: &[(&str, &str)]) -> String {
+    fmt(key, current(), args)
+}
+
+/// Chinese setting labels by id; English comes from the catalog.
+const SETTING_ZH: &[(&str, &str)] = &[
+    ("brightness", "亮度"),
+    ("contrast", "对比度"),
+    ("sharpness", "锐利度"),
+    ("image_enhancement", "图像增强"),
+    ("color_temperature", "色温"),
+    ("color_r", "自定义色温 R"),
+    ("color_g", "自定义色温 G"),
+    ("color_b", "自定义色温 B"),
+    ("low_blue_light", "低蓝光"),
+    ("saturation", "饱和度"),
+    ("six_axis_r", "六轴 红"),
+    ("six_axis_g", "六轴 绿"),
+    ("six_axis_b", "六轴 蓝"),
+    ("six_axis_c", "六轴 青"),
+    ("six_axis_m", "六轴 品红"),
+    ("six_axis_y", "六轴 黄"),
+    ("gamma", "伽马"),
+    ("sdr_brightness_mode", "SDR 亮度"),
+    ("hdr_brightness", "HDR 亮度"),
+    ("display_hdr", "Display HDR"),
+    ("corner_uniformity", "角落均匀度"),
+    ("screen_size", "画面比例"),
+    ("adaptive_sync", "Adaptive-Sync"),
+    ("mprt", "MPRT"),
+    ("dsc", "DSC"),
+    ("ai_vision", "AI 视觉"),
+    ("optix_scope", "Optix Scope"),
+    ("optix_scope_ratio", "Optix Scope 倍率"),
+    ("crosshair", "AI 准星"),
+    ("crosshair_icon", "准星图标"),
+    ("crosshair_color_mode", "准星颜色"),
+    ("crosshair_size", "准星大小"),
+    ("crosshair_r", "准星 红"),
+    ("crosshair_g", "准星 绿"),
+    ("crosshair_b", "准星 蓝"),
+    ("crosshair_x", "准星 X"),
+    ("crosshair_y", "准星 Y"),
+    ("alarm_clock", "闹钟"),
+    ("alarm_clock_preset", "闹钟预设"),
+    ("alarm_clock_position", "闹钟位置"),
+    ("refresh_rate_overlay", "刷新率显示"),
+    ("refresh_rate_position", "刷新率位置"),
+    ("pip", "画中画"),
+    ("pip_size", "画中画大小"),
+    ("pip_ratio", "画中画比例"),
+    ("pip_position", "画中画位置"),
+    ("pixel_shift", "像素偏移"),
+    ("protect_notice", "面板保护提醒"),
+    ("static_screen_detection", "静态画面检测"),
+    ("static_screen_start", "静态画面：开始时间"),
+    ("static_screen_required", "静态画面：所需时间"),
+    ("static_screen_level", "静态画面：降低等级"),
+    ("multi_logo_detection", "多台标检测"),
+    ("multi_logo_level", "多台标：降低等级"),
+    ("taskbar_detection", "任务栏检测"),
+    ("taskbar_level", "任务栏：降低等级"),
+    ("boundary_detection", "边界检测"),
+    ("boundary_level", "边界：降低等级"),
+    ("v_split_detection", "垂直分屏检测"),
+    ("v_split_level", "垂直分屏：降低等级"),
+    ("multi_icon_level", "多图标：降低等级"),
+    ("auto_dim", "Auto DIM 控制"),
+    ("auto_dim_start", "Auto DIM：开始速度"),
+    ("auto_dim_reduce", "Auto DIM：降低速度"),
+    ("auto_dim_level", "Auto DIM：降低等级"),
+    ("ai_brightness", "AI 亮度"),
+    ("ai_light_sensor", "AI 光线感应"),
+    ("osd_transparency", "OSD 透明度"),
+    ("osd_timeout", "OSD 显示时间"),
+    ("osd_x", "OSD 水平位置"),
+    ("osd_y", "OSD 垂直位置"),
+    ("info_on_screen", "屏幕信息"),
+    ("power_led", "电源指示灯"),
+    ("auto_scan", "自动扫描输入"),
+    ("hdmi_cec", "HDMI CEC"),
+    ("ultra_low_power", "超低功耗"),
+    ("audio_volume", "音量"),
+    ("audio_mute", "静音"),
+    ("input_source", "输入源"),
+    ("type_c_pd_charge", "Type-C 充电"),
+    ("kvm_upstream", "KVM 上行"),
+    ("pbp", "画面并排"),
+    ("presence_sensing", "人体感应"),
+    ("mode", "显示器模式"),
+];
+
+/// Chinese option labels by the catalog's English option label.
+const OPTION_ZH: &[(&str, &str)] = &[
+    ("Off", "关"),
+    ("Level 1", "等级 1"),
+    ("Level 2", "等级 2"),
+    ("Level 3", "等级 3"),
+    ("Level 4", "等级 4"),
+    ("Level 5", "等级 5"),
+    ("Slow", "慢"),
+    ("Normal", "正常"),
+    ("Fast", "快"),
+    ("Custom", "自定义"),
+    ("Auto", "自动"),
+    ("Native", "原生"),
+    ("Dynamic", "动态"),
+    ("Uniform", "均匀"),
+    ("Adaptive", "自适应"),
+    ("Top left", "左上"),
+    ("Top right", "右上"),
+    ("Bottom left", "左下"),
+    ("Bottom right", "右下"),
+    ("Small", "小"),
+    ("Medium", "中"),
+    ("Large", "大"),
+    ("Full screen", "全屏"),
+    ("After 24 hours", "24 小时后"),
+    ("16:10 (forced)", "16:10（强制）"),
+    ("Peak 1000 nits", "峰值 1000 尼特"),
+];
+
+const MODES: &[(&str, &str, &str)] = &[
+    ("eco", "省电", "ECO"),
+    ("user", "用户", "User"),
+    ("premium_color", "高级感配色", "Premium Color"),
+    ("fps", "FPS", "FPS"),
+    ("racing", "比赛", "Racing"),
+    ("rts", "RTS", "RTS"),
+    ("rpg", "RPG", "RPG"),
+    ("black_white", "黑白", "Black White"),
+    ("hdr", "HDR", "HDR"),
+    ("adobe_rgb", "AdobeRGB", "AdobeRGB"),
+    ("display_p3", "DisplayP3", "DisplayP3"),
+];
+
+const GROUPS: &[(&str, &str, &str)] = &[
+    ("image", "图像", "Image"),
+    ("gaming", "游戏", "Gaming"),
+    ("pip", "画中画", "Picture in picture"),
+    ("oled_care", "OLED 护理", "OLED care"),
+    ("ai", "AI", "AI"),
+    ("system", "系统", "System"),
+    ("blocked", "只读信息", "Read-only"),
+];
+
+fn english_label(id: &str) -> Option<&'static str> {
+    moncontrol_protocol::MODELS
+        .iter()
+        .flat_map(|m| m.id.catalog())
+        .find(|s| s.id == id)
+        .map(|s| s.label)
+}
+
+pub fn setting_label(id: &str, lang: Lang) -> String {
+    let zh = || SETTING_ZH.iter().find(|(k, _)| *k == id).map(|(_, v)| *v);
+    match lang {
+        Lang::Zh => zh().or_else(|| english_label(id)),
+        Lang::En => english_label(id),
+    }
+    .unwrap_or(id)
+    .to_string()
+}
+
+/// The label of option `value` of setting `id` (enum domains), else the number.
+pub fn option_label(id: &str, value: i32, lang: Lang) -> String {
+    use moncontrol_protocol::catalog::Domain;
+    let en = moncontrol_protocol::MODELS
+        .iter()
+        .flat_map(|m| m.id.catalog())
+        .find(|s| s.id == id)
+        .and_then(|s| match s.domain {
+            Domain::Enum { options } => options.iter().find(|(v, _)| *v == value).map(|(_, l)| *l),
+            Domain::Bool => Some(if value == 0 { "Off" } else { "On" }),
+            _ => None,
+        });
+    match (en, lang) {
+        (Some("On"), Lang::Zh) => "开".to_string(),
+        (Some(en), Lang::Zh) => OPTION_ZH.iter().find(|(k, _)| *k == en).map_or(en, |(_, v)| *v).to_string(),
+        (Some(en), Lang::En) => en.to_string(),
+        (None, _) => value.to_string(),
+    }
+}
+
+pub fn mode_label(key: &str, lang: Lang) -> String {
+    MODES
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map_or(key, |(_, zh, en)| if lang == Lang::Zh { zh } else { en })
+        .to_string()
+}
+
+pub fn group_label(group: &str, lang: Lang) -> String {
+    GROUPS
+        .iter()
+        .find(|(k, _, _)| *k == group)
+        .map_or(group, |(_, zh, en)| if lang == Lang::Zh { zh } else { en })
+        .to_string()
+}
+
+/// Known group ids, in display order.
+pub fn group_order() -> impl Iterator<Item = &'static str> {
+    GROUPS.iter().map(|(k, _, _)| *k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moncontrol_protocol::MODELS;
+
+    #[test]
+    fn every_label_exists_in_both_languages() {
+        for lang in [Lang::Zh, Lang::En] {
+            for key in Key::ALL {
+                assert!(!text(*key, lang).is_empty(), "{key:?} {lang:?}");
+            }
+            for m in MODELS {
+                for s in m.id.catalog() {
+                    let label = setting_label(s.id, lang);
+                    assert!(!label.is_empty() && label != s.id, "{} {lang:?}", s.id);
+                    assert!(SETTING_ZH.iter().any(|(k, _)| *k == s.id), "no Chinese label for {}", s.id);
+                }
+                for mode in m.id.picture_modes() {
+                    assert!(MODES.iter().any(|(k, _, _)| k == mode), "no label for mode {mode}");
+                    assert!(!mode_label(mode, lang).is_empty());
+                }
+            }
+        }
+        assert_eq!(option_label("pixel_shift", 0, Lang::Zh), "慢");
+        assert_eq!(option_label("multi_logo_level", 0, Lang::Zh), "等级 1");
+        assert_eq!(option_label("color_temperature", 5, Lang::Zh), "自定义");
+        assert_eq!(mode_label("premium_color", Lang::Zh), "高级感配色");
+    }
+
+    #[test]
+    fn language_resolution() {
+        assert_eq!(resolve("system", Some("zh-Hans-CN")), Lang::Zh);
+        assert_eq!(resolve("system", Some("en-GB")), Lang::En);
+        assert_eq!(resolve("system", None), Lang::En);
+        assert_eq!(resolve("zh", Some("en-GB")), Lang::Zh);
+        assert_eq!(fmt(Key::Mismatch, Lang::En, &[("n", "2")]), "Sent, but 2 values read back differently");
+    }
+}

@@ -1,0 +1,166 @@
+//! The app's flows on the real engine, headless, against a fake device built from a captured
+//! MPG322UR X24 state. Writes go through the protocol planner exactly as on the device.
+
+use moncontrol_app::device::{set_backend, DeviceBackend, DeviceError, DeviceRead, WriteOutcome};
+use moncontrol_app::{MainPreview, TrayPanelPreview};
+use moncontrol_protocol::model::ModelId;
+use moncontrol_protocol::plan::Context;
+use moncontrol_protocol::profiles::ModeProfile;
+use nsh_core::{Size, element::Root, platform::Os, prelude::px};
+use nsh_engine::EngineConfig;
+use nsh_testing::{DialogAnswer, Headless, MemoryStorage};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+fn research() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research")
+}
+
+fn report(name: &str) -> Vec<u8> {
+    let text = std::fs::read_to_string(research().join(name)).unwrap();
+    let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
+    let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
+    assert_eq!(bytes.len(), 257);
+    bytes[1..].to_vec()
+}
+
+/// A monitor in memory: writes are planned by the protocol crate and their expected values
+/// become the new state.
+struct FakeBackend {
+    state: Mutex<(Vec<u8>, Vec<u8>)>,
+}
+
+const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+const SDR: Context = Context { hdr_active: Some(false) };
+
+impl FakeBackend {
+    fn new() -> Self {
+        let values = report("x24-presence-all-restored-values.txt");
+        let status = report("x24-presence-all-restored-status.txt");
+        FakeBackend { state: Mutex::new((values, status)) }
+    }
+    fn snapshot(&self) -> DeviceRead {
+        let (v, s) = self.state.lock().unwrap().clone();
+        DeviceRead { model: MODEL, values: v, status: s, hdr: false, product: Some("Fake".into()) }
+    }
+    fn apply(&self, plan: moncontrol_protocol::Plan) -> WriteOutcome {
+        if plan.wire_changes.is_empty() {
+            return WriteOutcome::NoChange(self.snapshot());
+        }
+        self.state.lock().unwrap().0 = plan.expected_values.clone();
+        WriteOutcome::Applied(self.snapshot())
+    }
+}
+
+impl DeviceBackend for FakeBackend {
+    fn read(&self) -> Result<DeviceRead, DeviceError> {
+        Ok(self.snapshot())
+    }
+    fn set(&self, id: &str, value: i32, confirm: bool) -> Result<WriteOutcome, DeviceError> {
+        let (v, s) = self.state.lock().unwrap().clone();
+        let plan = MODEL.plan_set(&v, &s, SDR, id, value, confirm)?;
+        Ok(self.apply(plan))
+    }
+    fn switch_mode(&self, target: &ModeProfile, confirm: bool) -> Result<WriteOutcome, DeviceError> {
+        let (v, s) = self.state.lock().unwrap().clone();
+        let plan = MODEL.plan_switch_mode(&v, &s, SDR, target, confirm)?;
+        Ok(self.apply(plan))
+    }
+    fn panel_protect(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
+}
+
+fn start(root: Root) -> Headless {
+    let prefs = r#"{"language":"zh"}"#.to_owned();
+    let mut config = EngineConfig {
+        viewport: Size::new(px(1100.0), px(900.0)),
+        storage: Some(MemoryStorage::new([("prefs_v1".to_owned(), prefs)])),
+        ..EngineConfig::new(root)
+    };
+    config.environment.os = Os::MacOs;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render().unwrap();
+    app
+}
+
+fn shot(app: &Headless) -> String {
+    app.screen().texts().join(" | ")
+}
+
+#[test]
+fn flows() -> Result<(), String> {
+    set_backend(Arc::new(FakeBackend::new()));
+
+    // 1–2. The panel names the monitor, shows no HDR badge, and offers brightness.
+    let mut panel = start(Root::of::<TrayPanelPreview>());
+    panel.wait_for("text:322UR X24")?;
+    panel.wait_for("label:亮度")?;
+    assert!(!panel.shows("HDR"), "{}", shot(&panel));
+
+    // A step on the brightness slider (a screen reader's increment, the same path as an arrow
+    // key) commits one write: 70 → 71.
+    let thumb = panel.screen().press_target("role:adjustable[亮度]")?.ok_or("no brightness thumb")?;
+    panel.engine().control().dispatch_event(
+        thumb,
+        nsh_core::EventKind::AccessibilityAction,
+        nsh_core::EventPayload::Map(vec![("actionName", nsh_core::PayloadValue::Str("increment".into()))]),
+    );
+    panel.wait_for("text:71")?;
+    // The keyboard, in the panel's Tab order (Clean → Open → Quit → Mode → Brightness):
+    // Left on the brightness thumb steps back to 70.
+    for _ in 0..5 {
+        panel.press_key("tab")?;
+    }
+    panel.press_key("left")?;
+    panel.wait_for("text:70")?;
+
+    // 3–6 on the main window.
+    let mut app = start(Root::of::<MainPreview>());
+    app.press("label:显示器设置")?;
+    app.wait_for("label:OLED 护理")?;
+
+    // 3. OLED care collapses and expands.
+    app.wait_for("label:静态画面检测")?;
+    app.press("label:OLED 护理")?;
+    app.wait_for_gone("label:静态画面检测", Duration::from_secs(3))?;
+    app.press("label:OLED 护理")?;
+    app.wait_for("label:静态画面检测")?;
+
+    // 4. Turning static screen detection off hides its children; on shows them again.
+    app.wait_for("text:静态画面：开始时间")?;
+    app.press("label:静态画面检测")?;
+    app.wait_for_gone("text:静态画面：开始时间", Duration::from_secs(3))?;
+    app.press("label:静态画面检测")?;
+    app.wait_for("text:静态画面：开始时间")?;
+
+    // 6. MPRT has side effects: cancel leaves it off; apply turns Adaptive-Sync off.
+    let checked = |app: &Headless, sel: &str| app.screen().accessibility_state(sel).ok().and_then(|a| a.checked);
+    app.wait_for("label:MPRT")?;
+    assert_eq!(checked(&app, "label:Adaptive-Sync"), Some(nsh_core::Checked::True), "{}", shot(&app));
+    app.on_dialog(|_| DialogAnswer::Press("取消".to_owned()));
+    app.press("label:MPRT")?;
+    app.wait_until("the confirmation was asked", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(checked(&app, "label:MPRT"), Some(nsh_core::Checked::False), "{}", shot(&app));
+    assert_eq!(checked(&app, "label:Adaptive-Sync"), Some(nsh_core::Checked::True));
+    app.on_dialog(|_| DialogAnswer::Press("应用".to_owned()));
+    app.press("label:MPRT")?;
+    app.wait_until("Adaptive-Sync turned off", Duration::from_secs(3), |s| {
+        s.accessibility_state("label:Adaptive-Sync").ok().and_then(|a| a.checked) == Some(nsh_core::Checked::False)
+    })?;
+    assert_eq!(checked(&app, "label:MPRT"), Some(nsh_core::Checked::True));
+
+    // 5. Importing the GI export stores a profile for all 11 modes.
+    let export = research().join("backup/current_config.txt");
+    app.press("label:模式与导入")?;
+    app.on_pick_paths(vec![export])?;
+    app.press("text:导入 Gaming Intelligence 配置…")?;
+    app.wait_for("text:选择要导入的模式")?;
+    app.press("text:应用")?;
+    app.wait_for("text:已导入 11 个模式")?;
+    app.wait_until("every mode imported", Duration::from_secs(3), |s| s.count("text:导入").unwrap_or(0) >= 11)?;
+    assert_eq!(app.screen().count("text:无")?, 0, "{}", shot(&app));
+    Ok(())
+}

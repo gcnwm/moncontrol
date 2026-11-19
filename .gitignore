@@ -1,4 +1,4 @@
-/target/
+target/
 
 # Installed skills (local tooling, not project code)
 .agents/
@@ -9,3 +9,5 @@ Thumbs.db
 .vscode/
 .idea/
 
+# NSH generated files
+.nsh/

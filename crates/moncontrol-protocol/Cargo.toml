@@ -1,0 +1,11 @@
+[package]
+name = "moncontrol-protocol"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure (I/O-free) protocol models for MSI monitors controlled over the Gaming Intelligence combined report"
+
+[dependencies]
+serde_json = "=1.0.154"
+serde = { version = "=1.0.229", features = ["derive"] }

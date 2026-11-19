@@ -1,0 +1,16 @@
+[package]
+name = "moncontrol-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command-line control for supported MSI monitors"
+
+[[bin]]
+name = "moncontrol"
+path = "src/main.rs"
+
+[dependencies]
+moncontrol-protocol = { path = "../moncontrol-protocol" }
+moncontrol-hid = { path = "../moncontrol-hid" }
+serde_json = "=1.0.154"

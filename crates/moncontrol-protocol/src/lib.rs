@@ -1,0 +1,21 @@
+//! Pure (I/O-free) protocol models for MSI monitors controlled over the Gaming Intelligence
+//! combined report.
+//!
+//! * [`model`]: the model registry ([`ModelId`], [`ModelInfo`], [`MODELS`]) and the
+//!   model-independent entry points (snapshot, planning, verification, profile capture).
+//! * [`catalog`], [`plan`], [`profiles`], [`error`]: model-independent types.
+//! * [`models`]: per-model implementations (currently `x24`, the MPG322UR X24).
+//!
+//! No I/O happens here. The HID transport lives in `moncontrol-hid`.
+
+pub mod catalog;
+pub mod error;
+pub mod model;
+pub mod models;
+pub mod plan;
+pub mod profiles;
+
+pub use catalog::SettingView;
+pub use error::CodecError;
+pub use model::{ModelId, ModelInfo, MODELS};
+pub use plan::{Context, Plan, Refusal};

@@ -1,0 +1,164 @@
+//! Model registry and model-independent entry points.
+//!
+//! Adding a model: implement `models::<name>`, add a [`ModelId`] variant, register a
+//! [`ModelInfo`] row in [`MODELS`] and add one match arm per [`ModelId`] method. Callers
+//! (CLI, app) only use this module and never need to change.
+
+use crate::catalog::{SettingInfo, SettingView};
+use crate::error::CodecError;
+use crate::models::x24;
+use crate::plan::{Context, Plan, Refusal};
+use crate::profiles::ModeProfile;
+use serde::{Deserialize, Serialize};
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelId {
+    Mpg322urQdOledX24,
+}
+
+#[derive(Debug)]
+pub struct ModelInfo {
+    pub id: ModelId,
+    /// Stable persistence / CLI key.
+    pub key: &'static str,
+    /// Full marketing name.
+    pub name: &'static str,
+    /// UI title.
+    pub short_name: &'static str,
+    /// `MonitorFactory.ModelType` in Gaming Intelligence exports (`ModelIndex`).
+    pub gi_model_index: i64,
+    pub usb_vid: u16,
+    pub usb_pid: u16,
+    pub hid_interface: i32,
+    /// Substring of the OS display name, for screen capture.
+    pub display_name_hint: &'static str,
+    pub native_resolution: (u32, u32),
+    /// The manual OLED maintenance (Panel Protect) command is known for this model.
+    pub panel_protect: bool,
+}
+
+pub static MODELS: &[ModelInfo] = &[ModelInfo {
+    id: ModelId::Mpg322urQdOledX24,
+    key: "mpg322ur_qd_oled_x24",
+    name: "MSI MPG 322UR QD-OLED X24",
+    short_name: "322UR X24",
+    gi_model_index: 142,
+    usb_vid: 0x1462,
+    usb_pid: 0x3FA4,
+    hid_interface: 0,
+    // EDID name as macOS reports it (xcap `friendly_name`, 2026-11-14).
+    display_name_hint: "MPG 322U X24",
+    native_resolution: (3840, 2160),
+    panel_protect: true,
+}];
+
+pub fn by_usb(vid: u16, pid: u16, interface: i32) -> Option<&'static ModelInfo> {
+    MODELS.iter().find(|m| m.usb_vid == vid && m.usb_pid == pid && m.hid_interface == interface)
+}
+
+pub fn by_gi_index(index: i64) -> Option<&'static ModelInfo> {
+    MODELS.iter().find(|m| m.gi_model_index == index)
+}
+
+pub fn by_key(key: &str) -> Option<&'static ModelInfo> {
+    MODELS.iter().find(|m| m.key == key)
+}
+
+/// Model-independent picture of a device state.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Snapshot {
+    /// Current picture-mode key.
+    pub mode: &'static str,
+    /// Picture modes the status report currently enables.
+    pub available_modes: Vec<&'static str>,
+    pub settings: Vec<SettingView>,
+}
+
+fn x24_report(b: &[u8]) -> Result<&x24::Payload, CodecError> {
+    <&x24::Payload>::try_from(b).map_err(|_| CodecError::BadLength { expected: x24::PAYLOAD_LEN, got: b.len() })
+}
+
+impl ModelId {
+    pub fn info(self) -> &'static ModelInfo {
+        MODELS.iter().find(|m| m.id == self).expect("every ModelId is registered")
+    }
+
+    pub fn catalog(self) -> &'static [SettingInfo] {
+        match self {
+            ModelId::Mpg322urQdOledX24 => x24::settings::SETTINGS,
+        }
+    }
+
+    /// Picture-mode keys in protocol index order.
+    pub fn picture_modes(self) -> &'static [&'static str] {
+        match self {
+            ModelId::Mpg322urQdOledX24 => &x24::Mode::KEYS,
+        }
+    }
+
+    /// Picture modes that may not be applied while HDR is on.
+    pub fn mode_blocked_while_hdr(self, mode: &str) -> bool {
+        match self {
+            ModelId::Mpg322urQdOledX24 => x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr()),
+        }
+    }
+
+    pub fn hdr_from_status(self, status: &[u8]) -> Result<bool, CodecError> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => Ok(x24::plan::hdr_from_status(x24_report(status)?)),
+        }
+    }
+
+    pub fn snapshot(self, values: &[u8], status: &[u8]) -> Result<Snapshot, CodecError> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => {
+                let (v, s) = (x24_report(values)?, x24_report(status)?);
+                let (p, modes) = x24::load_state(v, s)?;
+                Ok(Snapshot {
+                    mode: p.mode.key(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
+                    settings: x24::plan::snapshot(v, s)?,
+                })
+            }
+        }
+    }
+
+    pub fn plan_set(self, values: &[u8], status: &[u8], ctx: Context, id: &str, value: i32, confirm: bool) -> Result<Plan, Refusal> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => x24::plan::plan_set(x24_report(values)?, x24_report(status)?, ctx, id, value, confirm),
+        }
+    }
+
+    /// Switch picture mode and restore `target`'s stored settings. Always needs `confirm`.
+    pub fn plan_switch_mode(self, values: &[u8], status: &[u8], ctx: Context, target: &ModeProfile, confirm: bool) -> Result<Plan, Refusal> {
+        if target.model != self {
+            return Err(Refusal::WrongModel { expected: self, got: target.model });
+        }
+        match self {
+            ModelId::Mpg322urQdOledX24 => {
+                let mode = x24::Mode::from_key(target.mode)
+                    .ok_or_else(|| Refusal::Codec { message: format!("unknown picture mode {:?}", target.mode) })?;
+                let p = x24::profiles::from_data(mode, &target.data).map_err(|e| Refusal::Codec { message: e.to_string() })?;
+                x24::plan::plan_switch_mode(x24_report(values)?, x24_report(status)?, ctx, &p, confirm)
+            }
+        }
+    }
+
+    /// Offsets of `after_values` that disagree with the plan (empty = verified).
+    pub fn verify(self, plan: &Plan, after_values: &[u8]) -> Vec<usize> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => x24::plan::verify(plan, after_values),
+        }
+    }
+
+    /// The device's current settings as a stored profile of its current mode.
+    pub fn capture_profile(self, values: &[u8], status: &[u8]) -> Result<ModeProfile, CodecError> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => {
+                let (p, _) = x24::load_state(x24_report(values)?, x24_report(status)?)?;
+                Ok(ModeProfile { model: self, mode: p.mode.key(), data: x24::profiles::to_data(&p) })
+            }
+        }
+    }
+}
