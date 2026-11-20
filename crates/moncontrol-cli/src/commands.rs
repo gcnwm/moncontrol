@@ -3,16 +3,19 @@
 use crate::args::{has_json_flag, parse_args, Command};
 use crate::backend::{CliBackend, CliMonitor};
 use crate::output::{
-    device_json, format_plan_human, render_error, render_help, render_verification_mismatch, CliError,
-    CommandOutcome,
+    device_json, format_plan_human, render_error, render_help, render_verification_mismatch,
+    render_verification_read_failed, CliError, CommandOutcome,
 };
+use moncontrol_hid::HidError;
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Context, Plan, Refusal};
 use moncontrol_protocol::profiles::{import_gi_export, ModeProfile};
 use serde_json::json;
+use std::ffi::OsString;
 use std::fmt::Write as _;
+use std::path::Path;
 
-pub fn execute<B: CliBackend>(args: &[String], backend: &B) -> CommandOutcome {
+pub fn execute<B: CliBackend>(args: &[OsString], backend: &B) -> CommandOutcome {
     let json_hint = has_json_flag(args);
     let parsed = match parse_args(args) {
         Ok(p) => p,
@@ -127,6 +130,13 @@ fn cmd_show<B: CliBackend>(backend: &B, device: Option<&str>, json_mode: bool) -
     Ok(CommandOutcome::ok(out))
 }
 
+fn unknown_setting_error(id: &str, model: ModelId) -> CliError {
+    CliError::usage_kind(
+        "unknown_setting",
+        format!("unknown setting {id:?} for model {}", model.info().key),
+    )
+}
+
 fn cmd_get<B: CliBackend>(
     backend: &B,
     id: &str,
@@ -140,10 +150,7 @@ fn cmd_get<B: CliBackend>(
     let snap = model.snapshot(&v, &s).map_err(CliError::from_codec)?;
     let mode = snap.mode;
     let Some(view) = snap.settings.into_iter().find(|x| x.id == id) else {
-        return Err(CliError::usage_kind(
-            "unknown_setting",
-            format!("unknown setting {id:?} for model {}", model.info().key),
-        ));
+        return Err(unknown_setting_error(id, model));
     };
     if json_mode {
         return Ok(CommandOutcome::json_ok(&json!({
@@ -217,19 +224,20 @@ fn cmd_set<B: CliBackend>(
 
 pub(crate) fn load_mode_profile(
     raw: &str,
-    file_label: &str,
+    file_label: &Path,
     model: ModelId,
     mode_key: &str,
 ) -> Result<ModeProfile, CliError> {
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let imported = import_gi_export(text).map_err(CliError::invalid_gi_export)?;
+    let label = file_label.display();
     if let Some(first) = imported.first()
         && first.profile.model != model
     {
         return Err(CliError::usage_kind(
             "wrong_model",
             format!(
-                "profile file {file_label:?} is for {}, expected {}",
+                "profile file \"{label}\" is for {}, expected {}",
                 first.profile.model.info().key,
                 model.info().key
             ),
@@ -238,7 +246,7 @@ pub(crate) fn load_mode_profile(
     let Some(target) = imported.into_iter().find(|i| i.profile.mode == mode_key) else {
         return Err(CliError::usage_kind(
             "missing_mode",
-            format!("{file_label} has no profile for mode {mode_key}"),
+            format!("{label} has no profile for mode {mode_key}"),
         ));
     };
     Ok(target.profile)
@@ -247,7 +255,7 @@ pub(crate) fn load_mode_profile(
 fn cmd_mode<B: CliBackend>(
     backend: &B,
     mode: &str,
-    gi_file: &str,
+    gi_file: &Path,
     device: Option<&str>,
     confirm: bool,
     apply: bool,
@@ -276,11 +284,12 @@ fn run_plan<M: CliMonitor>(
     apply: bool,
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
+    let model = m.model();
     let p = match planned {
         Ok(p) => p,
+        Err(Refusal::UnknownSetting { id }) => return Err(unknown_setting_error(&id, model)),
         Err(r) => return Err(CliError::Refusal(r)),
     };
-    let model = m.model();
     let mut human_out = format_plan_human(&p);
 
     if p.wire_changes.is_empty() {
@@ -307,7 +316,13 @@ fn run_plan<M: CliMonitor>(
         return Ok(CommandOutcome::ok(human_out));
     }
 
-    let applied = m.apply(&p).map_err(CliError::from_hid)?;
+    let applied = match m.apply(&p) {
+        Ok(a) => a,
+        Err(err @ HidError::PostWriteRead(_)) => {
+            return Ok(render_verification_read_failed(model, p, &err, human_out, json_mode));
+        }
+        Err(err) => return Err(CliError::from_hid(err)),
+    };
     if applied.mismatched.is_empty() {
         if json_mode {
             return Ok(CommandOutcome::json_ok(&json!({

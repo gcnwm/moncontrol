@@ -132,8 +132,23 @@ fn summary(p: &ModeProfile) -> String {
     )
 }
 
+fn next_epoch(request_id: Stored<u64>) -> u64 {
+    request_id.with(|id| {
+        *id += 1;
+        *id
+    })
+}
+
+fn is_stale(
+    epoch: u64,
+    request_id: Stored<u64>,
+    pending: Signal<Option<(u64, Pending)>>,
+) -> bool {
+    request_id.with(|id| *id) != epoch || pending.with_untracked(|p| p.is_some())
+}
+
 /// Parse a GI export; on success open the preview (or report).
-fn import_gi_text(text: &str, pending: Signal<Option<Pending>>) {
+fn import_gi_text(text: &str, epoch: u64, pending: Signal<Option<(u64, Pending)>>) {
     match import_gi_export(text) {
         Ok(items) => {
             let s = store();
@@ -142,14 +157,14 @@ fn import_gi_text(text: &str, pending: Signal<Option<Pending>>) {
                     ui::toast(ui::Tone::Danger, tf(Key::ImportOtherModel, &[("name", first.profile.model.info().name)]));
                 }
             }
-            pending.set(Some(Pending::ImportGi(items)));
+            pending.set(Some((epoch, Pending::ImportGi(items))));
         }
         Err(e) => ui::toast(ui::Tone::Danger, import_error_text(&e)),
     }
 }
 
 /// Parse a MonControl backup; on error show a toast without touching storage or device.
-fn restore_backup_text(text: &str, pending: Signal<Option<Pending>>) {
+fn restore_backup_text(text: &str, epoch: u64, pending: Signal<Option<(u64, Pending)>>) {
     let s = store();
     match import_profile_backup(text, s.model()) {
         Ok(mut profiles) => {
@@ -160,45 +175,79 @@ fn restore_backup_text(text: &str, pending: Signal<Option<Pending>>) {
                     .position(|&m| m == p.mode)
                     .unwrap_or(usize::MAX)
             });
-            pending.set(Some(Pending::Restore(profiles)));
+            pending.set(Some((epoch, Pending::Restore(profiles))));
         }
         Err(e) => ui::toast(ui::Tone::Danger, backup_error_text(&e, text)),
     }
 }
 
-fn pick_gi_file(pending: Signal<Option<Pending>>) {
+fn pick_and_read(
+    dialog: OpenDialog,
+    pending: Signal<Option<(u64, Pending)>>,
+    request_id: Stored<u64>,
+    read_error_toast: impl Fn(&str) -> String + 'static,
+    on_text: impl FnOnce(&str, u64, Signal<Option<(u64, Pending)>>) + 'static,
+) {
+    let epoch = next_epoch(request_id);
     spawn(async move {
-        let answer = pick_paths(OpenDialog::files().filter(FileFilter::new("Gaming Intelligence", ["txt", "json"]))).await;
-        let Ok(Some(paths)) = answer else { return };
-        let Some(path) = paths.into_iter().next() else { return };
-        match blocking(move || std::fs::read_to_string(path)).await {
-            Ok(Ok(text)) => import_gi_text(&text, pending),
-            Ok(Err(e)) => ui::toast(ui::Tone::Danger, e.to_string()),
-            Err(e) => ui::toast(ui::Tone::Danger, e.to_string()),
+        let answer = pick_paths(dialog).await;
+        if is_stale(epoch, request_id, pending) {
+            return;
+        }
+        let path = match answer {
+            Ok(Some(paths)) => match paths.into_iter().next() {
+                Some(path) => path,
+                None => return,
+            },
+            Ok(None) => return,
+            Err(e) => {
+                ui::toast(ui::Tone::Danger, tf(Key::RestoreReadFailed, &[("error", &e)]));
+                return;
+            }
+        };
+        let read = blocking(move || std::fs::read_to_string(path)).await;
+        if is_stale(epoch, request_id, pending) {
+            return;
+        }
+        match read {
+            Ok(Ok(text)) => on_text(&text, epoch, pending),
+            Ok(Err(e)) => ui::toast(ui::Tone::Danger, read_error_toast(&e.to_string())),
+            Err(e) => ui::toast(ui::Tone::Danger, read_error_toast(&e.to_string())),
         }
     });
 }
 
-fn open_backup(pending: Signal<Option<Pending>>) {
+fn pick_gi_file(pending: Signal<Option<(u64, Pending)>>, request_id: Stored<u64>) {
+    pick_and_read(
+        OpenDialog::files().filter(FileFilter::new("Gaming Intelligence", ["txt", "json"])),
+        pending,
+        request_id,
+        |e| e.to_string(),
+        import_gi_text,
+    );
+}
+
+fn open_backup(pending: Signal<Option<(u64, Pending)>>, request_id: Stored<u64>) {
+    let epoch = next_epoch(request_id);
+    if pending.with_untracked(|p| p.is_some()) {
+        return;
+    }
     let s = store();
     let Some(model) = s.model() else { return };
     let stored = s.stored_profiles_for_model(model);
     if !stored.is_empty() {
-        pending.set(Some(Pending::Backup(stored)));
+        pending.set(Some((epoch, Pending::Backup(stored))));
     }
 }
 
-fn pick_backup_file(pending: Signal<Option<Pending>>) {
-    spawn(async move {
-        let answer = pick_paths(OpenDialog::files().filter(FileFilter::new("MonControl backup", ["json"]))).await;
-        let Ok(Some(paths)) = answer else { return };
-        let Some(path) = paths.into_iter().next() else { return };
-        match blocking(move || std::fs::read_to_string(path)).await {
-            Ok(Ok(text)) => restore_backup_text(&text, pending),
-            Ok(Err(e)) => ui::toast(ui::Tone::Danger, tf(Key::RestoreReadFailed, &[("error", &e.to_string())])),
-            Err(e) => ui::toast(ui::Tone::Danger, tf(Key::RestoreReadFailed, &[("error", &e.to_string())])),
-        }
-    });
+fn pick_backup_file(pending: Signal<Option<(u64, Pending)>>, request_id: Stored<u64>) {
+    pick_and_read(
+        OpenDialog::files().filter(FileFilter::new("MonControl backup", ["json"])),
+        pending,
+        request_id,
+        |e| tf(Key::RestoreReadFailed, &[("error", e)]),
+        restore_backup_text,
+    );
 }
 
 fn preview_row(
@@ -296,42 +345,54 @@ fn build_rows(state: &Pending, s: Store, chosen: Signal<Vec<bool>>) -> Vec<AnyEl
     }
 }
 
-fn preview(pending: Signal<Option<Pending>>, page_owner: Owner) -> impl IntoElement {
-    when(move || pending.with(|p| p.is_some()), move || {
-        let state = pending.get_untracked().expect("pending preview");
-        let chosen = signal(vec![true; state.len()]);
-        let title_key = state.title_key();
-        let confirm_key = state.confirm_key();
-        let rows = build_rows(&state, store(), chosen);
-        let close = move || pending.set(None);
-        dialog()
-            .on_cancel(close)
-            .label(Prop::bind(move || SharedString::from(t(title_key))))
-            .child(
-                view()
-                    .w(px(520.0))
-                    .p(px(ui::tokens::S6))
-                    .gap(px(ui::tokens::S4))
-                    .rounded(move || ui::tokens::radius_lg())
-                    .bg(move || theme().popover)
-                    .child(text(move || t(title_key)).text_base().font_weight(FontWeight::MEDIUM))
-                    .child(scroll().max_h(px(360.0)).child(view().gap(px(ui::tokens::S1)).children(rows)))
-                    .child(
-                        view()
-                            .flex_row()
-                            .justify_end()
-                            .gap(px(ui::tokens::S2))
-                            .child(ui::btn(|| SharedString::from(t(Key::Cancel)), Variant::Ghost, Size::Md, close))
-                            .child(ui::btn_with(
-                                move || SharedString::from(t(confirm_key)),
-                                Variant::Primary,
-                                Size::Md,
-                                None,
-                                Prop::bind(move || chosen.with(|c| !c.iter().any(|&on| on))),
-                                move || confirm(pending, chosen, page_owner),
-                            )),
-                    ),
-            )
+fn preview(pending: Signal<Option<(u64, Pending)>>, page_owner: Owner) -> impl IntoElement {
+    dynamic(move || {
+        let Some((epoch, state)) = pending.get() else {
+            return None;
+        };
+        Some(untracked(|| {
+            let chosen = signal(vec![true; state.len()]);
+            let confirmed = stored(false);
+            let title_key = state.title_key();
+            let confirm_key = state.confirm_key();
+            let rows = build_rows(&state, store(), chosen);
+            let close = move || pending.set(None);
+            let confirm_state = state.clone();
+            dialog()
+                .key(format!("preview-{epoch}"))
+                .on_cancel(close)
+                .label(Prop::bind(move || SharedString::from(t(title_key))))
+                .child(
+                    view()
+                        .w(px(520.0))
+                        .p(px(ui::tokens::S6))
+                        .gap(px(ui::tokens::S4))
+                        .rounded(move || ui::tokens::radius_lg())
+                        .bg(move || theme().popover)
+                        .child(text(move || t(title_key)).text_base().font_weight(FontWeight::MEDIUM))
+                        .child(scroll().max_h(px(360.0)).child(view().gap(px(ui::tokens::S1)).children(rows)))
+                        .child(
+                            view()
+                                .flex_row()
+                                .justify_end()
+                                .gap(px(ui::tokens::S2))
+                                .child(ui::btn(|| SharedString::from(t(Key::Cancel)), Variant::Ghost, Size::Md, close))
+                                .child(ui::btn_with(
+                                    move || SharedString::from(t(confirm_key)),
+                                    Variant::Primary,
+                                    Size::Md,
+                                    None,
+                                    Prop::bind(move || chosen.with(|c| !c.iter().any(|&on| on))),
+                                    move || {
+                                        if confirmed.replace(true) {
+                                            return;
+                                        }
+                                        confirm(pending, confirm_state.clone(), chosen, page_owner);
+                                    },
+                                )),
+                        ),
+                )
+        }))
     })
 }
 
@@ -353,9 +414,64 @@ fn ask_apply_now(s: Store, mode: &'static str, page_owner: Owner) {
     });
 }
 
-fn confirm(pending: Signal<Option<Pending>>, chosen: Signal<Vec<bool>>, page_owner: Owner) {
+fn write_to_temp(
+    mut file: std::fs::File,
+    tmp: &std::path::Path,
+    path: &std::path::Path,
+    contents: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write;
+    file.write_all(contents)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(tmp, path)
+}
+
+fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => std::path::Path::new("."),
+    };
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("moncontrol-backup");
+    let pid = std::process::id();
+
+    let mut created = None;
+    for _ in 0..16 {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".{name}.{pid}.{seq}.tmp"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => {
+                created = Some((file, tmp));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    let (file, tmp) = created.ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not allocate temporary file")
+    })?;
+
+    let result = write_to_temp(file, &tmp, path, contents);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn confirm(
+    pending: Signal<Option<(u64, Pending)>>,
+    state: Pending,
+    chosen: Signal<Vec<bool>>,
+    page_owner: Owner,
+) {
     let s = store();
-    let Some(state) = pending.get_untracked() else { return };
     let flags = chosen.get_untracked();
     let current = s.mode();
     let model = s.model();
@@ -381,10 +497,17 @@ fn confirm(pending: Signal<Option<Pending>>, chosen: Signal<Vec<bool>>, page_own
                             .filter(FileFilter::new("MonControl backup", ["json"])),
                     )
                     .await;
-                    let Ok(Some(path)) = answer else { return };
+                    let path = match answer {
+                        Ok(Some(path)) => path,
+                        Ok(None) => return,
+                        Err(e) => {
+                            ui::toast(ui::Tone::Danger, tf(Key::BackupWriteFailed, &[("error", &e)]));
+                            return;
+                        }
+                    };
                     let count = picked.len();
                     match export_profile_backup(&picked) {
-                        Ok(json) => match blocking(move || std::fs::write(path, json)).await {
+                        Ok(json) => match blocking(move || write_atomic(&path, json.as_bytes())).await {
                             Ok(Ok(())) => ui::toast(ui::Tone::Success, tf(Key::BackupDone, &[("n", &count.to_string())])),
                             Ok(Err(e)) => ui::toast(ui::Tone::Danger, tf(Key::BackupWriteFailed, &[("error", &e.to_string())])),
                             Err(e) => ui::toast(ui::Tone::Danger, tf(Key::BackupWriteFailed, &[("error", &e.to_string())])),
@@ -397,10 +520,11 @@ fn confirm(pending: Signal<Option<Pending>>, chosen: Signal<Vec<bool>>, page_own
         Pending::Restore(items) => {
             let picked: Vec<ModeProfile> = items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(p, _)| p).collect();
             let includes_current = picked.iter().any(|p| Some(p.model) == model && Some(p.mode) == current);
-            let n = s.restore_profiles(picked);
-            ui::toast(ui::Tone::Success, tf(Key::RestoreDone, &[("n", &n.to_string())]));
-            if let (true, Some(mode)) = (includes_current, current) {
-                ask_apply_now(s, mode, page_owner);
+            if let Ok(n) = s.restore_profiles(picked) {
+                ui::toast(ui::Tone::Success, tf(Key::RestoreDone, &[("n", &n.to_string())]));
+                if let (true, Some(mode)) = (includes_current, current) {
+                    ask_apply_now(s, mode, page_owner);
+                }
             }
         }
     }
@@ -409,7 +533,8 @@ fn confirm(pending: Signal<Option<Pending>>, chosen: Signal<Vec<bool>>, page_own
 pub fn page() -> impl IntoElement {
     let s = store();
     let page_owner = Owner::current();
-    let pending = signal(None::<Pending>);
+    let pending = signal(None::<(u64, Pending)>);
+    let request_id = stored(0_u64);
     view()
         .gap(px(ui::tokens::S4))
         .child(
@@ -432,7 +557,7 @@ pub fn page() -> impl IntoElement {
                             Size::Sm,
                             Some(IconName::Import),
                             false,
-                            move || pick_gi_file(pending),
+                            move || pick_gi_file(pending, request_id),
                         ))
                         .child(ui::btn_with(
                             || SharedString::from(t(Key::BackupProfiles)),
@@ -440,13 +565,13 @@ pub fn page() -> impl IntoElement {
                             Size::Sm,
                             None,
                             Prop::bind(move || s.model().is_none_or(|m| s.stored_profiles_for_model(m).is_empty())),
-                            move || open_backup(pending),
+                            move || open_backup(pending, request_id),
                         ))
                         .child(ui::btn(
                             || SharedString::from(t(Key::RestoreProfiles)),
                             Variant::Secondary,
                             Size::Sm,
-                            move || pick_backup_file(pending),
+                            move || pick_backup_file(pending, request_id),
                         )),
                 ),
         )
@@ -489,4 +614,58 @@ pub fn page() -> impl IntoElement {
             })
         })))
         .child(preview(pending, page_owner))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let id = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("moncontrol-{tag}-{}-{id}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn write_atomic_overwrites_cleanly_without_leaving_temp_files() {
+        let dir = TempDir::new("atomic-write");
+        let target = dir.0.join("backup.json");
+        std::fs::write(&target, b"original-backup").unwrap();
+
+        write_atomic(&target, b"updated-backup").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"updated-backup");
+
+        let entries: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(entries, vec!["backup.json"]);
+
+        // Failing rename (target is a directory) cleans up its temp file too.
+        let subdir = dir.0.join("existing-dir");
+        std::fs::create_dir(&subdir).unwrap();
+        assert!(write_atomic(&subdir, b"wont-replace-dir").is_err());
+
+        let mut remaining: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        remaining.sort();
+        assert_eq!(remaining, vec!["backup.json", "existing-dir"]);
+    }
 }

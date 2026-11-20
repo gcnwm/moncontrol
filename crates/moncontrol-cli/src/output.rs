@@ -8,6 +8,7 @@ use moncontrol_protocol::plan::{Plan, Refusal};
 use moncontrol_protocol::profiles::ImportError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandOutcome {
@@ -55,17 +56,18 @@ impl CliError {
     }
 
     pub fn from_hid(err: HidError) -> Self {
-        let kind = match err {
-            HidError::NotFound => "not_found",
-            HidError::Busy => "busy",
-            HidError::Timeout { .. } => "timeout",
-            HidError::BadResponse { .. } => "bad_response",
-            HidError::ModelMismatch => "model_mismatch",
-            HidError::Unsupported => "unsupported",
-            HidError::Hid(_) => "hid_error",
+        let (code, kind) = match err {
+            HidError::NotFound => (1, "not_found"),
+            HidError::Busy => (1, "busy"),
+            HidError::Timeout { .. } => (1, "timeout"),
+            HidError::BadResponse { .. } => (1, "bad_response"),
+            HidError::ModelMismatch => (1, "model_mismatch"),
+            HidError::Unsupported => (1, "unsupported"),
+            HidError::Hid(_) => (1, "hid_error"),
+            HidError::PostWriteRead(_) => (4, "verification_read_failed"),
         };
         Self::Simple {
-            code: 1,
+            code,
             kind,
             message: err.to_string(),
             show_usage: false,
@@ -90,11 +92,11 @@ impl CliError {
         }
     }
 
-    pub fn io(path: &str, err: std::io::Error) -> Self {
+    pub fn io(path: &Path, err: std::io::Error) -> Self {
         Self::Simple {
             code: 1,
             kind: "io_error",
-            message: format!("failed to read {path:?}: {err}"),
+            message: format!("failed to read \"{}\": {err}", path.display()),
             show_usage: false,
         }
     }
@@ -241,14 +243,15 @@ pub fn render_error(err: CliError, json_mode: bool) -> CommandOutcome {
     }
 }
 
-pub fn render_verification_mismatch(
+fn render_unverified(
     model: ModelId,
     plan: Plan,
     mismatched: Vec<usize>,
+    kind: &'static str,
+    msg: String,
     human_plan: String,
     json_mode: bool,
 ) -> CommandOutcome {
-    let msg = format!("device state differs from plan at payload offsets {mismatched:?}");
     if json_mode {
         CommandOutcome {
             code: 4,
@@ -259,7 +262,7 @@ pub fn render_verification_mismatch(
                     "result": "unverified",
                     "plan": plan,
                     "mismatched": mismatched,
-                    "error": { "kind": "verification_mismatch", "message": msg },
+                    "error": { "kind": kind, "message": msg },
                 })
             ),
             stderr: String::new(),
@@ -271,4 +274,33 @@ pub fn render_verification_mismatch(
             stderr: format!("{msg}\n"),
         }
     }
+}
+
+pub fn render_verification_mismatch(
+    model: ModelId,
+    plan: Plan,
+    mismatched: Vec<usize>,
+    human_plan: String,
+    json_mode: bool,
+) -> CommandOutcome {
+    let msg = format!("device state differs from plan at payload offsets {mismatched:?}");
+    render_unverified(model, plan, mismatched, "verification_mismatch", msg, human_plan, json_mode)
+}
+
+pub fn render_verification_read_failed(
+    model: ModelId,
+    plan: Plan,
+    err: &HidError,
+    human_plan: String,
+    json_mode: bool,
+) -> CommandOutcome {
+    render_unverified(
+        model,
+        plan,
+        Vec::new(),
+        "verification_read_failed",
+        err.to_string(),
+        human_plan,
+        json_mode,
+    )
 }

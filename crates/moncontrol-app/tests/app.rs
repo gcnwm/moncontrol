@@ -551,3 +551,158 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
 
     Ok(())
 }
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("moncontrol-dir-{tag}-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn overwriting_existing_backup_is_atomic_and_leaves_no_temp_files() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+
+    let en_prefs = r#"{"language":"en"}"#.to_owned();
+    let mut app = start_with_storage(
+        Root::of::<MainPreview>(),
+        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
+        Clock::system(),
+    );
+    app.press("label:Modes & import")?;
+    app.wait_for("id:user >> text:Read from monitor")?;
+
+    let dir = TempDir::new("overwrite-backup");
+    let backup_path = dir.0.join("backup.json");
+    std::fs::write(&backup_path, "sentinel-existing-backup").map_err(|e| e.to_string())?;
+
+    app.press("text:Back up profiles…")?;
+    app.wait_for("text:Choose modes to back up")?;
+    app.on_pick_save_path(Some(backup_path.clone()))?;
+    app.press("role:button[Back up…]")?;
+    app.wait_for("text:Backed up 1 modes")?;
+
+    let raw = std::fs::read_to_string(&backup_path).map_err(|e| e.to_string())?;
+    let parsed = import_profile_backup(&raw, Some(MODEL)).map_err(|e| e.to_string())?;
+    assert_eq!(parsed.iter().map(|p| p.mode).collect::<Vec<_>>(), vec!["user"]);
+
+    let siblings: Vec<String> = std::fs::read_dir(&dir.0)
+        .map_err(|e| e.to_string())?
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(siblings, vec!["backup.json"]);
+    Ok(())
+}
+
+#[test]
+fn restore_persistence_failure_leaves_memory_and_storage_untouched() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+
+    let en_prefs = r#"{"language":"en"}"#.to_owned();
+    let seeded_profiles = serde_json::json!([
+        {
+            "profile": {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "user",
+                "data": {
+                    "cmds": { "Image.Brightness": [55, true, true] },
+                    "nums": {}
+                }
+            },
+            "source": "imported"
+        }
+    ])
+    .to_string();
+    let used = "prefs_v1".len()
+        + en_prefs.len()
+        + "mode_profiles_v1".len()
+        + seeded_profiles.len()
+        + "filler".len();
+    let filler = "x".repeat(nsh_core::storage::QUOTA - used - 50);
+
+    let storage = MemoryStorage::new([
+        ("prefs_v1".to_owned(), en_prefs),
+        ("mode_profiles_v1".to_owned(), seeded_profiles.clone()),
+        ("filler".to_owned(), filler),
+    ]);
+    let mut app = start_with_storage(Root::of::<MainPreview>(), storage.clone(), Clock::system());
+    app.press("label:Modes & import")?;
+    app.wait_for("id:user >> text:Imported")?;
+    app.wait_for("id:rts >> text:None")?;
+
+    let backup_file = TempFile::new("quota-restore");
+    let backup_json = serde_json::json!({
+        "version": 1,
+        "profiles": [
+            {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "rts",
+                "data": { "cmds": { "Image.Brightness": [65, true, true] }, "nums": {} }
+            }
+        ]
+    })
+    .to_string();
+    std::fs::write(&backup_file.0, backup_json).map_err(|e| e.to_string())?;
+
+    let writes_before = backend.write_count();
+    app.on_pick_paths(vec![backup_file.0.clone()])?;
+    app.press("text:Restore profiles…")?;
+    app.wait_for("text:Choose modes to restore")?;
+    app.press("role:button[Restore]")?;
+    app.wait_for("text:Couldn't save: storage is full")?;
+    app.idle(Duration::from_millis(200))?;
+
+    assert!(!app.shows("Restored 1 modes"), "{}", shot(&app));
+    assert!(app.screen().dialogs().is_empty(), "{:?}", app.screen().dialogs());
+    assert_eq!(app.screen().count("id:rts >> text:None")?, 1, "{}", shot(&app));
+    assert_eq!(storage.entries()["mode_profiles_v1"], seeded_profiles);
+    assert_eq!(backend.write_count(), writes_before);
+    Ok(())
+}
+
+#[test]
+fn file_picker_errors_surface_danger_toasts_and_cancel_stays_quiet() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+
+    let en_prefs = r#"{"language":"en"}"#.to_owned();
+    let mut app = start_with_storage(
+        Root::of::<MainPreview>(),
+        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
+        Clock::system(),
+    );
+    app.press("label:Modes & import")?;
+    app.wait_for("id:user >> text:Read from monitor")?;
+
+    // File requests are unavailable in the default headless environment, so pickers return Err(..).
+    app.press("text:Import Gaming Intelligence profiles…")?;
+    app.wait_for("text:/^Couldn't read backup:/")?;
+
+    app.press("text:Restore profiles…")?;
+    app.wait_for("text:/^Couldn't read backup:/ >> nth=1")?;
+
+    app.press("text:Back up profiles…")?;
+    app.wait_for("text:Choose modes to back up")?;
+    app.press("role:button[Back up…]")?;
+    app.wait_for("text:/^Couldn't save backup:/")?;
+
+    // Cancelling an open dialog (Ok(None)) returns quietly with no preview or new error toast.
+    let err_count = app.screen().count("text:/^Couldn't read backup:/")?;
+    app.on_pick_paths(vec![])?;
+    app.press("text:Restore profiles…")?;
+    app.idle(Duration::from_millis(200))?;
+    assert!(!app.shows("Choose modes to restore"), "{}", shot(&app));
+    assert_eq!(app.screen().count("text:/^Couldn't read backup:/")?, err_count);
+    Ok(())
+}

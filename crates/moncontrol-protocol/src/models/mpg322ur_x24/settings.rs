@@ -20,9 +20,12 @@ pub enum Target {
 
 const ON_OFF: Domain = Domain::Bool;
 const PCT: Domain = Domain::Range { min: 0, max: 100 };
-/// Six-axis / saturation sliders: device default 50, app presets use 0..70; full range
-/// unverified, so limit to what the app's own presets write.
+/// Saturation slider: device default 50, app presets use 0..70; full range unverified,
+/// so limit to what the app's own presets write.
 const SLIDER_0_70: Domain = Domain::Range { min: 0, max: 70 };
+/// Six-axis color sliders: device default 50, MSI's `FPS` preset writes `six_axis_g = 90`
+/// (verified live on macOS 2026-11-14); limit to 0..90 observed in app presets.
+const SIX_AXIS_SLIDER: Domain = Domain::Range { min: 0, max: 90 };
 const POS_SCREEN: Domain = Domain::Position { max: 3840 };
 const POS_OSD: Domain = Domain::Position { max: 100 };
 
@@ -55,12 +58,12 @@ table! {
     s!("color_b", "Custom Color B", "image", C(IMAGE_COLOR_B), PCT, Safe, EndpointsObserved, 0, "Only effective with Color Temperature = Custom."),
     s!("low_blue_light", "Low Blue Light", "image", C(PERFESSIONAL_EYE_CARE), ON_OFF, Safe, AllValuesObserved, 0, ""),
     s!("saturation", "Saturation", "image", C(IMAGE_SATURATION), SLIDER_0_70, Safe, UiDomain, 0, "Range limited to values the app's presets use."),
-    s!("six_axis_r", "Six-axis Red", "image", C(IMAGE_SIX_AXIS_COLOR_R), SLIDER_0_70, Safe, UiDomain, 0, ""),
-    s!("six_axis_g", "Six-axis Green", "image", C(IMAGE_SIX_AXIS_COLOR_G), SLIDER_0_70, Safe, UiDomain, 0, ""),
-    s!("six_axis_b", "Six-axis Blue", "image", C(IMAGE_SIX_AXIS_COLOR_B), SLIDER_0_70, Safe, UiDomain, 0, ""),
-    s!("six_axis_c", "Six-axis Cyan", "image", C(IMAGE_SIX_AXIS_COLOR_C), SLIDER_0_70, Safe, UiDomain, 0, ""),
-    s!("six_axis_m", "Six-axis Magenta", "image", C(IMAGE_SIX_AXIS_COLOR_M), SLIDER_0_70, Safe, UiDomain, 0, ""),
-    s!("six_axis_y", "Six-axis Yellow", "image", C(IMAGE_SIX_AXIS_COLOR_Y), SLIDER_0_70, Safe, UiDomain, 0, ""),
+    s!("six_axis_r", "Six-axis Red", "image", C(IMAGE_SIX_AXIS_COLOR_R), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
+    s!("six_axis_g", "Six-axis Green", "image", C(IMAGE_SIX_AXIS_COLOR_G), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
+    s!("six_axis_b", "Six-axis Blue", "image", C(IMAGE_SIX_AXIS_COLOR_B), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
+    s!("six_axis_c", "Six-axis Cyan", "image", C(IMAGE_SIX_AXIS_COLOR_C), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
+    s!("six_axis_m", "Six-axis Magenta", "image", C(IMAGE_SIX_AXIS_COLOR_M), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
+    s!("six_axis_y", "Six-axis Yellow", "image", C(IMAGE_SIX_AXIS_COLOR_Y), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
     s!("gamma", "Gamma", "image", C(IMAGE_GAMMA),
         Domain::Enum { options: &[(0, "Native"), (1, "1.8"), (2, "2.0"), (3, "2.2"), (4, "2.4"), (5, "2.6")] }, Safe, AllValuesObserved, 0, ""),
     s!("sdr_brightness_mode", "SDR Brightness", "image", C(GAMING_SDRBRIGHTNESS),

@@ -4,6 +4,8 @@
 //! model-selection error is detected before touching a device.
 
 use moncontrol_protocol::model::{by_key, ModelId, MODELS};
+use std::ffi::{OsStr, OsString};
+use std::path::Path;
 
 pub const HELP_TEXT: &str = "\
 moncontrol — safe command-line control for supported MSI monitors
@@ -64,7 +66,7 @@ pub enum Command<'a> {
     },
     Mode {
         mode: &'a str,
-        gi_file: &'a str,
+        gi_file: &'a Path,
         device: Option<&'a str>,
         confirm: bool,
         apply: bool,
@@ -86,14 +88,14 @@ impl ParseError {
 struct RawFlags<'a> {
     device: Option<&'a str>,
     model: Option<&'a str>,
-    gi: Option<&'a str>,
+    gi: Option<&'a Path>,
     confirm: bool,
     apply: bool,
 }
 
 /// True if `--json` appears anywhere in `args`, so even parse errors emit JSON.
-pub fn has_json_flag(args: &[String]) -> bool {
-    args.iter().any(|a| a == "--json")
+pub fn has_json_flag(args: &[OsString]) -> bool {
+    args.iter().any(|a| a.as_os_str() == OsStr::new("--json"))
 }
 
 fn reject_disallowed(
@@ -133,7 +135,7 @@ fn expect_arity(cmd: &str, pos: &[&str], expected: usize, usage_hint: &str) -> R
 }
 
 /// Parse and strictly validate CLI arguments before any I/O.
-pub fn parse_args(args: &[String]) -> Result<ParsedCli<'_>, ParseError> {
+pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
     let mut pos: Vec<&str> = Vec::new();
     let mut json = false;
     let mut help = false;
@@ -147,29 +149,40 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli<'_>, ParseError> {
 
     let mut i = 0;
     while i < args.len() {
-        let a = args[i].as_str();
+        let Some(a) = args[i].to_str() else {
+            return Err(ParseError::usage("argument is not valid UTF-8"));
+        };
         match a {
             "--json" => json = true,
             "--help" | "-h" => help = true,
             "--confirm" => flags.confirm = true,
             "--apply" => flags.apply = true,
             "--device" | "--model" | "--gi" => {
-                let Some(val) = args.get(i + 1).map(String::as_str) else {
+                let Some(raw) = args.get(i + 1).map(OsString::as_os_str) else {
                     return Err(ParseError::usage(format!("missing value for {a}")));
                 };
-                if val.starts_with("--") {
+                if raw.to_str().is_some_and(|s| s.starts_with("--")) {
                     return Err(ParseError::usage(format!("missing value for {a}")));
                 }
-                let slot = match a {
-                    "--device" => &mut flags.device,
-                    "--model" => &mut flags.model,
-                    "--gi" => &mut flags.gi,
+                match a {
+                    "--gi" => {
+                        if flags.gi.is_some() {
+                            return Err(ParseError::usage(format!("duplicate flag {a}")));
+                        }
+                        flags.gi = Some(Path::new(raw));
+                    }
+                    "--device" | "--model" => {
+                        let Some(val) = raw.to_str() else {
+                            return Err(ParseError::usage("argument is not valid UTF-8"));
+                        };
+                        let slot = if a == "--device" { &mut flags.device } else { &mut flags.model };
+                        if slot.is_some() {
+                            return Err(ParseError::usage(format!("duplicate flag {a}")));
+                        }
+                        *slot = Some(val);
+                    }
                     _ => unreachable!(),
-                };
-                if slot.is_some() {
-                    return Err(ParseError::usage(format!("duplicate flag {a}")));
                 }
-                *slot = Some(val);
                 i += 1;
             }
             _ if a.starts_with("--") => {

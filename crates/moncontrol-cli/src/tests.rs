@@ -1,12 +1,13 @@
 use crate::commands::{execute, load_mode_profile};
 use crate::backend::{CliBackend, CliMonitor};
-use crate::output::CommandOutcome;
+use crate::output::{render_error, CliError, CommandOutcome};
 use moncontrol_hid::{Applied, DeviceInfo, HidError};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Plan;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 fn research() -> PathBuf {
@@ -33,6 +34,7 @@ struct FakeDevice {
     hdr: bool,
     mismatch_offsets: Vec<usize>,
     fail_apply_timeout: bool,
+    fail_apply_post_write_read: bool,
 }
 
 #[derive(Default)]
@@ -99,6 +101,7 @@ impl FakeCliBackend {
                 hdr: false,
                 mismatch_offsets: Vec::new(),
                 fail_apply_timeout: false,
+                fail_apply_post_write_read: false,
             },
         );
     }
@@ -116,6 +119,11 @@ impl FakeCliBackend {
     fn set_fail_apply_timeout(&self, path: &str, fail: bool) {
         let mut st = self.state.lock().unwrap();
         st.devices.get_mut(path).unwrap().fail_apply_timeout = fail;
+    }
+
+    fn set_fail_apply_post_write_read(&self, path: &str, fail: bool) {
+        let mut st = self.state.lock().unwrap();
+        st.devices.get_mut(path).unwrap().fail_apply_post_write_read = fail;
     }
 
     fn calls(&self) -> (usize, usize, Vec<String>, usize, usize, usize) {
@@ -172,6 +180,11 @@ impl CliMonitor for FakeCliMonitor {
         if dev.fail_apply_timeout {
             return Err(HidError::Timeout { what: "write acknowledgement" });
         }
+        if dev.fail_apply_post_write_read {
+            return Err(HidError::PostWriteRead(Box::new(HidError::Timeout {
+                what: "a stable snapshot",
+            })));
+        }
         let mut after_values = plan.expected_values.clone();
         for &off in &dev.mismatch_offsets {
             if let Some(old) = dev.values.get(off).copied() {
@@ -191,7 +204,7 @@ impl CliMonitor for FakeCliMonitor {
 }
 
 fn run(backend: &FakeCliBackend, argv: &[&str]) -> CommandOutcome {
-    let args: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
+    let args: Vec<OsString> = argv.iter().map(OsString::from).collect();
     execute(&args, backend)
 }
 
@@ -479,7 +492,7 @@ fn mode_errors_and_bom_stripping() {
 
     let raw = std::fs::read_to_string(&gi).unwrap();
     let with_bom = format!("\u{feff}{raw}");
-    let loaded = load_mode_profile(&with_bom, "bom.txt", ModelId::Mpg322urQdOledX24, "fps");
+    let loaded = load_mode_profile(&with_bom, Path::new("bom.txt"), ModelId::Mpg322urQdOledX24, "fps");
     assert!(loaded.is_ok(), "BOM-prefixed GI export should load cleanly");
 }
 
@@ -505,4 +518,116 @@ fn human_output_and_help_paths() {
     let dry_human = run(&backend, &["set", "brightness", "69"]);
     assert_eq!(dry_human.code, 0);
     assert!(dry_human.stdout.contains("dry run; add --apply to send"));
+}
+
+#[test]
+fn set_brightness_69_apply_post_write_read_exits_4_and_never_resends() {
+    let backend = FakeCliBackend::single_x24();
+    backend.set_fail_apply_post_write_read("/fake/x24-0", true);
+
+    let out = run(&backend, &["set", "brightness", "69", "--apply", "--json"]);
+    assert_eq!(out.code, 4);
+    let v = parse_single_json(&out);
+    assert_eq!(v["model"], "mpg322ur_qd_oled_x24");
+    assert_eq!(v["result"], "unverified");
+    assert!(v["plan"]["wire_changes"].is_array());
+    assert_eq!(v["mismatched"], serde_json::json!([]));
+    assert_eq!(v["error"]["kind"], "verification_read_failed");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("write was sent, but post-write read-back failed"),
+        "{v}"
+    );
+    assert_eq!(backend.calls().5, 1, "must apply once and never resend");
+
+    let human = run(&backend, &["set", "brightness", "69", "--apply"]);
+    assert_eq!(human.code, 4);
+    assert!(human.stdout.contains("plan: brightness = 69"));
+    assert!(human.stderr.contains("write was sent, but post-write read-back failed"));
+    assert_eq!(backend.calls().5, 2, "must apply once per command and never resend");
+
+    // Also verify CliError::from_hid maps PostWriteRead cleanly outside run_plan.
+    let err = CliError::from_hid(HidError::PostWriteRead(Box::new(HidError::Timeout {
+        what: "a stable snapshot",
+    })));
+    let rendered = render_error(err, true);
+    assert_eq!(rendered.code, 4);
+    let vr = parse_single_json(&rendered);
+    assert_eq!(vr["error"]["kind"], "verification_read_failed");
+}
+
+#[test]
+fn get_and_set_unknown_setting_exit_2_identically() {
+    let backend = FakeCliBackend::single_x24();
+
+    let get_out = run(&backend, &["get", "nope", "--json"]);
+    assert_eq!(get_out.code, 2);
+    let vg = parse_single_json(&get_out);
+    assert_eq!(vg["error"]["kind"], "unknown_setting");
+
+    let set_out = run(&backend, &["set", "nope", "1", "--json"]);
+    assert_eq!(set_out.code, 2);
+    let vs = parse_single_json(&set_out);
+    assert_eq!(vs["error"]["kind"], "unknown_setting");
+    assert_eq!(vs["error"]["message"], vg["error"]["message"]);
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_os_args_do_not_panic() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let non_utf8 = OsString::from_vec(vec![0xff]);
+
+    let backend_mode = FakeCliBackend::single_x24();
+    let mode_args = vec![
+        OsString::from("--json"),
+        OsString::from("mode"),
+        OsString::from("fps"),
+        OsString::from("--gi"),
+        non_utf8.clone(),
+    ];
+    let mode_out = execute(&mode_args, &backend_mode);
+    assert_eq!(mode_out.code, 1);
+    let vm = parse_single_json(&mode_out);
+    assert_eq!(vm["error"]["kind"], "io_error");
+    assert_eq!(backend_mode.calls().5, 0);
+
+    for bad_args in [
+        vec![
+            OsString::from("--json"),
+            OsString::from("set"),
+            non_utf8.clone(),
+            OsString::from("1"),
+        ],
+        vec![
+            OsString::from("set"),
+            non_utf8.clone(),
+            OsString::from("1"),
+            OsString::from("--json"),
+        ],
+        vec![
+            OsString::from("--json"),
+            OsString::from("show"),
+            OsString::from("--device"),
+            non_utf8.clone(),
+        ],
+        vec![
+            OsString::from("--json"),
+            OsString::from("settings"),
+            OsString::from("--model"),
+            non_utf8,
+        ],
+    ] {
+        let backend = FakeCliBackend::single_x24();
+        let out = execute(&bad_args, &backend);
+        assert_eq!(out.code, 2, "expected exit 2 for {bad_args:?}: {out:?}");
+        let v = parse_single_json(&out);
+        assert_eq!(v["error"]["kind"], "usage");
+        let (lists, opens, _, reads, hdrs, applies) = backend.calls();
+        assert_eq!((lists, opens, reads, hdrs, applies), (0, 0, 0, 0, 0));
+    }
 }

@@ -40,6 +40,8 @@ pub enum HidError {
     ModelMismatch,
     /// The connected model does not support the requested operation.
     Unsupported,
+    /// The write was sent, but post-write read-back verification failed.
+    PostWriteRead(Box<HidError>),
 }
 
 impl std::fmt::Display for HidError {
@@ -52,6 +54,7 @@ impl std::fmt::Display for HidError {
             HidError::Busy => write!(f, "device is in use by another program (close MSI Gaming Intelligence)"),
             HidError::ModelMismatch => write!(f, "plan was made for another monitor model"),
             HidError::Unsupported => write!(f, "this monitor model does not support the operation"),
+            HidError::PostWriteRead(e) => write!(f, "write was sent, but post-write read-back failed: {e}"),
         }
     }
 }
@@ -138,10 +141,12 @@ impl Monitor {
             let mut rx = [0u8; FEATURE_LEN];
             rx[0] = REPORT_ID;
             // A failed read (Windows ERROR_GEN_FAILURE = 31) is transient while the scaler works.
-            if let Ok(n) = self.dev.get_feature_report(&mut rx) {
-                if n >= FEATURE_LEN && rx[0] == REPORT_ID && &rx[1..7] == expect {
-                    return Ok(rx[1..].try_into().expect("256"));
-                }
+            if let Ok(n) = self.dev.get_feature_report(&mut rx)
+                && n >= FEATURE_LEN
+                && rx[0] == REPORT_ID
+                && &rx[1..7] == expect
+            {
+                return Ok(rx[1..].try_into().expect("256"));
             }
             if start.elapsed() > deadline {
                 return Err(HidError::Timeout { what });
@@ -244,10 +249,12 @@ impl Monitor {
         loop {
             let mut rx = [0u8; FEATURE_LEN];
             rx[0] = REPORT_ID;
-            if let Ok(n) = self.dev.get_feature_report(&mut rx) {
-                if n >= 7 && rx[0] == REPORT_ID && rx[1..].starts_with(b"5600+\r") {
-                    return Ok(());
-                }
+            if let Ok(n) = self.dev.get_feature_report(&mut rx)
+                && n >= 7
+                && rx[0] == REPORT_ID
+                && rx[1..].starts_with(b"5600+\r")
+            {
+                return Ok(());
             }
             if start.elapsed() > Duration::from_secs(2) {
                 return Err(HidError::Timeout { what: "write acknowledgement" });
@@ -268,7 +275,9 @@ impl Monitor {
         self.write_values(&plan.payload)?;
         // Give the scaler time to apply, then verify against a fresh stable read.
         std::thread::sleep(Duration::from_millis(500));
-        let (values, status) = self.read_stable()?;
+        let (values, status) = self
+            .read_stable()
+            .map_err(|e| HidError::PostWriteRead(Box::new(e)))?;
         let mismatched = self.model.verify(plan, &values);
         Ok(Applied { values: values.to_vec(), status: status.to_vec(), mismatched })
     }
@@ -360,5 +369,19 @@ mod lock {
         pub fn acquire(&self, _timeout: Duration) -> Result<std::sync::MutexGuard<'_, ()>, HidError> {
             self.0.lock().map_err(|_| HidError::Busy)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HidError;
+
+    #[test]
+    fn post_write_read_display_includes_inner_error() {
+        let err = HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" }));
+        assert_eq!(
+            err.to_string(),
+            "write was sent, but post-write read-back failed: timed out waiting for a stable snapshot"
+        );
     }
 }

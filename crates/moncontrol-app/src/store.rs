@@ -124,11 +124,27 @@ fn load<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     }
 }
 
-fn save<T: serde::Serialize>(key: &str, value: &T) {
+fn try_save<T: serde::Serialize>(key: &str, value: &T) -> bool {
     let text = serde_json::to_string(value).expect("serializable state");
     if Storage::set_item(key, text).is_err() {
         ui::toast(Tone::Danger, t(Key::SaveFailed));
+        return false;
     }
+    true
+}
+
+fn save<T: serde::Serialize>(key: &str, value: &T) {
+    let _ = try_save(key, value);
+}
+
+fn serialize_profiles(profiles: &Profiles) -> Vec<serde_json::Value> {
+    profiles
+        .values()
+        .map(|s| {
+            let source = if s.source == Source::FromMonitor { "monitor" } else { "imported" };
+            serde_json::json!({ "profile": s.profile.to_json(), "source": source })
+        })
+        .collect()
 }
 
 /// The user-facing text of a device error.
@@ -323,14 +339,7 @@ impl Store {
     }
 
     fn persist_profiles(&self) {
-        let list: Vec<serde_json::Value> = self.profiles.with_untracked(|m| {
-            m.values()
-                .map(|s| {
-                    let source = if s.source == Source::FromMonitor { "monitor" } else { "imported" };
-                    serde_json::json!({ "profile": s.profile.to_json(), "source": source })
-                })
-                .collect()
-        });
+        let list = self.profiles.with_untracked(serialize_profiles);
         save(PROFILES_KEY, &list);
     }
 
@@ -507,20 +516,24 @@ impl Store {
         n
     }
 
-    /// Insert restored profiles as [`Source::Imported`] in a single update and persist once.
-    pub fn restore_profiles(&self, profiles: Vec<ModeProfile>) -> usize {
+    /// Insert restored profiles as [`Source::Imported`] after persisting once; leaves the store
+    /// unchanged if persistence fails.
+    pub fn restore_profiles(&self, profiles: Vec<ModeProfile>) -> Result<usize, ()> {
         let n = profiles.len();
         if n == 0 {
-            return 0;
+            return Ok(0);
         }
-        self.profiles.update(|m| {
-            for p in profiles {
-                let key = (p.model, p.mode);
-                m.insert(key, StoredProfile { profile: p, source: Source::Imported });
-            }
-        });
-        self.persist_profiles();
-        n
+        let mut candidate = self.profiles.with_untracked(Clone::clone);
+        for p in profiles {
+            let key = (p.model, p.mode);
+            candidate.insert(key, StoredProfile { profile: p, source: Source::Imported });
+        }
+        let list = serialize_profiles(&candidate);
+        if !try_save(PROFILES_KEY, &list) {
+            return Err(());
+        }
+        self.profiles.set(candidate);
+        Ok(n)
     }
 
     // ---- usage -------------------------------------------------------------------------

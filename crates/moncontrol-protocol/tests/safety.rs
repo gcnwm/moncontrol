@@ -214,3 +214,48 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     let user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
     assert!(matches!(MPG322UR_X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrActive)));
 }
+
+#[test]
+fn mode_switch_enforces_catalog_domains() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+
+    let (v, s) = pair("x24-presence-all-restored");
+    let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    assert_eq!(fps.data["cmds"]["Image.SixAxisColorG"][0], 90);
+
+    // 1. Real FPS preset (SixAxisG = 90) switches cleanly; 90 is allowed and 91 is refused.
+    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    assert_eq!(plan.payload[83], 0x30 + 90);
+    assert!(plan_set(&v, &s, SDR, "six_axis_g", 90, false).is_ok());
+    assert_eq!(plan_set(&v, &s, SDR, "six_axis_g", 91, false).unwrap_err(), Refusal::OutOfDomain { id: "six_axis_g", value: 91 });
+
+    // 2. Tampered FPS profiles with out-of-domain enabled fields are refused, including fields
+    // that only become enabled after update_all_behavior clears an interlock.
+    for (path, val, expected_id) in [
+        ("Image.Brightness", 101, "brightness"),
+        ("Image.ScreenSize", 3, "screen_size"),
+    ] {
+        let mut tampered = fps.clone();
+        tampered.data["cmds"][path] = json!([val, true, true]);
+        match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &tampered, true) {
+            Err(err) => assert_eq!(err, Refusal::OutOfDomain { id: expected_id, value: val }, "{path}={val}"),
+            Ok(_) => panic!("{path}={val} must be refused"),
+        }
+    }
+    let (av, as_) = pair("x24-ai-light-sensor-on");
+    let mut user_bad_contrast = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
+    user_bad_contrast.data["cmds"]["Image.Contrast"] = json!([101, true, true]);
+    match MPG322UR_X24.plan_switch_mode(&av, &as_, SDR, &user_bad_contrast, true) {
+        Err(err) => assert_eq!(err, Refusal::OutOfDomain { id: "contrast", value: 101 }),
+        Ok(_) => panic!("post-interlock out-of-domain contrast must be refused"),
+    }
+
+    // 3. Disabled DisplayHDR = [3, false, true] in SDR mode switches cleanly without touching offset 37.
+    let mut disabled_hdr = fps.clone();
+    disabled_hdr.data["cmds"]["Image.DisplayHDR"] = json!([3, false, true]);
+    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &disabled_hdr, true).unwrap();
+    assert_eq!(plan.payload[37], 0xFF);
+    assert!(plan.wire_changes.iter().all(|c| c.offset != 37), "{:?}", plan.wire_changes);
+}

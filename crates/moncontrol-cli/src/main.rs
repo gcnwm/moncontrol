@@ -9,10 +9,11 @@ mod tests;
 
 use backend::HidBackend;
 use commands::execute;
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let outcome = execute(&args, &HidBackend);
     if !outcome.stdout.is_empty() {
         print!("{}", outcome.stdout);

@@ -6,7 +6,7 @@
 //! bytes that would actually go on the wire. Nothing is sent here.
 
 use super::codec::{self, Payload};
-use super::fields::cmd::CUR_MODE;
+use super::fields::cmd::{CUR_MODE, IMAGE_DISPLAY_HDR};
 use super::load_state;
 use super::profile::{ModeList, Profile};
 use super::settings::{self, Target, SETTINGS, TARGETS};
@@ -176,6 +176,19 @@ pub fn plan_set(
     Ok(finish(s.id, value, values, payload, fx, wire_changes))
 }
 
+fn check_domains(availability: &Profile, values: &Profile) -> Result<(), Refusal> {
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        if s.risk == Risk::Blocked || !setting_available(t, availability) {
+            continue;
+        }
+        let v = read_setting(t, values);
+        if !s.domain.contains(v) {
+            return Err(Refusal::OutOfDomain { id: s.id, value: v });
+        }
+    }
+    Ok(())
+}
+
 /// Plan a picture-mode switch that also restores the stored profile of the target mode.
 ///
 /// Only catalogued, non-blocked setting *values* are taken from `target`; availability
@@ -195,6 +208,7 @@ pub fn plan_switch_mode(
     if !modes.get(target.mode) || !target.mode.allowed_while_hdr() {
         return Err(Refusal::ModeUnavailable { mode: target.mode.key() });
     }
+    check_domains(&cur, target)?;
 
     let mut p = cur.clone();
     p.mode = target.mode;
@@ -210,6 +224,12 @@ pub fn plan_switch_mode(
     }
     super::behavior::update_all_behavior(&mut p, &mut modes);
     super::behavior::update_behavior(&mut p, &mut modes, Profile::command_type(CUR_MODE), target.mode.index());
+    // pip_switch(0)/pbp_switch(0)/dsc(1) enable DisplayHDR unconditionally; keep status[26]
+    // authoritative so SDR-disabled DisplayHDR remains 0xFF like load_state.
+    if !codec::status_item_enabled(status[26]) {
+        p.set_enabled(IMAGE_DISPLAY_HDR, false);
+    }
+    check_domains(&p, &p)?;
     let payload = codec::build_values(&p)?;
     refuse_two_step(&p, values, status)?;
     let wire_changes = review(values, &payload, true)?;
