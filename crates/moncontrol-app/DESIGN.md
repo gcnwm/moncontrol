@@ -151,6 +151,7 @@ Device-write, cleaning, import and error transitions are not exercised on the re
 | Main | Parent switch reveals children | LayoutAnimation `BASE`; children fade in `FAST` | Instant |
 | Main | Toast | Rises 8pt and fades in, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
 | Main | Import preview list appears | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
+| Main | Backup / restore preview list appears | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
 
 ## Native-look verification (2026-11-17)
 

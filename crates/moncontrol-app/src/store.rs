@@ -214,6 +214,15 @@ impl Store {
     pub fn profiles(&self) -> Profiles {
         self.profiles.get()
     }
+    pub fn stored_profiles_for_model(&self, model: ModelId) -> Vec<StoredProfile> {
+        self.profiles.with(|m| {
+            model
+                .picture_modes()
+                .iter()
+                .filter_map(|&mode| m.get(&(model, mode)).cloned())
+                .collect()
+        })
+    }
     pub fn profile(&self, model: ModelId, mode: &str) -> Option<StoredProfile> {
         self.profiles.with(|p| p.iter().find(|((m, k), _)| *m == model && *k == mode).map(|(_, v)| v.clone()))
     }
@@ -495,6 +504,22 @@ impl Store {
         for i in chosen {
             self.remember_profile(i.profile, Source::Imported);
         }
+        n
+    }
+
+    /// Insert restored profiles as [`Source::Imported`] in a single update and persist once.
+    pub fn restore_profiles(&self, profiles: Vec<ModeProfile>) -> usize {
+        let n = profiles.len();
+        if n == 0 {
+            return 0;
+        }
+        self.profiles.update(|m| {
+            for p in profiles {
+                let key = (p.model, p.mode);
+                m.insert(key, StoredProfile { profile: p, source: Source::Imported });
+            }
+        });
+        self.persist_profiles();
         n
     }
 

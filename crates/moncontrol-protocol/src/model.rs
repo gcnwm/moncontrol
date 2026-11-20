@@ -8,7 +8,7 @@ use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24;
 use crate::plan::{Context, Plan, Refusal};
-use crate::profiles::ModeProfile;
+use crate::profiles::{ImportError, ModeProfile};
 use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -96,6 +96,25 @@ impl ModelId {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr()),
         }
+    }
+
+    /// Validate that `profile` belongs to `self`, names a picture mode of `self`, and has
+    /// well-formed model-specific `data`.
+    pub fn validate_profile(self, profile: &ModeProfile) -> Result<(), ImportError> {
+        if profile.model != self {
+            return Err(ImportError::BadField("model".into()));
+        }
+        if !self.picture_modes().contains(&profile.mode) {
+            return Err(ImportError::BadField("mode".into()));
+        }
+        match self {
+            ModelId::Mpg322urQdOledX24 => {
+                let mode = mpg322ur_x24::Mode::from_key(profile.mode)
+                    .ok_or_else(|| ImportError::BadField("mode".into()))?;
+                mpg322ur_x24::profiles::from_data(mode, &profile.data)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn hdr_from_status(self, status: &[u8]) -> Result<bool, CodecError> {

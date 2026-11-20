@@ -11,6 +11,7 @@ use super::profile::Profile;
 use crate::model::ModelId;
 use crate::profiles::{ImportError, ImportedProfile, ModeProfile};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 
 fn lookup<'a>(obj: &'a Value, path: &str) -> Option<&'a Value> {
     match path.split_once('.') {
@@ -71,7 +72,16 @@ fn import_one(item: &Value) -> Result<ImportedProfile, ImportError> {
 
 /// Import every entry of an MPG322UR X24 export (the caller has checked `ModelIndex`).
 pub fn import(items: &[Value]) -> Result<Vec<ImportedProfile>, ImportError> {
-    items.iter().map(import_one).collect()
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let imported = import_one(item)?;
+        if !seen.insert(imported.profile.mode) {
+            return Err(ImportError::DuplicateMode(imported.profile.mode));
+        }
+        out.push(imported);
+    }
+    Ok(out)
 }
 
 /// `{"cmds": {path: [value, enabled, visible]}, "nums": {path: value}}`.
@@ -84,8 +94,15 @@ pub fn to_data(p: &Profile) -> Value {
 
 /// Inverse of [`to_data`]. Unknown paths are ignored; absent paths keep the app defaults.
 pub fn from_data(mode: Mode, v: &Value) -> Result<Profile, ImportError> {
+    let obj = v.as_object().ok_or_else(|| ImportError::BadField("data".into()))?;
+    let cmds_val = obj.get("cmds");
+    let nums_val = obj.get("nums");
+    if cmds_val.is_none() && nums_val.is_none() {
+        return Err(ImportError::BadField("data".into()));
+    }
     let mut p = Profile::new(mode);
-    if let Some(cmds) = v.get("cmds").and_then(Value::as_object) {
+    if let Some(cmds_val) = cmds_val {
+        let cmds = cmds_val.as_object().ok_or_else(|| ImportError::BadField("cmds".into()))?;
         for (path, s) in cmds {
             let Some(c) = Profile::find_cmd(path) else { continue };
             let bad = || ImportError::BadField(path.clone());
@@ -95,7 +112,8 @@ pub fn from_data(mode: Mode, v: &Value) -> Result<Profile, ImportError> {
             p.set_visible(c, boolean(&s[2], path)?);
         }
     }
-    if let Some(nums) = v.get("nums").and_then(Value::as_object) {
+    if let Some(nums_val) = nums_val {
+        let nums = nums_val.as_object().ok_or_else(|| ImportError::BadField("nums".into()))?;
         for (path, x) in nums {
             let Some(n) = Profile::find_num(path) else { continue };
             p.set_num(n, int(x, path)?);

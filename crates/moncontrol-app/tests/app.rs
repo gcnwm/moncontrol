@@ -5,12 +5,13 @@ use moncontrol_app::device::{set_backend, DeviceBackend, DeviceError, DeviceRead
 use moncontrol_app::{MainPreview, TrayPanelPreview};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Context;
-use moncontrol_protocol::profiles::ModeProfile;
-use nsh_core::{Size, element::Root, platform::Os, prelude::px, time::Clock};
+use moncontrol_protocol::profiles::{import_profile_backup, ModeProfile};
+use nsh_core::{element::Root, platform::Os, prelude::px, time::Clock, Size};
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless, MemoryStorage};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime};
 
 fn research() -> PathBuf {
@@ -29,6 +30,7 @@ fn report(name: &str) -> Vec<u8> {
 /// become the new state.
 struct FakeBackend {
     state: Mutex<(Vec<u8>, Vec<u8>)>,
+    writes: AtomicUsize,
 }
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
@@ -38,7 +40,18 @@ impl FakeBackend {
     fn new() -> Self {
         let values = report("x24-presence-all-restored-values.txt");
         let status = report("x24-presence-all-restored-status.txt");
-        FakeBackend { state: Mutex::new((values, status)) }
+        FakeBackend {
+            state: Mutex::new((values, status)),
+            writes: AtomicUsize::new(0),
+        }
+    }
+    fn reset(&self) {
+        let values = report("x24-presence-all-restored-values.txt");
+        let status = report("x24-presence-all-restored-status.txt");
+        *self.state.lock().unwrap() = (values, status);
+    }
+    fn write_count(&self) -> usize {
+        self.writes.load(Ordering::SeqCst)
     }
     fn snapshot(&self) -> DeviceRead {
         let (v, s) = self.state.lock().unwrap().clone();
@@ -48,6 +61,7 @@ impl FakeBackend {
         if plan.wire_changes.is_empty() {
             return WriteOutcome::NoChange(self.snapshot());
         }
+        self.writes.fetch_add(1, Ordering::SeqCst);
         self.state.lock().unwrap().0 = plan.expected_values.clone();
         WriteOutcome::Applied(self.snapshot())
     }
@@ -68,13 +82,26 @@ impl DeviceBackend for FakeBackend {
         Ok(self.apply(plan))
     }
     fn panel_protect(&self) -> Result<(), DeviceError> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 }
 
-fn ensure_backend() {
-    static INIT: Once = Once::new();
-    INIT.call_once(|| set_backend(Arc::new(FakeBackend::new())));
+fn ensure_backend() -> &'static Arc<FakeBackend> {
+    static INIT: OnceLock<Arc<FakeBackend>> = OnceLock::new();
+    INIT.get_or_init(|| {
+        let backend = Arc::new(FakeBackend::new());
+        set_backend(backend.clone());
+        backend
+    })
+}
+
+fn acquire_backend() -> (MutexGuard<'static, ()>, &'static Arc<FakeBackend>) {
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let backend = ensure_backend();
+    backend.reset();
+    (guard, backend)
 }
 
 fn start(root: Root) -> Headless {
@@ -101,7 +128,7 @@ fn shot(app: &Headless) -> String {
 
 #[test]
 fn flows() -> Result<(), String> {
-    ensure_backend();
+    let (_guard, _) = acquire_backend();
 
     // 1–2. The panel names the monitor, shows no HDR badge, and offers brightness.
     let mut panel = start(Root::of::<TrayPanelPreview>());
@@ -177,7 +204,7 @@ fn flows() -> Result<(), String> {
 
 #[test]
 fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
-    ensure_backend();
+    let (_guard, _) = acquire_backend();
 
     let legacy_prefs = r#"{"language":"en","quick_controls":["brightness","low_blue_light"],"exposure_enabled":true}"#.to_owned();
     let legacy_exposure = serde_json::json!({
@@ -280,5 +307,247 @@ fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
     assert_eq!(profiles_json[0]["profile"]["mode"], "user");
     assert_eq!(profiles_json[0]["profile"]["data"]["cmds"]["Image.Brightness"][0], 55);
     assert_eq!(profiles_json[0]["source"], "imported");
+    Ok(())
+}
+
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn new(tag: &str) -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("moncontrol-{tag}-{}-{id}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+
+    let en_prefs = r#"{"language":"en"}"#.to_owned();
+    let mut app = start_with_storage(
+        Root::of::<MainPreview>(),
+        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs.clone())]),
+        Clock::system(),
+    );
+    app.press("label:Modes & import")?;
+    app.wait_for("text:Back up profiles…")?;
+
+    // Before importing GI, the connected monitor's current mode ("User") is stored as Read from monitor.
+    app.wait_for("id:user >> text:Read from monitor")?;
+    app.press("text:Back up profiles…")?;
+    app.wait_for("text:Choose modes to back up")?;
+    app.wait_for("text:Read from monitor")?;
+    app.press("role:button[Cancel]")?;
+    app.wait_for_gone("text:Choose modes to back up", Duration::from_secs(3))?;
+
+    // Import all 11 modes from GI export.
+    let export = research().join("backup/current_config.txt");
+    app.on_pick_paths(vec![export])?;
+    app.press("text:Import Gaming Intelligence profiles…")?;
+    app.wait_for("text:Choose modes to import")?;
+    app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
+    app.press("role:button[Apply]")?;
+    app.wait_for("text:Imported 11 modes")?;
+    app.wait_until("all modes imported", Duration::from_secs(3), |s| s.count("text:Imported").unwrap_or(0) >= 11)?;
+
+    // Open Backup dialog, verify confirm disables when 0 checked, then select only User & RTS.
+    app.press("text:Back up profiles…")?;
+    app.wait_for("text:Choose modes to back up")?;
+
+    let all_labels = [
+        "ECO",
+        "User",
+        "Premium Color",
+        "FPS",
+        "Racing",
+        "RTS",
+        "RPG",
+        "Black White",
+        "HDR",
+        "AdobeRGB",
+        "DisplayP3",
+    ];
+    for label in all_labels {
+        app.press(&format!("role:checkbox[{label}]"))?;
+    }
+    assert!(app.screen().accessibility_state("role:button[Back up…]")?.disabled);
+
+    app.press("role:checkbox[User]")?;
+    app.press("role:checkbox[RTS]")?;
+    assert!(!app.screen().accessibility_state("role:button[Back up…]")?.disabled);
+
+    let backup_file = TempFile::new("two-modes-backup");
+    app.on_pick_save_path(Some(backup_file.0.clone()))?;
+    app.press("role:button[Back up…]")?;
+    app.wait_for("text:Backed up 2 modes")?;
+
+    let raw_backup = std::fs::read_to_string(&backup_file.0).map_err(|e| e.to_string())?;
+    let parsed_backup = import_profile_backup(&raw_backup, Some(MODEL)).map_err(|e| e.to_string())?;
+    let modes: Vec<&str> = parsed_backup.iter().map(|p| p.mode).collect();
+    assert_eq!(modes, vec!["user", "rts"]);
+    drop(app);
+
+    // Fresh instance with clean storage: restore the 2-mode backup.
+    let storage2 = MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]);
+    let mut app2 = start_with_storage(Root::of::<MainPreview>(), storage2.clone(), Clock::system());
+    app2.press("label:Modes & import")?;
+    app2.wait_for("id:user >> text:Read from monitor")?;
+    app2.wait_for("id:rts >> text:None")?;
+
+    let writes_before_restore = backend.write_count();
+    app2.on_pick_paths(vec![backup_file.0.clone()])?;
+    app2.press("text:Restore profiles…")?;
+    app2.wait_for("text:Choose modes to restore")?;
+    app2.wait_for("text:Replace")?;
+    app2.wait_for("text:Add")?;
+
+    // Restoring includes the active "User" mode, so it prompts ApplyNow; decline first so no write occurs yet.
+    app2.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
+    app2.press("role:button[Restore]")?;
+    app2.wait_for("text:Restored 2 modes")?;
+    app2.wait_until("apply-now dialog was asked", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    assert_eq!(app2.screen().dialogs()[0].title.as_deref(), Some("Apply “User” to the monitor now?"));
+    app2.wait_for("id:user >> text:Imported")?;
+    app2.wait_for("id:rts >> text:Imported")?;
+    assert_eq!(backend.write_count(), writes_before_restore);
+
+    let stored: serde_json::Value = serde_json::from_str(&storage2.entries()["mode_profiles_v1"]).unwrap();
+    let arr = stored.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert!(arr.iter().any(|x| x["profile"]["mode"] == "user" && x["source"] == "imported"));
+    assert!(arr.iter().any(|x| x["profile"]["mode"] == "rts" && x["source"] == "imported"));
+
+    // Subsequent switch to restored "RTS" mode must prompt confirmation and apply via plan_switch_mode.
+    app2.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
+    app2.press("id:rts >> text:Switch")?;
+    app2.wait_until("switch confirmation was asked", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+    assert!(app2.screen().dialogs()[1].title.as_deref().is_some_and(|t| t.starts_with("Switching to “RTS”")));
+    app2.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), writes_before_restore);
+    assert!(!app2.shows("Current") || app2.screen().count("id:user >> text:Current")? == 1);
+
+    app2.on_dialog(|_| DialogAnswer::Press("Apply".to_owned()));
+    app2.press("id:rts >> text:Switch")?;
+    app2.wait_until("second switch confirmation was asked", Duration::from_secs(3), |s| s.dialogs().len() == 3)?;
+    app2.wait_for("id:rts >> text:Current")?;
+    assert_eq!(backend.write_count(), writes_before_restore + 1);
+    Ok(())
+}
+
+#[test]
+fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+
+    let en_prefs = r#"{"language":"en"}"#.to_owned();
+    let seeded_profiles = serde_json::json!([
+        {
+            "profile": {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "user",
+                "data": {
+                    "cmds": { "Image.Brightness": [55, true, true] },
+                    "nums": {}
+                }
+            },
+            "source": "imported"
+        }
+    ])
+    .to_string();
+
+    let storage = MemoryStorage::new([
+        ("prefs_v1".to_owned(), en_prefs),
+        ("mode_profiles_v1".to_owned(), seeded_profiles.clone()),
+    ]);
+    let mut app = start_with_storage(Root::of::<MainPreview>(), storage.clone(), Clock::system());
+    app.set_viewport(Size::new(px(760.0), px(520.0)))?;
+    app.press("label:Modes & import")?;
+    app.wait_for("text:Restore profiles…")?;
+
+    let initial_stored = storage.entries()["mode_profiles_v1"].clone();
+    let writes_before = backend.write_count();
+
+    let corrupt_entry_file = TempFile::new("corrupt-entry");
+    let corrupt_json = serde_json::json!({
+        "version": 1,
+        "profiles": [
+            {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "rts",
+                "data": { "cmds": { "Image.Brightness": [65, true, true] }, "nums": {} }
+            },
+            {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "fps",
+                "data": { "cmds": "corrupted", "nums": {} }
+            }
+        ]
+    })
+    .to_string();
+    std::fs::write(&corrupt_entry_file.0, corrupt_json).map_err(|e| e.to_string())?;
+    app.on_pick_paths(vec![corrupt_entry_file.0.clone()])?;
+    app.press("text:Restore profiles…")?;
+    app.wait_for("text:Profile #2 in the backup is damaged")?;
+    assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
+    assert_eq!(backend.write_count(), writes_before);
+
+    let duplicate_file = TempFile::new("duplicate-mode");
+    let dup_json = serde_json::json!({
+        "version": 1,
+        "profiles": [
+            {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "user",
+                "data": { "cmds": { "Image.Brightness": [70, true, true] }, "nums": {} }
+            },
+            {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "user",
+                "data": { "cmds": { "Image.Brightness": [80, true, true] }, "nums": {} }
+            }
+        ]
+    })
+    .to_string();
+    std::fs::write(&duplicate_file.0, dup_json).map_err(|e| e.to_string())?;
+    app.on_pick_paths(vec![duplicate_file.0.clone()])?;
+    app.press("text:Restore profiles…")?;
+    app.wait_for("text:The backup has duplicate profiles for “User”")?;
+    assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
+    assert_eq!(backend.write_count(), writes_before);
+
+    let bad_version_file = TempFile::new("bad-version");
+    let bad_ver_json = serde_json::json!({
+        "version": 99,
+        "profiles": [
+            {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "rts",
+                "data": { "cmds": { "Image.Brightness": [65, true, true] }, "nums": {} }
+            }
+        ]
+    })
+    .to_string();
+    std::fs::write(&bad_version_file.0, bad_ver_json).map_err(|e| e.to_string())?;
+    app.on_pick_paths(vec![bad_version_file.0.clone()])?;
+    app.press("text:Restore profiles…")?;
+    app.wait_for("text:Unsupported backup version (v99)")?;
+    assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
+    assert_eq!(backend.write_count(), writes_before);
+
+    // Feeding a GI export into Restore profiles… tells the user to use GI import instead.
+    app.on_pick_paths(vec![research().join("backup/current_config.txt")])?;
+    app.press("text:Restore profiles…")?;
+    app.wait_for("text:This looks like a Gaming Intelligence export — use “Import Gaming Intelligence profiles…” instead")?;
+    assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
+    assert_eq!(backend.write_count(), writes_before);
+
     Ok(())
 }
