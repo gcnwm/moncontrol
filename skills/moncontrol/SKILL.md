@@ -1,0 +1,69 @@
+---
+name: moncontrol
+description: Read, inspect, preview, and safely change supported MSI monitor settings (brightness, contrast, gamma, color, OLED Care, picture modes) via the `moncontrol` CLI. Use whenever the user asks about monitor state, OSD settings, dry-run/previewing a monitor change, or applying a monitor setting or picture mode.
+---
+
+# `moncontrol` CLI Workflow
+
+Always pass `--json` to `moncontrol` commands so both successes and errors emit strictly one JSON object on stdout.
+
+## 1. Discovery & Device Selection
+
+1. Discover connected monitors before running device commands:
+   ```sh
+   moncontrol list --json
+   ```
+   - Empty `devices: []` → inform the user no supported MSI monitor is connected.
+   - Exactly 1 device → `--device <path>` is optional, though passing it explicitly is safe.
+   - More than 1 device → **ALWAYS** pass `--device <path>` on `show`, `get`, `dump`, `set`, and `mode`. If it is ambiguous which monitor the user meant, stop and ask the user to pick from `devices` (never guess; omitting `--device` fails with exit `2` and `error.kind == "multiple_devices"`).
+
+2. Inspect setting IDs, legal `domain` values, `risk` tiers (`safe`, `side_effects`, `blocked`), `ui_offset`, and `notes` completely offline:
+   ```sh
+   moncontrol settings --model mpg322ur_qd_oled_x24 --json
+   ```
+   (Use the `model_key` returned by `moncontrol list --json`, or omit `--model` for the default model.)
+
+## 2. Protocol Units vs. UI Display Values
+
+- `get` and `show` report both:
+  - `value`: the **protocol unit** passed to `moncontrol set <id> <value>`.
+  - `ui_value`: the value displayed in the monitor OSD / MSI UI (`ui_value = value + ui_offset`).
+- OLED Care reducing levels (for example `static_screen_level`) and `corner_uniformity` have `ui_offset = 1`: UI levels are 1-based while protocol values are 0-based.
+- Always check `domain` and `ui_offset` in `settings --json` before calling `set`, and translate UI levels to protocol units (`value = ui_value - ui_offset`).
+
+## 3. Read-Only & Preview Workflow (Zero Writes)
+
+- Read a single setting:
+  ```sh
+  moncontrol get brightness --json
+  ```
+- Read full snapshot (current picture mode, HDR state, and all settings):
+  ```sh
+  moncontrol show --json
+  ```
+- Preview a change without writing anything to hardware (**"preview" means omit `--apply` — zero HID writes occur!**):
+  ```sh
+  moncontrol set gamma 4 --json
+  ```
+  - On exit `0`, check `result`:
+    - `"dry_run"`: shows `plan.effects` and `plan.wire_changes` with **0 HID writes**.
+    - `"no_change"`: device is already at the target value (`wire_changes` is empty).
+
+Never include `--apply` when reading or previewing settings.
+
+## 4. Confirmation & Safety Boundaries
+
+- **Never add `--apply`** unless the user explicitly asked to apply a change to the monitor.
+- **Never pass `--confirm` automatically.** If `set` or `mode` exits with code `3` and `error.refusal.code == "needs_confirmation"`, read `error.effects`, display every side effect (`<id>: <from> -> <to>`) to the user, and ask for explicit confirmation before re-running with `--confirm` (plus `--apply` only if the user asked to apply).
+- **Never bypass safety refusals** (`hdr_active`, `blocked`, `not_available`, `protected_field_touched`, `preliminary_write_required`, `out_of_domain`, `mode_unavailable`, `wrong_model`). Report the refusal reason to the user and stop.
+- **Never invoke Panel Protect maintenance or raw HID byte commands.** Blocked settings (`input_source`, `type_c_pd_charge`, `kvm_upstream`, `pbp`, `presence_sensing`, `mode` via single-byte `set`) are read-only; picture mode changes must go through `moncontrol mode <mode> --gi <file>` with explicit user confirmation.
+
+## 5. Exit Codes & Verification Mismatches
+
+| Exit Code | Meaning | Action |
+| --- | --- | --- |
+| `0` | Success (`read`, `dry_run`, `no_change`, or `--apply` `verified`) | Report result to the user. |
+| `1` | Device, HID, file I/O, or GI export error (`not_found`, `busy`, `timeout`, `hid_error`, `io_error`, `invalid_gi_export`) | Report `error.kind` and `error.message`; never assume a write succeeded or resend blindly. |
+| `2` | Usage error, unknown model/mode/setting, or `multiple_devices` | Fix command arguments or ask user which `--device` path to use. |
+| `3` | Protocol safety refusal (`error.kind == "refusal"`) | For `needs_confirmation`, present `error.effects` and ask user before using `--confirm`. Otherwise report the refusal and stop. |
+| `4` | Write sent over HID, post-write read-back mismatched (`result == "unverified"`) | **STOP immediately. Do NOT resend.** Report the `mismatched` payload offsets and `plan` details to the user. |

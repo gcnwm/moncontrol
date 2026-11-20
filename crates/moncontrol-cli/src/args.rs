@@ -1,0 +1,269 @@
+//! Pure pre-I/O command-line argument parser.
+//!
+//! No HID, filesystem, or environment I/O happens here. Any usage, flag, or
+//! model-selection error is detected before touching a device.
+
+use moncontrol_protocol::model::{by_key, ModelId, MODELS};
+
+pub const HELP_TEXT: &str = "\
+moncontrol — safe command-line control for supported MSI monitors
+
+USAGE:
+  moncontrol list [--json]
+  moncontrol settings [--model <key>] [--json]
+  moncontrol show [--device <path>] [--json]
+  moncontrol get <id> [--device <path>] [--json]
+  moncontrol dump [--device <path>] [--json]
+  moncontrol set <id> <value> [--device <path>] [--confirm] [--apply] [--json]
+  moncontrol mode <mode> --gi <file> [--device <path>] [--confirm] [--apply] [--json]
+
+OPTIONS:
+  --device <path>   Select a specific monitor by HID path
+  --model <key>     Model key for offline `settings` catalog
+  --gi <file>       Gaming Intelligence profile export file for `mode`
+  --confirm         Confirm side effects (or mode switch) before planning
+  --apply           Send the planned write over HID and verify read-back
+  --json            Emit strictly one JSON object on stdout (success or error)
+  -h, --help        Show this help message
+
+NOTES:
+  Writes default to dry-run; --apply is required to send changes to the monitor.";
+
+pub const USAGE_LINE: &str =
+    "usage: moncontrol <list | settings | show | get | dump | set | mode> [options] (try --help)";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedCli<'a> {
+    pub json: bool,
+    pub command: Command<'a>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command<'a> {
+    Help,
+    List,
+    Settings {
+        model: ModelId,
+    },
+    Show {
+        device: Option<&'a str>,
+    },
+    Get {
+        id: &'a str,
+        device: Option<&'a str>,
+    },
+    Dump {
+        device: Option<&'a str>,
+    },
+    Set {
+        id: &'a str,
+        value: i32,
+        device: Option<&'a str>,
+        confirm: bool,
+        apply: bool,
+    },
+    Mode {
+        mode: &'a str,
+        gi_file: &'a str,
+        device: Option<&'a str>,
+        confirm: bool,
+        apply: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl ParseError {
+    fn usage(message: impl Into<String>) -> Self {
+        Self { kind: "usage", message: message.into() }
+    }
+}
+
+struct RawFlags<'a> {
+    device: Option<&'a str>,
+    model: Option<&'a str>,
+    gi: Option<&'a str>,
+    confirm: bool,
+    apply: bool,
+}
+
+/// True if `--json` appears anywhere in `args`, so even parse errors emit JSON.
+pub fn has_json_flag(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--json")
+}
+
+fn reject_disallowed(
+    cmd: &str,
+    f: &RawFlags<'_>,
+    allow_device: bool,
+    allow_model: bool,
+    allow_gi: bool,
+    allow_write: bool,
+) -> Result<(), ParseError> {
+    if !allow_device && f.device.is_some() {
+        return Err(ParseError::usage(format!("--device is not valid for {cmd}")));
+    }
+    if !allow_model && f.model.is_some() {
+        return Err(ParseError::usage(format!("--model is not valid for {cmd}")));
+    }
+    if !allow_gi && f.gi.is_some() {
+        return Err(ParseError::usage(format!("--gi is not valid for {cmd}")));
+    }
+    if !allow_write && f.confirm {
+        return Err(ParseError::usage(format!("--confirm is not valid for {cmd}")));
+    }
+    if !allow_write && f.apply {
+        return Err(ParseError::usage(format!("--apply is not valid for {cmd}")));
+    }
+    Ok(())
+}
+
+fn expect_arity(cmd: &str, pos: &[&str], expected: usize, usage_hint: &str) -> Result<(), ParseError> {
+    if pos.len() < expected {
+        return Err(ParseError::usage(format!("{cmd}: missing required arguments (expected: {usage_hint})")));
+    }
+    if pos.len() > expected {
+        return Err(ParseError::usage(format!("{cmd}: unexpected argument {:?}", pos[expected])));
+    }
+    Ok(())
+}
+
+/// Parse and strictly validate CLI arguments before any I/O.
+pub fn parse_args(args: &[String]) -> Result<ParsedCli<'_>, ParseError> {
+    let mut pos: Vec<&str> = Vec::new();
+    let mut json = false;
+    let mut help = false;
+    let mut flags = RawFlags {
+        device: None,
+        model: None,
+        gi: None,
+        confirm: false,
+        apply: false,
+    };
+
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--json" => json = true,
+            "--help" | "-h" => help = true,
+            "--confirm" => flags.confirm = true,
+            "--apply" => flags.apply = true,
+            "--device" | "--model" | "--gi" => {
+                let Some(val) = args.get(i + 1).map(String::as_str) else {
+                    return Err(ParseError::usage(format!("missing value for {a}")));
+                };
+                if val.starts_with("--") {
+                    return Err(ParseError::usage(format!("missing value for {a}")));
+                }
+                let slot = match a {
+                    "--device" => &mut flags.device,
+                    "--model" => &mut flags.model,
+                    "--gi" => &mut flags.gi,
+                    _ => unreachable!(),
+                };
+                if slot.is_some() {
+                    return Err(ParseError::usage(format!("duplicate flag {a}")));
+                }
+                *slot = Some(val);
+                i += 1;
+            }
+            _ if a.starts_with("--") => {
+                return Err(ParseError::usage(format!("unknown flag {a}")));
+            }
+            _ if a.starts_with('-') && a.parse::<i32>().is_err() => {
+                return Err(ParseError::usage(format!("unknown flag {a}")));
+            }
+            _ => pos.push(a),
+        }
+        i += 1;
+    }
+
+    let known_cmd = pos
+        .first()
+        .is_some_and(|c| matches!(*c, "list" | "settings" | "show" | "get" | "dump" | "set" | "mode"));
+    if help && (pos.is_empty() || known_cmd) {
+        return Ok(ParsedCli { json, command: Command::Help });
+    }
+
+    let Some(&cmd) = pos.first() else {
+        return Err(ParseError::usage("missing command"));
+    };
+
+    let command = match cmd {
+        "list" => {
+            reject_disallowed("list", &flags, false, false, false, false)?;
+            expect_arity("list", &pos, 1, "list [--json]")?;
+            Command::List
+        }
+        "settings" => {
+            reject_disallowed("settings", &flags, false, true, false, false)?;
+            expect_arity("settings", &pos, 1, "settings [--model <key>] [--json]")?;
+            let model = match flags.model {
+                None => MODELS[0].id,
+                Some(key) => by_key(key)
+                    .ok_or_else(|| ParseError {
+                        kind: "unknown_model",
+                        message: format!(
+                            "unknown model {key:?}; known: {}",
+                            MODELS.iter().map(|m| m.key).collect::<Vec<_>>().join(", ")
+                        ),
+                    })?
+                    .id,
+            };
+            Command::Settings { model }
+        }
+        "show" => {
+            reject_disallowed("show", &flags, true, false, false, false)?;
+            expect_arity("show", &pos, 1, "show [--device <path>] [--json]")?;
+            Command::Show { device: flags.device }
+        }
+        "get" => {
+            reject_disallowed("get", &flags, true, false, false, false)?;
+            expect_arity("get", &pos, 2, "get <id> [--device <path>] [--json]")?;
+            Command::Get { id: pos[1], device: flags.device }
+        }
+        "dump" => {
+            reject_disallowed("dump", &flags, true, false, false, false)?;
+            expect_arity("dump", &pos, 1, "dump [--device <path>] [--json]")?;
+            Command::Dump { device: flags.device }
+        }
+        "set" => {
+            reject_disallowed("set", &flags, true, false, false, true)?;
+            expect_arity("set", &pos, 3, "set <id> <value> [--device <path>] [--confirm] [--apply] [--json]")?;
+            let value = pos[2].parse::<i32>().map_err(|_| {
+                ParseError::usage(format!("invalid integer value {:?} for set", pos[2]))
+            })?;
+            Command::Set {
+                id: pos[1],
+                value,
+                device: flags.device,
+                confirm: flags.confirm,
+                apply: flags.apply,
+            }
+        }
+        "mode" => {
+            reject_disallowed("mode", &flags, true, false, true, true)?;
+            expect_arity("mode", &pos, 2, "mode <mode> --gi <file> [--device <path>] [--confirm] [--apply] [--json]")?;
+            let gi_file = flags
+                .gi
+                .ok_or_else(|| ParseError::usage("mode: missing required flag --gi <file>"))?;
+            Command::Mode {
+                mode: pos[1],
+                gi_file,
+                device: flags.device,
+                confirm: flags.confirm,
+                apply: flags.apply,
+            }
+        }
+        other => {
+            return Err(ParseError::usage(format!("unknown command {other:?}")));
+        }
+    };
+
+    Ok(ParsedCli { json, command })
+}
