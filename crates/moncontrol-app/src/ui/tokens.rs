@@ -105,10 +105,3 @@ pub fn inverse_foreground() -> AdaptiveColor {
 pub fn skeleton() -> AdaptiveColor {
     named("skeleton")
 }
-/// Heatmap anchors 0..=3 and the empty-cell color.
-pub fn heatmap(i: usize) -> AdaptiveColor {
-    named(["heatmap-0", "heatmap-1", "heatmap-2", "heatmap-3"][i.min(3)])
-}
-pub fn heatmap_empty() -> AdaptiveColor {
-    named("heatmap-empty")
-}

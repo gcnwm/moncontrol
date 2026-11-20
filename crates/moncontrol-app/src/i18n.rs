@@ -88,15 +88,6 @@ keys! {
     SinceClean => "距上次清洁", "Since last cleaning";
     LastClean => "上次清洁", "Last cleaning";
     NoRecord => "尚无记录", "No record yet";
-    Heatmap => "屏幕老化热力图", "Burn-in heatmap";
-    HeatmapIntro => "记录各区域的亮度累积，用于观察烧屏风险。需要屏幕录制权限，数据只保存在本机。", "Records how much light each area of the screen emits, to spot burn-in risk. Needs screen recording permission; data stays on this computer.";
-    StartRecording => "开启记录", "Start recording";
-    Collecting => "正在收集数据（{n}/30）", "Collecting data ({n}/30)";
-    Cumulative => "累计", "Cumulative";
-    Latest => "当前", "Current";
-    HottestRatio => "最亮区域约为平均的 {x} 倍", "The brightest area is about {x}× the average";
-    NoPermission => "未获得屏幕录制权限，请在系统设置中允许后重试", "Screen recording isn't allowed. Allow it in System Settings, then retry.";
-    NoDisplay => "未找到 {name} 屏幕", "Couldn't find the {name} screen";
     PanelCare => "面板保护", "Panel care";
     HdrBanner => "HDR 已开启：为安全起见暂不支持修改设置", "HDR is on: settings are read-only for safety";
     SixAxis => "六轴颜色", "Six-axis color";
@@ -122,7 +113,6 @@ keys! {
     MoveDown => "下移", "Move down";
     Language => "语言", "Language";
     FollowSystem => "跟随系统", "System";
-    HeatmapRecording => "热力图记录", "Heatmap recording";
     Brightness => "亮度", "Brightness";
     Group => "组", "Group";
     ReadOnly => "只读", "Read-only";

@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 use moncontrol_protocol::catalog::{Domain, Risk};
-use moncontrol_protocol::models::x24::plan::{plan_set, snapshot, verify, PROTECTED_OFFSETS};
-use moncontrol_protocol::models::x24::{settings::SETTINGS, Payload};
+use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, snapshot, verify, PROTECTED_OFFSETS};
+use moncontrol_protocol::models::mpg322ur_x24::{settings::SETTINGS, Payload};
 use moncontrol_protocol::plan::{Context, Refusal};
 
 fn research() -> PathBuf {
@@ -164,9 +164,9 @@ fn imported_profiles() -> Vec<moncontrol_protocol::profiles::ModeProfile> {
 #[test]
 fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::x24::{load_state, plan::MODE_OFFSET, Mode};
+    use moncontrol_protocol::models::mpg322ur_x24::{load_state, plan::MODE_OFFSET, Mode};
     use std::collections::BTreeSet;
-    const X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
     let (v, s) = pair("x24-presence-all-restored");
     // Every byte some single catalogued, non-blocked write may change, plus the mode byte.
@@ -184,10 +184,10 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     for target in imported_profiles() {
         let mode = Mode::from_key(target.mode).unwrap();
         if !modes.get(mode) || !mode.allowed_while_hdr() {
-            assert!(matches!(X24.plan_switch_mode(&v, &s, SDR, &target, true), Err(Refusal::ModeUnavailable { .. })), "{}", target.mode);
+            assert!(matches!(MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true), Err(Refusal::ModeUnavailable { .. })), "{}", target.mode);
             continue;
         }
-        match X24.plan_switch_mode(&v, &s, SDR, &target, true) {
+        match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true) {
             Ok(plan) => {
                 switched += 1;
                 assert_eq!(plan.payload[MODE_OFFSET], 0x30 + mode.index() as u8, "{}", target.mode);
@@ -198,12 +198,12 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
                     );
                     assert!(allowed.contains(&ch.offset), "{} touches uncatalogued offset {}", target.mode, ch.offset);
                 }
-                assert!(X24.verify(&plan, &plan.expected_values).is_empty());
+                assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
             }
             Err(Refusal::PreliminaryWriteRequired) => {}
             Err(e) => panic!("{}: unexpected refusal {e}", target.mode),
         }
-        match X24.plan_switch_mode(&v, &s, SDR, &target, false) {
+        match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, false) {
             Err(Refusal::NeedsConfirmation { id: "mode", .. }) | Err(Refusal::PreliminaryWriteRequired) => {}
             other => panic!("{}: switching without confirmation must be refused, got {other:?}", target.mode),
         }
@@ -212,5 +212,5 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
 
     let (hv, hs) = pair("x24-hdr-on");
     let user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
-    assert!(matches!(X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrActive)));
+    assert!(matches!(MPG322UR_X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrActive)));
 }

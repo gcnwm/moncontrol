@@ -13,7 +13,6 @@ pub struct Prefs {
     pub quick_controls: Vec<String>,
     /// Setting groups the user collapsed (main window).
     pub collapsed_groups: Vec<String>,
-    pub exposure_enabled: bool,
     /// Main window page key.
     pub page: String,
 }
@@ -24,7 +23,6 @@ impl Default for Prefs {
             language: "system".into(),
             quick_controls: DEFAULT_QUICK_CONTROLS.iter().map(|s| s.to_string()).collect(),
             collapsed_groups: vec!["blocked".into(), "six_axis".into()],
-            exposure_enabled: false,
             page: "dashboard".into(),
         }
     }
@@ -40,5 +38,14 @@ mod tests {
         assert_eq!(p.language, "zh");
         assert_eq!(p.quick_controls, Prefs::default().quick_controls);
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
+    }
+
+    #[test]
+    fn legacy_json_ignores_removed_exposure_field() {
+        let p: Prefs = serde_json::from_str(r#"{"language":"en","quick_controls":["brightness","low_blue_light"],"exposure_enabled":true}"#).unwrap();
+        assert_eq!(p.language, "en");
+        assert_eq!(p.quick_controls, vec!["brightness", "low_blue_light"]);
+        assert_eq!(p.collapsed_groups, Prefs::default().collapsed_groups);
+        assert_eq!(p.page, "dashboard");
     }
 }

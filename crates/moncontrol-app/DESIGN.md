@@ -7,10 +7,10 @@ The app's design standards. Every screen is composed from `src/ui/`; colors come
 
 - **Primary task:** adjust brightness and panel care from the tray, in a few seconds, without
   opening anything else.
-- **Secondary:** occasionally open the main window for the full setting tree, usage and the
-  burn-in heatmap, importing Gaming Intelligence profiles, and preferences.
-- The subject is always *the connected monitor*. Titles, capability switches (Panel Protect)
-  and the display used for screen capture all come from `ModelInfo`; no screen names a model.
+- **Secondary:** occasionally open the main window for the full setting tree, usage, importing
+  Gaming Intelligence profiles, and preferences.
+- The subject is always *the connected monitor*. Titles and capability switches (Panel Protect)
+  come from `ModelInfo`; no screen names a model.
   The current model is the MSI MPG322UR X24 (`short_name` "322UR X24"); "X24" is its
   refresh-rate tier, not the model.
 
@@ -31,9 +31,7 @@ The app's design standards. Every screen is composed from `src/ui/`; colors come
 ## Tokens
 
 `theme.json` (shadcn `cssVars`, light and dark): neutral grays, blue `primary`, plus
-`success`, `warning`, `danger`, `heatmap-0`..`heatmap-3` (sRGB (0.13,0.15,0.32),
-(0.47,0.18,0.44), (0.83,0.33,0.27), (0.98,0.75,0.24); same in light and dark) and
-`heatmap-empty` (white at 7 %). No raw color appears outside `theme.json`.
+`success`, `warning`, and `danger`. No raw color appears outside `theme.json`.
 
 ### System materials and platform treatment
 
@@ -152,8 +150,6 @@ Device-write, cleaning, import and error transitions are not exercised on the re
 | Main | Section collapses / expands | `reveal` height spring; chevron rotates 90°, `BASE` | Instant |
 | Main | Parent switch reveals children | LayoutAnimation `BASE`; children fade in `FAST` | Instant |
 | Main | Toast | Rises 8pt and fades in, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
-| Main | Heatmap refresh | Cells cross-fade, `SLOW` | Replaced |
-| Main | Cumulative / current switch | Cross-fade, `BASE` | Instant |
 | Main | Import preview list appears | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
 
 ## Native-look verification (2026-11-17)

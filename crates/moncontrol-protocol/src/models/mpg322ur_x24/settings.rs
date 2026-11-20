@@ -7,7 +7,7 @@
 //! bytes, action buttons) cannot be written through this crate's high-level API.
 //!
 //! [`SETTINGS`] (model-independent description) and [`TARGETS`] (where the value lives in
-//! the X24 profile) are parallel: entry `i` of one describes entry `i` of the other.
+//! the MPG322UR X24 profile) are parallel: entry `i` of one describes entry `i` of the other.
 
 use super::fields::{cmd::*, num::*, Cmd, Num};
 use crate::catalog::{Domain, Evidence, Risk, SettingInfo};

@@ -47,12 +47,7 @@
       "control-thumb": "rgb(255 255 255)",
       "control-border": "rgb(0 0 0 / 16%)",
       "selected-control": "rgb(255 255 255)",
-      "switch-off": "rgb(0 0 0 / 20%)",
-      "heatmap-0": "rgb(33 38 82)",
-      "heatmap-1": "rgb(120 46 112)",
-      "heatmap-2": "rgb(212 84 69)",
-      "heatmap-3": "rgb(250 191 61)",
-      "heatmap-empty": "rgb(255 255 255 / 7%)"
+      "switch-off": "rgb(0 0 0 / 20%)"
     },
     "dark": {
       "background": "rgb(32 32 34)",
@@ -96,12 +91,7 @@
       "control-thumb": "rgb(255 255 255)",
       "control-border": "rgb(0 0 0 / 20%)",
       "selected-control": "rgb(102 102 106)",
-      "switch-off": "rgb(255 255 255 / 23%)",
-      "heatmap-0": "rgb(33 38 82)",
-      "heatmap-1": "rgb(120 46 112)",
-      "heatmap-2": "rgb(212 84 69)",
-      "heatmap-3": "rgb(250 191 61)",
-      "heatmap-empty": "rgb(255 255 255 / 7%)"
+      "switch-off": "rgb(255 255 255 / 23%)"
     }
   }
 }

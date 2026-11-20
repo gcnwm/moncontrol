@@ -6,7 +6,7 @@
 
 use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
-use crate::models::x24;
+use crate::models::mpg322ur_x24;
 use crate::plan::{Context, Plan, Refusal};
 use crate::profiles::ModeProfile;
 use serde::{Deserialize, Serialize};
@@ -31,9 +31,6 @@ pub struct ModelInfo {
     pub usb_vid: u16,
     pub usb_pid: u16,
     pub hid_interface: i32,
-    /// Substring of the OS display name, for screen capture.
-    pub display_name_hint: &'static str,
-    pub native_resolution: (u32, u32),
     /// The manual OLED maintenance (Panel Protect) command is known for this model.
     pub panel_protect: bool,
 }
@@ -47,9 +44,6 @@ pub static MODELS: &[ModelInfo] = &[ModelInfo {
     usb_vid: 0x1462,
     usb_pid: 0x3FA4,
     hid_interface: 0,
-    // EDID name as macOS reports it (xcap `friendly_name`, 2026-11-14).
-    display_name_hint: "MPG 322U X24",
-    native_resolution: (3840, 2160),
     panel_protect: true,
 }];
 
@@ -75,8 +69,8 @@ pub struct Snapshot {
     pub settings: Vec<SettingView>,
 }
 
-fn x24_report(b: &[u8]) -> Result<&x24::Payload, CodecError> {
-    <&x24::Payload>::try_from(b).map_err(|_| CodecError::BadLength { expected: x24::PAYLOAD_LEN, got: b.len() })
+fn mpg322ur_x24_report(b: &[u8]) -> Result<&mpg322ur_x24::Payload, CodecError> {
+    <&mpg322ur_x24::Payload>::try_from(b).map_err(|_| CodecError::BadLength { expected: mpg322ur_x24::PAYLOAD_LEN, got: b.len() })
 }
 
 impl ModelId {
@@ -86,39 +80,39 @@ impl ModelId {
 
     pub fn catalog(self) -> &'static [SettingInfo] {
         match self {
-            ModelId::Mpg322urQdOledX24 => x24::settings::SETTINGS,
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::SETTINGS,
         }
     }
 
     /// Picture-mode keys in protocol index order.
     pub fn picture_modes(self) -> &'static [&'static str] {
         match self {
-            ModelId::Mpg322urQdOledX24 => &x24::Mode::KEYS,
+            ModelId::Mpg322urQdOledX24 => &mpg322ur_x24::Mode::KEYS,
         }
     }
 
     /// Picture modes that may not be applied while HDR is on.
     pub fn mode_blocked_while_hdr(self, mode: &str) -> bool {
         match self {
-            ModelId::Mpg322urQdOledX24 => x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr()),
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr()),
         }
     }
 
     pub fn hdr_from_status(self, status: &[u8]) -> Result<bool, CodecError> {
         match self {
-            ModelId::Mpg322urQdOledX24 => Ok(x24::plan::hdr_from_status(x24_report(status)?)),
+            ModelId::Mpg322urQdOledX24 => Ok(mpg322ur_x24::plan::hdr_from_status(mpg322ur_x24_report(status)?)),
         }
     }
 
     pub fn snapshot(self, values: &[u8], status: &[u8]) -> Result<Snapshot, CodecError> {
         match self {
             ModelId::Mpg322urQdOledX24 => {
-                let (v, s) = (x24_report(values)?, x24_report(status)?);
-                let (p, modes) = x24::load_state(v, s)?;
+                let (v, s) = (mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?);
+                let (p, modes) = mpg322ur_x24::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
                     available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
-                    settings: x24::plan::snapshot(v, s)?,
+                    settings: mpg322ur_x24::plan::snapshot(v, s)?,
                 })
             }
         }
@@ -126,7 +120,9 @@ impl ModelId {
 
     pub fn plan_set(self, values: &[u8], status: &[u8], ctx: Context, id: &str, value: i32, confirm: bool) -> Result<Plan, Refusal> {
         match self {
-            ModelId::Mpg322urQdOledX24 => x24::plan::plan_set(x24_report(values)?, x24_report(status)?, ctx, id, value, confirm),
+            ModelId::Mpg322urQdOledX24 => {
+                mpg322ur_x24::plan::plan_set(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?, ctx, id, value, confirm)
+            }
         }
     }
 
@@ -137,10 +133,10 @@ impl ModelId {
         }
         match self {
             ModelId::Mpg322urQdOledX24 => {
-                let mode = x24::Mode::from_key(target.mode)
+                let mode = mpg322ur_x24::Mode::from_key(target.mode)
                     .ok_or_else(|| Refusal::Codec { message: format!("unknown picture mode {:?}", target.mode) })?;
-                let p = x24::profiles::from_data(mode, &target.data).map_err(|e| Refusal::Codec { message: e.to_string() })?;
-                x24::plan::plan_switch_mode(x24_report(values)?, x24_report(status)?, ctx, &p, confirm)
+                let p = mpg322ur_x24::profiles::from_data(mode, &target.data).map_err(|e| Refusal::Codec { message: e.to_string() })?;
+                mpg322ur_x24::plan::plan_switch_mode(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?, ctx, &p, confirm)
             }
         }
     }
@@ -148,7 +144,7 @@ impl ModelId {
     /// Offsets of `after_values` that disagree with the plan (empty = verified).
     pub fn verify(self, plan: &Plan, after_values: &[u8]) -> Vec<usize> {
         match self {
-            ModelId::Mpg322urQdOledX24 => x24::plan::verify(plan, after_values),
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::plan::verify(plan, after_values),
         }
     }
 
@@ -156,8 +152,8 @@ impl ModelId {
     pub fn capture_profile(self, values: &[u8], status: &[u8]) -> Result<ModeProfile, CodecError> {
         match self {
             ModelId::Mpg322urQdOledX24 => {
-                let (p, _) = x24::load_state(x24_report(values)?, x24_report(status)?)?;
-                Ok(ModeProfile { model: self, mode: p.mode.key(), data: x24::profiles::to_data(&p) })
+                let (p, _) = mpg322ur_x24::load_state(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?)?;
+                Ok(ModeProfile { model: self, mode: p.mode.key(), data: mpg322ur_x24::profiles::to_data(&p) })
             }
         }
     }

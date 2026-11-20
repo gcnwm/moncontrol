@@ -1,4 +1,4 @@
-//! Byte-exact ports of the X24 combined-report functions in GamingIntelligence 0.1.4.9
+//! Byte-exact ports of the MPG322UR X24 combined-report functions in GamingIntelligence 0.1.4.9
 //! (`GamingMonitor...Behavior.Model.MPG322UR_QD_OLED_X24`):
 //!
 //! | Rust                 | App method                         |

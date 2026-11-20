@@ -64,7 +64,7 @@ pub fn import_gi_export(json: &str) -> Result<Vec<ImportedProfile>, ImportError>
     }
     let info = model::by_gi_index(idx).ok_or(ImportError::UnknownModel(idx))?;
     match info.id {
-        ModelId::Mpg322urQdOledX24 => crate::models::x24::profiles::import(items),
+        ModelId::Mpg322urQdOledX24 => crate::models::mpg322ur_x24::profiles::import(items),
     }
 }
 

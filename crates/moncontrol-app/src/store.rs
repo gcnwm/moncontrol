@@ -1,11 +1,10 @@
-//! The app's one store (`global::<Store>()`): the latest device read, preferences, usage,
-//! stored mode profiles and exposure maps. Signals are private; screens call the methods.
+//! The app's one store (`global::<Store>()`): the latest device read, preferences, usage and
+//! stored mode profiles. Signals are private; screens call the methods.
 //!
 //! Device calls run in `blocking(..)` and write back on the engine thread. While one is in
 //! flight a refresh is only remembered (`pending_refresh`) and a write is refused with a toast.
 
 use crate::device::{backend, DeviceError, DeviceRead, WriteOutcome};
-use crate::exposure::ExposureMap;
 use crate::i18n::{self, setting_label, t, tf, Key};
 use crate::prefs::Prefs;
 use crate::ui::{self, Tone};
@@ -22,7 +21,6 @@ use std::collections::BTreeMap;
 pub const PREFS_KEY: &str = "prefs_v1";
 const USAGE_KEY: &str = "usage_v1";
 const PROFILES_KEY: &str = "mode_profiles_v1";
-const EXPOSURE_KEY: &str = "exposure_v1";
 
 /// How long the controls stay locked after Panel Protect starts.
 pub const CLEANING_MS: u64 = 10 * 60 * 1000;
@@ -54,20 +52,17 @@ pub struct Store {
     profiles: Signal<Profiles>,
     prefs: Signal<Prefs>,
     usage: Signal<BTreeMap<String, Usage>>,
-    exposure: Signal<BTreeMap<String, ExposureMap>>,
-    latest_grid: Signal<Option<Vec<f64>>>,
-    capture_error: Signal<Option<crate::exposure::capture::CaptureError>>,
     cleaning_until: Signal<Option<u64>>,
     now_ms: Signal<u64>,
     pending_refresh: Stored<bool>,
     /// A stable read succeeded since the last minute tick.
     ok_this_minute: Stored<bool>,
     ticks: Stored<u32>,
-    samples: Stored<u32>,
 }
 
 impl Store {
     fn new() -> Self {
+        let _ = Storage::remove_item("exposure_v1");
         let prefs = load::<Prefs>(PREFS_KEY).unwrap_or_default();
         // `[{"profile": ModeProfile::to_json, "source": "imported" | "monitor"}]`
         let profiles = load::<Vec<serde_json::Value>>(PROFILES_KEY)
@@ -84,8 +79,6 @@ impl Store {
                 }
             })
             .collect();
-        let exposure: BTreeMap<String, ExposureMap> =
-            load::<BTreeMap<String, ExposureMap>>(EXPOSURE_KEY).unwrap_or_default().into_iter().filter(|(_, m)| m.is_valid()).collect();
         Store {
             read: signal(None),
             snapshot: signal(None),
@@ -96,15 +89,11 @@ impl Store {
             profiles: signal(profiles),
             prefs: signal(prefs),
             usage: signal(load(USAGE_KEY).unwrap_or_default()),
-            exposure: signal(exposure),
-            latest_grid: signal(None),
-            capture_error: signal(None),
             cleaning_until: signal(None),
             now_ms: signal(unix_ms() as u64),
             pending_refresh: stored(false),
             ok_this_minute: stored(false),
             ticks: stored(0),
-            samples: stored(0),
         }
     }
 }
@@ -231,16 +220,6 @@ impl Store {
     pub fn usage(&self) -> Option<Usage> {
         let key = self.info()?.key;
         Some(self.usage.with(|u| u.get(key).copied().unwrap_or_default()))
-    }
-    pub fn exposure(&self) -> Option<ExposureMap> {
-        let key = self.info()?.key;
-        Some(self.exposure.with(|e| e.get(key).cloned().unwrap_or_default()))
-    }
-    pub fn latest_grid(&self) -> Option<Vec<f64>> {
-        self.latest_grid.get()
-    }
-    pub fn capture_error(&self) -> Option<crate::exposure::capture::CaptureError> {
-        self.capture_error.get()
     }
     pub fn now_ms(&self) -> u64 {
         self.now_ms.get()
@@ -519,7 +498,7 @@ impl Store {
         n
     }
 
-    // ---- usage and exposure ------------------------------------------------------------
+    // ---- usage -------------------------------------------------------------------------
 
     fn update_usage(&self, f: impl FnOnce(&mut Usage)) {
         let Some(info) = untracked(|| self.info()) else { return };
@@ -529,10 +508,9 @@ impl Store {
 
     pub fn persist_all(&self) {
         save(USAGE_KEY, &self.usage.get_untracked());
-        save(EXPOSURE_KEY, &self.exposure.get_untracked());
     }
 
-    /// Once a minute: count usage, refresh, sample exposure.
+    /// Once a minute: count usage, refresh.
     pub fn minute(&self) {
         self.now_ms.set(unix_ms() as u64);
         let ok = self.ok_this_minute.replace(false);
@@ -550,34 +528,6 @@ impl Store {
             self.cleaning_until.set(None);
         }
         self.refresh();
-        if self.prefs.with_untracked(|p| p.exposure_enabled) {
-            self.sample_exposure();
-        }
-    }
-
-    pub fn sample_exposure(&self) {
-        let Some(info) = untracked(|| self.info()) else { return };
-        let this = *self;
-        spawn(async move {
-            let result = blocking(move || crate::exposure::capture::capture(info)).await;
-            match result {
-                Ok(Ok(grid)) => {
-                    let now = unix_ms() as u64;
-                    this.capture_error.set(None);
-                    this.latest_grid.set(Some(grid.to_vec()));
-                    this.exposure.update(|e| e.entry(info.key.to_string()).or_default().add(&grid, crate::exposure::SAMPLE_SECS, now));
-                    let n = this.samples.with(|s| {
-                        *s += 1;
-                        *s
-                    });
-                    if n % 5 == 0 {
-                        save(EXPOSURE_KEY, &this.exposure.get_untracked());
-                    }
-                }
-                Ok(Err(e)) => this.capture_error.set(Some(e)),
-                Err(e) => this.capture_error.set(Some(crate::exposure::capture::CaptureError::Other(e.to_string()))),
-            }
-        });
     }
 }
 

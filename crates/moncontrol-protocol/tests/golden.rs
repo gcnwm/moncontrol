@@ -1,11 +1,11 @@
-//! Conformance against vectors produced by running Gaming Intelligence 0.1.4.9's own X24 code
+//! Conformance against vectors produced by running Gaming Intelligence 0.1.4.9's own MPG322UR X24 code
 //! (research/tools/oracle/Oracle.cs `golden`) on 223 real device snapshots.
 //!
 //! Set X24_GOLDEN to override the default path.
 
 use serde_json::Value;
 use std::path::PathBuf;
-use moncontrol_protocol::models::x24::{behavior, codec, load_state, Mode, ModeList, Payload, Profile};
+use moncontrol_protocol::models::mpg322ur_x24::{behavior, codec, load_state, Mode, ModeList, Payload, Profile};
 
 fn golden() -> Value {
     let path = std::env::var_os("X24_GOLDEN").map(PathBuf::from).unwrap_or_else(|| {

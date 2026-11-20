@@ -10,7 +10,7 @@
 //! never interleave with a running Gaming Intelligence instance.
 
 use moncontrol_protocol::model::{self, ModelId};
-use moncontrol_protocol::models::x24::codec::{self, PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY};
+use moncontrol_protocol::models::mpg322ur_x24::codec::{self, PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY};
 use moncontrol_protocol::Plan;
 use std::time::{Duration, Instant};
 
@@ -157,7 +157,7 @@ impl Monitor {
     }
 
     /// `5800<00`: current values. Validated (header + CR).
-    /// GI combined-report channel; verified on the X24.
+    /// GI combined-report channel; verified on the MPG322UR X24.
     pub fn read_values(&self) -> Result<Report, HidError> {
         let p = self.feature_exchange(&Self::query(VALUES_QUERY), VALUES_HEADER, Duration::from_secs(2), "values report")?;
         codec::check_values_report(&p).map_err(|_| HidError::BadResponse { what: "values", raw: p.to_vec() })?;
@@ -165,7 +165,7 @@ impl Monitor {
     }
 
     /// `5800<10`: availability/status. Validated (header + CR).
-    /// GI combined-report channel; verified on the X24.
+    /// GI combined-report channel; verified on the MPG322UR X24.
     pub fn read_status(&self) -> Result<Report, HidError> {
         let p = self.feature_exchange(&Self::query(STATUS_QUERY), STATUS_HEADER, Duration::from_secs(2), "status report")?;
         codec::check_status_report(&p).map_err(|_| HidError::BadResponse { what: "status", raw: p.to_vec() })?;
@@ -173,7 +173,7 @@ impl Monitor {
     }
 
     /// Read both reports twice and require identical results, so a write is never planned
-    /// from a stale or half-updated snapshot. GI combined-report channel; verified on the X24.
+    /// from a stale or half-updated snapshot. GI combined-report channel; verified on the MPG322UR X24.
     pub fn read_stable(&self) -> Result<(Report, Report), HidError> {
         for _ in 0..3 {
             let a = (self.read_values()?, self.read_status()?);
@@ -205,7 +205,7 @@ impl Monitor {
     }
 
     /// Standard 64-byte HDR read (CommandType 83). Returns true when HDR is active.
-    /// GI single-command channel; verified on the X24.
+    /// GI single-command channel; verified on the MPG322UR X24.
     pub fn read_hdr(&self) -> Result<bool, HidError> {
         let _g = self.lock.acquire(Duration::from_secs(3))?;
         self.send_short(HDR_QUERY)?;
@@ -230,7 +230,7 @@ impl Monitor {
     /// Mirrors `MSILedDll._LongCMD` + `Nuvoton.LongCMD`: SetFeature, then GetFeature for up to
     /// 2 s; the app treats `5600+\r` as accepted. On no ACK the app sleeps 2 s and resends once;
     /// we never resend automatically — the caller re-reads and verifies instead.
-    /// GI combined-report channel; verified on the X24.
+    /// GI combined-report channel; verified on the MPG322UR X24.
     pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
         if payload.len() != PAYLOAD_LEN || &payload[..6] != VALUES_HEADER || payload[codec::VALUES_CR] != b'\r' {
             return Err(HidError::BadResponse { what: "outgoing payload", raw: payload.to_vec() });

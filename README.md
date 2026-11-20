@@ -7,7 +7,7 @@ Currently supported: **MSI MPG322UR X24** (MPG 322UR QD-OLED X24; USB `1462:3FA4
 
 | Crate | Purpose |
 | --- | --- |
-| `moncontrol-protocol` | Pure protocol models, no I/O. Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::x24` holds the MPG322UR X24's read parsers, 256-byte combined write builder, interlock rules and safety planner. |
+| `moncontrol-protocol` | Pure protocol models, no I/O. Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::mpg322ur_x24` holds the MPG322UR X24's read parsers, 256-byte combined write builder, interlock rules and safety planner. |
 | `moncontrol-hid` | hidapi transport: discovery through the model registry, Feature report `0x11` exchange with header matching, HDR read, write ACK, apply + verify, Panel Protect, `USB_HID` mutex shared with the vendor DLL. |
 | `moncontrol-cli` | `moncontrol` command-line tool. Writes are dry-run unless `--apply`. |
 | `moncontrol-app` | NSH desktop app: tray panel and main window (dashboard, settings, modes & GI import, preferences). macOS, Windows, Linux; Chinese and English. |

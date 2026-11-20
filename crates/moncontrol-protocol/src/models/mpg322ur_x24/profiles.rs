@@ -69,7 +69,7 @@ fn import_one(item: &Value) -> Result<ImportedProfile, ImportError> {
     })
 }
 
-/// Import every entry of an X24 export (the caller has checked `ModelIndex`).
+/// Import every entry of an MPG322UR X24 export (the caller has checked `ModelIndex`).
 pub fn import(items: &[Value]) -> Result<Vec<ImportedProfile>, ImportError> {
     items.iter().map(import_one).collect()
 }

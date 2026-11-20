@@ -6,12 +6,12 @@ use moncontrol_app::{MainPreview, TrayPanelPreview};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Context;
 use moncontrol_protocol::profiles::ModeProfile;
-use nsh_core::{Size, element::Root, platform::Os, prelude::px};
+use nsh_core::{Size, element::Root, platform::Os, prelude::px, time::Clock};
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless, MemoryStorage};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, SystemTime};
 
 fn research() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research")
@@ -72,11 +72,21 @@ impl DeviceBackend for FakeBackend {
     }
 }
 
+fn ensure_backend() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| set_backend(Arc::new(FakeBackend::new())));
+}
+
 fn start(root: Root) -> Headless {
     let prefs = r#"{"language":"zh"}"#.to_owned();
+    start_with_storage(root, MemoryStorage::new([("prefs_v1".to_owned(), prefs)]), Clock::system())
+}
+
+fn start_with_storage(root: Root, storage: Arc<MemoryStorage>, clock: Clock) -> Headless {
     let mut config = EngineConfig {
         viewport: Size::new(px(1100.0), px(900.0)),
-        storage: Some(MemoryStorage::new([("prefs_v1".to_owned(), prefs)])),
+        storage: Some(storage),
+        clock,
         ..EngineConfig::new(root)
     };
     config.environment.os = Os::MacOs;
@@ -91,7 +101,7 @@ fn shot(app: &Headless) -> String {
 
 #[test]
 fn flows() -> Result<(), String> {
-    set_backend(Arc::new(FakeBackend::new()));
+    ensure_backend();
 
     // 1–2. The panel names the monitor, shows no HDR badge, and offers brightness.
     let mut panel = start(Root::of::<TrayPanelPreview>());
@@ -162,5 +172,113 @@ fn flows() -> Result<(), String> {
     app.wait_for("text:已导入 11 个模式")?;
     app.wait_until("every mode imported", Duration::from_secs(3), |s| s.count("text:导入").unwrap_or(0) >= 11)?;
     assert_eq!(app.screen().count("text:无")?, 0, "{}", shot(&app));
+    Ok(())
+}
+
+#[test]
+fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
+    ensure_backend();
+
+    let legacy_prefs = r#"{"language":"en","quick_controls":["brightness","low_blue_light"],"exposure_enabled":true}"#.to_owned();
+    let legacy_exposure = serde_json::json!({
+        "mpg322ur_qd_oled_x24": {
+            "schema": 1,
+            "cols": 24,
+            "rows": 10,
+            "cells": vec![1.0_f64; 240],
+            "sample_count": 35,
+            "first_sample_unix_ms": 1000,
+            "last_sample_unix_ms": 2000,
+        }
+    })
+    .to_string();
+    let seeded_usage = r#"{"mpg322ur_qd_oled_x24":{"total_seconds":120,"since_clean_seconds":60,"last_clean_unix_ms":null}}"#.to_owned();
+    let seeded_profiles = serde_json::json!([
+        {
+            "profile": {
+                "model": "mpg322ur_qd_oled_x24",
+                "mode": "user",
+                "data": {
+                    "cmds": { "Image.Brightness": [55, true, true] },
+                    "nums": {}
+                }
+            },
+            "source": "imported"
+        }
+    ])
+    .to_string();
+
+    let storage = MemoryStorage::new([
+        ("prefs_v1".to_owned(), legacy_prefs),
+        ("exposure_v1".to_owned(), legacy_exposure),
+        ("usage_v1".to_owned(), seeded_usage),
+        ("mode_profiles_v1".to_owned(), seeded_profiles),
+    ]);
+
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let mut app = start_with_storage(Root::of::<MainPreview>(), storage.clone(), clock.clone());
+
+    // 1. exposure_v1 is cleared on Store startup.
+    app.wait_for("text:Total use")?;
+    app.wait_for("text:Pixel Shift")?;
+    assert!(!storage.entries().contains_key("exposure_v1"));
+
+    // 2. Overview shows seeded usage and panel care, and does not show burn-in heatmap.
+    app.wait_for("text:0h 02min")?;
+    app.wait_for("text:0h 01min")?;
+    assert!(app.shows("Panel care"), "{}", shot(&app));
+    assert!(!app.shows("Burn-in heatmap"), "{}", shot(&app));
+    assert!(!app.shows("Start recording"), "{}", shot(&app));
+    assert!(!app.shows("Collecting data"), "{}", shot(&app));
+
+    // 3. Preferences omits "Heatmap recording" and preserves "en" + quick_controls.
+    app.press("label:Preferences")?;
+    app.wait_for("text:Quick controls")?;
+    assert!(!app.shows("Heatmap recording"), "{}", shot(&app));
+    assert!(app.shows("Language"), "{}", shot(&app));
+    assert!(app.shows("Brightness"), "{}", shot(&app));
+    assert!(app.shows("Low Blue Light"), "{}", shot(&app));
+
+    // 4. Minute tick still increments usage seconds and persists on quit.
+    app.press("label:Overview")?;
+    app.wait_for("text:0h 02min")?;
+    app.fast_forward(Duration::from_secs(60))?;
+    app.wait_for("text:0h 03min")?;
+    assert!(app.shows("0h 02min"), "{}", shot(&app));
+    app.idle(Duration::from_millis(100))?;
+    drop(app);
+
+    let after_first = storage.entries();
+    assert!(!after_first.contains_key("exposure_v1"));
+    let usage_json: serde_json::Value = serde_json::from_str(&after_first["usage_v1"]).unwrap();
+    assert_eq!(usage_json["mpg322ur_qd_oled_x24"]["total_seconds"], 180);
+    assert_eq!(usage_json["mpg322ur_qd_oled_x24"]["since_clean_seconds"], 120);
+
+    // 5. Restarting with the resulting storage preserves prefs, updated usage, and mode profile.
+    let mut app2 = start_with_storage(Root::of::<MainPreview>(), storage.clone(), Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_001_000)));
+    app2.wait_for("text:0h 03min")?;
+    app2.wait_for("text:0h 02min")?;
+    app2.wait_for("text:Pixel Shift")?;
+    assert!(!app2.shows("Burn-in heatmap"), "{}", shot(&app2));
+
+    app2.press("label:Preferences")?;
+    app2.wait_for("text:Quick controls")?;
+    assert!(!app2.shows("Heatmap recording"), "{}", shot(&app2));
+    assert!(app2.shows("Brightness"), "{}", shot(&app2));
+    assert!(app2.shows("Low Blue Light"), "{}", shot(&app2));
+
+    app2.press("label:Modes & import")?;
+    app2.wait_for("text:Imported")?;
+    drop(app2);
+
+    let after_second = storage.entries();
+    assert!(!after_second.contains_key("exposure_v1"));
+    let prefs_json: serde_json::Value = serde_json::from_str(&after_second["prefs_v1"]).unwrap();
+    assert_eq!(prefs_json["language"], "en");
+    assert_eq!(prefs_json["quick_controls"], serde_json::json!(["brightness", "low_blue_light"]));
+    let profiles_json: serde_json::Value = serde_json::from_str(&after_second["mode_profiles_v1"]).unwrap();
+    assert_eq!(profiles_json[0]["profile"]["mode"], "user");
+    assert_eq!(profiles_json[0]["profile"]["data"]["cmds"]["Image.Brightness"][0], 55);
+    assert_eq!(profiles_json[0]["source"], "imported");
     Ok(())
 }

@@ -2,7 +2,6 @@
 
 pub mod controls;
 pub mod device;
-pub mod exposure;
 pub mod i18n;
 pub mod main_window;
 pub mod panel;

@@ -1,6 +1,6 @@
-//! In-memory mirror of Gaming Intelligence's `ProfileInfo` for the X24.
+//! In-memory mirror of Gaming Intelligence's `ProfileInfo` for the MPG322UR X24.
 //!
-//! Only the state the X24 code paths read or write is modelled. Every field keeps the
+//! Only the state the MPG322UR X24 code paths read or write is modelled. Every field keeps the
 //! app's three properties (`value`, `enabled`, `visible`) so the write builder can emit
 //! `0xFF` for disabled fields exactly like `ConvertProfileCMDToByte`.
 
@@ -22,7 +22,7 @@ pub struct ModeList {
 
 impl Default for ModeList {
     fn default() -> Self {
-        // ModeInfo.Enabled defaults to false in the app; SyncStatusToProfile sets the X24 ones.
+        // ModeInfo.Enabled defaults to false in the app; SyncStatusToProfile sets the MPG322UR X24 ones.
         Self { enabled: [false; Mode::COUNT] }
     }
 }

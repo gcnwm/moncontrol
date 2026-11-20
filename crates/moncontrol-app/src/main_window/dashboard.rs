@@ -1,11 +1,10 @@
-//! Overview: usage, the burn-in heatmap and panel-care quick settings.
+//! Overview: usage and panel-care quick settings.
 
 use super::{card_title, title};
 use crate::controls::setting_row;
-use crate::exposure::{self, capture::CaptureError, MIN_SAMPLES};
-use crate::i18n::{t, tf, Key};
+use crate::i18n::{t, Key};
 use crate::store::store;
-use crate::ui::{self, IconName, SegOption, Size, Variant};
+use crate::ui::{self, IconName, Size, Variant};
 use crate::usage::format_duration;
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -14,7 +13,7 @@ const CARE_IDS: &[&str] =
     &["pixel_shift", "static_screen_detection", "multi_logo_detection", "taskbar_detection", "boundary_detection", "v_split_detection", "auto_dim"];
 
 pub fn page() -> impl IntoElement {
-    view().gap(px(ui::tokens::S4)).child(title(Key::Overview)).child(usage_card()).child(heatmap_card()).child(care_card())
+    view().gap(px(ui::tokens::S4)).child(title(Key::Overview)).child(usage_card()).child(care_card())
 }
 
 fn usage_card() -> impl IntoElement {
@@ -71,83 +70,6 @@ fn stat(key: Key, value: impl Fn() -> String + 'static) -> impl IntoElement {
         .gap(px(2.0))
         .child(text(move || t(key)).text_xs().text_color(move || theme().muted_foreground))
         .child(text(value).text_sm().tabular_nums())
-}
-
-fn heatmap_card() -> impl IntoElement {
-    let s = store();
-    let cumulative = signal(true);
-    ui::surface().child(card_title(Key::Heatmap)).child(dynamic(move || {
-        let enabled = s.prefs().exposure_enabled;
-        let samples = s.exposure().map_or(0, |m| m.sample_count);
-        let ready = samples >= MIN_SAMPLES;
-        let error = s.capture_error();
-        untracked(|| {
-            if !enabled {
-                return ui::empty(
-                    IconName::Grid,
-                    || t(Key::HeatmapIntro).into(),
-                    None,
-                    Some(ui::btn(|| SharedString::from(t(Key::StartRecording)), Variant::Primary, Size::Sm, move || {
-                        s.update_prefs(|p| p.exposure_enabled = true);
-                        s.sample_exposure();
-                    }).into_element()),
-                )
-                .into_element();
-            }
-            match error {
-                Some(CaptureError::Permission) => {
-                    return ui::empty(
-                        IconName::Alert,
-                        || t(Key::NoPermission).into(),
-                        None,
-                        Some(ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.sample_exposure()).into_element()),
-                    )
-                    .into_element();
-                }
-                Some(CaptureError::NoDisplay) => {
-                    return ui::empty(
-                        IconName::Monitor,
-                        move || tf(Key::NoDisplay, &[("name", s.info().map_or("", |i| i.short_name))]).into(),
-                        None,
-                        Some(ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.sample_exposure()).into_element()),
-                    )
-                    .into_element();
-                }
-                _ => {}
-            }
-            if !ready {
-                return ui::empty(IconName::Grid, move || tf(Key::Collecting, &[("n", &samples.to_string())]).into(), None, None).into_element();
-            }
-            let cells = move || {
-                if cumulative.get() {
-                    s.exposure().map(|m| m.normalized())
-                } else {
-                    s.latest_grid().map(|g| exposure::normalized(&g))
-                }
-            };
-            view()
-                .gap(px(ui::tokens::S3))
-                .child(ui::segmented(
-                    vec![
-                        SegOption { value: 1, label: Box::new(|| t(Key::Cumulative).into()) },
-                        SegOption { value: 0, label: Box::new(|| t(Key::Latest).into()) },
-                    ],
-                    move || cumulative.get() as i32,
-                    || false,
-                    move |v| cumulative.set(v == 1),
-                ))
-                .child(ui::heatmap(cells, || t(Key::Heatmap).into()))
-                .child(
-                    text(move || {
-                        let ratio = s.exposure().map_or(1.0, |m| m.hottest_ratio());
-                        tf(Key::HottestRatio, &[("x", &format!("{ratio:.1}"))])
-                    })
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
-                )
-                .into_element()
-        })
-    }))
 }
 
 fn care_card() -> impl IntoElement {

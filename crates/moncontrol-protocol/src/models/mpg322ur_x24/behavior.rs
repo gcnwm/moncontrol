@@ -1,4 +1,4 @@
-//! Interlock rules of the X24 (`*_Behavior`, `UpdateBehavior`, `UpdateAllBehavior`).
+//! Interlock rules of the MPG322UR X24 (`*_Behavior`, `UpdateBehavior`, `UpdateAllBehavior`).
 //!
 //! These are application-side rules: the app applies them to its profile *before* building
 //! the combined write, so they decide what is sent. Ported statement by statement.

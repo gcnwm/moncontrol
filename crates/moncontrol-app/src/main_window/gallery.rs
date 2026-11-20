@@ -107,10 +107,6 @@ pub fn page() -> impl IntoElement {
                 .child(ui::section(label("Section"), move || on.get(), move || on.update(|v| *v = !*v), text("Revealed content").text_sm()))
                 .child(ui::empty(IconName::Monitor, label("No supported monitor found"), None, Some(ui::btn(label("Retry"), Variant::Secondary, Size::Sm, || {}).into_element()))),
         ))
-        .child(group(
-            "Heatmap",
-            ui::heatmap(|| Some((0..crate::exposure::CELLS).map(|i| ((i % 24) as f64 / 23.0 * 0.7 + (i / 24) as f64 / 9.0 * 0.3).min(1.0)).collect()), label("Heatmap")),
-        ))
         .child(group("Toast", wrap().child(ui::btn(label("Info"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Info, "Info toast"))).child(ui::btn(label("Success"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Success, "Saved"))).child(ui::btn(label("Danger"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Danger, "Sent, but 1 value read back differently")))))
         .child(group("Tray panel", view().w(px(ui::tokens::PANEL_W)).h(px(crate::tray::panel_height(5))).border_1().border_color(move || theme().border).rounded(move || ui::tokens::radius_lg()).child(panel::tray_panel())))
 }

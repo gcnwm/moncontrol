@@ -1,9 +1,9 @@
-//! Picture modes (`PageFactory.ModeType`) and the X24 byte-71 conversions
+//! Picture modes (`PageFactory.ModeType`) and the MPG322UR X24 byte-71 conversions
 //! (`ConvertFactory` with model 135, the X50 shared map, verified by the oracle `modemap`).
 
 use serde::{Deserialize, Serialize};
 
-/// The subset of `PageFactory.ModeType` that the X24 maps. Discriminant = list index,
+/// The subset of `PageFactory.ModeType` that the MPG322UR X24 maps. Discriminant = list index,
 /// not the app's enum value (see [`Mode::app_value`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode {

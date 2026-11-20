@@ -1,7 +1,7 @@
 //! Import of a real Gaming Intelligence export (`research/backup/current_config.txt`).
 
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::models::x24::{profiles, Mode};
+use moncontrol_protocol::models::mpg322ur_x24::{profiles, Mode};
 use moncontrol_protocol::profiles::{import_gi_export, ImportError, ModeProfile};
 use std::collections::BTreeSet;
 use std::path::PathBuf;

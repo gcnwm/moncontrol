@@ -4,7 +4,6 @@
 pub mod button;
 pub mod checkbox;
 pub mod dialog;
-pub mod heatmap;
 pub mod icon;
 pub mod icon_button;
 pub mod layout;
@@ -20,7 +19,6 @@ pub mod tooltip;
 
 pub use button::{btn, btn_with, Size, Variant};
 pub use dialog::{ask, Confirm};
-pub use heatmap::heatmap;
 pub use icon::{icon, IconName, IconSize};
 pub use icon_button::icon_btn;
 pub use layout::{badge, banner, empty, row, section, separator, skeleton, spinner, surface, BadgeVariant, BannerVariant};

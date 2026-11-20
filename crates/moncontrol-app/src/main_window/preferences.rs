@@ -1,4 +1,4 @@
-//! Preferences: which settings the tray panel shows (and their order), language, heatmap.
+//! Preferences: which settings the tray panel shows (and their order) and language.
 
 use super::{card_title, title};
 use crate::i18n::{self, group_label, group_order, setting_label, t, Key};
@@ -119,15 +119,6 @@ pub fn page() -> impl IntoElement {
                             .to_string()
                         })
                     },
-                ))
-                .child(ui::row(
-                    0,
-                    None,
-                    || t(Key::HeatmapRecording).into(),
-                    Some(Box::new(|| t(Key::HeatmapIntro).into())),
-                    ui::toggle_switch(Prop::bind(move || s.prefs().exposure_enabled), || t(Key::HeatmapRecording).into(), false, move |on| {
-                        s.update_prefs(|p| p.exposure_enabled = on)
-                    }),
                 )),
         )
         .child(

@@ -4,7 +4,7 @@
 //! * [`model`]: the model registry ([`ModelId`], [`ModelInfo`], [`MODELS`]) and the
 //!   model-independent entry points (snapshot, planning, verification, profile capture).
 //! * [`catalog`], [`plan`], [`profiles`], [`error`]: model-independent types.
-//! * [`models`]: per-model implementations (currently `x24`, the MPG322UR X24).
+//! * [`models`]: per-model implementations (currently `mpg322ur_x24`, the MPG322UR X24).
 //!
 //! No I/O happens here. The HID transport lives in `moncontrol-hid`.
 
