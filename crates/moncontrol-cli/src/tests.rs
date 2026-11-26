@@ -111,6 +111,11 @@ impl FakeCliBackend {
         st.devices.get_mut(path).unwrap().hdr = hdr;
     }
 
+    fn set_value_byte(&self, path: &str, offset: usize, byte: u8) {
+        let mut st = self.state.lock().unwrap();
+        st.devices.get_mut(path).unwrap().values[offset] = byte;
+    }
+
     fn set_mismatch_offsets(&self, path: &str, offsets: Vec<usize>) {
         let mut st = self.state.lock().unwrap();
         st.devices.get_mut(path).unwrap().mismatch_offsets = offsets;
@@ -630,4 +635,43 @@ fn non_utf8_os_args_do_not_panic() {
         let (lists, opens, _, reads, hdrs, applies) = backend.calls();
         assert_eq!((lists, opens, reads, hdrs, applies), (0, 0, 0, 0, 0));
     }
+}
+
+#[test]
+fn multi_icon_detection_and_parent_gated_level() {
+    let backend = FakeCliBackend::single_x24();
+
+    let settings_out = run(&backend, &["settings", "--model", "mpg322ur_qd_oled_x24", "--json"]);
+    assert_eq!(settings_out.code, 0);
+    let vs = parse_single_json(&settings_out);
+    let det = vs["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "multi_icon_detection")
+        .expect("multi_icon_detection must be in catalog");
+    assert_eq!(det["group"], "oled_care");
+    assert_eq!(det["domain"]["kind"], "bool");
+
+    let dry = run(&backend, &["set", "multi_icon_detection", "0", "--json"]);
+    assert_eq!(dry.code, 0);
+    let vd = parse_single_json(&dry);
+    assert_eq!(vd["result"], "dry_run");
+    assert_eq!(vd["plan"]["id"], "multi_icon_detection");
+    assert_eq!(vd["plan"]["value"], 0);
+    let changes = vd["plan"]["wire_changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["offset"], 178);
+    assert_eq!(changes[0]["from"], 0x31);
+    assert_eq!(changes[0]["to"], 0x30);
+    assert_eq!(backend.calls().5, 0);
+
+    backend.set_value_byte("/fake/x24-0", 178, 0x30);
+    let gated = run(&backend, &["set", "multi_icon_level", "1", "--json"]);
+    assert_eq!(gated.code, 3);
+    let vg = parse_single_json(&gated);
+    assert_eq!(vg["error"]["kind"], "refusal");
+    assert_eq!(vg["error"]["refusal"]["code"], "not_available");
+    assert_eq!(vg["error"]["refusal"]["id"], "multi_icon_level");
+    assert_eq!(backend.calls().5, 0);
 }

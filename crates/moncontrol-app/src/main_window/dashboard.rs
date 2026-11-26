@@ -9,8 +9,16 @@ use crate::usage::format_duration;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-const CARE_IDS: &[&str] =
-    &["pixel_shift", "static_screen_detection", "multi_logo_detection", "taskbar_detection", "boundary_detection", "v_split_detection", "auto_dim"];
+const CARE_IDS: &[&str] = &[
+    "pixel_shift",
+    "static_screen_detection",
+    "multi_logo_detection",
+    "taskbar_detection",
+    "boundary_detection",
+    "v_split_detection",
+    "multi_icon_detection",
+    "auto_dim",
+];
 
 pub fn page() -> impl IntoElement {
     view().gap(px(ui::tokens::S4)).child(title(Key::Overview)).child(usage_card()).child(care_card())
@@ -82,7 +90,7 @@ fn care_card() -> impl IntoElement {
                     CARE_IDS
                         .iter()
                         .filter_map(move |id| m.catalog().iter().find(|x| x.id == *id && x.group == "oled_care"))
-                        .filter_map(|x| setting_row(x.id, 0, None, false))
+                        .filter_map(|x| setting_row(x.id, 0, None, true))
                 }))
                 .into_element()
         })

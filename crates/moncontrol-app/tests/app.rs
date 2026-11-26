@@ -31,6 +31,7 @@ fn report(name: &str) -> Vec<u8> {
 struct FakeBackend {
     state: Mutex<(Vec<u8>, Vec<u8>)>,
     writes: AtomicUsize,
+    written_offsets: Mutex<Vec<Vec<usize>>>,
 }
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
@@ -43,15 +44,20 @@ impl FakeBackend {
         FakeBackend {
             state: Mutex::new((values, status)),
             writes: AtomicUsize::new(0),
+            written_offsets: Mutex::new(Vec::new()),
         }
     }
     fn reset(&self) {
         let values = report("x24-presence-all-restored-values.txt");
         let status = report("x24-presence-all-restored-status.txt");
         *self.state.lock().unwrap() = (values, status);
+        self.written_offsets.lock().unwrap().clear();
     }
     fn write_count(&self) -> usize {
         self.writes.load(Ordering::SeqCst)
+    }
+    fn written_offsets(&self) -> Vec<Vec<usize>> {
+        self.written_offsets.lock().unwrap().clone()
     }
     fn snapshot(&self) -> DeviceRead {
         let (v, s) = self.state.lock().unwrap().clone();
@@ -61,6 +67,8 @@ impl FakeBackend {
         if plan.wire_changes.is_empty() {
             return WriteOutcome::NoChange(self.snapshot());
         }
+        let offsets: Vec<usize> = plan.wire_changes.iter().map(|c| c.offset).collect();
+        self.written_offsets.lock().unwrap().push(offsets);
         self.writes.fetch_add(1, Ordering::SeqCst);
         self.state.lock().unwrap().0 = plan.expected_values.clone();
         WriteOutcome::Applied(self.snapshot())
@@ -704,5 +712,108 @@ fn file_picker_errors_surface_danger_toasts_and_cancel_stays_quiet() -> Result<(
     app.idle(Duration::from_millis(200))?;
     assert!(!app.shows("Choose modes to restore"), "{}", shot(&app));
     assert_eq!(app.screen().count("text:/^Couldn't read backup:/")?, err_count);
+    Ok(())
+}
+
+static LAST_MULTI_ICON_LEVEL: Mutex<Option<moncontrol_protocol::SettingView>> = Mutex::new(None);
+
+#[nsh_core::prelude::component]
+fn MainPreviewWithMultiIconProbe() -> impl nsh_core::prelude::IntoElement {
+    use nsh_core::prelude::*;
+    moncontrol_app::store::start();
+    let s = moncontrol_app::store::store();
+    effect(move || {
+        *LAST_MULTI_ICON_LEVEL.lock().unwrap() = s.setting("multi_icon_level");
+    });
+    view()
+        .flex_1()
+        .child(moncontrol_app::main_window::shell())
+        .child(
+            nsh_base::button()
+                .test_id("probe-set-multi-icon-level-1")
+                .w(px(4.0))
+                .h(px(4.0))
+                .on_press(move || s.set_setting("multi_icon_level", 1)),
+        )
+}
+
+#[test]
+fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    *LAST_MULTI_ICON_LEVEL.lock().unwrap() = None;
+
+    let en_prefs = r#"{"language":"en"}"#.to_owned();
+    let mut app = start_with_storage(
+        Root::of::<MainPreviewWithMultiIconProbe>(),
+        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
+        Clock::system(),
+    );
+
+    // 1. Overview (Panel care) exposes multi_icon_detection and its burn-in warning.
+    app.wait_for("text:Panel care")?;
+    app.wait_for("id:multi_icon_detection")?;
+    assert!(app.shows("Multi Icon Detection"), "{}", shot(&app));
+    app.wait_for("id:multi_icon_detection >> text:Off reduces burn-in protection.")?;
+
+    // 2. Monitor settings (OLED care) exposes multi_icon_detection with multi_icon_level underneath it while on.
+    app.press("label:Monitor settings")?;
+    app.wait_for("label:OLED care")?;
+    app.wait_for("id:multi_icon_detection")?;
+    app.wait_for("id:multi_icon_detection >> text:Off reduces burn-in protection.")?;
+    app.wait_for("id:multi_icon_level")?;
+    assert!(app.shows("Multi Icon: Reducing Level"), "{}", shot(&app));
+    app.wait_until("initial multi_icon_level snapshot available and writable", Duration::from_secs(3), |_| {
+        LAST_MULTI_ICON_LEVEL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|v| v.value == 0 && v.available && v.writable)
+    })?;
+
+    // 3. Turning multi_icon_detection off (0) touches only offset 178, hides multi_icon_level,
+    //    marks multi_icon_level !available && !writable in the snapshot, and blocks direct writes.
+    let writes_before = backend.write_count();
+    app.press("label:Multi Icon Detection")?;
+    app.wait_for_gone("id:multi_icon_level", Duration::from_secs(3))?;
+    app.wait_until("multi_icon_level gated off in snapshot", Duration::from_secs(3), |_| {
+        LAST_MULTI_ICON_LEVEL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|v| !v.available && !v.writable)
+    })?;
+    assert_eq!(backend.write_count(), writes_before + 1);
+    assert_eq!(backend.written_offsets(), vec![vec![178]]);
+
+    // Calling store.set_setting("multi_icon_level", 1) while multi_icon_detection == 0 performs zero device writes.
+    app.press("id:probe-set-multi-icon-level-1")?;
+    app.wait_for("text:“Multi Icon: Reducing Level” is not available right now")?;
+    assert_eq!(backend.write_count(), writes_before + 1);
+    assert_eq!(backend.written_offsets(), vec![vec![178]]);
+
+    // 4. Turning multi_icon_detection back on (1) touches only offset 178 and reveals multi_icon_level again.
+    app.press("label:Multi Icon Detection")?;
+    app.wait_for("id:multi_icon_level")?;
+    app.wait_until("multi_icon_level available and writable again", Duration::from_secs(3), |_| {
+        LAST_MULTI_ICON_LEVEL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|v| v.available && v.writable)
+    })?;
+    assert_eq!(backend.write_count(), writes_before + 2);
+    assert_eq!(backend.written_offsets(), vec![vec![178], vec![178]]);
+
+    // 5. Writing multi_icon_level to 1 ("Level 2") succeeds and touches only offset 179.
+    app.press("id:multi_icon_level >> text:Level 2")?;
+    app.wait_until("multi_icon_level written to 1", Duration::from_secs(3), |_| {
+        LAST_MULTI_ICON_LEVEL
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|v| v.value == 1 && v.available && v.writable)
+    })?;
+    assert_eq!(backend.write_count(), writes_before + 3);
+    assert_eq!(backend.written_offsets(), vec![vec![178], vec![178], vec![179]]);
     Ok(())
 }

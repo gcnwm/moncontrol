@@ -259,3 +259,161 @@ fn mode_switch_enforces_catalog_domains() {
     assert_eq!(plan.payload[37], 0xFF);
     assert!(plan.wire_changes.iter().all(|c| c.offset != 37), "{:?}", plan.wire_changes);
 }
+
+#[test]
+fn multi_icon_detection_write_and_parent_gating() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+
+    let (v, s) = pair("x24-presence-all-restored");
+    assert_eq!(v[178], 0x31, "fixture starts with multi_icon_detection=1");
+    assert_eq!(v[179], 0x30, "fixture starts with multi_icon_level=0");
+
+    // 1. Direct writes to multi_icon_detection (0 and 1) touch only offset 178 with zero effects.
+    let plan_off = plan_set(&v, &s, SDR, "multi_icon_detection", 0, false).unwrap();
+    assert!(plan_off.effects.is_empty());
+    assert_eq!(plan_off.wire_changes.len(), 1);
+    assert_eq!(plan_off.wire_changes[0].offset, 178);
+    assert_eq!(plan_off.wire_changes[0].from, 0x31);
+    assert_eq!(plan_off.wire_changes[0].to, 0x30);
+    assert!(verify(&plan_off, &plan_off.expected_values).is_empty());
+    assert_eq!(verify(&plan_off, &v), vec![178]);
+
+    let mut v_off = v;
+    v_off[178] = 0x30;
+    let plan_on = plan_set(&v_off, &s, SDR, "multi_icon_detection", 1, false).unwrap();
+    assert!(plan_on.effects.is_empty());
+    assert_eq!(plan_on.wire_changes.len(), 1);
+    assert_eq!(plan_on.wire_changes[0].offset, 178);
+    assert_eq!(plan_on.wire_changes[0].from, 0x30);
+    assert_eq!(plan_on.wire_changes[0].to, 0x31);
+    assert!(verify(&plan_on, &plan_on.expected_values).is_empty());
+    assert_eq!(verify(&plan_on, &v_off), vec![178]);
+
+    assert_eq!(
+        plan_set(&v, &s, SDR, "multi_icon_detection", -1, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "multi_icon_detection", value: -1 }
+    );
+    assert_eq!(
+        plan_set(&v, &s, SDR, "multi_icon_detection", 2, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "multi_icon_detection", value: 2 }
+    );
+
+    // 2. With multi_icon_detection == 0, multi_icon_level is unavailable while parent remains writable.
+    let snap = snapshot(&v_off, &s).unwrap();
+    let parent = snap.iter().find(|x| x.id == "multi_icon_detection").unwrap();
+    let child = snap.iter().find(|x| x.id == "multi_icon_level").unwrap();
+    assert!(parent.available && parent.writable);
+    assert!(!child.available && !child.writable);
+
+    assert_eq!(
+        plan_set(&v_off, &s, SDR, "multi_icon_level", 1, true).unwrap_err(),
+        Refusal::NotAvailable { id: "multi_icon_level" }
+    );
+    assert_eq!(
+        plan_set(&v_off, &s, SDR, "multi_icon_level", 99, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "multi_icon_level", value: 99 }
+    );
+
+    // 3. Mode-switch parent gating and domain enforcement.
+    let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    let with_multi_icon = |det: i32, lvl: i32| {
+        let mut p = fps.clone();
+        p.data["cmds"]["MSIOLEDCare.MultiIconDetection"] = json!([det, true, true]);
+        p.data["cmds"]["MSIOLEDCare.MultiIconDetectionReducingLevel"] = json!([lvl, true, true]);
+        p
+    };
+
+    // cur (178=0, 179=0) + target (178=0, 179=2) -> NotAvailable
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 2), true).unwrap_err(),
+        Refusal::NotAvailable { id: "multi_icon_level" }
+    );
+    // cur (178=1, 179=0) + target (178=0, 179=2) -> NotAvailable
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &with_multi_icon(0, 2), true).unwrap_err(),
+        Refusal::NotAvailable { id: "multi_icon_level" }
+    );
+    // cur (178=0, 179=0) + target (178=0, 179=99) -> OutOfDomain
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 99), true).unwrap_err(),
+        Refusal::OutOfDomain { id: "multi_icon_level", value: 99 }
+    );
+    // cur (178=0, 179=0) + target (178=0, 179=0) -> Ok, offset 179 not in wire_changes
+    let same_off = MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 0), true).unwrap();
+    assert!(same_off.wire_changes.iter().all(|c| c.offset != 179), "{:?}", same_off.wire_changes);
+    // cur (178=0, 179=0) + target (178=1, 179=2) -> Ok, both offsets 178 and 179 written cleanly
+    let enable_and_set = MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(1, 2), true).unwrap();
+    assert!(enable_and_set.wire_changes.iter().any(|c| c.offset == 178 && c.from == 0x30 && c.to == 0x31));
+    assert!(enable_and_set.wire_changes.iter().any(|c| c.offset == 179 && c.from == 0x30 && c.to == 0x32));
+    assert!(MPG322UR_X24.verify(&enable_and_set, &enable_and_set.expected_values).is_empty());
+}
+
+#[test]
+fn oled_care_and_pip_parent_gates_enforced() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+
+    // 1. x24-presence-all-restored (pip == 0): PIP children unavailable and refused.
+    let (v, s) = pair("x24-presence-all-restored");
+    let snap_off = snapshot(&v, &s).unwrap();
+    assert_eq!(snap_off.iter().find(|x| x.id == "pip").unwrap().value, 0);
+    for id in ["pip_size", "pip_ratio", "pip_position"] {
+        let view = snap_off.iter().find(|x| x.id == id).unwrap();
+        assert!(!view.available && !view.writable, "{id} should be unavailable when pip == 0");
+        assert_eq!(
+            plan_set(&v, &s, SDR, id, 1, true).unwrap_err(),
+            Refusal::NotAvailable { id },
+            "{id}"
+        );
+    }
+
+    // Mode switch with adaptive_sync=1, pip=1, pip_size=2: interlock clears pip to 0, so mutating pip_size is refused.
+    let mut fps_pip = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    fps_pip.data["cmds"]["Gaming.AdaptiveSync"] = json!([1, true, true]);
+    fps_pip.data["cmds"]["PIPPBP.PIPSwitch"] = json!([1, true, true]);
+    fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([2, true, true]);
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap_err(),
+        Refusal::NotAvailable { id: "pip_size" }
+    );
+
+    // 2. x24-pip-on (pip == 1): PIP children are available/writable in snapshot and pass the
+    // parent gate in plan_set (hitting pre_send_sync's PreliminaryWriteRequired for HDMI2_1+PIP,
+    // never NotAvailable).
+    let (pv, ps) = pair("x24-pip-on");
+    let snap_on = snapshot(&pv, &ps).unwrap();
+    assert_eq!(snap_on.iter().find(|x| x.id == "pip").unwrap().value, 1);
+    for (id, val) in [("pip_size", 2), ("pip_ratio", 1), ("pip_position", 1)] {
+        let view = snap_on.iter().find(|x| x.id == id).unwrap();
+        assert!(view.available && view.writable, "{id} should be available when pip == 1");
+        assert_eq!(
+            plan_set(&pv, &ps, SDR, id, val, true).unwrap_err(),
+            Refusal::PreliminaryWriteRequired,
+            "{id}={val} should pass parent gate on x24-pip-on"
+        );
+    }
+
+    // 3. With static_screen_detection == 1: static_screen_level is available and plan_set succeeds.
+    assert!(plan_set(&v, &s, SDR, "static_screen_level", 3, false).is_ok());
+
+    // 4. With static_screen_detection == 0 (offset 115 = 0x30): static_screen_level is unavailable everywhere.
+    let mut v_static_off = v;
+    v_static_off[115] = 0x30;
+    let snap_static = snapshot(&v_static_off, &s).unwrap();
+    let static_lvl = snap_static.iter().find(|x| x.id == "static_screen_level").unwrap();
+    assert!(!static_lvl.available && !static_lvl.writable);
+    assert_eq!(
+        plan_set(&v_static_off, &s, SDR, "static_screen_level", 3, true).unwrap_err(),
+        Refusal::NotAvailable { id: "static_screen_level" }
+    );
+    let mut fps_static = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([0, true, true]);
+    fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap_err(),
+        Refusal::NotAvailable { id: "static_screen_level" }
+    );
+}

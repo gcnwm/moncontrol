@@ -162,7 +162,7 @@ pub fn error_text(e: &DeviceError) -> String {
 pub fn refusal_text(r: &Refusal) -> String {
     match r {
         Refusal::HdrActive => t(Key::HdrActive).into(),
-        Refusal::NotAvailable { .. } => t(Key::NotAvailable).into(),
+        Refusal::NotAvailable { id } => tf(Key::SettingNotAvailable, &[("label", &setting_label(id, i18n::current()))]),
         Refusal::ModeUnavailable { .. } => t(Key::ModeUnavailable).into(),
         Refusal::WrongModel { .. } => t(Key::WrongModel).into(),
         other => other.to_string(),

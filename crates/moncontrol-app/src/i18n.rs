@@ -56,6 +56,7 @@ keys! {
     Unsupported => "此型号不支持该操作", "This model does not support that";
     HdrActive => "HDR 开启时不能修改设置", "Settings can't be changed while HDR is on";
     NotAvailable => "该设置在当前模式下不可用", "Not available in the current mode";
+    SettingNotAvailable => "“{label}”当前不可用", "“{label}” is not available right now";
     ModeUnavailable => "当前无法切换到该模式", "Can't switch to that mode now";
     WrongModel => "该配置属于其他型号", "That profile is for another model";
     Mismatch => "已发送，但读回有 {n} 处与预期不同", "Sent, but {n} values read back differently";
@@ -218,6 +219,7 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("boundary_level", "边界：降低等级"),
     ("v_split_detection", "垂直分屏检测"),
     ("v_split_level", "垂直分屏：降低等级"),
+    ("multi_icon_detection", "多图标检测"),
     ("multi_icon_level", "多图标：降低等级"),
     ("auto_dim", "Auto DIM 控制"),
     ("auto_dim_start", "Auto DIM：开始速度"),
@@ -316,6 +318,19 @@ pub fn setting_label(id: &str, lang: Lang) -> String {
     .to_string()
 }
 
+pub fn setting_note(id: &str, lang: Lang) -> Option<&'static str> {
+    let en = moncontrol_protocol::MODELS
+        .iter()
+        .flat_map(|m| m.id.catalog())
+        .find(|s| s.id == id)
+        .map(|s| s.notes)
+        .filter(|n| !n.is_empty())?;
+    Some(match (en, lang) {
+        ("Off reduces burn-in protection.", Lang::Zh) => "关闭会降低防烧屏保护",
+        (en, _) => en,
+    })
+}
+
 /// The label of option `value` of setting `id` (enum domains), else the number.
 pub fn option_label(id: &str, value: i32, lang: Lang) -> String {
     use moncontrol_protocol::catalog::Domain;
@@ -384,6 +399,8 @@ mod tests {
         assert_eq!(option_label("multi_logo_level", 0, Lang::Zh), "等级 1");
         assert_eq!(option_label("color_temperature", 5, Lang::Zh), "自定义");
         assert_eq!(mode_label("premium_color", Lang::Zh), "高级感配色");
+        assert_eq!(setting_note("multi_icon_detection", Lang::En), Some("Off reduces burn-in protection."));
+        assert_eq!(setting_note("multi_icon_detection", Lang::Zh), Some("关闭会降低防烧屏保护"));
     }
 
     #[test]

@@ -58,12 +58,28 @@ pub fn read_setting(t: Target, p: &Profile) -> i32 {
     }
 }
 
-/// Whether the app would currently write this field (i.e. not 0xFF).
-pub fn setting_available(t: Target, p: &Profile) -> bool {
+/// Whether the wire layer enables this field (i.e. not 0xFF).
+fn field_wire_enabled(t: Target, p: &Profile) -> bool {
     match t {
         Target::Cmd(c) => p.enabled(c),
         Target::Num(_) => true,
     }
+}
+
+/// Whether any protocol-level parent gate for `id` is currently satisfied in `p`.
+fn parent_active(id: &str, p: &Profile) -> bool {
+    let Some((parent_id, req)) = settings::parent_gate(id) else {
+        return true;
+    };
+    let Some((ps, pt)) = settings::find(parent_id) else {
+        return false;
+    };
+    setting_available(ps.id, pt, p) && read_setting(pt, p) == req
+}
+
+/// Whether the setting is currently available (wire-enabled and its parent gate, if any, is active).
+pub fn setting_available(id: &str, t: Target, p: &Profile) -> bool {
+    field_wire_enabled(t, p) && parent_active(id, p)
 }
 
 fn effects(before: &Profile, after: &Profile, except: &str) -> Vec<Effect> {
@@ -152,7 +168,7 @@ pub fn plan_set(
     hdr_refusal(status, ctx)?;
 
     let (before, _) = load_state(values, status)?;
-    if !setting_available(target, &before) {
+    if !setting_available(s.id, target, &before) {
         return Err(Refusal::NotAvailable { id: s.id });
     }
     let (mut p, mut modes): (Profile, ModeList) = load_state(values, status)?;
@@ -178,12 +194,24 @@ pub fn plan_set(
 
 fn check_domains(availability: &Profile, values: &Profile) -> Result<(), Refusal> {
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
-        if s.risk == Risk::Blocked || !setting_available(t, availability) {
+        if s.risk == Risk::Blocked || !field_wire_enabled(t, availability) {
             continue;
         }
         let v = read_setting(t, values);
         if !s.domain.contains(v) {
             return Err(Refusal::OutOfDomain { id: s.id, value: v });
+        }
+    }
+    Ok(())
+}
+
+fn check_parent_gates(before: &Profile, after: &Profile) -> Result<(), Refusal> {
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        if s.risk == Risk::Blocked {
+            continue;
+        }
+        if !parent_active(s.id, after) && read_setting(t, after) != read_setting(t, before) {
+            return Err(Refusal::NotAvailable { id: s.id });
         }
     }
     Ok(())
@@ -230,6 +258,7 @@ pub fn plan_switch_mode(
         p.set_enabled(IMAGE_DISPLAY_HDR, false);
     }
     check_domains(&p, &p)?;
+    check_parent_gates(&cur, &p)?;
     let payload = codec::build_values(&p)?;
     refuse_two_step(&p, values, status)?;
     let wire_changes = review(values, &payload, true)?;
@@ -262,7 +291,7 @@ pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, 
         .zip(TARGETS)
         .map(|(s, &t)| {
             let v = read_setting(t, &p);
-            let available = setting_available(t, &p);
+            let available = setting_available(s.id, t, &p);
             SettingView {
                 id: s.id,
                 label: s.label,

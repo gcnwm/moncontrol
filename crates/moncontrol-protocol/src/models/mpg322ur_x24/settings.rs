@@ -123,6 +123,7 @@ table! {
     s!("boundary_level", "Boundary: Reducing Level", "oled_care", C(MSIOLEDCARE_BOUNDARY_DETECTION_REDUCING_LEVEL), Domain::Enum { options: LEVEL4 }, Safe, EndpointsObserved, 1, "UI level 1..4 = protocol 0..3."),
     s!("v_split_detection", "V-Split Detection", "oled_care", C(MSIOLEDCARE_V_SPLIT_DETECTION), ON_OFF, Safe, AllValuesObserved, 0, ""),
     s!("v_split_level", "V-Split: Reducing Level", "oled_care", C(MSIOLEDCARE_V_SPLIT_DETECTION_REDUCING_LEVEL), Domain::Enum { options: LEVEL4 }, Safe, EndpointsObserved, 1, "UI level 1..4 = protocol 0..3."),
+    s!("multi_icon_detection", "Multi Icon Detection", "oled_care", C(MSIOLEDCARE_MULTI_ICON_DETECTION), ON_OFF, Safe, AllValuesObserved, 0, "Off reduces burn-in protection."),
     s!("multi_icon_level", "Multi Icon: Reducing Level", "oled_care", C(MSIOLEDCARE_MULTI_ICON_DETECTION_REDUCING_LEVEL),
         Domain::Enum { options: &[(0, "Level 1"), (1, "Level 2"), (2, "Level 3")] }, Safe, AllValuesObserved, 1, "UI level 1..3 = protocol 0..2."),
     s!("auto_dim", "Auto DIM Control", "oled_care", C(MSIOLEDCARE_AUTO_DIMCONTROL), ON_OFF, Safe, AllValuesObserved, 0, ""),
@@ -166,4 +167,22 @@ table! {
 
 pub fn find(id: &str) -> Option<(&'static SettingInfo, Target)> {
     SETTINGS.iter().position(|s| s.id == id).map(|i| (&SETTINGS[i], TARGETS[i]))
+}
+
+/// Protocol-level parent-state gate for child settings that have no status byte of their
+/// own in `SyncStatusToProfile` and are disabled when their parent switch is off.
+pub fn parent_gate(id: &str) -> Option<(&'static str, i32)> {
+    match id {
+        "multi_icon_level" => Some(("multi_icon_detection", 1)),
+        "static_screen_start" | "static_screen_required" | "static_screen_level" => {
+            Some(("static_screen_detection", 1))
+        }
+        "multi_logo_level" => Some(("multi_logo_detection", 1)),
+        "taskbar_level" => Some(("taskbar_detection", 1)),
+        "boundary_level" => Some(("boundary_detection", 1)),
+        "v_split_level" => Some(("v_split_detection", 1)),
+        "auto_dim_start" | "auto_dim_reduce" | "auto_dim_level" => Some(("auto_dim", 1)),
+        "pip_size" | "pip_ratio" | "pip_position" => Some(("pip", 1)),
+        _ => None,
+    }
 }

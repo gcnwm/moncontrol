@@ -119,7 +119,7 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
 pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_notes: bool) -> Option<View> {
     let domain = domain_of(id)?;
     let s = store();
-    let notes = store().model().and_then(|m| m.catalog().iter().find(|x| x.id == id).map(|x| x.notes)).filter(|n| show_notes && !n.is_empty());
+    let has_notes = show_notes && i18n::setting_note(id, i18n::Lang::En).is_some();
     let writable = move || s.setting(id).is_some_and(|v| v.writable);
     let trailing = view()
         .flex_row()
@@ -137,6 +137,9 @@ pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_not
                     .text_color(move || theme().muted_foreground)
             }),
         );
-    let description: Option<Box<dyn Fn() -> SharedString>> = notes.map(|n| Box::new(move || SharedString::from(n)) as Box<dyn Fn() -> SharedString>);
+    let description: Option<Box<dyn Fn() -> SharedString>> = has_notes.then(|| {
+        Box::new(move || i18n::setting_note(id, i18n::current()).unwrap_or_default().into())
+            as Box<dyn Fn() -> SharedString>
+    });
     Some(ui::row(level, icon, move || setting_label(id, i18n::current()).into(), description, trailing).test_id(id))
 }

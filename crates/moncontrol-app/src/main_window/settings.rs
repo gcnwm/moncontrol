@@ -16,6 +16,7 @@ pub const CHILDREN: &[(&str, &[&str])] = &[
     ("taskbar_detection", &["taskbar_level"]),
     ("boundary_detection", &["boundary_level"]),
     ("v_split_detection", &["v_split_level"]),
+    ("multi_icon_detection", &["multi_icon_level"]),
     ("auto_dim", &["auto_dim_start", "auto_dim_reduce", "auto_dim_level"]),
     (
         "crosshair",
