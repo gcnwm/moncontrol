@@ -198,13 +198,27 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("crosshair_y", "准星 Y"),
     ("alarm_clock", "闹钟"),
     ("alarm_clock_preset", "闹钟预设"),
+    ("alarm_clock_min_1", "闹钟 1：分钟"),
+    ("alarm_clock_sec_1", "闹钟 1：秒"),
+    ("alarm_clock_min_2", "闹钟 2：分钟"),
+    ("alarm_clock_sec_2", "闹钟 2：秒"),
+    ("alarm_clock_min_3", "闹钟 3：分钟"),
+    ("alarm_clock_sec_3", "闹钟 3：秒"),
+    ("alarm_clock_min_4", "闹钟 4：分钟"),
+    ("alarm_clock_sec_4", "闹钟 4：秒"),
     ("alarm_clock_position", "闹钟位置"),
+    ("alarm_clock_x", "闹钟 X"),
+    ("alarm_clock_y", "闹钟 Y"),
     ("refresh_rate_overlay", "刷新率显示"),
     ("refresh_rate_position", "刷新率位置"),
+    ("refresh_rate_x", "刷新率 X"),
+    ("refresh_rate_y", "刷新率 Y"),
     ("pip", "画中画"),
     ("pip_size", "画中画大小"),
     ("pip_ratio", "画中画比例"),
     ("pip_position", "画中画位置"),
+    ("pip_x", "画中画 X"),
+    ("pip_y", "画中画 Y"),
     ("pixel_shift", "像素偏移"),
     ("protect_notice", "面板保护提醒"),
     ("static_screen_detection", "静态画面检测"),
@@ -226,6 +240,7 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("auto_dim_reduce", "Auto DIM：降低速度"),
     ("auto_dim_level", "Auto DIM：降低等级"),
     ("ai_brightness", "AI 亮度"),
+    ("ai_brightness_custom", "AI 亮度级别"),
     ("ai_light_sensor", "AI 光线感应"),
     ("osd_transparency", "OSD 透明度"),
     ("osd_timeout", "OSD 显示时间"),
@@ -233,6 +248,8 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("osd_y", "OSD 垂直位置"),
     ("info_on_screen", "屏幕信息"),
     ("power_led", "电源指示灯"),
+    ("rgb_led", "RGB 灯效开关"),
+    ("rgb_brightness", "RGB 亮度"),
     ("auto_scan", "自动扫描输入"),
     ("hdmi_cec", "HDMI CEC"),
     ("ultra_low_power", "超低功耗"),
@@ -327,6 +344,14 @@ pub fn setting_note(id: &str, lang: Lang) -> Option<&'static str> {
         .filter(|n| !n.is_empty())?;
     Some(match (en, lang) {
         ("Off reduces burn-in protection.", Lang::Zh) => "关闭会降低防烧屏保护",
+        ("Only active when AI Brightness is Custom.", Lang::Zh) => "仅在 AI 亮度为“自定义”时生效。",
+        ("Only active when Alarm Clock is on and Position is Custom.", Lang::Zh) => "仅在闹钟开启且位置为“自定义”时生效。",
+        ("Only active when Refresh Rate Overlay is on and Position is Custom.", Lang::Zh) => "仅在刷新率显示开启且位置为“自定义”时生效。",
+        ("Only active when PIP is on and Position is Custom.", Lang::Zh) => "仅在画中画开启且位置为“自定义”时生效。",
+        ("Basic monitor LED switch (Glow Sync excluded); RGB effects are managed separately.", Lang::Zh) => {
+            "显示器基础灯效开关（不含 Glow Sync）；RGB 光效由灯效控制程序单独管理。"
+        }
+        ("Only active when RGB LED is on.", Lang::Zh) => "仅在 RGB 灯效开启时生效。",
         (en, _) => en,
     })
 }
@@ -401,6 +426,19 @@ mod tests {
         assert_eq!(mode_label("premium_color", Lang::Zh), "高级感配色");
         assert_eq!(setting_note("multi_icon_detection", Lang::En), Some("Off reduces burn-in protection."));
         assert_eq!(setting_note("multi_icon_detection", Lang::Zh), Some("关闭会降低防烧屏保护"));
+        for (id, zh) in [
+            ("ai_brightness_custom", "仅在 AI 亮度为“自定义”时生效。"),
+            ("alarm_clock_x", "仅在闹钟开启且位置为“自定义”时生效。"),
+            ("refresh_rate_x", "仅在刷新率显示开启且位置为“自定义”时生效。"),
+            ("pip_x", "仅在画中画开启且位置为“自定义”时生效。"),
+            ("rgb_led", "显示器基础灯效开关（不含 Glow Sync）；RGB 光效由灯效控制程序单独管理。"),
+            ("rgb_brightness", "仅在 RGB 灯效开启时生效。"),
+        ] {
+            let en = setting_note(id, Lang::En).expect(id);
+            let got = setting_note(id, Lang::Zh).expect(id);
+            assert_eq!(got, zh, "{id}");
+            assert_ne!(got, en, "{id} should be translated in Chinese");
+        }
     }
 
     #[test]

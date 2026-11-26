@@ -9,10 +9,13 @@
 //! [`SETTINGS`] (model-independent description) and [`TARGETS`] (where the value lives in
 //! the MPG322UR X24 profile) are parallel: entry `i` of one describes entry `i` of the other.
 
+use std::ops::Range;
+
+use super::codec::{self, Payload};
 use super::fields::{cmd::*, num::*, Cmd, Num};
 use crate::catalog::{Domain, Evidence, Risk, SettingInfo};
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Cmd(Cmd),
     Num(Num),
@@ -97,9 +100,21 @@ table! {
     s!("crosshair_y", "Crosshair Y", "gaming", N(GAMING_SCREEN_ASSISTANCE_PY), Domain::Position { max: 2160 }, Safe, UiDomain, 0, ""),
     s!("alarm_clock", "Alarm Clock", "gaming", C(GAMING_GAME_TIMER), ON_OFF, Safe, AllValuesObserved, 0, ""),
     s!("alarm_clock_preset", "Alarm Clock Preset", "gaming", N(GAMING_GAME_TIMER_SELECTED_INDEX), Domain::Range { min: 1, max: 4 }, Safe, AllValuesObserved, 0, "1-based preset slot."),
+    s!("alarm_clock_min_1", "Alarm Slot 1: Minutes", "gaming", N(GAMING_GAME_MIN_TIME1), Domain::Range { min: 0, max: 99 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_sec_1", "Alarm Slot 1: Seconds", "gaming", N(GAMING_GAME_SEC_TIME1), Domain::Range { min: 0, max: 59 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_min_2", "Alarm Slot 2: Minutes", "gaming", N(GAMING_GAME_MIN_TIME2), Domain::Range { min: 0, max: 99 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_sec_2", "Alarm Slot 2: Seconds", "gaming", N(GAMING_GAME_SEC_TIME2), Domain::Range { min: 0, max: 59 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_min_3", "Alarm Slot 3: Minutes", "gaming", N(GAMING_GAME_MIN_TIME3), Domain::Range { min: 0, max: 99 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_sec_3", "Alarm Slot 3: Seconds", "gaming", N(GAMING_GAME_SEC_TIME3), Domain::Range { min: 0, max: 59 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_min_4", "Alarm Slot 4: Minutes", "gaming", N(GAMING_GAME_MIN_TIME4), Domain::Range { min: 0, max: 99 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_sec_4", "Alarm Slot 4: Seconds", "gaming", N(GAMING_GAME_SEC_TIME4), Domain::Range { min: 0, max: 59 }, Safe, UiDomain, 0, ""),
     s!("alarm_clock_position", "Alarm Clock Position", "gaming", C(GAMING_GAME_TIMER_COUNTER_LOC), Domain::Enum { options: CORNER4 }, Safe, UiDomain, 0, ""),
+    s!("alarm_clock_x", "Alarm Clock X", "gaming", N(GAMING_ALARM_CLOCK_PX), Domain::Position { max: 298 }, Safe, UiDomain, 0, "Only active when Alarm Clock is on and Position is Custom."),
+    s!("alarm_clock_y", "Alarm Clock Y", "gaming", N(GAMING_ALARM_CLOCK_PY), Domain::Position { max: 114 }, Safe, UiDomain, 0, "Only active when Alarm Clock is on and Position is Custom."),
     s!("refresh_rate_overlay", "Refresh Rate Overlay", "gaming", C(GAMING_FPSCOUNTER), ON_OFF, Safe, AllValuesObserved, 0, ""),
     s!("refresh_rate_position", "Refresh Rate Position", "gaming", C(GAMING_FPSCOUNTER_LOC), Domain::Enum { options: CORNER4 }, Safe, AllValuesObserved, 0, ""),
+    s!("refresh_rate_x", "Refresh Rate X", "gaming", N(GAMING_REFRESH_RATE_PX), Domain::Position { max: 304 }, Safe, UiDomain, 0, "Only active when Refresh Rate Overlay is on and Position is Custom."),
+    s!("refresh_rate_y", "Refresh Rate Y", "gaming", N(GAMING_REFRESH_RATE_PY), Domain::Position { max: 114 }, Safe, UiDomain, 0, "Only active when Refresh Rate Overlay is on and Position is Custom."),
 
     // ---- PIP ----
     s!("pip", "PIP", "pip", C(PIPPBP_PIPSWITCH), ON_OFF, SideEffects, AllValuesObserved, 0,
@@ -107,6 +122,8 @@ table! {
     s!("pip_size", "PIP Size", "pip", C(PIPPBP_PIPSIZE), Domain::Enum { options: &[(0, "Small"), (1, "Medium"), (2, "Large")] }, Safe, AllValuesObserved, 0, ""),
     s!("pip_ratio", "PIP Ratio", "pip", C(PIPPBP_PIPRATIO), Domain::Enum { options: &[(0, "Auto"), (1, "Full screen")] }, Safe, AllValuesObserved, 0, ""),
     s!("pip_position", "PIP Position", "pip", C(PIPPBP_PIPLOC), Domain::Enum { options: CORNER4 }, Safe, AllValuesObserved, 0, ""),
+    s!("pip_x", "PIP X", "pip", N(PIPPBP_PIPPX), Domain::Position { max: 100 }, Safe, UiDomain, 0, "Only active when PIP is on and Position is Custom."),
+    s!("pip_y", "PIP Y", "pip", N(PIPPBP_PIPPY), Domain::Position { max: 100 }, Safe, UiDomain, 0, "Only active when PIP is on and Position is Custom."),
 
     // ---- OLED care ----
     s!("pixel_shift", "Pixel Shift", "oled_care", C(MSIOLEDCARE_PIXEL_SHIFT), Domain::Enum { options: &[(0, "Slow"), (1, "Normal"), (2, "Fast")] }, Safe, AllValuesObserved, 0, ""),
@@ -134,6 +151,7 @@ table! {
     // ---- AI / presence ----
     s!("ai_brightness", "AI Brightness", "ai", C(GAMING_AIBRIGHTNESS), Domain::Enum { options: &[(0, "Off"), (1, "Auto"), (2, "Custom")] }, SideEffects, AllValuesObserved, 0,
         "Auto/Custom takes over manual brightness and switches Adaptive Dim off."),
+    s!("ai_brightness_custom", "AI Brightness Level", "ai", C(GAMING_AIBRIGHTNESS_CUSTOM), PCT, Safe, UiDomain, 0, "Only active when AI Brightness is Custom."),
     s!("ai_light_sensor", "AI Light Sensor", "ai", C(GAMING_AILIGHT_SENSOR), ON_OFF, SideEffects, AllValuesObserved, 0,
         "On forces Color Temperature to Custom and disables Contrast, Low Blue Light and the HDR/AdobeRGB/DisplayP3 modes."),
 
@@ -145,6 +163,8 @@ table! {
     s!("osd_y", "OSD Position Y", "system", N(GLOBAL_OSDPOSITION_Y), POS_OSD, Safe, UiDomain, 0, ""),
     s!("info_on_screen", "Info On Screen", "system", C(GLOBAL_INFORMATION), ON_OFF, Safe, AllValuesObserved, 0, ""),
     s!("power_led", "Power LED", "system", C(GLOBAL_POWER_LED), ON_OFF, Safe, AllValuesObserved, 0, ""),
+    s!("rgb_led", "RGB LED", "system", C(GLOBAL_MYSTIC_LIGHT), ON_OFF, Safe, AllValuesObserved, 0, "Basic monitor LED switch (Glow Sync excluded); RGB effects are managed separately."),
+    s!("rgb_brightness", "RGB Brightness", "system", C(GLOBAL_RGBBRIGHTNESS), Domain::Enum { options: &[(20, "20%"), (40, "40%"), (60, "60%"), (80, "80%"), (100, "100%")] }, Safe, UiDomain, 0, "Only active when RGB LED is on."),
     s!("auto_scan", "Input Auto Scan", "system", C(GLOBAL_AUTOSCAN), ON_OFF, Safe, AllValuesObserved, 0, ""),
     s!("hdmi_cec", "HDMI CEC", "system", C(GLOBAL_HDMICEC), ON_OFF, Safe, AllValuesObserved, 0, ""),
     s!("ultra_low_power", "Ultra Low Power", "system", C(GLOBAL_ULTRA_LOW_POWER), ON_OFF, Safe, AllValuesObserved, 0, "Standby behaviour change; wake path not tested."),
@@ -169,20 +189,157 @@ pub fn find(id: &str) -> Option<(&'static SettingInfo, Target)> {
     SETTINGS.iter().position(|s| s.id == id).map(|i| (&SETTINGS[i], TARGETS[i]))
 }
 
-/// Protocol-level parent-state gate for child settings that have no status byte of their
-/// own in `SyncStatusToProfile` and are disabled when their parent switch is off.
-pub fn parent_gate(id: &str) -> Option<(&'static str, i32)> {
+/// Protocol-level parent-state gates for child settings that have no status byte of their
+/// own in `SyncStatusToProfile` and are only active when all parent predicates hold.
+pub fn parent_gates(id: &str) -> &'static [(&'static str, i32)] {
     match id {
-        "multi_icon_level" => Some(("multi_icon_detection", 1)),
+        "multi_icon_level" => &[("multi_icon_detection", 1)],
         "static_screen_start" | "static_screen_required" | "static_screen_level" => {
-            Some(("static_screen_detection", 1))
+            &[("static_screen_detection", 1)]
         }
-        "multi_logo_level" => Some(("multi_logo_detection", 1)),
-        "taskbar_level" => Some(("taskbar_detection", 1)),
-        "boundary_level" => Some(("boundary_detection", 1)),
-        "v_split_level" => Some(("v_split_detection", 1)),
-        "auto_dim_start" | "auto_dim_reduce" | "auto_dim_level" => Some(("auto_dim", 1)),
-        "pip_size" | "pip_ratio" | "pip_position" => Some(("pip", 1)),
-        _ => None,
+        "multi_logo_level" => &[("multi_logo_detection", 1)],
+        "taskbar_level" => &[("taskbar_detection", 1)],
+        "boundary_level" => &[("boundary_detection", 1)],
+        "v_split_level" => &[("v_split_detection", 1)],
+        "auto_dim_start" | "auto_dim_reduce" | "auto_dim_level" => &[("auto_dim", 1)],
+        "pip_size" | "pip_ratio" | "pip_position" => &[("pip", 1)],
+        "pip_x" | "pip_y" => &[("pip", 1), ("pip_position", 4)],
+        "alarm_clock_x" | "alarm_clock_y" => &[("alarm_clock", 1), ("alarm_clock_position", 4)],
+        "refresh_rate_x" | "refresh_rate_y" => {
+            &[("refresh_rate_overlay", 1), ("refresh_rate_position", 4)]
+        }
+        "ai_brightness_custom" => &[("ai_brightness", 2)],
+        "rgb_brightness" => &[("rgb_led", 1)],
+        _ => &[],
+    }
+}
+
+/// Byte span of a catalogued target inside the 256-byte combined values report (`5b001q`).
+pub fn wire_span(t: Target) -> Range<usize> {
+    match t {
+        Target::Cmd(GAMING_AICROSSHAIR_SWITCH) => 6..7,
+        Target::Cmd(GAMING_CROSSHAIR) => 7..8,
+        Target::Cmd(GAMING_AICROSSHAIR_COLOR) => 8..9,
+        Target::Cmd(GAMING_AICROSSHAIR_ICON_SIZE) => 12..13,
+        Target::Num(GAMING_SCREEN_ASSISTANCE_PX) => 13..17,
+        Target::Num(GAMING_SCREEN_ASSISTANCE_PY) => 17..21,
+        Target::Cmd(GAMING_AI_VISION) => 21..22,
+        Target::Cmd(GAMING_AICARE_SENSOR) => 22..23,
+        Target::Cmd(GAMING_AIBRIGHTNESS) => 29..30,
+        Target::Cmd(GAMING_AIBRIGHTNESS_CUSTOM) => 30..31,
+        Target::Cmd(GAMING_AILIGHT_SENSOR) => 31..32,
+        Target::Cmd(GAMING_KVM_UPSTREAM) => 32..33,
+        Target::Cmd(PERFESSIONAL_IMAGE_ANTI_BLUR) => 34..35,
+        Target::Cmd(GAMING_OPTIX_SCOPE) => 35..36,
+        Target::Cmd(GAMING_OPTIX_SCOPE_RATIO) => 36..37,
+        Target::Cmd(IMAGE_DISPLAY_HDR) => 37..38,
+        Target::Cmd(GAMING_DSC) => 38..39,
+        Target::Cmd(GAMING_ADAPTIVE_SYNC) => 40..41,
+        Target::Cmd(GAMING_GAME_TIMER) => 41..42,
+        Target::Num(GAMING_GAME_MIN_TIME1) => 42..43,
+        Target::Num(GAMING_GAME_SEC_TIME1) => 43..44,
+        Target::Num(GAMING_GAME_MIN_TIME2) => 44..45,
+        Target::Num(GAMING_GAME_SEC_TIME2) => 45..46,
+        Target::Num(GAMING_GAME_MIN_TIME3) => 46..47,
+        Target::Num(GAMING_GAME_SEC_TIME3) => 47..48,
+        Target::Num(GAMING_GAME_MIN_TIME4) => 48..49,
+        Target::Num(GAMING_GAME_SEC_TIME4) => 49..50,
+        Target::Num(GAMING_GAME_TIMER_SELECTED_INDEX) => 50..51,
+        Target::Cmd(GAMING_GAME_TIMER_COUNTER_LOC) => 51..52,
+        Target::Num(GAMING_ALARM_CLOCK_PX) => 52..56,
+        Target::Num(GAMING_ALARM_CLOCK_PY) => 56..60,
+        Target::Cmd(GAMING_FPSCOUNTER) => 60..61,
+        Target::Cmd(GAMING_FPSCOUNTER_LOC) => 61..62,
+        Target::Num(GAMING_REFRESH_RATE_PX) => 62..66,
+        Target::Num(GAMING_REFRESH_RATE_PY) => 66..70,
+        Target::Cmd(IMAGE_SCREEN_SIZE) => 70..71,
+        Target::Cmd(CUR_MODE) => 71..72,
+        Target::Cmd(IMAGE_BRIGHTNESS) => 72..73,
+        Target::Cmd(IMAGE_CONTRAST) => 73..74,
+        Target::Cmd(IMAGE_SHARPNESS) => 74..75,
+        Target::Cmd(PERFESSIONAL_CONTRAST_ENHANCE) => 75..76,
+        Target::Cmd(IMAGE_COLOR_TEMPERAUTER) => 76..77,
+        Target::Cmd(IMAGE_COLOR_R) => 77..78,
+        Target::Cmd(IMAGE_COLOR_G) => 78..79,
+        Target::Cmd(IMAGE_COLOR_B) => 79..80,
+        Target::Cmd(PERFESSIONAL_EYE_CARE) => 80..81,
+        Target::Cmd(IMAGE_SATURATION) => 81..82,
+        Target::Cmd(IMAGE_SIX_AXIS_COLOR_R) => 82..83,
+        Target::Cmd(IMAGE_SIX_AXIS_COLOR_G) => 83..84,
+        Target::Cmd(IMAGE_SIX_AXIS_COLOR_B) => 84..85,
+        Target::Cmd(IMAGE_SIX_AXIS_COLOR_C) => 85..86,
+        Target::Cmd(IMAGE_SIX_AXIS_COLOR_M) => 86..87,
+        Target::Cmd(IMAGE_SIX_AXIS_COLOR_Y) => 87..88,
+        Target::Cmd(IMAGE_GAMMA) => 88..89,
+        Target::Cmd(GLOBAL_INPUT_SOURCE) => 89..90,
+        Target::Cmd(GLOBAL_TYPE_CPDCHARGE) => 90..91,
+        Target::Cmd(GLOBAL_AUTOSCAN) => 91..92,
+        Target::Cmd(PIPPBP_PIPSWITCH) => 92..93,
+        Target::Cmd(PIPPBP_PIPSIZE) => 94..95,
+        Target::Cmd(PIPPBP_PIPRATIO) => 95..96,
+        Target::Cmd(PIPPBP_PIPLOC) => 96..97,
+        Target::Num(PIPPBP_PIPPX) => 97..101,
+        Target::Num(PIPPBP_PIPPY) => 101..105,
+        Target::Cmd(PIPPBP_PBPSWITCH) => 107..108,
+        Target::Cmd(MSIOLEDCARE_PIXEL_SHIFT) => 113..114,
+        Target::Cmd(MSIOLEDCARE_PROTECT_NOTICE) => 114..115,
+        Target::Cmd(MSIOLEDCARE_STATIC_SCREEN_DETECTION) => 115..116,
+        Target::Cmd(MSIOLEDCARE_STATIC_SCREEN_DETECTION_STARTIN) => 116..117,
+        Target::Cmd(MSIOLEDCARE_STATIC_SCREEN_DETECTION_TIMEREQUIRED) => 117..118,
+        Target::Cmd(MSIOLEDCARE_STATIC_SCREEN_DETECTION_REDUCING_LEVEL) => 118..119,
+        Target::Cmd(MSIOLEDCARE_MULTI_LOGO_DETECTION) => 119..120,
+        Target::Cmd(MSIOLEDCARE_MULTI_LOGO_DETECTION_REDUCING_LEVEL) => 120..121,
+        Target::Cmd(MSIOLEDCARE_TASKBAR_DETECTION) => 121..122,
+        Target::Cmd(MSIOLEDCARE_TASKBAR_DETECTION_REDUCING_LEVEL) => 122..123,
+        Target::Cmd(MSIOLEDCARE_BOUNDARY_DETECTION) => 123..124,
+        Target::Cmd(MSIOLEDCARE_BOUNDARY_DETECTION_REDUCING_LEVEL) => 124..125,
+        Target::Cmd(MSIOLEDCARE_V_SPLIT_DETECTION) => 125..126,
+        Target::Cmd(MSIOLEDCARE_V_SPLIT_DETECTION_REDUCING_LEVEL) => 126..127,
+        Target::Cmd(MSIOLEDCARE_AUTO_DIMCONTROL) => 127..128,
+        Target::Cmd(MSIOLEDCARE_AUTO_DIMCONTROL_STARTING_SPEED) => 128..129,
+        Target::Cmd(MSIOLEDCARE_AUTO_DIMCONTROL_REDUCING_SPEED) => 129..130,
+        Target::Cmd(MSIOLEDCARE_AUTO_DIMCONTROL_REDUCING_LEVEL) => 130..131,
+        Target::Cmd(GLOBAL_POWER_LED) => 131..132,
+        Target::Cmd(GLOBAL_MYSTIC_LIGHT) => 132..133,
+        Target::Cmd(GLOBAL_RGBBRIGHTNESS) => 133..134,
+        Target::Num(GLOBAL_OSDPOSITION_X) => 134..138,
+        Target::Num(GLOBAL_OSDPOSITION_Y) => 138..142,
+        Target::Cmd(GLOBAL_TRANSPARENCY) => 143..144,
+        Target::Cmd(GLOBAL_OSDTIMER_OUT) => 144..145,
+        Target::Cmd(GLOBAL_ULTRA_LOW_POWER) => 145..146,
+        Target::Cmd(GLOBAL_HDMICEC) => 146..147,
+        Target::Cmd(GLOBAL_INFORMATION) => 151..152,
+        Target::Cmd(GAMING_AICROSSHAIR_COLOR_R) => 152..155,
+        Target::Cmd(GAMING_AICROSSHAIR_COLOR_G) => 155..158,
+        Target::Cmd(GAMING_AICROSSHAIR_COLOR_B) => 158..161,
+        Target::Cmd(GAMING_SDRBRIGHTNESS) => 174..175,
+        Target::Cmd(GLOBAL_AUDIO_VOLUME) => 176..177,
+        Target::Cmd(GLOBAL_AUDIO_MUTE) => 177..178,
+        Target::Cmd(MSIOLEDCARE_MULTI_ICON_DETECTION) => 178..179,
+        Target::Cmd(MSIOLEDCARE_MULTI_ICON_DETECTION_REDUCING_LEVEL) => 179..180,
+        Target::Cmd(IMAGE_HDRBRIGHTNESS) => 180..181,
+        Target::Cmd(GAMING_CORNER_UNIFORMITY) => 193..194,
+        _ => unreachable!("uncatalogued target {t:?}"),
+    }
+}
+
+/// Decode a catalogued target directly from the raw device values report (without
+/// `SyncDataToProfile` status skipping or clamping).
+pub fn raw_wire_value(t: Target, values: &Payload) -> i32 {
+    let span = wire_span(t);
+    match span.len() {
+        1 => codec::undef(values[span.start]),
+        3 => {
+            codec::undef(values[span.start]) * 100
+                + codec::undef(values[span.start + 1]) * 10
+                + codec::undef(values[span.start + 2])
+        }
+        4 => {
+            codec::undef(values[span.start]) * 1000
+                + codec::undef(values[span.start + 1]) * 100
+                + codec::undef(values[span.start + 2]) * 10
+                + codec::undef(values[span.start + 3])
+        }
+        n => unreachable!("unexpected wire span width {n} for {t:?}"),
     }
 }

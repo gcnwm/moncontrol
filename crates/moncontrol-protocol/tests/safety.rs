@@ -325,16 +325,21 @@ fn multi_icon_detection_write_and_parent_gating() {
         p
     };
 
-    // cur (178=0, 179=0) + target (178=0, 179=2) -> NotAvailable
-    assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 2), true).unwrap_err(),
-        Refusal::NotAvailable { id: "multi_icon_level" }
-    );
-    // cur (178=1, 179=0) + target (178=0, 179=2) -> NotAvailable
-    assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &with_multi_icon(0, 2), true).unwrap_err(),
-        Refusal::NotAvailable { id: "multi_icon_level" }
-    );
+    // cur (178=0, 179=0) + target (178=0, 179=2) -> Ok, blocks applying inactive child (offset 179 untouched, no effect)
+    let inactive_keep = MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 2), true).unwrap();
+    assert_eq!(inactive_keep.payload[179], v_off[179]);
+    assert!(inactive_keep.wire_changes.iter().all(|c| c.offset != 179), "{:?}", inactive_keep.wire_changes);
+    assert!(inactive_keep.effects.iter().all(|e| e.id != "multi_icon_level"), "{:?}", inactive_keep.effects);
+    assert!(MPG322UR_X24.verify(&inactive_keep, &inactive_keep.expected_values).is_empty());
+
+    // cur (178=1, 179=0) + target (178=0, 179=2) -> Ok, turns parent off (178) while blocking inactive child (179)
+    let disable_parent = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &with_multi_icon(0, 2), true).unwrap();
+    assert!(disable_parent.wire_changes.iter().any(|c| c.offset == 178 && c.from == 0x31 && c.to == 0x30));
+    assert_eq!(disable_parent.payload[179], v[179]);
+    assert!(disable_parent.wire_changes.iter().all(|c| c.offset != 179), "{:?}", disable_parent.wire_changes);
+    assert!(disable_parent.effects.iter().all(|e| e.id != "multi_icon_level"), "{:?}", disable_parent.effects);
+    assert!(MPG322UR_X24.verify(&disable_parent, &disable_parent.expected_values).is_empty());
+
     // cur (178=0, 179=0) + target (178=0, 179=99) -> OutOfDomain
     assert_eq!(
         MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 99), true).unwrap_err(),
@@ -370,14 +375,23 @@ fn oled_care_and_pip_parent_gates_enforced() {
         );
     }
 
-    // Mode switch with adaptive_sync=1, pip=1, pip_size=2: interlock clears pip to 0, so mutating pip_size is refused.
+    // Mode switch with adaptive_sync=1, pip=1, pip_size=2: interlock clears pip to 0, so
+    // pip_size is blocked from applying (offset 94 untouched, not listed in effects).
     let mut fps_pip = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     fps_pip.data["cmds"]["Gaming.AdaptiveSync"] = json!([1, true, true]);
     fps_pip.data["cmds"]["PIPPBP.PIPSwitch"] = json!([1, true, true]);
     fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([2, true, true]);
+    let pip_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
+    assert_eq!(pip_plan.payload[94], v[94]);
+    assert!(pip_plan.wire_changes.iter().all(|c| c.offset != 94), "{:?}", pip_plan.wire_changes);
+    assert!(pip_plan.effects.iter().all(|e| e.id != "pip_size"), "{:?}", pip_plan.effects);
+    assert!(MPG322UR_X24.verify(&pip_plan, &pip_plan.expected_values).is_empty());
+
+    // Tampered out-of-domain pip_size is still refused with OutOfDomain even when pip is cleared.
+    fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([99, true, true]);
     assert_eq!(
         MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap_err(),
-        Refusal::NotAvailable { id: "pip_size" }
+        Refusal::OutOfDomain { id: "pip_size", value: 99 }
     );
 
     // 2. x24-pip-on (pip == 1): PIP children are available/writable in snapshot and pass the
@@ -399,7 +413,8 @@ fn oled_care_and_pip_parent_gates_enforced() {
     // 3. With static_screen_detection == 1: static_screen_level is available and plan_set succeeds.
     assert!(plan_set(&v, &s, SDR, "static_screen_level", 3, false).is_ok());
 
-    // 4. With static_screen_detection == 0 (offset 115 = 0x30): static_screen_level is unavailable everywhere.
+    // 4. With static_screen_detection == 0 (offset 115 = 0x30): static_screen_level is unavailable
+    // for direct writes, and mode-switch blocks applying it while preserving cur's byte.
     let mut v_static_off = v;
     v_static_off[115] = 0x30;
     let snap_static = snapshot(&v_static_off, &s).unwrap();
@@ -412,8 +427,349 @@ fn oled_care_and_pip_parent_gates_enforced() {
     let mut fps_static = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([0, true, true]);
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
+    let static_plan = MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
+    assert_eq!(static_plan.payload[118], v_static_off[118]);
+    assert!(static_plan.wire_changes.iter().all(|c| c.offset != 118), "{:?}", static_plan.wire_changes);
+    assert!(static_plan.effects.iter().all(|e| e.id != "static_screen_level"), "{:?}", static_plan.effects);
+    assert!(MPG322UR_X24.verify(&static_plan, &static_plan.expected_values).is_empty());
+
+    // Enabling parent + child in target writes both offsets cleanly.
+    fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([1, true, true]);
+    fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
+    let static_enable = MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
+    assert!(static_enable.wire_changes.iter().any(|c| c.offset == 115 && c.from == 0x30 && c.to == 0x31));
+    assert_eq!(static_enable.payload[118], 0x30 + 3);
+    assert!(MPG322UR_X24.verify(&static_enable, &static_enable.expected_values).is_empty());
+}
+
+#[test]
+fn phase_6_2_settings_domains_and_parent_gates() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+
+    let (v, s) = pair("x24-presence-all-restored");
+
+    // 1. ai_brightness_custom (offset 30): gated on ai_brightness == 2.
+    assert_eq!(v[29], 0x30, "fixture starts with ai_brightness=0");
+    assert_eq!(v[30], 0x30 + 70, "fixture starts with ai_brightness_custom=70");
+    for mode_byte in [0x30u8, 0x31u8] {
+        let mut vx = v;
+        vx[29] = mode_byte;
+        let snap = snapshot(&vx, &s).unwrap();
+        let view = snap.iter().find(|x| x.id == "ai_brightness_custom").unwrap();
+        assert!(!view.available && !view.writable, "mode byte {mode_byte:#x}");
+        assert_eq!(
+            plan_set(&vx, &s, SDR, "ai_brightness_custom", 50, true).unwrap_err(),
+            Refusal::NotAvailable { id: "ai_brightness_custom" }
+        );
+    }
     assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap_err(),
-        Refusal::NotAvailable { id: "static_screen_level" }
+        plan_set(&v, &s, SDR, "ai_brightness_custom", 101, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "ai_brightness_custom", value: 101 }
+    );
+    assert_eq!(
+        plan_set(&v, &s, SDR, "ai_brightness_custom", -1, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "ai_brightness_custom", value: -1 }
+    );
+
+    let mut v_ai_custom = v;
+    v_ai_custom[29] = 0x32;
+    let snap_ai = snapshot(&v_ai_custom, &s).unwrap();
+    let ai_view = snap_ai.iter().find(|x| x.id == "ai_brightness_custom").unwrap();
+    assert!(ai_view.available && ai_view.writable);
+    for val in [0, 50, 100] {
+        let plan = plan_set(&v_ai_custom, &s, SDR, "ai_brightness_custom", val, false).unwrap();
+        assert!(plan.effects.is_empty());
+        assert_eq!(plan.wire_changes.len(), 1);
+        assert_eq!(plan.wire_changes[0].offset, 30);
+        assert_eq!(plan.wire_changes[0].to, 0x30 + val as u8);
+        assert!(verify(&plan, &plan.expected_values).is_empty());
+    }
+
+    // Real User -> FPS mode switch preserves cur's ai_brightness_custom (70) without writing offset 30.
+    let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    let fps_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    assert_eq!(fps_plan.payload[30], 0x30 + 70);
+    assert!(fps_plan.wire_changes.iter().all(|c| c.offset != 30), "{:?}", fps_plan.wire_changes);
+    assert!(fps_plan.effects.iter().all(|e| e.id != "ai_brightness_custom"), "{:?}", fps_plan.effects);
+    assert!(MPG322UR_X24.verify(&fps_plan, &fps_plan.expected_values).is_empty());
+
+    // Tampered FPS with AIBrightness=2, AIBrightnessCustom=65 writes both offsets 29 and 30.
+    let mut fps_custom = fps.clone();
+    fps_custom.data["cmds"]["Gaming.AIBrightness"] = json!([2, true, true]);
+    fps_custom.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([65, true, true]);
+    let custom_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_custom, true).unwrap();
+    assert!(custom_plan.wire_changes.iter().any(|c| c.offset == 29 && c.to == 0x32));
+    assert!(custom_plan.wire_changes.iter().any(|c| c.offset == 30 && c.to == 0x30 + 65));
+    assert!(MPG322UR_X24.verify(&custom_plan, &custom_plan.expected_values).is_empty());
+
+    // Tampered FPS with AIBrightness=0, AIBrightnessCustom=101 returns OutOfDomain.
+    let mut fps_bad_ai = fps.clone();
+    fps_bad_ai.data["cmds"]["Gaming.AIBrightness"] = json!([0, true, true]);
+    fps_bad_ai.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([101, true, true]);
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_bad_ai, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "ai_brightness_custom", value: 101 }
+    );
+
+    // 2. alarm_clock_min_1..4 / alarm_clock_sec_1..4 (offsets 42..=49), ungated.
+    for (id, off, max_val) in [
+        ("alarm_clock_min_1", 42usize, 99i32),
+        ("alarm_clock_sec_1", 43, 59),
+        ("alarm_clock_min_2", 44, 99),
+        ("alarm_clock_sec_2", 45, 59),
+        ("alarm_clock_min_3", 46, 99),
+        ("alarm_clock_sec_3", 47, 59),
+        ("alarm_clock_min_4", 48, 99),
+        ("alarm_clock_sec_4", 49, 59),
+    ] {
+        for val in [0, max_val] {
+            let plan = plan_set(&v, &s, SDR, id, val, false).unwrap();
+            assert!(plan.effects.is_empty(), "{id}={val}");
+            assert!(
+                plan.wire_changes.iter().all(|c| c.offset == off),
+                "{id}={val} touched {:?}",
+                plan.wire_changes
+            );
+            assert_eq!(plan.payload[off], 0x30 + val as u8);
+            assert!(verify(&plan, &plan.expected_values).is_empty());
+        }
+        assert_eq!(
+            plan_set(&v, &s, SDR, id, max_val + 1, true).unwrap_err(),
+            Refusal::OutOfDomain { id, value: max_val + 1 }
+        );
+        assert_eq!(
+            plan_set(&v, &s, SDR, id, -1, true).unwrap_err(),
+            Refusal::OutOfDomain { id, value: -1 }
+        );
+    }
+
+    // 3. Multi-predicate gated coordinates: alarm_clock_x/y, refresh_rate_x/y, pip_x/y.
+    for (sw_off, pos_off, x_id, x_off, x_max, y_id, y_off, y_max) in [
+        (41usize, 51usize, "alarm_clock_x", 52usize, 298i32, "alarm_clock_y", 56usize, 114i32),
+        (60, 61, "refresh_rate_x", 62, 304, "refresh_rate_y", 66, 114),
+    ] {
+        // Out-of-domain bounds enforced regardless of parent state.
+        assert_eq!(
+            plan_set(&v, &s, SDR, x_id, x_max + 1, true).unwrap_err(),
+            Refusal::OutOfDomain { id: x_id, value: x_max + 1 }
+        );
+        assert_eq!(
+            plan_set(&v, &s, SDR, y_id, y_max + 1, true).unwrap_err(),
+            Refusal::OutOfDomain { id: y_id, value: y_max + 1 }
+        );
+
+        // Unavailable when switch off OR position != 4.
+        for (sw, pos) in [(0x30u8, 0x30u8), (0x30, 0x34), (0x31, 0x30)] {
+            let mut vx = v;
+            vx[sw_off] = sw;
+            vx[pos_off] = pos;
+            let snap = snapshot(&vx, &s).unwrap();
+            for id in [x_id, y_id] {
+                let view = snap.iter().find(|x| x.id == id).unwrap();
+                assert!(!view.available && !view.writable, "{id} with sw={sw:#x} pos={pos:#x}");
+                assert_eq!(
+                    plan_set(&vx, &s, SDR, id, 10, true).unwrap_err(),
+                    Refusal::NotAvailable { id }
+                );
+            }
+        }
+
+        // Available and writable when switch == 1 and position == 4, touching only 4-byte ASCII spans.
+        let mut v_active = v;
+        v_active[sw_off] = 0x31;
+        v_active[pos_off] = 0x34;
+        let snap = snapshot(&v_active, &s).unwrap();
+        for (id, span_start, val) in [(x_id, x_off, x_max), (y_id, y_off, y_max)] {
+            let view = snap.iter().find(|x| x.id == id).unwrap();
+            assert!(view.available && view.writable, "{id} should be writable");
+            let plan = plan_set(&v_active, &s, SDR, id, val, false).unwrap();
+            assert!(plan.effects.is_empty(), "{id}={val}");
+            assert!(!plan.wire_changes.is_empty());
+            assert!(
+                plan.wire_changes
+                    .iter()
+                    .all(|c| (span_start..span_start + 4).contains(&c.offset)),
+                "{id}={val} touched {:?}",
+                plan.wire_changes
+            );
+            let expected_ascii = format!("{val:04}");
+            assert_eq!(&plan.payload[span_start..span_start + 4], expected_ascii.as_bytes());
+            assert!(verify(&plan, &plan.expected_values).is_empty());
+        }
+    }
+
+    // pip_x/y (offsets 97..104): gated on pip == 1 && pip_position == 4.
+    assert_eq!(
+        plan_set(&v, &s, SDR, "pip_x", 101, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "pip_x", value: 101 }
+    );
+    assert_eq!(
+        plan_set(&v, &s, SDR, "pip_y", 101, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "pip_y", value: 101 }
+    );
+    let (pv, ps) = pair("x24-pip-on");
+    for (base_v, base_s, sw, pos) in [(&v, &s, 0x30u8, 0x34u8), (&pv, &ps, 0x31u8, 0x30u8)] {
+        let mut vx = *base_v;
+        vx[92] = sw;
+        vx[96] = pos;
+        let snap = snapshot(&vx, base_s).unwrap();
+        for id in ["pip_x", "pip_y"] {
+            let view = snap.iter().find(|x| x.id == id).unwrap();
+            assert!(!view.available && !view.writable, "{id} with sw={sw:#x} pos={pos:#x}");
+            assert_eq!(
+                plan_set(&vx, base_s, SDR, id, 50, true).unwrap_err(),
+                Refusal::NotAvailable { id }
+            );
+        }
+    }
+    let mut pv_custom = pv;
+    pv_custom[96] = 0x34;
+    let snap_pip_custom = snapshot(&pv_custom, &ps).unwrap();
+    for id in ["pip_x", "pip_y"] {
+        let view = snap_pip_custom.iter().find(|x| x.id == id).unwrap();
+        assert!(view.available && view.writable, "{id} should be writable on pip=1, pip_position=4");
+        assert_eq!(
+            plan_set(&pv_custom, &ps, SDR, id, 100, true).unwrap_err(),
+            Refusal::PreliminaryWriteRequired,
+            "{id} should pass parent gate on x24-pip-on"
+        );
+    }
+
+    // 4. rgb_led (132, 0/1; 2 Glow Sync excluded) and rgb_brightness (133, {20,40,60,80,100}, gated on rgb_led == 1).
+    assert_eq!(
+        plan_set(&v, &s, SDR, "rgb_led", 2, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "rgb_led", value: 2 }
+    );
+    assert_eq!(
+        plan_set(&v, &s, SDR, "rgb_led", -1, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "rgb_led", value: -1 }
+    );
+    assert_eq!(
+        plan_set(&v, &s, SDR, "rgb_brightness", 50, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "rgb_brightness", value: 50 }
+    );
+
+    let mut v_rgb_off = v;
+    v_rgb_off[132] = 0x30;
+    let plan_rgb_on = plan_set(&v_rgb_off, &s, SDR, "rgb_led", 1, false).unwrap();
+    assert!(plan_rgb_on.effects.is_empty());
+    assert_eq!(plan_rgb_on.wire_changes.len(), 1);
+    assert_eq!(plan_rgb_on.wire_changes[0].offset, 132);
+    assert_eq!(plan_rgb_on.wire_changes[0].to, 0x31);
+    assert!(verify(&plan_rgb_on, &plan_rgb_on.expected_values).is_empty());
+
+    let snap_rgb_off = snapshot(&v_rgb_off, &s).unwrap();
+    let rb_off = snap_rgb_off.iter().find(|x| x.id == "rgb_brightness").unwrap();
+    assert!(!rb_off.available && !rb_off.writable);
+    assert_eq!(
+        plan_set(&v_rgb_off, &s, SDR, "rgb_brightness", 60, true).unwrap_err(),
+        Refusal::NotAvailable { id: "rgb_brightness" }
+    );
+
+    let mut v_rgb_on = v;
+    v_rgb_on[132] = 0x31;
+    let snap_rgb_on = snapshot(&v_rgb_on, &s).unwrap();
+    let rb_on = snap_rgb_on.iter().find(|x| x.id == "rgb_brightness").unwrap();
+    assert!(rb_on.available && rb_on.writable);
+    let plan_rgb_off = plan_set(&v_rgb_on, &s, SDR, "rgb_led", 0, false).unwrap();
+    assert_eq!(plan_rgb_off.wire_changes.len(), 1);
+    assert_eq!(plan_rgb_off.wire_changes[0].offset, 132);
+    assert_eq!(plan_rgb_off.wire_changes[0].to, 0x30);
+    for val in [20, 40, 60, 80, 100] {
+        let plan = plan_set(&v_rgb_on, &s, SDR, "rgb_brightness", val, false).unwrap();
+        assert!(plan.effects.is_empty());
+        assert!(
+            plan.wire_changes.iter().all(|c| c.offset == 133),
+            "rgb_brightness={val} touched {:?}",
+            plan.wire_changes
+        );
+        assert_eq!(plan.payload[133], 0x30 + val as u8);
+        assert!(verify(&plan, &plan.expected_values).is_empty());
+    }
+}
+
+#[test]
+fn wire_span_matches_codec_for_every_catalog_target() {
+    use moncontrol_protocol::models::mpg322ur_x24::codec::{build_values, PAYLOAD_LEN};
+    use moncontrol_protocol::models::mpg322ur_x24::fields::cmd::CUR_MODE;
+    use moncontrol_protocol::models::mpg322ur_x24::settings::{raw_wire_value, wire_span, Target, TARGETS};
+    use moncontrol_protocol::models::mpg322ur_x24::{Mode, Profile};
+
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        let span = wire_span(t);
+        let (v1, v2) = match span.len() {
+            1 => (0, 1),
+            3 => (0, 111),
+            4 => (0, 1111),
+            n => panic!("{} has unexpected span width {n}", s.id),
+        };
+        let build_with = |val: i32| {
+            let mut p = Profile::new(Mode::Eco);
+            match t {
+                Target::Cmd(CUR_MODE) => {
+                    p.mode = if val == 0 { Mode::Eco } else { Mode::User };
+                    p.set_enabled(CUR_MODE, true);
+                    p.set_value(CUR_MODE, val);
+                }
+                Target::Cmd(c) => {
+                    p.set_enabled(c, true);
+                    p.set_value(c, val);
+                }
+                Target::Num(n) => p.set_num(n, val),
+            }
+            build_values(&p).unwrap()
+        };
+        let b1 = build_with(v1);
+        let b2 = build_with(v2);
+        let changed: Vec<usize> = (0..PAYLOAD_LEN).filter(|&i| b1[i] != b2[i]).collect();
+        let expected: Vec<usize> = span.collect();
+        assert_eq!(changed, expected, "wire_span mismatch for {}", s.id);
+        assert_eq!(raw_wire_value(t, &b1), v1, "raw_wire_value(v1) mismatch for {}", s.id);
+        assert_eq!(raw_wire_value(t, &b2), v2, "raw_wire_value(v2) mismatch for {}", s.id);
+    }
+}
+
+#[test]
+fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
+    use moncontrol_protocol::plan::Effect;
+
+    let (v, s) = pair("x24-presence-all-restored");
+
+    // 1. Clamped raw byte (alarm_clock_sec_2 = 0x6c -> 60 sec, clamped by undef_sec to 59):
+    // writing an unrelated Safe setting rewrites offset 45 on the wire, so it MUST require
+    // confirmation and report alarm_clock_sec_2: 60 -> 59.
+    let mut v_clamped = v;
+    v_clamped[45] = 0x6c;
+    match plan_set(&v_clamped, &s, SDR, "alarm_clock_min_1", 16, false) {
+        Err(Refusal::NeedsConfirmation { id: "alarm_clock_min_1", effects }) => {
+            assert!(
+                effects.contains(&Effect { id: "alarm_clock_sec_2", from: 60, to: 59 }),
+                "expected clamped side effect in {effects:?}"
+            );
+        }
+        other => panic!("expected NeedsConfirmation for clamped wire side effect, got {other:?}"),
+    }
+    let clamped_plan = plan_set(&v_clamped, &s, SDR, "alarm_clock_min_1", 16, true).unwrap();
+    assert!(
+        clamped_plan.effects.contains(&Effect { id: "alarm_clock_sec_2", from: 60, to: 59 }),
+        "{:?}",
+        clamped_plan.effects
+    );
+
+    // 2. Re-enabled status-disabled field (ai_brightness=2, status[53]=0x30 disables brightness,
+    // raw brightness byte 72=0x76=70 while Profile default is 80): switching ai_brightness 2 -> 0
+    // writes 80 onto offset 72 and MUST report brightness: 70 -> 80 in plan.effects.
+    let mut v_ai = v;
+    let mut s_ai = s;
+    v_ai[29] = 0x32;
+    s_ai[53] = 0x30;
+    v_ai[72] = 0x76;
+    let ai_plan = plan_set(&v_ai, &s_ai, SDR, "ai_brightness", 0, true).unwrap();
+    assert!(
+        ai_plan.effects.contains(&Effect { id: "brightness", from: 70, to: 80 }),
+        "expected brightness: 70 -> 80 in {:?}",
+        ai_plan.effects
     );
 }

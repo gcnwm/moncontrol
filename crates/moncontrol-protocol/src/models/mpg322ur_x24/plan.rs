@@ -66,15 +66,14 @@ fn field_wire_enabled(t: Target, p: &Profile) -> bool {
     }
 }
 
-/// Whether any protocol-level parent gate for `id` is currently satisfied in `p`.
+/// Whether all protocol-level parent gates for `id` are currently satisfied in `p`.
 fn parent_active(id: &str, p: &Profile) -> bool {
-    let Some((parent_id, req)) = settings::parent_gate(id) else {
-        return true;
-    };
-    let Some((ps, pt)) = settings::find(parent_id) else {
-        return false;
-    };
-    setting_available(ps.id, pt, p) && read_setting(pt, p) == req
+    settings::parent_gates(id).iter().all(|&(parent_id, req)| {
+        let Some((ps, pt)) = settings::find(parent_id) else {
+            return false;
+        };
+        setting_available(ps.id, pt, p) && read_setting(pt, p) == req
+    })
 }
 
 /// Whether the setting is currently available (wire-enabled and its parent gate, if any, is active).
@@ -82,14 +81,28 @@ pub fn setting_available(id: &str, t: Target, p: &Profile) -> bool {
     field_wire_enabled(t, p) && parent_active(id, p)
 }
 
-fn effects(before: &Profile, after: &Profile, except: &str) -> Vec<Effect> {
+fn effects(
+    values: &Payload,
+    before: &Profile,
+    after: &Profile,
+    wire_changes: &[ByteChange],
+    except: &str,
+) -> Vec<Effect> {
     SETTINGS
         .iter()
         .zip(TARGETS)
         .filter(|(s, _)| s.id != except)
         .filter_map(|(s, &t)| {
             let (a, b) = (read_setting(t, before), read_setting(t, after));
-            (a != b).then_some(Effect { id: s.id, from: a, to: b })
+            if a != b {
+                Some(Effect { id: s.id, from: a, to: b })
+            } else {
+                let span = settings::wire_span(t);
+                wire_changes
+                    .iter()
+                    .any(|ch| span.contains(&ch.offset))
+                    .then(|| Effect { id: s.id, from: settings::raw_wire_value(t, values), to: b })
+            }
         })
         .collect()
 }
@@ -185,7 +198,7 @@ pub fn plan_set(
     refuse_two_step(&p, values, status)?;
     let wire_changes = review(values, &payload, false)?;
 
-    let fx = effects(&before, &p, s.id);
+    let fx = effects(values, &before, &p, &wire_changes, s.id);
     if (s.risk == Risk::SideEffects || !fx.is_empty()) && !confirm_side_effects {
         return Err(Refusal::NeedsConfirmation { id: s.id, effects: fx });
     }
@@ -205,24 +218,36 @@ fn check_domains(availability: &Profile, values: &Profile) -> Result<(), Refusal
     Ok(())
 }
 
-fn check_parent_gates(before: &Profile, after: &Profile) -> Result<(), Refusal> {
-    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
-        if s.risk == Risk::Blocked {
-            continue;
+fn preserve_inactive_children(cur: &Profile, p: &mut Profile) {
+    loop {
+        let mut changed = false;
+        for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+            if s.risk == Risk::Blocked || settings::parent_gates(s.id).is_empty() || parent_active(s.id, p) {
+                continue;
+            }
+            let cur_v = read_setting(t, cur);
+            if read_setting(t, p) != cur_v {
+                match t {
+                    Target::Cmd(c) => p.set_value(c, cur_v),
+                    Target::Num(n) => p.set_num(n, cur_v),
+                }
+                changed = true;
+            }
         }
-        if !parent_active(s.id, after) && read_setting(t, after) != read_setting(t, before) {
-            return Err(Refusal::NotAvailable { id: s.id });
+        if !changed {
+            break;
         }
     }
-    Ok(())
 }
 
 /// Plan a picture-mode switch that also restores the stored profile of the target mode.
 ///
 /// Only catalogued, non-blocked setting *values* are taken from `target`; availability
 /// (`enabled`) stays as the device reports it, so fields the device currently disables are
-/// still sent as 0xFF, exactly like [`plan_set`] refuses them. Every other field keeps the
-/// device's current value. Besides those settings' bytes, only [`MODE_OFFSET`] may change.
+/// still sent as 0xFF, exactly like [`plan_set`] refuses them. Parent-gated children whose
+/// parent predicate is inactive in the resulting profile keep the device's current value so
+/// mode switches never mutate inactive children. Every other field keeps the device's current
+/// value. Besides those settings' bytes, only [`MODE_OFFSET`] may change.
 /// Always requires `confirm_side_effects`, since a mode switch changes other settings.
 pub fn plan_switch_mode(
     values: &Payload,
@@ -258,12 +283,12 @@ pub fn plan_switch_mode(
         p.set_enabled(IMAGE_DISPLAY_HDR, false);
     }
     check_domains(&p, &p)?;
-    check_parent_gates(&cur, &p)?;
+    preserve_inactive_children(&cur, &mut p);
     let payload = codec::build_values(&p)?;
     refuse_two_step(&p, values, status)?;
     let wire_changes = review(values, &payload, true)?;
 
-    let fx = effects(&cur, &p, "mode");
+    let fx = effects(values, &cur, &p, &wire_changes, "mode");
     if !confirm_side_effects {
         return Err(Refusal::NeedsConfirmation { id: "mode", effects: fx });
     }

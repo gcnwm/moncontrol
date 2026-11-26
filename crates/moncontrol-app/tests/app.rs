@@ -817,3 +817,49 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
     assert_eq!(backend.written_offsets(), vec![vec![178], vec![178], vec![179]]);
     Ok(())
 }
+
+#[test]
+fn phase_6_2_nested_controls_and_rgb_parent_gate() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+
+    let en_prefs = r#"{"language":"en"}"#.to_owned();
+    let mut app = start_with_storage(
+        Root::of::<MainPreview>(),
+        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
+        Clock::system(),
+    );
+
+    app.press("label:Monitor settings")?;
+    app.wait_for("id:rgb_led")?;
+    app.wait_for("id:rgb_brightness")?;
+
+    // Baseline state has ai_brightness == 0, alarm_clock == 0, refresh_rate_overlay == 0, pip == 0.
+    assert_eq!(app.screen().count("id:ai_brightness_custom")?, 0, "{}", shot(&app));
+    assert_eq!(app.screen().count("id:alarm_clock_min_1")?, 0, "{}", shot(&app));
+    assert_eq!(app.screen().count("id:alarm_clock_x")?, 0, "{}", shot(&app));
+    assert_eq!(app.screen().count("id:refresh_rate_x")?, 0, "{}", shot(&app));
+    assert_eq!(app.screen().count("id:pip_x")?, 0, "{}", shot(&app));
+
+    // Toggling rgb_led off (0) triggers 1 write touching only offset 132 and hides rgb_brightness.
+    let writes_before = backend.write_count();
+    app.press("label:RGB LED")?;
+    app.wait_for_gone("id:rgb_brightness", Duration::from_secs(3))?;
+    assert_eq!(backend.write_count(), writes_before + 1);
+    assert_eq!(backend.written_offsets(), vec![vec![132]]);
+
+    // Toggling rgb_led back on (1) restores rgb_brightness.
+    app.press("label:RGB LED")?;
+    app.wait_for("id:rgb_brightness")?;
+    assert_eq!(backend.write_count(), writes_before + 2);
+    assert_eq!(backend.written_offsets(), vec![vec![132], vec![132]]);
+
+    // Turning alarm_clock on (1) touches only offset 41 and reveals slot 1 (min/sec) while keeping slot 2 and X hidden.
+    app.press("label:Alarm Clock")?;
+    app.wait_for("id:alarm_clock_min_1")?;
+    app.wait_for("id:alarm_clock_sec_1")?;
+    assert_eq!(app.screen().count("id:alarm_clock_min_2")?, 0, "{}", shot(&app));
+    assert_eq!(app.screen().count("id:alarm_clock_x")?, 0, "{}", shot(&app));
+    assert_eq!(backend.write_count(), writes_before + 3);
+    assert_eq!(backend.written_offsets(), vec![vec![132], vec![132], vec![41]]);
+    Ok(())
+}

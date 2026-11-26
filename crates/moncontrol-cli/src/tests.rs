@@ -675,3 +675,66 @@ fn multi_icon_detection_and_parent_gated_level() {
     assert_eq!(vg["error"]["refusal"]["id"], "multi_icon_level");
     assert_eq!(backend.calls().5, 0);
 }
+
+#[test]
+fn phase_6_2_settings_catalog_gating_and_rgb() {
+    let backend = FakeCliBackend::single_x24();
+
+    let settings_out = run(&backend, &["settings", "--model", "mpg322ur_qd_oled_x24", "--json"]);
+    assert_eq!(settings_out.code, 0);
+    let vs = parse_single_json(&settings_out);
+    let list = vs["settings"].as_array().unwrap();
+    for id in [
+        "alarm_clock_min_1",
+        "alarm_clock_sec_1",
+        "alarm_clock_min_2",
+        "alarm_clock_sec_2",
+        "alarm_clock_min_3",
+        "alarm_clock_sec_3",
+        "alarm_clock_min_4",
+        "alarm_clock_sec_4",
+        "alarm_clock_x",
+        "alarm_clock_y",
+        "refresh_rate_x",
+        "refresh_rate_y",
+        "pip_x",
+        "pip_y",
+        "ai_brightness_custom",
+        "rgb_led",
+        "rgb_brightness",
+    ] {
+        assert!(list.iter().any(|s| s["id"] == id), "missing {id} in settings catalog");
+    }
+
+    // ai_brightness == 0 in fixture -> ai_brightness_custom exits 3 (not_available).
+    let gated = run(&backend, &["set", "ai_brightness_custom", "69", "--json"]);
+    assert_eq!(gated.code, 3);
+    let vg = parse_single_json(&gated);
+    assert_eq!(vg["error"]["kind"], "refusal");
+    assert_eq!(vg["error"]["refusal"]["code"], "not_available");
+    assert_eq!(vg["error"]["refusal"]["id"], "ai_brightness_custom");
+
+    // rgb_led == 1 -> rgb_brightness 60 dry-runs touching only offset 133.
+    backend.set_value_byte("/fake/x24-0", 132, 0x31);
+    backend.set_value_byte("/fake/x24-0", 133, 0x30 + 40);
+    let rgb_bri = run(&backend, &["set", "rgb_brightness", "60", "--json"]);
+    assert_eq!(rgb_bri.code, 0);
+    let vr = parse_single_json(&rgb_bri);
+    assert_eq!(vr["result"], "dry_run");
+    assert_eq!(vr["plan"]["id"], "rgb_brightness");
+    assert_eq!(vr["plan"]["value"], 60);
+    let changes = vr["plan"]["wire_changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["offset"], 133);
+    assert_eq!(changes[0]["from"], 0x30 + 40);
+    assert_eq!(changes[0]["to"], 0x30 + 60);
+
+    // Glow Sync (rgb_led = 2) is excluded -> exits 3 (out_of_domain).
+    let glow = run(&backend, &["set", "rgb_led", "2", "--json"]);
+    assert_eq!(glow.code, 3);
+    let vglow = parse_single_json(&glow);
+    assert_eq!(vglow["error"]["kind"], "refusal");
+    assert_eq!(vglow["error"]["refusal"]["code"], "out_of_domain");
+    assert_eq!(vglow["error"]["refusal"]["id"], "rgb_led");
+    assert_eq!(backend.calls().5, 0);
+}

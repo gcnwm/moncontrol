@@ -22,10 +22,25 @@ pub const CHILDREN: &[(&str, &[&str])] = &[
         "crosshair",
         &["crosshair_icon", "crosshair_color_mode", "crosshair_size", "crosshair_r", "crosshair_g", "crosshair_b", "crosshair_x", "crosshair_y"],
     ),
-    ("alarm_clock", &["alarm_clock_preset", "alarm_clock_position"]),
-    ("refresh_rate_overlay", &["refresh_rate_position"]),
+    ("alarm_clock", &[
+        "alarm_clock_preset",
+        "alarm_clock_min_1",
+        "alarm_clock_sec_1",
+        "alarm_clock_min_2",
+        "alarm_clock_sec_2",
+        "alarm_clock_min_3",
+        "alarm_clock_sec_3",
+        "alarm_clock_min_4",
+        "alarm_clock_sec_4",
+        "alarm_clock_position",
+        "alarm_clock_x",
+        "alarm_clock_y",
+    ]),
+    ("refresh_rate_overlay", &["refresh_rate_position", "refresh_rate_x", "refresh_rate_y"]),
     ("optix_scope", &["optix_scope_ratio"]),
-    ("pip", &["pip_size", "pip_ratio", "pip_position"]),
+    ("pip", &["pip_size", "pip_ratio", "pip_position", "pip_x", "pip_y"]),
+    ("ai_brightness", &["ai_brightness_custom"]),
+    ("rgb_led", &["rgb_brightness"]),
     ("color_temperature", &["color_r", "color_g", "color_b"]),
 ];
 
@@ -40,9 +55,20 @@ fn child_visible(parent: &str, id: &str) -> bool {
     let s = store();
     let on = match parent {
         "color_temperature" => s.value(parent) == Some(5),
+        "ai_brightness" => s.value(parent) == Some(2),
         _ => s.value(parent) == Some(1),
     };
-    on && (!matches!(id, "crosshair_r" | "crosshair_g" | "crosshair_b") || s.value("crosshair_color_mode") == Some(1))
+    on && match id {
+        "crosshair_r" | "crosshair_g" | "crosshair_b" => s.value("crosshair_color_mode") == Some(1),
+        "alarm_clock_min_1" | "alarm_clock_sec_1" => s.value("alarm_clock_preset") == Some(1),
+        "alarm_clock_min_2" | "alarm_clock_sec_2" => s.value("alarm_clock_preset") == Some(2),
+        "alarm_clock_min_3" | "alarm_clock_sec_3" => s.value("alarm_clock_preset") == Some(3),
+        "alarm_clock_min_4" | "alarm_clock_sec_4" => s.value("alarm_clock_preset") == Some(4),
+        "alarm_clock_x" | "alarm_clock_y" => s.value("alarm_clock_position") == Some(4),
+        "refresh_rate_x" | "refresh_rate_y" => s.value("refresh_rate_position") == Some(4),
+        "pip_x" | "pip_y" => s.value("pip_position") == Some(4),
+        _ => true,
+    }
 }
 
 fn collapsed(key: &str) -> bool {
