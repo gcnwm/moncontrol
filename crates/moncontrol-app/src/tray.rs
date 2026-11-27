@@ -5,7 +5,7 @@ use crate::i18n::{t, Key};
 use crate::panel;
 use crate::store::store;
 use nsh_core::desktop::{Display, WindowKind, WindowPosition};
-use nsh_core::element::desktop::{displays, main_window, open_window, quit, set_tray, tray, window, MenuItem, TrayClickEvent};
+use nsh_core::element::desktop::{displays, open_window, quit, set_tray, tray, window, MenuItem, TrayClickEvent};
 use nsh_core::prelude::*;
 
 /// Panel height for `n` quick controls.
@@ -63,7 +63,7 @@ pub fn install() {
                 .tooltip("MonControl")
                 .on_click(open_panel)
                 .menu([
-                    MenuItem::new(open).on_select(|| main_window().focus()),
+                    MenuItem::new(open).on_select(crate::show_main_window),
                     MenuItem::separator(),
                     MenuItem::new(quit_label).on_select(quit),
                 ]),

@@ -15,6 +15,8 @@ pub struct Prefs {
     pub collapsed_groups: Vec<String>,
     /// Main window page key.
     pub page: String,
+    /// Opt-in Panel Protect reminder polling & OS notification delivery (off by default).
+    pub panel_reminders: bool,
 }
 
 impl Default for Prefs {
@@ -24,6 +26,7 @@ impl Default for Prefs {
             quick_controls: DEFAULT_QUICK_CONTROLS.iter().map(|s| s.to_string()).collect(),
             collapsed_groups: vec!["blocked".into(), "six_axis".into()],
             page: "dashboard".into(),
+            panel_reminders: false,
         }
     }
 }
@@ -36,6 +39,7 @@ mod tests {
     fn partial_json_keeps_defaults() {
         let p: Prefs = serde_json::from_str(r#"{"language":"zh"}"#).unwrap();
         assert_eq!(p.language, "zh");
+        assert!(!p.panel_reminders);
         assert_eq!(p.quick_controls, Prefs::default().quick_controls);
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
     }
@@ -47,5 +51,15 @@ mod tests {
         assert_eq!(p.quick_controls, vec!["brightness", "low_blue_light"]);
         assert_eq!(p.collapsed_groups, Prefs::default().collapsed_groups);
         assert_eq!(p.page, "dashboard");
+        assert!(!p.panel_reminders);
+    }
+
+    #[test]
+    fn panel_reminders_persists_when_enabled() {
+        let mut p = Prefs::default();
+        assert!(!p.panel_reminders);
+        p.panel_reminders = true;
+        let roundtrip: Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(roundtrip.panel_reminders);
     }
 }

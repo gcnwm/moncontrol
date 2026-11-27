@@ -6,7 +6,7 @@ use crate::store::store;
 use crate::ui::{self, BadgeVariant, Choice, IconName, Size, Variant};
 use crate::usage::format_duration;
 use nsh_base::theme;
-use nsh_core::element::desktop::{main_window, quit};
+use nsh_core::element::desktop::quit;
 use nsh_core::prelude::*;
 
 pub fn header() -> impl IntoElement {
@@ -33,7 +33,7 @@ pub fn header() -> impl IntoElement {
                 .child(when(move || s.info().is_some_and(|i| i.panel_protect), move || {
                     ui::icon_btn(IconName::MonitorClean, || t(Key::CleanScreen).into(), Variant::Ghost, Size::Sm, Prop::bind(move || s.write_block().is_some()), move || s.start_cleaning())
                 }))
-                .child(ui::icon_btn(IconName::External, || t(Key::OpenApp).into(), Variant::Ghost, Size::Sm, false, || main_window().focus()))
+                .child(ui::icon_btn(IconName::External, || t(Key::OpenApp).into(), Variant::Ghost, Size::Sm, false, crate::show_main_window))
                 .child(ui::icon_btn(IconName::Logout, || t(Key::Quit).into(), Variant::Ghost, Size::Sm, false, quit)),
         )
         .child(

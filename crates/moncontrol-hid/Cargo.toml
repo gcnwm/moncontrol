@@ -10,5 +10,8 @@ description = "HID transport for MSI monitors (vendor 0x1462)"
 moncontrol-protocol = { path = "../moncontrol-protocol" }
 hidapi = { version = "=2.6.7", default-features = false, features = ["linux-static-hidraw"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security"] }

@@ -7,11 +7,7 @@
   "rust": ".",
   "root": "App",
   "theme": "theme.json",
-  "window": {
-    "title": "MonControl",
-    "defaultVisible": false,
-    "closeOnPress": false,
-    "defaultSize": { "width": 960, "height": 680 },
-    "minSize": { "width": 760, "height": 520 }
+  "application": {
+    "quitMode": "explicit"
   }
 }

@@ -1,12 +1,17 @@
-//! Command execution and device selection logic.
+//! Command execution, daemon-first IPC auto-routing, and device selection logic.
 
 use crate::args::{has_json_flag, parse_args, Command};
-use crate::backend::{CliBackend, CliMonitor};
+use crate::backend::{CliBackend, CliMonitor, CliMonitorTx, HidBackend};
 use crate::output::{
     device_json, format_plan_human, render_error, render_help, render_verification_mismatch,
-    render_verification_read_failed, CliError, CommandOutcome,
+    render_verification_read_failed, render_verification_read_failed_message, CliError,
+    CommandOutcome,
 };
-use moncontrol_hid::HidError;
+use moncontrol_daemon::{
+    default_endpoint, DaemonError, DaemonPlanOutcome, IpcClient, IpcClientError, IpcConnectError,
+    IpcEndpoint, PlanExecResult, Request, Response,
+};
+use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Context, Plan, Refusal};
 use moncontrol_protocol::profiles::{import_gi_export, ModeProfile};
@@ -15,6 +20,78 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::Path;
 
+/// Device command after all pure offline validation (including `--gi` parsing for `mode`).
+enum PreparedCommand<'a> {
+    List,
+    Show {
+        device: Option<&'a str>,
+    },
+    Get {
+        id: &'a str,
+        device: Option<&'a str>,
+    },
+    Dump {
+        device: Option<&'a str>,
+    },
+    Set {
+        id: &'a str,
+        value: i32,
+        device: Option<&'a str>,
+        confirm: bool,
+        apply: bool,
+    },
+    Mode {
+        gi_file: &'a Path,
+        profile: ModeProfile,
+        device: Option<&'a str>,
+        confirm: bool,
+        apply: bool,
+    },
+}
+
+fn prepare_device_command(cmd: Command<'_>) -> Result<PreparedCommand<'_>, CliError> {
+    match cmd {
+        Command::Help | Command::Settings { .. } => {
+            unreachable!("offline commands are handled before prepare_device_command")
+        }
+        Command::List => Ok(PreparedCommand::List),
+        Command::Show { device } => Ok(PreparedCommand::Show { device }),
+        Command::Get { id, device } => Ok(PreparedCommand::Get { id, device }),
+        Command::Dump { device } => Ok(PreparedCommand::Dump { device }),
+        Command::Set {
+            id,
+            value,
+            device,
+            confirm,
+            apply,
+        } => Ok(PreparedCommand::Set {
+            id,
+            value,
+            device,
+            confirm,
+            apply,
+        }),
+        Command::Mode {
+            mode,
+            gi_file,
+            device,
+            confirm,
+            apply,
+        } => {
+            let profile = prepare_mode_profile(mode, gi_file)?;
+            Ok(PreparedCommand::Mode {
+                gi_file,
+                profile,
+                device,
+                confirm,
+                apply,
+            })
+        }
+    }
+}
+
+/// Execute CLI arguments directly against the provided [`CliBackend`].
+#[cfg(test)]
 pub fn execute<B: CliBackend>(args: &[OsString], backend: &B) -> CommandOutcome {
     let json_hint = has_json_flag(args);
     let parsed = match parse_args(args) {
@@ -22,19 +99,91 @@ pub fn execute<B: CliBackend>(args: &[OsString], backend: &B) -> CommandOutcome 
         Err(e) => return render_error(CliError::from_parse(e), json_hint),
     };
     let json = parsed.json;
-    let res = match parsed.command {
+    match parsed.command {
+        Command::Help => render_help(json),
+        Command::Settings { model } => match cmd_settings(model, json) {
+            Ok(outcome) => outcome,
+            Err(err) => render_error(err, json),
+        },
+        other => match prepare_device_command(other) {
+            Ok(prepared) => execute_direct(prepared, backend, json),
+            Err(err) => render_error(err, json),
+        },
+    }
+}
+
+/// Production CLI entrypoint: route through a running MonControl daemon over local IPC,
+/// falling back transparently to direct [`HidBackend`] only when no daemon is running.
+pub fn execute_auto(args: &[OsString]) -> CommandOutcome {
+    let endpoint = default_endpoint();
+    execute_with_endpoint(args, &endpoint, &HidBackend)
+}
+
+/// Route device commands through the daemon at `endpoint` when running, falling back to
+/// `fallback_backend` only on [`IpcConnectError::NotRunning`].
+pub fn execute_with_endpoint<B: CliBackend>(
+    args: &[OsString],
+    endpoint: &IpcEndpoint,
+    fallback_backend: &B,
+) -> CommandOutcome {
+    let json_hint = has_json_flag(args);
+    let parsed = match parse_args(args) {
+        Ok(p) => p,
+        Err(e) => return render_error(CliError::from_parse(e), json_hint),
+    };
+    let json = parsed.json;
+    match parsed.command {
         Command::Help => return render_help(json),
-        Command::List => cmd_list(backend, json),
-        Command::Settings { model } => cmd_settings(model, json),
-        Command::Show { device } => cmd_show(backend, device, json),
-        Command::Get { id, device } => cmd_get(backend, id, device, json),
-        Command::Dump { device } => cmd_dump(backend, device, json),
-        Command::Set { id, value, device, confirm, apply } => {
-            cmd_set(backend, id, value, device, confirm, apply, json)
+        Command::Settings { model } => {
+            return match cmd_settings(model, json) {
+                Ok(outcome) => outcome,
+                Err(err) => render_error(err, json),
+            };
         }
-        Command::Mode { mode, gi_file, device, confirm, apply } => {
-            cmd_mode(backend, mode, gi_file, device, confirm, apply, json)
-        }
+        _ => {}
+    }
+
+    // Validate local inputs (including `--gi` file and mode key for `mode`) BEFORE connecting
+    // to IPC or enumerating HID devices, so an absent monitor never masks local input errors.
+    let prepared = match prepare_device_command(parsed.command) {
+        Ok(p) => p,
+        Err(err) => return render_error(err, json),
+    };
+
+    match IpcClient::connect(endpoint) {
+        Ok(mut client) => match execute_via_daemon(&mut client, prepared, json) {
+            Ok(outcome) => outcome,
+            Err(err) => render_error(err, json),
+        },
+        Err(IpcConnectError::NotRunning) => execute_direct(prepared, fallback_backend, json),
+        Err(IpcConnectError::Io(err)) => render_error(CliError::from_ipc_connect(err), json),
+    }
+}
+
+fn execute_direct<B: CliBackend>(
+    prepared: PreparedCommand<'_>,
+    backend: &B,
+    json: bool,
+) -> CommandOutcome {
+    let res = match prepared {
+        PreparedCommand::List => cmd_list(backend, json),
+        PreparedCommand::Show { device } => cmd_show(backend, device, json),
+        PreparedCommand::Get { id, device } => cmd_get(backend, id, device, json),
+        PreparedCommand::Dump { device } => cmd_dump(backend, device, json),
+        PreparedCommand::Set {
+            id,
+            value,
+            device,
+            confirm,
+            apply,
+        } => cmd_set(backend, id, value, device, confirm, apply, json),
+        PreparedCommand::Mode {
+            gi_file,
+            profile,
+            device,
+            confirm,
+            apply,
+        } => cmd_mode(backend, gi_file, profile, device, confirm, apply, json),
     };
     match res {
         Ok(outcome) => outcome,
@@ -42,33 +191,43 @@ pub fn execute<B: CliBackend>(args: &[OsString], backend: &B) -> CommandOutcome 
     }
 }
 
-fn open_selected<B: CliBackend>(backend: &B, requested_path: Option<&str>) -> Result<B::Monitor, CliError> {
-    let devices = backend.list().map_err(CliError::from_hid)?;
+fn select_device_info(
+    devices: Vec<DeviceInfo>,
+    requested_path: Option<&str>,
+) -> Result<DeviceInfo, CliError> {
     match requested_path {
-        Some(path) => {
-            let Some(dev) = devices.into_iter().find(|d| d.path == path) else {
-                return Err(CliError::not_found(format!(
+        Some(path) => devices
+            .into_iter()
+            .find(|d| d.path == path)
+            .ok_or_else(|| {
+                CliError::not_found(format!(
                     "no supported MSI monitor found at device path {path:?}"
-                )));
-            };
-            backend.open(&dev.path).map_err(CliError::from_hid)
-        }
+                ))
+            }),
         None => match devices.len() {
             0 => Err(CliError::not_found("no supported MSI monitor found")),
-            1 => backend.open(&devices[0].path).map_err(CliError::from_hid),
+            1 => Ok(devices.into_iter().next().expect("single device")),
             _ => Err(CliError::MultipleDevices { devices }),
         },
     }
 }
 
-fn cmd_list<B: CliBackend>(backend: &B, json_mode: bool) -> Result<CommandOutcome, CliError> {
+fn open_selected<B: CliBackend>(
+    backend: &B,
+    requested_path: Option<&str>,
+) -> Result<B::Monitor, CliError> {
     let devices = backend.list().map_err(CliError::from_hid)?;
+    let chosen = select_device_info(devices, requested_path)?;
+    backend.open(&chosen.path).map_err(CliError::from_hid)
+}
+
+fn render_list(devices: &[DeviceInfo], json_mode: bool) -> Result<CommandOutcome, CliError> {
     if json_mode {
         let items: Vec<_> = devices.iter().map(device_json).collect();
         return Ok(CommandOutcome::json_ok(&json!({ "devices": items })));
     }
     let mut out = String::new();
-    for d in &devices {
+    for d in devices {
         let _ = writeln!(
             out,
             "{}  {}  {}  serial={}",
@@ -79,6 +238,11 @@ fn cmd_list<B: CliBackend>(backend: &B, json_mode: bool) -> Result<CommandOutcom
         );
     }
     Ok(CommandOutcome::ok(out))
+}
+
+fn cmd_list<B: CliBackend>(backend: &B, json_mode: bool) -> Result<CommandOutcome, CliError> {
+    let devices = backend.list().map_err(CliError::from_hid)?;
+    render_list(&devices, json_mode)
 }
 
 fn cmd_settings(model: ModelId, json_mode: bool) -> Result<CommandOutcome, CliError> {
@@ -93,17 +257,26 @@ fn cmd_settings(model: ModelId, json_mode: bool) -> Result<CommandOutcome, CliEr
     }
     let mut out = format!("model: {}\n", info.name);
     for s in info.id.catalog() {
-        let _ = writeln!(out, "{:<26} {:<11} {:?}  {}", s.id, format!("{:?}", s.risk), s.domain, s.notes);
+        let _ = writeln!(
+            out,
+            "{:<26} {:<11} {:?}  {}",
+            s.id,
+            format!("{:?}", s.risk),
+            s.domain,
+            s.notes
+        );
     }
     Ok(CommandOutcome::ok(out))
 }
 
-fn cmd_show<B: CliBackend>(backend: &B, device: Option<&str>, json_mode: bool) -> Result<CommandOutcome, CliError> {
-    let m = open_selected(backend, device)?;
-    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
-    let hdr = m.read_hdr().map_err(CliError::from_hid)?;
-    let model = m.model();
-    let snap = model.snapshot(&v, &s).map_err(CliError::from_codec)?;
+fn render_show(
+    model: ModelId,
+    hdr: bool,
+    values: &[u8],
+    status: &[u8],
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    let snap = model.snapshot(values, status).map_err(CliError::from_codec)?;
     if json_mode {
         return Ok(CommandOutcome::json_ok(&json!({
             "model": model,
@@ -111,7 +284,11 @@ fn cmd_show<B: CliBackend>(backend: &B, device: Option<&str>, json_mode: bool) -
             "snapshot": snap,
         })));
     }
-    let mut out = format!("model: {}\nHDR active: {hdr}\npicture mode: {}\n", model.info().name, snap.mode);
+    let mut out = format!(
+        "model: {}\nHDR active: {hdr}\npicture mode: {}\n",
+        model.info().name,
+        snap.mode
+    );
     let mut group = "";
     for x in &snap.settings {
         if x.group != group {
@@ -130,6 +307,17 @@ fn cmd_show<B: CliBackend>(backend: &B, device: Option<&str>, json_mode: bool) -
     Ok(CommandOutcome::ok(out))
 }
 
+fn cmd_show<B: CliBackend>(
+    backend: &B,
+    device: Option<&str>,
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    let m = open_selected(backend, device)?;
+    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
+    let hdr = m.read_hdr().map_err(CliError::from_hid)?;
+    render_show(m.model(), hdr, &v, &s, json_mode)
+}
+
 fn unknown_setting_error(id: &str, model: ModelId) -> CliError {
     CliError::usage_kind(
         "unknown_setting",
@@ -137,17 +325,15 @@ fn unknown_setting_error(id: &str, model: ModelId) -> CliError {
     )
 }
 
-fn cmd_get<B: CliBackend>(
-    backend: &B,
+fn render_get(
+    model: ModelId,
+    hdr: bool,
+    values: &[u8],
+    status: &[u8],
     id: &str,
-    device: Option<&str>,
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
-    let m = open_selected(backend, device)?;
-    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
-    let hdr = m.read_hdr().map_err(CliError::from_hid)?;
-    let model = m.model();
-    let snap = model.snapshot(&v, &s).map_err(CliError::from_codec)?;
+    let snap = model.snapshot(values, status).map_err(CliError::from_codec)?;
     let mode = snap.mode;
     let Some(view) = snap.settings.into_iter().find(|x| x.id == id) else {
         return Err(unknown_setting_error(id, model));
@@ -183,6 +369,18 @@ fn cmd_get<B: CliBackend>(
     Ok(CommandOutcome::ok(out))
 }
 
+fn cmd_get<B: CliBackend>(
+    backend: &B,
+    id: &str,
+    device: Option<&str>,
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    let m = open_selected(backend, device)?;
+    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
+    let hdr = m.read_hdr().map_err(CliError::from_hid)?;
+    render_get(m.model(), hdr, &v, &s, id, json_mode)
+}
+
 fn hex_upper(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -191,19 +389,34 @@ fn hex_upper(bytes: &[u8]) -> String {
     s
 }
 
-fn cmd_dump<B: CliBackend>(backend: &B, device: Option<&str>, json_mode: bool) -> Result<CommandOutcome, CliError> {
-    let m = open_selected(backend, device)?;
-    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
-    let values_hex = hex_upper(&v);
-    let status_hex = hex_upper(&s);
+fn render_dump(
+    model: ModelId,
+    values: &[u8],
+    status: &[u8],
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    let values_hex = hex_upper(values);
+    let status_hex = hex_upper(status);
     if json_mode {
         return Ok(CommandOutcome::json_ok(&json!({
-            "model": m.model(),
+            "model": model,
             "values": values_hex,
             "status": status_hex,
         })));
     }
-    Ok(CommandOutcome::ok(format!("values={values_hex}\nstatus={status_hex}\n")))
+    Ok(CommandOutcome::ok(format!(
+        "values={values_hex}\nstatus={status_hex}\n"
+    )))
+}
+
+fn cmd_dump<B: CliBackend>(
+    backend: &B,
+    device: Option<&str>,
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    let m = open_selected(backend, device)?;
+    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
+    render_dump(m.model(), &v, &s, json_mode)
 }
 
 fn cmd_set<B: CliBackend>(
@@ -216,33 +429,30 @@ fn cmd_set<B: CliBackend>(
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
     let m = open_selected(backend, device)?;
-    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
-    let ctx = Context { hdr_active: Some(m.read_hdr().map_err(CliError::from_hid)?) };
-    let planned = m.model().plan_set(&v, &s, ctx, id, value, confirm);
-    run_plan(&m, planned, apply, json_mode)
+    run_plan_tx(&m, apply, json_mode, |model, v, s, ctx| {
+        model.plan_set(v, s, ctx, id, value, confirm)
+    })
 }
 
-pub(crate) fn load_mode_profile(
-    raw: &str,
-    file_label: &Path,
-    model: ModelId,
-    mode_key: &str,
-) -> Result<ModeProfile, CliError> {
-    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+fn wrong_model_error(file_label: &Path, got: ModelId, expected: ModelId) -> CliError {
+    CliError::usage_kind(
+        "wrong_model",
+        format!(
+            "profile file \"{}\" is for {}, expected {}",
+            file_label.display(),
+            got.info().key,
+            expected.info().key
+        ),
+    )
+}
+
+fn prepare_mode_profile(mode: &str, gi_file: &Path) -> Result<ModeProfile, CliError> {
+    let raw = std::fs::read_to_string(gi_file).map_err(|e| CliError::io(gi_file, e))?;
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     let imported = import_gi_export(text).map_err(CliError::invalid_gi_export)?;
-    let label = file_label.display();
-    if let Some(first) = imported.first()
-        && first.profile.model != model
-    {
-        return Err(CliError::usage_kind(
-            "wrong_model",
-            format!(
-                "profile file \"{label}\" is for {}, expected {}",
-                first.profile.model.info().key,
-                model.info().key
-            ),
-        ));
-    }
+    let export_model = imported[0].profile.model;
+    let mode_key = resolve_mode_key(export_model, mode)?;
+    let label = gi_file.display();
     let Some(target) = imported.into_iter().find(|i| i.profile.mode == mode_key) else {
         return Err(CliError::usage_kind(
             "missing_mode",
@@ -252,10 +462,52 @@ pub(crate) fn load_mode_profile(
     Ok(target.profile)
 }
 
+#[cfg(test)]
+pub(crate) fn load_mode_profile(
+    raw: &str,
+    file_label: &Path,
+    model: ModelId,
+    mode_key: &str,
+) -> Result<ModeProfile, CliError> {
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let imported = import_gi_export(text).map_err(CliError::invalid_gi_export)?;
+    if let Some(first) = imported.first()
+        && first.profile.model != model
+    {
+        return Err(wrong_model_error(file_label, first.profile.model, model));
+    }
+    let label = file_label.display();
+    let Some(target) = imported.into_iter().find(|i| i.profile.mode == mode_key) else {
+        return Err(CliError::usage_kind(
+            "missing_mode",
+            format!("{label} has no profile for mode {mode_key}"),
+        ));
+    };
+    Ok(target.profile)
+}
+
+fn resolve_mode_key(model: ModelId, mode: &str) -> Result<&'static str, CliError> {
+    let key = mode.to_ascii_lowercase();
+    model
+        .picture_modes()
+        .iter()
+        .copied()
+        .find(|k| *k == key)
+        .ok_or_else(|| {
+            CliError::usage_kind(
+                "unknown_mode",
+                format!(
+                    "unknown picture mode {mode:?}; known: {}",
+                    model.picture_modes().join(", ")
+                ),
+            )
+        })
+}
+
 fn cmd_mode<B: CliBackend>(
     backend: &B,
-    mode: &str,
     gi_file: &Path,
+    profile: ModeProfile,
     device: Option<&str>,
     confirm: bool,
     apply: bool,
@@ -263,28 +515,43 @@ fn cmd_mode<B: CliBackend>(
 ) -> Result<CommandOutcome, CliError> {
     let m = open_selected(backend, device)?;
     let model = m.model();
-    let key = mode.to_ascii_lowercase();
-    let Some(&mode_key) = model.picture_modes().iter().find(|k| **k == key) else {
-        return Err(CliError::usage_kind(
-            "unknown_mode",
-            format!("unknown picture mode {mode:?}; known: {}", model.picture_modes().join(", ")),
-        ));
-    };
-    let raw = std::fs::read_to_string(gi_file).map_err(|e| CliError::io(gi_file, e))?;
-    let profile = load_mode_profile(&raw, gi_file, model, mode_key)?;
-    let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
-    let ctx = Context { hdr_active: Some(m.read_hdr().map_err(CliError::from_hid)?) };
-    let planned = model.plan_switch_mode(&v, &s, ctx, &profile, confirm);
-    run_plan(&m, planned, apply, json_mode)
+    if profile.model != model {
+        return Err(wrong_model_error(gi_file, profile.model, model));
+    }
+    run_plan_tx(&m, apply, json_mode, |model, v, s, ctx| {
+        model.plan_switch_mode(v, s, ctx, &profile, confirm)
+    })
 }
 
-fn run_plan<M: CliMonitor>(
+/// Execute `read_stable -> read_hdr -> plan -> (optional apply + verify)` atomically inside
+/// a single [`CliMonitor::transaction`] lock guard so concurrent direct CLI processes cannot
+/// plan from the same stale snapshot.
+fn run_plan_tx<M: CliMonitor>(
     m: &M,
+    apply: bool,
+    json_mode: bool,
+    plan_fn: impl FnOnce(ModelId, &[u8], &[u8], Context) -> Result<Plan, Refusal>,
+) -> Result<CommandOutcome, CliError> {
+    m.transaction(|tx| {
+        let model = tx.model();
+        let (v, s) = tx.read_stable()?;
+        let hdr = tx.read_hdr()?;
+        let ctx = Context {
+            hdr_active: Some(hdr),
+        };
+        let planned = plan_fn(model, &v, &s, ctx);
+        Ok(finish_plan_on_tx(tx, planned, apply, json_mode))
+    })
+    .map_err(CliError::from_hid)?
+}
+
+fn finish_plan_on_tx(
+    tx: &dyn CliMonitorTx,
     planned: Result<Plan, Refusal>,
     apply: bool,
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
-    let model = m.model();
+    let model = tx.model();
     let p = match planned {
         Ok(p) => p,
         Err(Refusal::UnknownSetting { id }) => return Err(unknown_setting_error(&id, model)),
@@ -316,10 +583,12 @@ fn run_plan<M: CliMonitor>(
         return Ok(CommandOutcome::ok(human_out));
     }
 
-    let applied = match m.apply(&p) {
+    let applied = match tx.apply(&p) {
         Ok(a) => a,
         Err(err @ HidError::PostWriteRead(_)) => {
-            return Ok(render_verification_read_failed(model, p, &err, human_out, json_mode));
+            return Ok(render_verification_read_failed(
+                model, p, &err, human_out, json_mode,
+            ));
         }
         Err(err) => return Err(CliError::from_hid(err)),
     };
@@ -341,5 +610,223 @@ fn run_plan<M: CliMonitor>(
             human_out,
             json_mode,
         ))
+    }
+}
+
+fn daemon_list(client: &mut IpcClient) -> Result<Vec<DeviceInfo>, CliError> {
+    match client
+        .request(Request::ListDevices)
+        .map_err(CliError::from_ipc_client)?
+    {
+        Response::Devices { devices } => Ok(devices.into_iter().map(DeviceInfo::from).collect()),
+        other => Err(CliError::from_daemon(DaemonError::BadResponse {
+            message: format!("unexpected daemon response to list: {other:?}"),
+        })),
+    }
+}
+
+fn daemon_read(
+    client: &mut IpcClient,
+    device: Option<&str>,
+) -> Result<moncontrol_daemon::DaemonDeviceRead, CliError> {
+    match client
+        .request(Request::ReadDevice {
+            path: device.map(str::to_owned),
+        })
+        .map_err(CliError::from_ipc_client)?
+    {
+        Response::DeviceRead { read } => Ok(read),
+        other => Err(CliError::from_daemon(DaemonError::BadResponse {
+            message: format!("unexpected daemon response to read: {other:?}"),
+        })),
+    }
+}
+
+fn daemon_read_reports(
+    client: &mut IpcClient,
+    device: Option<&str>,
+) -> Result<(ModelId, Vec<u8>, Vec<u8>), CliError> {
+    match client
+        .request(Request::ReadReports {
+            path: device.map(str::to_owned),
+        })
+        .map_err(CliError::from_ipc_client)?
+    {
+        Response::Reports {
+            model,
+            values,
+            status,
+        } => Ok((model, values, status)),
+        other => Err(CliError::from_daemon(DaemonError::BadResponse {
+            message: format!("unexpected daemon response to dump: {other:?}"),
+        })),
+    }
+}
+
+fn render_daemon_plan_outcome(outcome: DaemonPlanOutcome, json_mode: bool) -> CommandOutcome {
+    let mut human_out = format_plan_human(&outcome.plan);
+    match outcome.result {
+        PlanExecResult::NoChange => {
+            if json_mode {
+                CommandOutcome::json_ok(&json!({
+                    "model": outcome.model,
+                    "result": "no_change",
+                    "plan": outcome.plan,
+                }))
+            } else {
+                human_out.push_str("nothing to change\n");
+                CommandOutcome::ok(human_out)
+            }
+        }
+        PlanExecResult::DryRun => {
+            if json_mode {
+                CommandOutcome::json_ok(&json!({
+                    "model": outcome.model,
+                    "result": "dry_run",
+                    "plan": outcome.plan,
+                }))
+            } else {
+                human_out.push_str("dry run; add --apply to send\n");
+                CommandOutcome::ok(human_out)
+            }
+        }
+        PlanExecResult::Verified => {
+            if json_mode {
+                CommandOutcome::json_ok(&json!({
+                    "model": outcome.model,
+                    "result": "verified",
+                    "plan": outcome.plan,
+                }))
+            } else {
+                human_out.push_str("applied and verified\n");
+                CommandOutcome::ok(human_out)
+            }
+        }
+        PlanExecResult::Mismatch => render_verification_mismatch(
+            outcome.model,
+            outcome.plan,
+            outcome.mismatched,
+            human_out,
+            json_mode,
+        ),
+    }
+}
+
+fn handle_daemon_plan_response(
+    client: &mut IpcClient,
+    device: Option<&str>,
+    gi_file: Option<&Path>,
+    apply: bool,
+    res: Result<Response, IpcClientError>,
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    match res {
+        Ok(Response::PlanOutcome { outcome }) => {
+            Ok(render_daemon_plan_outcome(*outcome, json_mode))
+        }
+        Ok(other) => Err(CliError::from_daemon(DaemonError::BadResponse {
+            message: format!("unexpected daemon response to plan request: {other:?}"),
+        })),
+        Err(IpcClientError::Daemon(DaemonError::PostWriteRead {
+            model,
+            plan,
+            message,
+        })) => {
+            let human_out = format_plan_human(&plan);
+            Ok(render_verification_read_failed_message(
+                model, *plan, message, human_out, json_mode,
+            ))
+        }
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::UnknownSetting { id }))) => {
+            if let Ok(devices) = daemon_list(client)
+                && let Ok(dev) = select_device_info(devices, device)
+            {
+                return Err(unknown_setting_error(&id, dev.model));
+            }
+            Err(CliError::usage_kind(
+                "unknown_setting",
+                format!("unknown setting {id:?}"),
+            ))
+        }
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::WrongModel {
+            expected,
+            got,
+        }))) if gi_file.is_some() => {
+            Err(wrong_model_error(gi_file.expect("checked"), got, expected))
+        }
+        Err(IpcClientError::Io(err)) if apply => Err(CliError::Simple {
+            code: 1,
+            kind: "daemon_error",
+            message: format!(
+                "IPC connection lost while applying write (monitor state is uncertain; run `moncontrol show` to check): {err}"
+            ),
+            show_usage: false,
+        }),
+        Err(err) => Err(CliError::from_ipc_client(err)),
+    }
+}
+
+fn execute_via_daemon(
+    client: &mut IpcClient,
+    prepared: PreparedCommand<'_>,
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    match prepared {
+        PreparedCommand::List => {
+            let devices = daemon_list(client)?;
+            render_list(&devices, json_mode)
+        }
+        PreparedCommand::Show { device } => {
+            let read = daemon_read(client, device)?;
+            render_show(read.model, read.hdr, &read.values, &read.status, json_mode)
+        }
+        PreparedCommand::Get { id, device } => {
+            let read = daemon_read(client, device)?;
+            render_get(
+                read.model,
+                read.hdr,
+                &read.values,
+                &read.status,
+                id,
+                json_mode,
+            )
+        }
+        PreparedCommand::Dump { device } => {
+            let (model, values, status) = daemon_read_reports(client, device)?;
+            render_dump(model, &values, &status, json_mode)
+        }
+        PreparedCommand::Set {
+            id,
+            value,
+            device,
+            confirm,
+            apply,
+        } => {
+            let res = client.request(Request::PlanSet {
+                path: device.map(str::to_owned),
+                expected_serial: None,
+                id: id.to_owned(),
+                value,
+                confirm,
+                apply,
+            });
+            handle_daemon_plan_response(client, device, None, apply, res, json_mode)
+        }
+        PreparedCommand::Mode {
+            gi_file,
+            profile,
+            device,
+            confirm,
+            apply,
+        } => {
+            let res = client.request(Request::PlanSwitchMode {
+                path: device.map(str::to_owned),
+                expected_serial: None,
+                profile,
+                confirm,
+                apply,
+            });
+            handle_daemon_plan_response(client, device, Some(gi_file), apply, res, json_mode)
+        }
     }
 }

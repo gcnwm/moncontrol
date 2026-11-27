@@ -18,7 +18,7 @@ pub mod tokens;
 pub mod tooltip;
 
 pub use button::{btn, btn_with, Size, Variant};
-pub use dialog::{ask, Confirm};
+pub use dialog::{ask, show_choices, ChoiceDialog, Confirm};
 pub use icon::{icon, IconName, IconSize};
 pub use icon_button::icon_btn;
 pub use layout::{badge, banner, empty, row, section, separator, skeleton, spinner, surface, BadgeVariant, BannerVariant};

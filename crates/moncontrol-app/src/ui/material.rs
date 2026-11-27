@@ -8,6 +8,7 @@ use nsh_core::{GlassEffect, MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropM
 /// Initial look for the main window, also used by the standalone Rust runner.
 pub fn main_window_attributes() -> WindowAttributes {
     let mut attrs = WindowAttributes::default();
+    attrs.min_size = Some(Some(size(px(760.0), px(520.0))));
     match os() {
         Os::MacOs => {
             attrs.transparent = Some(true);

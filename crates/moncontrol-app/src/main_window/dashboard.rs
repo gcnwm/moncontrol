@@ -2,9 +2,9 @@
 
 use super::{card_title, title};
 use crate::controls::setting_row;
-use crate::i18n::{t, Key};
-use crate::store::store;
-use crate::ui::{self, IconName, Size, Variant};
+use crate::i18n::{self, t, Key};
+use crate::store::{reminder_banner_text, store};
+use crate::ui::{self, BannerVariant, IconName, Size, Variant};
 use crate::usage::format_duration;
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -21,7 +21,83 @@ const CARE_IDS: &[&str] = &[
 ];
 
 pub fn page() -> impl IntoElement {
-    view().gap(px(ui::tokens::S4)).child(title(Key::Overview)).child(usage_card()).child(care_card())
+    view()
+        .gap(px(ui::tokens::S4))
+        .child(title(Key::Overview))
+        .child(reminder_banner())
+        .child(usage_card())
+        .child(reminders_card())
+        .child(care_card())
+}
+
+fn reminder_banner() -> impl IntoElement {
+    let s = store();
+    when(
+        move || !s.pending_reminders().is_empty(),
+        move || {
+            ui::motion::glide();
+            dynamic(move || {
+                let reminders = s.pending_reminders();
+                untracked(move || {
+                    view()
+                        .test_id("pending-reminder-banner")
+                        .gap(px(ui::tokens::S2))
+                        .children(reminders.into_iter().map(move |pending| {
+                            let id = pending.id;
+                            let p_for_text = pending.clone();
+                            ui::banner(
+                                BannerVariant::Warning,
+                                move || reminder_banner_text(&p_for_text, i18n::current()).into(),
+                                Some(
+                                    ui::btn_with(
+                                        || SharedString::from(t(Key::ReviewReminder)),
+                                        Variant::Secondary,
+                                        Size::Sm,
+                                        None,
+                                        false,
+                                        move || s.open_reminder_dialog(id),
+                                    )
+                                    .into_element(),
+                                ),
+                            )
+                            .test_id(&format!("pending-reminder-banner-{id}"))
+                        }))
+                        .into_element()
+                })
+            })
+        },
+    )
+}
+
+fn reminders_card() -> impl IntoElement {
+    let s = store();
+    when(
+        move || s.info().is_none_or(|i| i.panel_protect),
+        move || {
+            ui::surface().child(
+                ui::row(
+                    0,
+                    Some(IconName::Shield),
+                    || t(Key::PanelProtectReminders).into(),
+                    Some(Box::new(move || {
+                        let key = if s.panel_reminders_enabled() {
+                            Key::PanelProtectRemindersOnHint
+                        } else {
+                            Key::PanelProtectRemindersOffHint
+                        };
+                        t(key).into()
+                    })),
+                    ui::toggle_switch(
+                        Prop::bind(move || s.panel_reminders_enabled()),
+                        || t(Key::PanelProtectReminders).into(),
+                        false,
+                        move |on| s.set_panel_reminders(on),
+                    ),
+                )
+                .test_id("panel-protect-reminders"),
+            )
+        },
+    )
 }
 
 fn usage_card() -> impl IntoElement {

@@ -7,14 +7,13 @@ mod output;
 #[cfg(test)]
 mod tests;
 
-use backend::HidBackend;
-use commands::execute;
+use commands::execute_auto;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let outcome = execute(&args, &HidBackend);
+    let outcome = execute_auto(&args);
     if !outcome.stdout.is_empty() {
         print!("{}", outcome.stdout);
     }

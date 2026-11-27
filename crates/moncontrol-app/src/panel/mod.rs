@@ -4,8 +4,8 @@
 mod controls;
 mod header;
 
-use crate::i18n::{t, tf, Key};
-use crate::store::{error_text, store};
+use crate::i18n::{self, t, tf, Key};
+use crate::store::{error_text, reminder_banner_text, store};
 use crate::ui::{self, BannerVariant, IconName, Size, Variant};
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -69,6 +69,38 @@ fn footer() -> impl IntoElement {
     let s = store();
     view()
         .gap(px(ui::tokens::S2))
+        .child(when(move || !s.pending_reminders().is_empty(), move || {
+            ui::motion::glide();
+            dynamic(move || {
+                let reminders = s.pending_reminders();
+                untracked(move || {
+                    view()
+                        .test_id("tray-pending-reminder-banner")
+                        .gap(px(ui::tokens::S2))
+                        .children(reminders.into_iter().map(move |pending| {
+                            let id = pending.id;
+                            let p_for_text = pending.clone();
+                            ui::banner(
+                                BannerVariant::Warning,
+                                move || reminder_banner_text(&p_for_text, i18n::current()).into(),
+                                Some(
+                                    ui::btn_with(
+                                        || SharedString::from(t(Key::ReviewReminder)),
+                                        Variant::Secondary,
+                                        Size::Sm,
+                                        None,
+                                        false,
+                                        move || s.open_reminder_dialog(id),
+                                    )
+                                    .into_element(),
+                                ),
+                            )
+                            .test_id(&format!("tray-pending-reminder-banner-{id}"))
+                        }))
+                        .into_element()
+                })
+            })
+        }))
         .child(when(move || s.cleaning(), move || {
             ui::motion::glide();
             ui::banner(

@@ -7,6 +7,8 @@ description: Read, inspect, preview, and safely change supported MSI monitor set
 
 Always pass `--json` to `moncontrol` commands so both successes and errors emit strictly one JSON object on stdout.
 
+When the MonControl desktop app is running, `moncontrol` automatically routes device commands through the app's local daemon IPC (avoiding HID contention with background Panel Protect reminder polling and refreshing the app UI after writes). When the app is closed, `moncontrol` falls back transparently to direct HID access under cross-process locking. `settings` and `--help` always run completely offline.
+
 ## 1. Discovery & Device Selection
 
 1. Discover connected monitors before running device commands:
@@ -63,7 +65,7 @@ Never include `--apply` when reading or previewing settings.
 | Exit Code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success (`read`, `dry_run`, `no_change`, or `--apply` `verified`) | Report result to the user. |
-| `1` | Device, HID, file I/O, or GI export error (`not_found`, `busy`, `timeout`, `hid_error`, `io_error`, `invalid_gi_export`) | Report `error.kind` and `error.message`; never assume a write succeeded or resend blindly. |
+| `1` | Device, HID, daemon/IPC, file I/O, or GI export error (`not_found`, `busy`, `timeout`, `hid_error`, `daemon_version_mismatch`, `daemon_error`, `io_error`, `invalid_gi_export`) | Report `error.kind` and `error.message`; on `daemon_version_mismatch`, tell the user to reinstall/update the CLI from MonControl Preferences; never assume a write succeeded or resend blindly. |
 | `2` | Usage error, unknown model/mode/setting, or `multiple_devices` | Fix command arguments or ask user which `--device` path to use. |
 | `3` | Protocol safety refusal (`error.kind == "refusal"`) | For `needs_confirmation`, present `error.effects` and ask user before using `--confirm`. Otherwise report the refusal and stop. |
 | `4` | Write sent over HID, post-write verification failed (`result == "unverified"`): either post-write value mismatch (`error.kind == "verification_mismatch"`, `mismatched` non-empty) or post-write read-back failure (`error.kind == "verification_read_failed"`, `mismatched == []`) | **STOP immediately. Do NOT resend.** Report `error.kind`, `error.message`, any `mismatched` payload offsets, and `plan` details to the user. |

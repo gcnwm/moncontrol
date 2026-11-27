@@ -1,6 +1,6 @@
 //! Internal HID backend abstraction so CLI flows can be tested with fake devices.
 
-use moncontrol_hid::{Applied, DeviceInfo, HidError, Monitor};
+use moncontrol_hid::{Applied, DeviceInfo, HidError, Monitor, MonitorTx};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Plan;
 
@@ -10,16 +10,52 @@ pub trait CliBackend {
     fn open(&self, path: &str) -> Result<Self::Monitor, HidError>;
 }
 
-pub trait CliMonitor {
+/// Operations executed under a single cross-process HID transaction guard.
+pub trait CliMonitorTx {
     fn model(&self) -> ModelId;
     fn read_stable(&self) -> Result<(Vec<u8>, Vec<u8>), HidError>;
     fn read_hdr(&self) -> Result<bool, HidError>;
     fn apply(&self, plan: &Plan) -> Result<Applied, HidError>;
 }
 
+pub trait CliMonitor {
+    fn model(&self) -> ModelId;
+    fn read_stable(&self) -> Result<(Vec<u8>, Vec<u8>), HidError>;
+    fn read_hdr(&self) -> Result<bool, HidError>;
+    #[allow(dead_code)]
+    fn apply(&self, plan: &Plan) -> Result<Applied, HidError>;
+
+    /// Run `f` atomically under one cross-process HID transaction lock on this opened handle.
+    fn transaction<R>(
+        &self,
+        f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>,
+    ) -> Result<R, HidError>;
+}
+
 pub struct HidBackend;
 
 pub struct HidMonitor(Monitor);
+
+struct HidMonitorTx<'a>(&'a MonitorTx<'a>);
+
+impl CliMonitorTx for HidMonitorTx<'_> {
+    fn model(&self) -> ModelId {
+        self.0.model()
+    }
+
+    fn read_stable(&self) -> Result<(Vec<u8>, Vec<u8>), HidError> {
+        let (v, s) = self.0.read_stable()?;
+        Ok((v.to_vec(), s.to_vec()))
+    }
+
+    fn read_hdr(&self) -> Result<bool, HidError> {
+        self.0.read_hdr()
+    }
+
+    fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
+        self.0.apply(plan)
+    }
+}
 
 impl CliBackend for HidBackend {
     type Monitor = HidMonitor;
@@ -49,5 +85,12 @@ impl CliMonitor for HidMonitor {
 
     fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
         self.0.apply(plan)
+    }
+
+    fn transaction<R>(
+        &self,
+        f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>,
+    ) -> Result<R, HidError> {
+        self.0.transaction(|tx| f(&HidMonitorTx(tx)))
     }
 }

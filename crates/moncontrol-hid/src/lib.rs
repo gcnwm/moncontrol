@@ -4,18 +4,28 @@
 //! ([`moncontrol_protocol::model::by_usb`]). Two exchanges are used, both the Gaming
 //! Intelligence channels verified on the MPG322UR X24:
 //! * Feature report 0x11, 257 bytes: combined values/status reads and the combined write.
-//! * Output/Input report 0x01, 64 bytes: standard single commands (HDR read, Panel Protect).
+//! * Output/Input report 0x01, 64 bytes: standard single commands (HDR read, Panel Protect
+//!   manual trigger, Panel Protect reminder poll and reply).
 //!
-//! Every exchange holds the same named mutex as the vendor DLL (`USB_HID`, Windows) so we
-//! never interleave with a running Gaming Intelligence instance.
+//! Every exchange (or scoped [`Monitor::transaction`]) holds a cross-process lock:
+//! * Windows: `Local\MonControl_HID` followed by the vendor DLL mutex `USB_HID`.
+//! * Unix (macOS / Linux): an owner-private per-user lock file (`hid.lock`) paired with an
+//!   in-process mutex in a stable per-user runtime directory ([`default_runtime_dir`]).
 
 use moncontrol_protocol::model::{self, ModelId};
-use moncontrol_protocol::models::mpg322ur_x24::codec::{self, PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY};
+use moncontrol_protocol::models::mpg322ur_x24::codec::{
+    self, PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
+};
+use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use moncontrol_protocol::Plan;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+pub use lock::default_runtime_dir;
+
 const FEATURE_LEN: usize = 1 + PAYLOAD_LEN;
 const SHORT_LEN: usize = 64;
+const LOCK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// One combined report body (without the report ID).
 pub type Report = [u8; PAYLOAD_LEN];
@@ -34,7 +44,7 @@ pub enum HidError {
     /// No matching response within the deadline.
     Timeout { what: &'static str },
     BadResponse { what: &'static str, raw: Vec<u8> },
-    /// Another process (normally Gaming Intelligence) holds the device lock.
+    /// Another process (normally Gaming Intelligence or another MonControl instance) holds the device lock.
     Busy,
     /// A plan computed for one model was handed to a monitor of another model.
     ModelMismatch,
@@ -42,6 +52,8 @@ pub enum HidError {
     Unsupported,
     /// The write was sent, but post-write read-back verification failed.
     PostWriteRead(Box<HidError>),
+    /// The requested Panel Protect reminder reply is not valid for this model or event.
+    InvalidReminderReply(ReminderReplyError),
 }
 
 impl std::fmt::Display for HidError {
@@ -50,11 +62,14 @@ impl std::fmt::Display for HidError {
             HidError::NotFound => write!(f, "no supported MSI monitor found"),
             HidError::Hid(e) => write!(f, "HID error: {e}"),
             HidError::Timeout { what } => write!(f, "timed out waiting for {what}"),
-            HidError::BadResponse { what, raw } => write!(f, "unexpected {what} response: {:02X?}", &raw[..raw.len().min(16)]),
+            HidError::BadResponse { what, raw } => {
+                write!(f, "unexpected {what} response: {:02X?}", &raw[..raw.len().min(16)])
+            }
             HidError::Busy => write!(f, "device is in use by another program (close MSI Gaming Intelligence)"),
             HidError::ModelMismatch => write!(f, "plan was made for another monitor model"),
             HidError::Unsupported => write!(f, "this monitor model does not support the operation"),
             HidError::PostWriteRead(e) => write!(f, "write was sent, but post-write read-back failed: {e}"),
+            HidError::InvalidReminderReply(e) => write!(f, "invalid panel protect reminder reply: {e}"),
         }
     }
 }
@@ -100,13 +115,209 @@ pub fn list() -> Result<Vec<DeviceInfo>, HidError> {
     Ok(out)
 }
 
-/// Result of [`Monitor::apply`]: the stable post-write reports and the offsets that did not
-/// verify (empty = verified).
+/// Result of [`Monitor::apply`] / [`MonitorTx::apply`]: the stable post-write reports and the
+/// offsets that did not verify (empty = verified).
 #[derive(Debug)]
 pub struct Applied {
     pub values: Vec<u8>,
     pub status: Vec<u8>,
     pub mismatched: Vec<usize>,
+}
+
+/// Result of [`Monitor::send_reminder_reply`] / [`MonitorTx::send_reminder_reply`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReminderReplyOutcome {
+    /// True if a valid model ACK frame (e.g. `5600+\r`) was received within the deadline.
+    pub accepted: bool,
+    /// Raw input report bytes of the ACK, or the last non-empty input report received
+    /// before the deadline if no ACK arrived.
+    pub raw: Option<Vec<u8>>,
+}
+
+/// Outcome of sending a combined write report and waiting for its ACK.
+///
+/// Only returned when `send_feature_report` succeeded; a `send_feature_report` failure
+/// returns `Err(HidError)` directly because nothing reached the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteAck {
+    Acked,
+    TimedOut,
+}
+
+/// Strictly parse a raw short HID report as an HDR response (`5b00190<digits>\r\0*`).
+///
+/// Performs a single optional leading-`0x01` report ID normalization, requires the exact
+/// `5b00190` prefix, a `b'\r'` terminator, non-empty ASCII digits between prefix and `\r`
+/// (no sign or whitespace), and requires every byte after `\r` to be `0x00`.
+pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
+    let body = raw.strip_prefix(&[0x01]).unwrap_or(raw);
+    let bad = || HidError::BadResponse {
+        what: "HDR",
+        raw: raw.to_vec(),
+    };
+    let Some(rest) = body.strip_prefix(HDR_ANSWER_PREFIX) else {
+        return Err(bad());
+    };
+    let Some(cr_pos) = rest.iter().position(|&b| b == b'\r') else {
+        return Err(bad());
+    };
+    let digits = &rest[..cr_pos];
+    let trailing = &rest[cr_pos + 1..];
+    if digits.is_empty()
+        || !digits.iter().all(u8::is_ascii_digit)
+        || !trailing.iter().all(|&b| b == 0)
+    {
+        return Err(bad());
+    }
+    let v: u32 = std::str::from_utf8(digits)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(bad)?;
+    Ok(v != 0)
+}
+
+/// Core apply-and-verify state machine shared by [`Monitor::apply_locked`] and unit tests.
+///
+/// Guarantees:
+/// * Pre-send validation (`ModelMismatch`) and `send_feature_report` errors return `Err`
+///   directly without entering post-write read-back.
+/// * Once `send_feature_report` succeeds — even if the write ACK times out — we ALWAYS
+///   wait, attempt a stable read-back (mapping read failure to [`HidError::PostWriteRead`]),
+///   and run [`ModelId::verify`]. Never resends automatically.
+fn apply_plan_with<W, R, S>(
+    model: ModelId,
+    plan: &Plan,
+    mut write_and_wait_ack: W,
+    mut read_stable: R,
+    mut wait_settle: S,
+) -> Result<Applied, HidError>
+where
+    W: FnMut(&[u8]) -> Result<WriteAck, HidError>,
+    R: FnMut() -> Result<(Report, Report), HidError>,
+    S: FnMut(),
+{
+    if plan.model != model {
+        return Err(HidError::ModelMismatch);
+    }
+    if plan.wire_changes.is_empty() {
+        let (values, status) = read_stable()?;
+        return Ok(Applied {
+            values: values.to_vec(),
+            status: status.to_vec(),
+            mismatched: Vec::new(),
+        });
+    }
+    // Any Err here happened BEFORE or DURING `send_feature_report`; nothing was applied.
+    // Both `WriteAck::Acked` and `WriteAck::TimedOut` mean `send_feature_report` succeeded
+    // and MUST proceed to settle + stable read-back + verify without resending.
+    let _ack = write_and_wait_ack(&plan.payload)?;
+    wait_settle();
+    let (values, status) = read_stable().map_err(|e| HidError::PostWriteRead(Box::new(e)))?;
+    let mismatched = model.verify(plan, &values);
+    Ok(Applied {
+        values: values.to_vec(),
+        status: status.to_vec(),
+        mismatched,
+    })
+}
+
+/// Read raw short reports until `deadline` looking for a structurally valid reminder reply
+/// (`decode_reminder` != `None | Some(ReminderPoll::Malformed)`).
+///
+/// Skips empty reads and unrelated short reports queued ahead of the reminder response,
+/// falling back to the last non-empty report if no matching reminder frame arrives before
+/// `deadline`, or `HidError::Timeout` if only empty reads occurred.
+fn poll_reminder_with<F>(
+    model: ModelId,
+    deadline: Duration,
+    mut read_raw: F,
+) -> Result<Vec<u8>, HidError>
+where
+    F: FnMut(i32) -> Result<Vec<u8>, HidError>,
+{
+    let start = Instant::now();
+    let mut last_non_empty: Option<Vec<u8>> = None;
+    while start.elapsed() < deadline {
+        let remaining_ms = deadline
+            .saturating_sub(start.elapsed())
+            .as_millis()
+            .min(200) as i32;
+        let raw = read_raw(remaining_ms.max(1))?;
+        if raw.is_empty() {
+            continue;
+        }
+        if !matches!(model.decode_reminder(&raw), None | Some(ReminderPoll::Malformed)) {
+            return Ok(raw);
+        }
+        last_non_empty = Some(raw);
+    }
+    if let Some(raw) = last_non_empty {
+        return Ok(raw);
+    }
+    Err(HidError::Timeout {
+        what: "panel reminder",
+    })
+}
+
+/// Scoped handle to a [`Monitor`] while the cross-process HID lock is held.
+///
+/// Created exclusively by [`Monitor::transaction`]. Every method executes directly on the
+/// underlying opened HID handle under the already-acquired lock guard so
+/// `read_stable -> read_hdr -> plan -> apply -> verify` runs atomically without reopening
+/// the device or releasing the cross-process lock in between.
+pub struct MonitorTx<'a> {
+    monitor: &'a Monitor,
+    _guard: lock::Guard<'a>,
+}
+
+impl MonitorTx<'_> {
+    pub fn info(&self) -> &DeviceInfo {
+        &self.monitor.info
+    }
+
+    pub fn model(&self) -> ModelId {
+        self.monitor.model
+    }
+
+    pub fn read_values(&self) -> Result<Report, HidError> {
+        self.monitor.read_values_locked()
+    }
+
+    pub fn read_status(&self) -> Result<Report, HidError> {
+        self.monitor.read_status_locked()
+    }
+
+    pub fn read_stable(&self) -> Result<(Report, Report), HidError> {
+        self.monitor.read_stable_locked()
+    }
+
+    pub fn read_hdr(&self) -> Result<bool, HidError> {
+        self.monitor.read_hdr_locked()
+    }
+
+    pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
+        self.monitor.write_values_locked(payload)
+    }
+
+    pub fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
+        self.monitor.apply_locked(plan)
+    }
+
+    pub fn panel_protect_short(&self) -> Result<Option<Vec<u8>>, HidError> {
+        self.monitor.panel_protect_short_locked()
+    }
+
+    pub fn poll_reminder(&self) -> Result<Vec<u8>, HidError> {
+        self.monitor.poll_reminder_locked()
+    }
+
+    pub fn send_reminder_reply(
+        &self,
+        event: ReminderEvent,
+        reply: ReminderReply,
+    ) -> Result<ReminderReplyOutcome, HidError> {
+        self.monitor.send_reminder_reply_locked(event, reply)
+    }
 }
 
 pub struct Monitor {
@@ -125,13 +336,40 @@ impl Monitor {
             .ok_or(HidError::NotFound)?;
         let dev = d.open_device(&api)?;
         let model = info.model;
-        Ok(Monitor { dev, lock: lock::NamedLock::new()?, info, model })
+        Ok(Monitor {
+            dev,
+            lock: lock::NamedLock::new()?,
+            info,
+            model,
+        })
+    }
+
+    /// Execute `f` while holding a single cross-process HID lock guard on this opened device.
+    ///
+    /// Callers must never hold a transaction across user prompts. Acquire it only for an
+    /// atomic `read_stable -> read_hdr -> plan -> apply -> verify` sequence.
+    pub fn transaction<R>(
+        &self,
+        f: impl FnOnce(&MonitorTx<'_>) -> Result<R, HidError>,
+    ) -> Result<R, HidError> {
+        let guard = self.lock.acquire(LOCK_TIMEOUT)?;
+        let tx = MonitorTx {
+            monitor: self,
+            _guard: guard,
+        };
+        f(&tx)
     }
 
     /// One Feature exchange: SetFeature(request), then GetFeature until a response whose
     /// header is `expect` arrives (the device may first return a stale report).
-    fn feature_exchange(&self, request: &Report, expect: &[u8; 6], deadline: Duration, what: &'static str) -> Result<Report, HidError> {
-        let _g = self.lock.acquire(Duration::from_secs(3))?;
+    /// Caller must hold `self.lock`.
+    fn feature_exchange_locked(
+        &self,
+        request: &Report,
+        expect: &[u8; 6],
+        deadline: Duration,
+        what: &'static str,
+    ) -> Result<Report, HidError> {
         let mut tx = [0u8; FEATURE_LEN];
         tx[0] = REPORT_ID;
         tx[1..].copy_from_slice(request);
@@ -161,38 +399,51 @@ impl Monitor {
         p
     }
 
-    /// `5800<00`: current values. Validated (header + CR).
-    /// GI combined-report channel; verified on the MPG322UR X24.
-    pub fn read_values(&self) -> Result<Report, HidError> {
-        let p = self.feature_exchange(&Self::query(VALUES_QUERY), VALUES_HEADER, Duration::from_secs(2), "values report")?;
-        codec::check_values_report(&p).map_err(|_| HidError::BadResponse { what: "values", raw: p.to_vec() })?;
+    fn read_values_locked(&self) -> Result<Report, HidError> {
+        let p = self.feature_exchange_locked(
+            &Self::query(VALUES_QUERY),
+            VALUES_HEADER,
+            Duration::from_secs(2),
+            "values report",
+        )?;
+        codec::check_values_report(&p).map_err(|_| HidError::BadResponse {
+            what: "values",
+            raw: p.to_vec(),
+        })?;
         Ok(p)
     }
 
-    /// `5800<10`: availability/status. Validated (header + CR).
-    /// GI combined-report channel; verified on the MPG322UR X24.
-    pub fn read_status(&self) -> Result<Report, HidError> {
-        let p = self.feature_exchange(&Self::query(STATUS_QUERY), STATUS_HEADER, Duration::from_secs(2), "status report")?;
-        codec::check_status_report(&p).map_err(|_| HidError::BadResponse { what: "status", raw: p.to_vec() })?;
+    fn read_status_locked(&self) -> Result<Report, HidError> {
+        let p = self.feature_exchange_locked(
+            &Self::query(STATUS_QUERY),
+            STATUS_HEADER,
+            Duration::from_secs(2),
+            "status report",
+        )?;
+        codec::check_status_report(&p).map_err(|_| HidError::BadResponse {
+            what: "status",
+            raw: p.to_vec(),
+        })?;
         Ok(p)
     }
 
-    /// Read both reports twice and require identical results, so a write is never planned
-    /// from a stale or half-updated snapshot. GI combined-report channel; verified on the MPG322UR X24.
-    pub fn read_stable(&self) -> Result<(Report, Report), HidError> {
+    fn read_stable_locked(&self) -> Result<(Report, Report), HidError> {
         for _ in 0..3 {
-            let a = (self.read_values()?, self.read_status()?);
-            let b = (self.read_values()?, self.read_status()?);
+            let a = (self.read_values_locked()?, self.read_status_locked()?);
+            let b = (self.read_values_locked()?, self.read_status_locked()?);
             if a == b {
                 return Ok(a);
             }
             std::thread::sleep(Duration::from_millis(300));
         }
-        Err(HidError::Timeout { what: "a stable snapshot" })
+        Err(HidError::Timeout {
+            what: "a stable snapshot",
+        })
     }
 
     /// Send one 64-byte output report (ID 0x01) carrying an ASCII command.
     fn send_short(&self, cmd: &[u8]) -> Result<(), HidError> {
+        debug_assert!(cmd.len() < SHORT_LEN);
         let mut tx = [0u8; SHORT_LEN];
         tx[0] = 0x01;
         tx[1..1 + cmd.len()].copy_from_slice(cmd);
@@ -200,50 +451,51 @@ impl Monitor {
         Ok(())
     }
 
-    /// One input report body within `timeout_ms`, report ID stripped if present.
-    fn read_short(&self, timeout_ms: i32) -> Result<Vec<u8>, HidError> {
+    /// One raw input report within `timeout_ms`, WITHOUT stripping a leading report ID.
+    ///
+    /// Protocol decoders perform the single optional leading-`0x01` normalization so
+    /// malformed double-ID frames (`[0x01, 0x01, ...]`) are never silently accepted.
+    fn read_short_raw(&self, timeout_ms: i32) -> Result<Vec<u8>, HidError> {
         let mut rx = [0u8; SHORT_LEN];
         let n = self.dev.read_timeout(&mut rx, timeout_ms)?;
-        // hidapi strips the report ID on some platforms; accept both layouts.
-        let body = if n > 0 && rx[0] == 0x01 { &rx[1..n] } else { &rx[..n] };
-        Ok(body.to_vec())
+        Ok(rx[..n].to_vec())
     }
 
-    /// Standard 64-byte HDR read (CommandType 83). Returns true when HDR is active.
-    /// GI single-command channel; verified on the MPG322UR X24.
-    pub fn read_hdr(&self) -> Result<bool, HidError> {
-        let _g = self.lock.acquire(Duration::from_secs(3))?;
+    fn read_hdr_locked(&self) -> Result<bool, HidError> {
         self.send_short(HDR_QUERY)?;
         let start = Instant::now();
-        loop {
-            let body = self.read_short(200)?;
-            if body.starts_with(HDR_ANSWER_PREFIX) {
-                let digits = &body[HDR_ANSWER_PREFIX.len()..];
-                let end = digits.iter().position(|&b| b == b'\r').unwrap_or(digits.len());
-                let v: i32 = std::str::from_utf8(&digits[..end]).ok().and_then(|s| s.parse().ok())
-                    .ok_or_else(|| HidError::BadResponse { what: "HDR", raw: body.clone() })?;
-                return Ok(v != 0);
+        let deadline = Duration::from_millis(1500);
+        while start.elapsed() < deadline {
+            let remaining_ms = deadline
+                .saturating_sub(start.elapsed())
+                .as_millis()
+                .min(200) as i32;
+            let raw = self.read_short_raw(remaining_ms.max(1))?;
+            if raw.is_empty() {
+                continue;
             }
-            if start.elapsed() > Duration::from_millis(1500) {
-                return Err(HidError::Timeout { what: "HDR status" });
+            let body = raw.strip_prefix(&[0x01]).unwrap_or(&raw);
+            if body.starts_with(HDR_ANSWER_PREFIX) {
+                return parse_hdr_response(&raw);
             }
         }
+        Err(HidError::Timeout { what: "HDR status" })
     }
 
-    /// Send a combined write payload produced by a planner of this crate's protocol model.
-    ///
-    /// Mirrors `MSILedDll._LongCMD` + `Nuvoton.LongCMD`: SetFeature, then GetFeature for up to
-    /// 2 s; the app treats `5600+\r` as accepted. On no ACK the app sleeps 2 s and resends once;
-    /// we never resend automatically — the caller re-reads and verifies instead.
-    /// GI combined-report channel; verified on the MPG322UR X24.
-    pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
-        if payload.len() != PAYLOAD_LEN || &payload[..6] != VALUES_HEADER || payload[codec::VALUES_CR] != b'\r' {
-            return Err(HidError::BadResponse { what: "outgoing payload", raw: payload.to_vec() });
+    fn write_values_inner_locked(&self, payload: &[u8]) -> Result<WriteAck, HidError> {
+        if payload.len() != PAYLOAD_LEN
+            || &payload[..6] != VALUES_HEADER
+            || payload[codec::VALUES_CR] != b'\r'
+        {
+            return Err(HidError::BadResponse {
+                what: "outgoing payload",
+                raw: payload.to_vec(),
+            });
         }
-        let _g = self.lock.acquire(Duration::from_secs(3))?;
         let mut tx = [0u8; FEATURE_LEN];
         tx[0] = REPORT_ID;
         tx[1..].copy_from_slice(payload);
+        // If `send_feature_report` fails, nothing was transmitted.
         self.dev.send_feature_report(&tx)?;
         let start = Instant::now();
         loop {
@@ -254,13 +506,147 @@ impl Monitor {
                 && rx[0] == REPORT_ID
                 && rx[1..].starts_with(b"5600+\r")
             {
-                return Ok(());
+                return Ok(WriteAck::Acked);
             }
             if start.elapsed() > Duration::from_secs(2) {
-                return Err(HidError::Timeout { what: "write acknowledgement" });
+                return Ok(WriteAck::TimedOut);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn write_values_locked(&self, payload: &[u8]) -> Result<(), HidError> {
+        match self.write_values_inner_locked(payload)? {
+            WriteAck::Acked => Ok(()),
+            WriteAck::TimedOut => Err(HidError::Timeout {
+                what: "write acknowledgement",
+            }),
+        }
+    }
+
+    fn apply_locked(&self, plan: &Plan) -> Result<Applied, HidError> {
+        apply_plan_with(
+            self.model,
+            plan,
+            |payload| self.write_values_inner_locked(payload),
+            || self.read_stable_locked(),
+            || std::thread::sleep(Duration::from_millis(500)),
+        )
+    }
+
+    fn panel_protect_short_locked(&self) -> Result<Option<Vec<u8>>, HidError> {
+        if !self.model.info().panel_protect {
+            return Err(HidError::Unsupported);
+        }
+        self.send_short(PANEL_PROTECT_SHORT)?;
+        let start = Instant::now();
+        let deadline = Duration::from_millis(1500);
+        while start.elapsed() < deadline {
+            let remaining_ms = deadline
+                .saturating_sub(start.elapsed())
+                .as_millis()
+                .min(200) as i32;
+            let raw = self.read_short_raw(remaining_ms.max(1))?;
+            if !raw.is_empty() {
+                return Ok(Some(raw));
+            }
+        }
+        Ok(None)
+    }
+
+    fn poll_reminder_locked(&self) -> Result<Vec<u8>, HidError> {
+        let cmd = self
+            .model
+            .reminder_poll_command()
+            .ok_or(HidError::Unsupported)?;
+        self.send_short(cmd)?;
+        poll_reminder_with(self.model, Duration::from_millis(1500), |ms| {
+            self.read_short_raw(ms)
+        })
+    }
+
+    fn send_reminder_reply_locked(
+        &self,
+        event: ReminderEvent,
+        reply: ReminderReply,
+    ) -> Result<ReminderReplyOutcome, HidError> {
+        let cmd = self
+            .model
+            .encode_reminder_reply(event, reply)
+            .map_err(|e| match e {
+                ReminderReplyError::UnsupportedModel { .. } => HidError::Unsupported,
+                other @ ReminderReplyError::DisallowedReply { .. } => {
+                    HidError::InvalidReminderReply(other)
+                }
+            })?;
+        self.send_short(cmd)?;
+        let start = Instant::now();
+        let deadline = Duration::from_millis(1500);
+        let mut last_non_empty: Option<Vec<u8>> = None;
+        while start.elapsed() < deadline {
+            let remaining_ms = deadline
+                .saturating_sub(start.elapsed())
+                .as_millis()
+                .min(200) as i32;
+            let raw = self.read_short_raw(remaining_ms.max(1))?;
+            if raw.is_empty() {
+                continue;
+            }
+            if self.model.is_reminder_ack(&raw) {
+                return Ok(ReminderReplyOutcome {
+                    accepted: true,
+                    raw: Some(raw),
+                });
+            }
+            last_non_empty = Some(raw);
+        }
+        Ok(ReminderReplyOutcome {
+            accepted: false,
+            raw: last_non_empty,
+        })
+    }
+
+    /// `5800<00`: current values. Validated (header + CR).
+    /// GI combined-report channel; verified on the MPG322UR X24.
+    pub fn read_values(&self) -> Result<Report, HidError> {
+        self.transaction(|tx| tx.read_values())
+    }
+
+    /// `5800<10`: availability/status. Validated (header + CR).
+    /// GI combined-report channel; verified on the MPG322UR X24.
+    pub fn read_status(&self) -> Result<Report, HidError> {
+        self.transaction(|tx| tx.read_status())
+    }
+
+    /// Read both reports twice and require identical results, so a write is never planned
+    /// from a stale or half-updated snapshot. GI combined-report channel; verified on the MPG322UR X24.
+    pub fn read_stable(&self) -> Result<(Report, Report), HidError> {
+        self.transaction(|tx| tx.read_stable())
+    }
+
+    /// Standard 64-byte HDR read (CommandType 83). Returns true when HDR is active.
+    /// GI single-command channel; verified on the MPG322UR X24.
+    pub fn read_hdr(&self) -> Result<bool, HidError> {
+        self.transaction(|tx| tx.read_hdr())
+    }
+
+    /// Send a combined write payload produced by a planner of this crate's protocol model.
+    ///
+    /// Mirrors `MSILedDll._LongCMD` + `Nuvoton.LongCMD`: SetFeature, then GetFeature for up to
+    /// 2 s; the app treats `5600+\r` as accepted. On no ACK the app sleeps 2 s and resends once;
+    /// we never resend automatically — the caller re-reads and verifies instead.
+    /// GI combined-report channel; verified on the MPG322UR X24.
+    pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
+        if payload.len() != PAYLOAD_LEN
+            || &payload[..6] != VALUES_HEADER
+            || payload[codec::VALUES_CR] != b'\r'
+        {
+            return Err(HidError::BadResponse {
+                what: "outgoing payload",
+                raw: payload.to_vec(),
+            });
+        }
+        self.transaction(|tx| tx.write_values(payload))
     }
 
     /// Send a plan made for this monitor's model, wait for the scaler, re-read stably and verify.
@@ -268,18 +654,7 @@ impl Monitor {
         if plan.model != self.model {
             return Err(HidError::ModelMismatch);
         }
-        if plan.wire_changes.is_empty() {
-            let (values, status) = self.read_stable()?;
-            return Ok(Applied { values: values.to_vec(), status: status.to_vec(), mismatched: Vec::new() });
-        }
-        self.write_values(&plan.payload)?;
-        // Give the scaler time to apply, then verify against a fresh stable read.
-        std::thread::sleep(Duration::from_millis(500));
-        let (values, status) = self
-            .read_stable()
-            .map_err(|e| HidError::PostWriteRead(Box::new(e)))?;
-        let mismatched = self.model.verify(plan, &values);
-        Ok(Applied { values: values.to_vec(), status: status.to_vec(), mismatched })
+        self.transaction(|tx| tx.apply(plan))
     }
 
     /// Start the short Panel Protect maintenance. Refused unless the model declares `panel_protect`.
@@ -289,26 +664,62 @@ impl Monitor {
         if !self.model.info().panel_protect {
             return Err(HidError::Unsupported);
         }
-        let _g = self.lock.acquire(Duration::from_secs(3))?;
-        self.send_short(PANEL_PROTECT_SHORT)?;
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(1500) {
-            let body = self.read_short(200)?;
-            if !body.is_empty() {
-                return Ok(Some(body));
-            }
+        self.transaction(|tx| tx.panel_protect_short())
+    }
+
+    /// Poll the monitor for a pending Panel Protect reminder (`6800;30\r` on X24).
+    ///
+    /// Returns the raw input report bytes (WITHOUT pre-stripping report ID `0x01`) for
+    /// [`ModelId::decode_reminder`] to classify. Skips empty reads and unrelated short
+    /// reports queued ahead of the reminder response up to 1500 ms. On X24, nonzero reminder
+    /// events are consume-on-read, so callers must only poll when reminder handling is enabled.
+    pub fn poll_reminder(&self) -> Result<Vec<u8>, HidError> {
+        if self.model.reminder_poll_command().is_none() {
+            return Err(HidError::Unsupported);
         }
-        Ok(None)
+        self.transaction(|tx| tx.poll_reminder())
+    }
+
+    /// Send an explicit Panel Protect reminder reply (`5b00;3000[012]\r` on X24).
+    ///
+    /// Validates the command via [`ModelId::encode_reminder_reply`], acquires the cross-process
+    /// HID lock, sends the 64-byte `0x01` output report **once** (never resends), and reads for
+    /// up to 1500 ms waiting for a model-valid ACK ([`ModelId::is_reminder_ack`]).
+    pub fn send_reminder_reply(
+        &self,
+        event: ReminderEvent,
+        reply: ReminderReply,
+    ) -> Result<ReminderReplyOutcome, HidError> {
+        let _ = self
+            .model
+            .encode_reminder_reply(event, reply)
+            .map_err(|e| match e {
+                ReminderReplyError::UnsupportedModel { .. } => HidError::Unsupported,
+                other @ ReminderReplyError::DisallowedReply { .. } => {
+                    HidError::InvalidReminderReply(other)
+                }
+            })?;
+        self.transaction(|tx| tx.send_reminder_reply(event, reply))
     }
 }
 
 mod lock {
-    //! Cross-process exclusion with the vendor DLL.
+    //! Cross-process HID lock serialization.
+    //!
+    //! * Windows: acquires `Local\MonControl_HID` first, then the vendor DLL mutex `USB_HID`,
+    //!   and releases in reverse order so both MonControl-to-MonControl and MonControl-to-GI
+    //!   exchanges are serialized without deadlocks.
+    //! * Unix (macOS / Linux): combines an in-process mutex (keyed by canonical lock path) with
+    //!   an owner-private per-user file lock (`File::try_lock`) in a bounded retry loop.
     use super::HidError;
+    #[cfg(not(unix))]
     use std::time::Duration;
 
     #[cfg(windows)]
-    pub struct NamedLock(windows_sys::Win32::Foundation::HANDLE);
+    pub struct NamedLock {
+        moncontrol: windows_sys::Win32::Foundation::HANDLE,
+        vendor: windows_sys::Win32::Foundation::HANDLE,
+    }
 
     #[cfg(windows)]
     unsafe impl Send for NamedLock {}
@@ -317,56 +728,321 @@ mod lock {
 
     #[cfg(windows)]
     impl NamedLock {
-        pub fn new() -> Result<Self, HidError> {
+        fn create_mutex(name: &str) -> Result<windows_sys::Win32::Foundation::HANDLE, HidError> {
             use windows_sys::Win32::System::Threading::CreateMutexW;
-            let name: Vec<u16> = "USB_HID\0".encode_utf16().collect();
-            // SAFETY: name is NUL-terminated; null security attributes; not initially owned.
-            let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+            let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: `wide` is NUL-terminated; null security attributes; not initially owned.
+            let h = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
             if h.is_null() {
                 return Err(HidError::Busy);
             }
-            Ok(NamedLock(h))
+            Ok(h)
         }
-        pub fn acquire(&self, timeout: Duration) -> Result<Guard<'_>, HidError> {
-            use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
-            use windows_sys::Win32::System::Threading::WaitForSingleObject;
-            // SAFETY: valid mutex handle owned by self.
-            let r = unsafe { WaitForSingleObject(self.0, timeout.as_millis() as u32) };
-            if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED {
-                Ok(Guard(self))
-            } else {
-                Err(HidError::Busy)
+
+        pub fn new() -> Result<Self, HidError> {
+            let moncontrol = Self::create_mutex(r"Local\MonControl_HID")?;
+            match Self::create_mutex("USB_HID") {
+                Ok(vendor) => Ok(NamedLock { moncontrol, vendor }),
+                Err(e) => {
+                    // SAFETY: `moncontrol` was created by CreateMutexW and is not yet closed.
+                    unsafe { windows_sys::Win32::Foundation::CloseHandle(moncontrol) };
+                    Err(e)
+                }
             }
+        }
+
+        pub fn acquire(&self, timeout: Duration) -> Result<Guard<'_>, HidError> {
+            use std::time::Instant;
+            use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+            use windows_sys::Win32::System::Threading::{ReleaseMutex, WaitForSingleObject};
+
+            let deadline = Instant::now() + timeout;
+            let first_ms = timeout.as_millis().min(u32::MAX as u128) as u32;
+            // SAFETY: `self.moncontrol` is a valid mutex handle owned by self.
+            let r1 = unsafe { WaitForSingleObject(self.moncontrol, first_ms) };
+            if r1 != WAIT_OBJECT_0 && r1 != WAIT_ABANDONED {
+                return Err(HidError::Busy);
+            }
+
+            let rem_ms = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis()
+                .min(u32::MAX as u128) as u32;
+            // SAFETY: `self.vendor` is a valid mutex handle owned by self.
+            let r2 = unsafe { WaitForSingleObject(self.vendor, rem_ms) };
+            if r2 != WAIT_OBJECT_0 && r2 != WAIT_ABANDONED {
+                // SAFETY: we hold `self.moncontrol` from step 1 and must release it on failure.
+                unsafe { ReleaseMutex(self.moncontrol) };
+                return Err(HidError::Busy);
+            }
+
+            Ok(Guard(self))
         }
     }
 
     #[cfg(windows)]
     impl Drop for NamedLock {
         fn drop(&mut self) {
-            // SAFETY: handle created by CreateMutexW and not yet closed.
-            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+            // SAFETY: both handles were created by CreateMutexW and not yet closed.
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.vendor);
+                windows_sys::Win32::Foundation::CloseHandle(self.moncontrol);
+            }
         }
     }
 
     #[cfg(windows)]
     pub struct Guard<'a>(&'a NamedLock);
+
     #[cfg(windows)]
     impl Drop for Guard<'_> {
         fn drop(&mut self) {
-            // SAFETY: we own the mutex (acquired in `acquire`).
-            unsafe { windows_sys::Win32::System::Threading::ReleaseMutex((self.0).0) };
+            // SAFETY: we own both mutexes in acquisition order; release in reverse order.
+            unsafe {
+                windows_sys::Win32::System::Threading::ReleaseMutex((self.0).vendor);
+                windows_sys::Win32::System::Threading::ReleaseMutex((self.0).moncontrol);
+            }
         }
     }
 
-    // Other platforms have no vendor software to coordinate with; serialize in-process only.
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    mod unix_impl {
+        use super::HidError;
+        use std::collections::HashMap;
+        use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
+        use std::io;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+        use std::path::{Path, PathBuf};
+        use std::sync::{
+            Arc, LazyLock, Mutex, MutexGuard, TryLockError as MutexTryLockError, Weak,
+        };
+        use std::time::{Duration, Instant};
+
+        /// Keep `<runtime_dir>/daemon.sock` comfortably inside macOS `sun_path` (104 bytes).
+        const MAX_UNIX_SOCKET_PATH_BYTES: usize = 100;
+
+        static PROCESS_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
+            LazyLock::new(|| Mutex::new(HashMap::new()));
+
+        fn current_uid() -> u32 {
+            // SAFETY: `geteuid` is always safe to call and has no preconditions.
+            unsafe { libc::geteuid() }
+        }
+
+        fn process_lock_for(key: PathBuf) -> Arc<Mutex<()>> {
+            let mut map = PROCESS_LOCKS.lock().unwrap_or_else(|p| p.into_inner());
+            map.retain(|_, weak| weak.strong_count() > 0);
+            if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+                return existing;
+            }
+            let lock = Arc::new(Mutex::new(()));
+            map.insert(key, Arc::downgrade(&lock));
+            lock
+        }
+
+        /// Resolve the stable per-user runtime directory shared by `moncontrol-hid` (`hid.lock`)
+        /// and `moncontrol-daemon` (`daemon.sock`).
+        ///
+        /// Uses `$XDG_RUNTIME_DIR/moncontrol` when `$XDG_RUNTIME_DIR` is set, absolute, points
+        /// to a non-symlink directory owned by `uid`, and keeps `daemon.sock` within `sun_path`
+        /// limits; otherwise falls back to `/tmp/moncontrol-<uid>`. Deliberately ignores
+        /// `$TMPDIR` because macOS LaunchServices GUI apps and Terminal shells receive
+        /// different `$TMPDIR` directories.
+        pub(crate) fn resolve_runtime_dir(
+            xdg_runtime_dir: Option<&std::ffi::OsStr>,
+            uid: u32,
+        ) -> PathBuf {
+            if let Some(xdg) = xdg_runtime_dir
+                && !xdg.is_empty()
+            {
+                let xdg_dir = PathBuf::from(xdg);
+                if xdg_dir.is_absolute()
+                    && let Ok(meta) = std::fs::symlink_metadata(&xdg_dir)
+                    && !meta.file_type().is_symlink()
+                    && meta.file_type().is_dir()
+                    && meta.uid() == uid
+                {
+                    let runtime_dir = xdg_dir.join("moncontrol");
+                    let sock_candidate = runtime_dir.join("daemon.sock");
+                    if sock_candidate.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES {
+                        return runtime_dir;
+                    }
+                }
+            }
+
+            PathBuf::from(format!("/tmp/moncontrol-{uid}"))
+        }
+
+        /// Return the default owner-private per-user runtime directory on Unix.
+        pub fn default_runtime_dir() -> PathBuf {
+            resolve_runtime_dir(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), current_uid())
+        }
+
+        pub(crate) fn resolve_lock_path(
+            xdg_runtime_dir: Option<&std::ffi::OsStr>,
+            uid: u32,
+        ) -> PathBuf {
+            resolve_runtime_dir(xdg_runtime_dir, uid).join("hid.lock")
+        }
+
+        fn default_lock_path(uid: u32) -> PathBuf {
+            resolve_lock_path(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), uid)
+        }
+
+        fn ensure_private_dir(dir: &Path, uid: u32) -> io::Result<()> {
+            match DirBuilder::new().mode(0o700).create(dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+            let meta = std::fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "HID lock directory must be a directory and not a symlink",
+                ));
+            }
+            if meta.uid() != uid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "HID lock directory is not owned by the current user",
+                ));
+            }
+            if meta.mode() & 0o777 != 0o700 {
+                std::fs::set_permissions(dir, Permissions::from_mode(0o700))?;
+            }
+            Ok(())
+        }
+
+        fn open_verified_lock_file(path: &Path, uid: u32) -> io::Result<File> {
+            let parent = path.parent().ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "HID lock path has no parent directory",
+                )
+            })?;
+            ensure_private_dir(parent, uid)?;
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)?;
+            let meta = file.metadata()?;
+            if !meta.file_type().is_file() || meta.uid() != uid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "HID lock file must be a regular file owned by the current user",
+                ));
+            }
+            if meta.mode() & 0o777 != 0o600 {
+                file.set_permissions(Permissions::from_mode(0o600))?;
+            }
+            Ok(file)
+        }
+
+        fn io_to_hid(error: io::Error) -> HidError {
+            HidError::Hid(hidapi::HidError::IoError { error })
+        }
+
+        pub struct NamedLock {
+            path: PathBuf,
+            process_lock: Arc<Mutex<()>>,
+        }
+
+        pub struct Guard<'a> {
+            file: File,
+            _proc_guard: MutexGuard<'a, ()>,
+        }
+
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                let _ = self.file.unlock();
+            }
+        }
+
+        impl NamedLock {
+            pub fn new() -> Result<Self, HidError> {
+                Self::open_at(default_lock_path(current_uid()))
+            }
+
+            #[cfg(test)]
+            pub fn at_path(path: PathBuf) -> Result<Self, HidError> {
+                Self::open_at(path)
+            }
+
+            fn open_at(path: PathBuf) -> Result<Self, HidError> {
+                let uid = current_uid();
+                let _ = open_verified_lock_file(&path, uid).map_err(io_to_hid)?;
+                let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let process_lock = process_lock_for(key);
+                Ok(NamedLock { path, process_lock })
+            }
+
+            pub fn acquire(&self, timeout: Duration) -> Result<Guard<'_>, HidError> {
+                let start = Instant::now();
+                let proc_guard = loop {
+                    match self.process_lock.try_lock() {
+                        Ok(g) => break g,
+                        Err(MutexTryLockError::Poisoned(p)) => break p.into_inner(),
+                        Err(MutexTryLockError::WouldBlock) => {
+                            let Some(rem) = timeout.checked_sub(start.elapsed()) else {
+                                return Err(HidError::Busy);
+                            };
+                            if rem.is_zero() {
+                                return Err(HidError::Busy);
+                            }
+                            std::thread::sleep(rem.min(Duration::from_millis(10)));
+                        }
+                    }
+                };
+
+                let uid = current_uid();
+                let file = open_verified_lock_file(&self.path, uid).map_err(io_to_hid)?;
+
+                loop {
+                    match file.try_lock() {
+                        Ok(()) => {
+                            return Ok(Guard {
+                                file,
+                                _proc_guard: proc_guard,
+                            });
+                        }
+                        Err(TryLockError::WouldBlock) => {
+                            let Some(rem) = timeout.checked_sub(start.elapsed()) else {
+                                return Err(HidError::Busy);
+                            };
+                            if rem.is_zero() {
+                                return Err(HidError::Busy);
+                            }
+                            std::thread::sleep(rem.min(Duration::from_millis(10)));
+                        }
+                        Err(TryLockError::Error(error)) => return Err(io_to_hid(error)),
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    pub use unix_impl::{default_runtime_dir, Guard, NamedLock};
+    #[cfg(all(unix, test))]
+    pub(crate) use unix_impl::resolve_lock_path;
+
+    #[cfg(all(not(windows), not(unix)))]
+    pub type Guard<'a> = std::sync::MutexGuard<'a, ()>;
+
+    #[cfg(all(not(windows), not(unix)))]
     pub struct NamedLock(std::sync::Mutex<()>);
-    #[cfg(not(windows))]
+
+    #[cfg(all(not(windows), not(unix)))]
     impl NamedLock {
         pub fn new() -> Result<Self, HidError> {
             Ok(NamedLock(std::sync::Mutex::new(())))
         }
-        pub fn acquire(&self, _timeout: Duration) -> Result<std::sync::MutexGuard<'_, ()>, HidError> {
+        pub fn acquire(&self, _timeout: Duration) -> Result<Guard<'_>, HidError> {
             self.0.lock().map_err(|_| HidError::Busy)
         }
     }
@@ -374,14 +1050,453 @@ mod lock {
 
 #[cfg(test)]
 mod tests {
-    use super::HidError;
+    use super::{apply_plan_with, parse_hdr_response, poll_reminder_with, HidError, Report, WriteAck};
+    use moncontrol_protocol::models::mpg322ur_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
+    use moncontrol_protocol::plan::ByteChange;
+    use moncontrol_protocol::{ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
+    use std::collections::VecDeque;
+    use std::time::Duration;
+
+    fn make_valid_report(brightness: u8) -> Report {
+        let mut r = [0u8; PAYLOAD_LEN];
+        r[..6].copy_from_slice(VALUES_HEADER);
+        r[72] = brightness;
+        r[VALUES_CR] = b'\r';
+        r
+    }
+
+    fn make_plan(from_byte: u8, to_byte: u8) -> Plan {
+        let payload = make_valid_report(to_byte);
+        let expected_values = payload;
+        Plan {
+            model: ModelId::Mpg322urQdOledX24,
+            id: "brightness",
+            value: (to_byte - 0x30) as i32,
+            payload: payload.to_vec(),
+            expected_values: expected_values.to_vec(),
+            effects: Vec::new(),
+            wire_changes: vec![ByteChange {
+                offset: 72,
+                from: from_byte,
+                to: to_byte,
+            }],
+        }
+    }
 
     #[test]
     fn post_write_read_display_includes_inner_error() {
-        let err = HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" }));
+        let err = HidError::PostWriteRead(Box::new(HidError::Timeout {
+            what: "a stable snapshot",
+        }));
         assert_eq!(
             err.to_string(),
             "write was sent, but post-write read-back failed: timed out waiting for a stable snapshot"
         );
+    }
+
+    #[test]
+    fn invalid_reminder_reply_display_includes_protocol_reason() {
+        let disallowed = HidError::InvalidReminderReply(ReminderReplyError::DisallowedReply {
+            event: ReminderEvent::ShortTime,
+            reply: ReminderReply::Later,
+        });
+        let msg = disallowed.to_string();
+        assert!(msg.contains("invalid panel protect reminder reply"));
+        assert!(msg.contains("Later"));
+        assert!(msg.contains("ShortTime"));
+
+        let unsupported = HidError::InvalidReminderReply(ReminderReplyError::UnsupportedModel {
+            model: ModelId::Mpg322urQdOledX24,
+        });
+        assert!(unsupported.to_string().contains("mpg322ur_qd_oled_x24"));
+    }
+
+    #[test]
+    fn strict_hdr_parser_accepts_valid_and_rejects_malformed_or_double_id() {
+        let pad64 = |prefix: &[u8]| {
+            let mut buf = vec![0u8; 64];
+            buf[..prefix.len()].copy_from_slice(prefix);
+            buf
+        };
+        let pad63 = |prefix: &[u8]| {
+            let mut buf = vec![0u8; 63];
+            buf[..prefix.len()].copy_from_slice(prefix);
+            buf
+        };
+
+        // Valid HDR off and HDR on, with single optional leading 0x01 or without.
+        assert!(!parse_hdr_response(&pad64(b"\x015b00190000\r")).unwrap());
+        assert!(!parse_hdr_response(&pad63(b"5b00190000\r")).unwrap());
+        assert!(parse_hdr_response(&pad64(b"\x015b00190001\r")).unwrap());
+        assert!(parse_hdr_response(&pad63(b"5b00190001\r")).unwrap());
+
+        // Reject double report ID (0x01 0x01 ...).
+        assert!(matches!(
+            parse_hdr_response(&pad64(b"\x01\x015b00190000\r")),
+            Err(HidError::BadResponse { what: "HDR", .. })
+        ));
+
+        // Reject missing CR (truncated zero must NEVER be treated as HDR=false).
+        assert!(matches!(
+            parse_hdr_response(b"5b00190000"),
+            Err(HidError::BadResponse { what: "HDR", .. })
+        ));
+        assert!(matches!(
+            parse_hdr_response(&pad64(b"\x015b00190000")),
+            Err(HidError::BadResponse { what: "HDR", .. })
+        ));
+
+        // Reject empty digits, sign, whitespace, non-digits.
+        for bad in [
+            b"5b00190\r".as_slice(),
+            b"5b00190+0\r",
+            b"5b00190-0\r",
+            b"5b00190 0\r",
+            b"5b0019000a\r",
+            b"5b00190000\r\n",
+            b"5b00190000\rX",
+            b"5b00191000\r",
+        ] {
+            assert!(
+                matches!(
+                    parse_hdr_response(bad),
+                    Err(HidError::BadResponse { what: "HDR", .. })
+                ),
+                "expected BadResponse for {bad:?}"
+            );
+        }
+
+        // Reject non-zero trailing byte later in 64-byte padding.
+        let mut dirty = pad64(b"\x015b00190000\r");
+        dirty[30] = 0x01;
+        assert!(matches!(
+            parse_hdr_response(&dirty),
+            Err(HidError::BadResponse { what: "HDR", .. })
+        ));
+    }
+
+    #[test]
+    fn ack_timeout_still_runs_post_write_verification_without_resending() {
+        let model = ModelId::Mpg322urQdOledX24;
+        let plan = make_plan(0x30 + 70, 0x30 + 69);
+        let status = [0u8; PAYLOAD_LEN];
+
+        // 1. ACK timeout where device DID apply the write -> verifies cleanly, 1 send.
+        let mut sends = 0usize;
+        let mut reads = 0usize;
+        let mut sleeps = 0usize;
+        let ok = apply_plan_with(
+            model,
+            &plan,
+            |_| {
+                sends += 1;
+                Ok(WriteAck::TimedOut)
+            },
+            || {
+                reads += 1;
+                Ok((make_valid_report(0x30 + 69), status))
+            },
+            || sleeps += 1,
+        )
+        .expect("ACK timeout that applied on device must verify");
+        assert!(ok.mismatched.is_empty());
+        assert_eq!((sends, sleeps, reads), (1, 1, 1));
+
+        // 2. ACK timeout where device did NOT apply the write -> returns mismatched offsets (exit 4), 1 send.
+        let mut sends = 0usize;
+        let mm = apply_plan_with(
+            model,
+            &plan,
+            |_| {
+                sends += 1;
+                Ok(WriteAck::TimedOut)
+            },
+            || Ok((make_valid_report(0x30 + 70), status)),
+            || {},
+        )
+        .expect("ACK timeout with mismatch returns Applied with mismatched offsets");
+        assert_eq!(mm.mismatched, vec![72]);
+        assert_eq!(sends, 1, "must never resend on ACK timeout");
+
+        // 3. ACK timeout where post-write stable read fails -> returns PostWriteRead (exit 4), 1 send.
+        let mut sends = 0usize;
+        let err = apply_plan_with(
+            model,
+            &plan,
+            |_| {
+                sends += 1;
+                Ok(WriteAck::TimedOut)
+            },
+            || Err(HidError::Timeout { what: "a stable snapshot" }),
+            || {},
+        )
+        .expect_err("failed read-back after ACK timeout must return PostWriteRead");
+        assert!(matches!(err, HidError::PostWriteRead(_)));
+        assert_eq!(sends, 1);
+
+        // 4. send_feature_report itself fails -> returns direct error, skips settle/read-back.
+        let mut reads = 0usize;
+        let mut sleeps = 0usize;
+        let send_err = apply_plan_with(
+            model,
+            &plan,
+            |_| Err(HidError::Busy),
+            || {
+                reads += 1;
+                Ok((make_valid_report(0x30 + 69), status))
+            },
+            || sleeps += 1,
+        )
+        .expect_err("pre-send / send error returns directly");
+        assert!(matches!(send_err, HidError::Busy));
+        assert_eq!((sleeps, reads), (0, 0));
+    }
+
+    #[test]
+    fn poll_reminder_skips_unrelated_and_double_id_reports_and_returns_valid_event() {
+        let model = ModelId::Mpg322urQdOledX24;
+        let pad64 = |prefix: &[u8]| {
+            let mut buf = vec![0u8; 64];
+            buf[..prefix.len()].copy_from_slice(prefix);
+            buf
+        };
+
+        // Queued empty read, unrelated ACK, and malformed double-ID frame ahead of real ShortTime.
+        let mut frames = VecDeque::from(vec![
+            Vec::new(),
+            pad64(b"\x015600+\r"),
+            pad64(b"\x01\x016b00;30001\r"),
+            pad64(b"\x016b00;30001\r"),
+        ]);
+        let got = poll_reminder_with(model, Duration::from_millis(200), |_| {
+            Ok(frames.pop_front().unwrap_or_default())
+        })
+        .expect("should read past unrelated reports and capture real reminder");
+        assert_eq!(
+            model.decode_reminder(&got),
+            Some(ReminderPoll::Event(ReminderEvent::ShortTime))
+        );
+
+        // Double-ID reminder alone is NOT matched early; returned only at deadline so caller classifies Malformed.
+        let mut bad_only = VecDeque::from(vec![pad64(b"\x01\x016b00;30001\r")]);
+        let raw_bad = poll_reminder_with(model, Duration::from_millis(20), |_| {
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(bad_only.pop_front().unwrap_or_default())
+        })
+        .expect("returns last non-empty malformed frame at deadline");
+        assert_eq!(model.decode_reminder(&raw_bad), Some(ReminderPoll::Malformed));
+
+        // Double-ID ACK is strictly rejected by single-normalization model check.
+        assert!(!model.is_reminder_ack(&pad64(b"\x01\x015600+\r")));
+        assert!(model.is_reminder_ack(&pad64(b"\x015600+\r")));
+    }
+
+    #[cfg(unix)]
+    mod unix_lock_tests {
+        use super::super::lock::NamedLock;
+        use super::super::HidError;
+        use std::fs::{OpenOptions, TryLockError};
+        use std::os::unix::fs::{symlink, MetadataExt};
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+        struct TempLockDir(PathBuf);
+
+        impl TempLockDir {
+            fn new(tag: &str) -> Self {
+                let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                let dir = std::env::temp_dir().join(format!(
+                    "moncontrol-hid-test-{}-{}-{id}",
+                    tag,
+                    std::process::id()
+                ));
+                let _ = std::fs::remove_dir_all(&dir);
+                Self(dir)
+            }
+
+            fn lock_path(&self) -> PathBuf {
+                self.0.join("hid.lock")
+            }
+        }
+
+        impl Drop for TempLockDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        #[test]
+        fn unix_lock_enforces_owner_private_permissions() {
+            let tmp = TempLockDir::new("perms");
+            let lock_path = tmp.lock_path();
+            let lock = NamedLock::at_path(lock_path.clone()).expect("create lock");
+            let _guard = lock
+                .acquire(Duration::from_millis(200))
+                .expect("acquire lock");
+
+            let dir_meta = std::fs::symlink_metadata(&tmp.0).expect("dir metadata");
+            assert_eq!(dir_meta.mode() & 0o777, 0o700);
+            let file_meta = std::fs::symlink_metadata(&lock_path).expect("file metadata");
+            assert_eq!(file_meta.mode() & 0o777, 0o600);
+        }
+
+        #[test]
+        fn unix_lock_serializes_threads_times_out_busy_and_releases_on_drop() {
+            let tmp = TempLockDir::new("threads");
+            let lock_path = tmp.lock_path();
+            let lock_a = NamedLock::at_path(lock_path.clone()).expect("open lock A");
+            let lock_b = NamedLock::at_path(lock_path).expect("open lock B");
+
+            let (held_tx, held_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+
+            let holder = std::thread::spawn(move || {
+                let guard = lock_a
+                    .acquire(Duration::from_secs(1))
+                    .expect("lock A acquire");
+                held_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                drop(guard);
+            });
+
+            held_rx.recv().unwrap();
+
+            // Contention from another thread must time out with HidError::Busy.
+            let err = match lock_b.acquire(Duration::from_millis(60)) {
+                Ok(_) => panic!("second lock acquisition should have failed while first is held"),
+                Err(e) => e,
+            };
+            assert!(matches!(err, HidError::Busy), "expected Busy, got {err:?}");
+
+            // Once released, acquisition succeeds immediately.
+            release_tx.send(()).unwrap();
+            holder.join().unwrap();
+            let _guard = lock_b
+                .acquire(Duration::from_secs(1))
+                .expect("lock B acquire after drop");
+        }
+
+        #[test]
+        fn unix_lock_holds_real_os_file_lock_against_separate_fd() {
+            let tmp = TempLockDir::new("os_fd");
+            let lock_path = tmp.lock_path();
+            let lock = NamedLock::at_path(lock_path.clone()).expect("open lock");
+
+            // 1. While NamedLock holds the guard, an independent File FD sees WouldBlock.
+            {
+                let _guard = lock.acquire(Duration::from_secs(1)).expect("acquire lock");
+                let external_fd = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&lock_path)
+                    .expect("open independent fd");
+                assert!(
+                    matches!(external_fd.try_lock(), Err(TryLockError::WouldBlock)),
+                    "independent FD should be blocked by NamedLock's OS file lock"
+                );
+            }
+
+            // 2. After guard drop, independent FD can acquire the OS lock, and NamedLock then
+            //    times out with HidError::Busy until the external FD drops it.
+            let external_fd = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+                .expect("open independent fd");
+            external_fd
+                .try_lock()
+                .expect("independent FD acquires OS lock after drop");
+
+            let err = match lock.acquire(Duration::from_millis(60)) {
+                Ok(_) => panic!("NamedLock should fail while external FD holds OS lock"),
+                Err(e) => e,
+            };
+            assert!(matches!(err, HidError::Busy), "expected Busy, got {err:?}");
+
+            drop(external_fd);
+
+            // 3. Once the external FD drops its OS lock, NamedLock acquires cleanly.
+            let _guard = lock
+                .acquire(Duration::from_secs(1))
+                .expect("NamedLock acquires after external FD release");
+        }
+
+        #[test]
+        fn unix_lock_rejects_symlink_lock_file_and_symlink_dir() {
+            let tmp = TempLockDir::new("symlink");
+            std::fs::create_dir_all(&tmp.0).expect("create temp dir");
+
+            // Symlink at lock file path must be rejected (O_NOFOLLOW).
+            let real_target = tmp.0.join("real.txt");
+            std::fs::write(&real_target, b"").expect("write target");
+            let symlink_lock = tmp.0.join("hid.lock");
+            symlink(&real_target, &symlink_lock).expect("create lock symlink");
+            assert!(
+                NamedLock::at_path(symlink_lock).is_err(),
+                "symlink lock file must be rejected"
+            );
+
+            // Symlink at parent directory must also be rejected.
+            let real_dir = tmp.0.join("real_dir");
+            std::fs::create_dir(&real_dir).expect("create real dir");
+            let sym_dir = tmp.0.join("sym_dir");
+            symlink(&real_dir, &sym_dir).expect("create dir symlink");
+            assert!(
+                NamedLock::at_path(sym_dir.join("hid.lock")).is_err(),
+                "symlink lock directory must be rejected"
+            );
+        }
+
+        #[test]
+        fn unix_lock_path_resolution_uses_owned_xdg_or_stable_tmp_ignoring_tmpdir() {
+            use super::super::lock::resolve_lock_path;
+            let base = PathBuf::from(format!("/tmp/mc-hid-res-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let xdg = base.join("xdg");
+            std::fs::create_dir_all(&xdg).expect("create xdg");
+            let uid = std::fs::symlink_metadata(&xdg).unwrap().uid();
+
+            // Valid owned XDG_RUNTIME_DIR -> $XDG_RUNTIME_DIR/moncontrol/hid.lock
+            assert_eq!(
+                resolve_lock_path(Some(xdg.as_os_str()), uid),
+                xdg.join("moncontrol").join("hid.lock")
+            );
+
+            // Unset XDG_RUNTIME_DIR -> /tmp/moncontrol-<uid>/hid.lock (never $TMPDIR!)
+            assert_eq!(
+                resolve_lock_path(None, uid),
+                PathBuf::from(format!("/tmp/moncontrol-{uid}/hid.lock"))
+            );
+
+            // Symlink XDG_RUNTIME_DIR -> rejected, falls back to /tmp/moncontrol-<uid>/hid.lock
+            let sym_xdg = base.join("sym_xdg");
+            symlink(&xdg, &sym_xdg).expect("create xdg symlink");
+            assert_eq!(
+                resolve_lock_path(Some(sym_xdg.as_os_str()), uid),
+                PathBuf::from(format!("/tmp/moncontrol-{uid}/hid.lock"))
+            );
+
+            // Wrong UID on XDG_RUNTIME_DIR -> rejected, falls back to /tmp/moncontrol-<uid>/hid.lock
+            let wrong_uid = uid.wrapping_add(1);
+            assert_eq!(
+                resolve_lock_path(Some(xdg.as_os_str()), wrong_uid),
+                PathBuf::from(format!("/tmp/moncontrol-{wrong_uid}/hid.lock"))
+            );
+
+            // Excessively long XDG_RUNTIME_DIR -> falls back to /tmp/moncontrol-<uid>/hid.lock
+            // so `hid.lock` and `daemon.sock` always share the same directory.
+            let long_xdg = base.join("a".repeat(90));
+            std::fs::create_dir_all(&long_xdg).expect("create long xdg");
+            assert_eq!(
+                resolve_lock_path(Some(long_xdg.as_os_str()), uid),
+                PathBuf::from(format!("/tmp/moncontrol-{uid}/hid.lock"))
+            );
+
+            let _ = std::fs::remove_dir_all(&base);
+        }
     }
 }

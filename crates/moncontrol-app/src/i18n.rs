@@ -138,6 +138,47 @@ keys! {
     Brightness => "亮度", "Brightness";
     Group => "组", "Group";
     ReadOnly => "只读", "Read-only";
+    MultipleDevices => "已连接 {n} 台支持的显示器，请在命令行中指定设备路径", "Multiple supported monitors connected ({n}); select a device path in the CLI";
+    ReminderStale => "该提醒已失效或显示器已断开", "This reminder is no longer active or the monitor disconnected";
+    ReminderInvalidReply => "该提醒不支持所选操作", "That action is not supported for this reminder";
+    PanelProtectReminders => "面板保护系统通知", "Panel Protect notifications";
+    PanelProtectRemindersOffHint => "关闭时由显示器自带 OSD 显示提醒", "Off: your monitor's own OSD handles reminders";
+    PanelProtectRemindersOnHint => "开启后由 MonControl 通过系统通知提醒", "On: MonControl delivers reminders via system notifications";
+    ReviewReminder => "处理提醒", "Review reminder";
+    ReminderPermissionDenied => "通知权限被拒绝；已保持关闭，显示器自带 OSD 将继续显示提醒", "Notification permission denied — kept off so your monitor's OSD keeps handling reminders";
+    ReminderPermissionUnavailable => "当前运行环境不支持系统通知（例如未打包的 macOS 开发构建）；显示器自带 OSD 将继续显示提醒", "System notifications are unavailable in this runtime (e.g. unpackaged macOS build) — your monitor's OSD keeps handling reminders";
+    ReminderNeedsExclusiveOwner => "另一个 MonControl 实例正在运行；仅主实例可开启面板保护系统通知", "Another MonControl instance is running; only the primary instance can enable Panel Protect notifications";
+    ReminderDeliveryFailed => "系统通知发送失败；已关闭后台提醒接管，后续提醒将由显示器自带 OSD 显示", "Couldn't deliver system notification — disabled background reminders so future reminders return to your monitor's OSD";
+    ReminderShortTitle => "建议进行面板保护", "Panel Protect recommended";
+    ReminderShortBody => "显示器已达到常规面板保护周期。运行后屏幕会黑屏几分钟，完成后自动恢复。", "Your OLED monitor is due for a short Panel Protect cycle. The screen will go dark for a few minutes and recover automatically.";
+    ReminderLongTitle => "建议进行深度面板保护", "Extended Panel Protect recommended";
+    ReminderLongBody => "显示器已达到长周期面板保护时间。运行期间屏幕会黑屏，完成后自动恢复。", "Your OLED monitor is due for a long Panel Protect cycle. The screen will go dark while maintenance runs and recover automatically.";
+    ReminderForcedShortTitle => "需要进行面板保护", "Panel Protect required";
+    ReminderForcedShortBody => "显示器需要进行一次面板保护以防烧屏。请选择立即开始或取消。", "Your OLED monitor requires a Panel Protect cycle to help prevent burn-in. Choose whether to start now or cancel.";
+    ReminderForcedLongTitle => "需要进行深度面板保护", "Extended Panel Protect required";
+    ReminderForcedLongBody => "显示器需要进行一次深度面板保护以保护面板。请选择立即开始或取消。", "Your OLED monitor requires an extended Panel Protect cycle to protect the panel. Choose whether to start now or cancel.";
+    ReminderShortWithLaterTitle => "面板保护提醒", "Panel Protect reminder";
+    ReminderShortWithLaterBody => "显示器已达到面板保护提醒时间。您可以立即开始、稍后提醒或取消。", "Your OLED monitor is due for Panel Protect. You can start now, postpone until later, or cancel.";
+    ReminderActionExecute => "开始面板保护", "Run Panel Protect";
+    ReminderActionLater => "稍后提醒", "Later";
+    ReminderActionDismiss => "暂时关闭", "Dismiss";
+    ReminderExecuteSent => "已发送面板保护请求（维护由显示器执行，完成后自动恢复）", "Panel Protect request sent (cleaning runs on the monitor and recovers automatically)";
+    ReminderExecuteSentNoAck => "已发送面板保护请求，但未收到显示器确认回复", "Panel Protect request sent without a device confirmation reply";
+    ReminderLaterSent => "已推迟面板保护提醒", "Panel Protect reminder postponed";
+    ReminderLaterSentNoAck => "已发送推迟提醒请求，但未收到显示器确认回复", "Panel Protect postpone request sent without a device confirmation reply";
+    ReminderCancelSent => "已取消本次面板保护提醒", "Panel Protect reminder canceled";
+    ReminderCancelSentNoAck => "已发送取消提醒请求，但未收到显示器确认回复", "Panel Protect cancel request sent without a device confirmation reply";
+    CliTool => "命令行工具（moncontrol）", "Command-line tool (moncontrol)";
+    CliToolHint => "无需管理员权限，安装到用户目录；运行本应用时命令行会自动通过本地通道协同控制显示器。", "Installs in your user directory without admin privileges. While MonControl is running, the CLI shares this app's monitor connection.";
+    CliInstall => "安装", "Install";
+    CliUninstall => "卸载", "Uninstall";
+    CliStatusInstalled => "已安装到 {target}", "Installed at {target}";
+    CliStatusNotInstalled => "未安装（目标位置：{target}）", "Not installed (target: {target})";
+    CliStatusSourceMissing => "未找到随附的 moncontrol 命令行程序", "Bundled moncontrol CLI binary was not found";
+    CliStatusConflict => "目标位置 {target} 已存在其他文件，未做修改", "Another file already exists at {target} and was left untouched";
+    CliPathHint => "提示：请将 {dir} 加入 PATH 后再在终端运行 moncontrol。", "Tip: add {dir} to your PATH to run moncontrol from any terminal.";
+    CliInstalledToast => "已安装命令行工具到 {target}", "Installed moncontrol CLI at {target}";
+    CliUninstalledToast => "已卸载命令行工具", "Uninstalled moncontrol CLI";
 }
 
 /// `text` with `{name}` placeholders filled.

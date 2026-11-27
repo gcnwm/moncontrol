@@ -99,6 +99,8 @@ left installed; every platform keeps the fully drawn, semantic switch.
 | Writing | Spinner at the row's end |
 | Verification mismatch | Danger toast |
 | Capability not supported by the model | The control is hidden |
+| Panel Protect reminder due | Multi-monitor warning banners on Overview & tray popup ("Review reminder" with monitor identity) + session-scoped OS notification opening native decision dialog (explicit `Run Panel Protect`, optional `Later`, explicit `Cancel` actions, plus native `Dismiss` bound to Escape with zero HID writes) |
+| Optional CLI install (`Preferences`) | Card showing install status, target path (Unix symlink / Windows `moncontrol.exe` copy), `PATH` tip when needed, foreign-file conflict banner, and Install / Uninstall button |
 
 ## Keyboard
 

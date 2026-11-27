@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/moncontrol-protocol", "crates/moncontrol-hid", "crates/moncontrol-cli", "crates/moncontrol-app"]
+members = ["crates/moncontrol-protocol", "crates/moncontrol-hid", "crates/moncontrol-daemon", "crates/moncontrol-cli", "crates/moncontrol-app"]
 
 [workspace.package]
 edition = "2024"

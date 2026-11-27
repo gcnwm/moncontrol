@@ -9,6 +9,7 @@ use crate::error::CodecError;
 use crate::models::mpg322ur_x24;
 use crate::plan::{Context, Plan, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
+use crate::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -88,6 +89,13 @@ impl ModelId {
     pub fn picture_modes(self) -> &'static [&'static str] {
         match self {
             ModelId::Mpg322urQdOledX24 => &mpg322ur_x24::Mode::KEYS,
+        }
+    }
+
+    /// Protected payload offsets and field names that high-level writes may not alter.
+    pub fn protected_offsets(self) -> &'static [(usize, &'static str)] {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::plan::PROTECTED_OFFSETS,
         }
     }
 
@@ -174,6 +182,38 @@ impl ModelId {
                 let (p, _) = mpg322ur_x24::load_state(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?)?;
                 Ok(ModeProfile { model: self, mode: p.mode.key(), data: mpg322ur_x24::profiles::to_data(&p) })
             }
+        }
+    }
+
+    /// Short-report command to poll for a pending Panel Protect reminder, if supported.
+    pub fn reminder_poll_command(self) -> Option<&'static [u8]> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => Some(mpg322ur_x24::reminder::POLL_CMD),
+        }
+    }
+
+    /// Decode a Panel Protect reminder poll response for this model, if supported.
+    pub fn decode_reminder(self, raw: &[u8]) -> Option<ReminderPoll> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => Some(mpg322ur_x24::reminder::decode(raw)),
+        }
+    }
+
+    /// Encode an explicit reply command for a Panel Protect reminder event on this model.
+    pub fn encode_reminder_reply(
+        self,
+        event: ReminderEvent,
+        reply: ReminderReply,
+    ) -> Result<&'static [u8], ReminderReplyError> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::reminder::encode_reply(event, reply),
+        }
+    }
+
+    /// Returns `true` if `raw` is a valid Panel Protect reminder reply ACK for this model.
+    pub fn is_reminder_ack(self, raw: &[u8]) -> bool {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::reminder::is_ack(raw),
         }
     }
 }

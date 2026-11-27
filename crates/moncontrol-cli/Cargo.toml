@@ -13,4 +13,5 @@ path = "src/main.rs"
 [dependencies]
 moncontrol-protocol = { path = "../moncontrol-protocol" }
 moncontrol-hid = { path = "../moncontrol-hid" }
+moncontrol-daemon = { path = "../moncontrol-daemon" }
 serde_json = "=1.0.154"

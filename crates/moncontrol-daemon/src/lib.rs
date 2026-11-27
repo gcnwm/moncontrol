@@ -1,0 +1,327 @@
+//! Embedded HID daemon, opt-in Panel Protect reminder watcher, and local IPC for MonControl.
+//!
+//! `moncontrol-daemon` owns:
+//! * A single dedicated HID worker thread (`moncontrol-hid-worker`), preserving macOS
+//!   `IOHIDManager` thread affinity and eliminating HID contention between the desktop app,
+//!   CLI commands, and opt-in Panel Protect reminder polling.
+//! * The opt-in Panel Protect reminder state machine (disabled by default; zero polling
+//!   until explicitly enabled; bound to the opened device handle; bounded freshness TTL;
+//!   atomic single-use reply dispatch).
+//! * A local, owner-private NDJSON IPC server and client ([`ipc`]) with explicit protocol
+//!   version checking, peer credential verification, and zero raw-byte write paths.
+
+pub mod ipc;
+pub mod service;
+pub mod transport;
+pub mod wire;
+
+pub use ipc::{
+    default_endpoint, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
+    ENV_IPC_ENDPOINT,
+};
+pub use moncontrol_hid::ReminderReplyOutcome;
+pub use service::{DaemonEvent, PendingReminder, ReminderClearReason};
+pub use transport::{
+    AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError,
+    PlanTxOutcome, RawDeviceRead, RawReportsRead,
+};
+pub use wire::{
+    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, PlanExecResult, Request,
+    RequestEnvelope, Response, ResponseEnvelope, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+};
+
+use ipc::IpcServer;
+use moncontrol_protocol::model::ModelId;
+use moncontrol_protocol::profiles::ModeProfile;
+use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
+use service::{ServiceSender, ServiceWorker};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Default host-side decision freshness lifetime for an unanswered Panel Protect reminder.
+pub const DEFAULT_REMINDER_TTL: Duration = Duration::from_secs(120);
+
+/// Configuration for [`DaemonHost::start`].
+#[derive(Debug, Clone)]
+pub struct DaemonConfig {
+    /// Local IPC endpoint; `None` uses [`default_endpoint()`].
+    pub endpoint: Option<IpcEndpoint>,
+    /// Start the local IPC server so `moncontrol` CLI routes through this daemon.
+    pub enable_ipc: bool,
+    /// Interval between Panel Protect reminder polls while reminders are enabled.
+    pub poll_interval: Duration,
+    /// Maximum lifetime of a pending Panel Protect reminder before the daemon expires it
+    /// locally with zero HID sends.
+    pub reminder_ttl: Duration,
+    /// Whether Panel Protect reminder polling may be enabled on this daemon.
+    ///
+    /// Defaults to `true`. Hosts that fell back after failing to bind the local IPC server
+    /// should set this to `false` so secondary instances cannot compete on consume-on-read
+    /// reminder polling.
+    pub allow_reminders: bool,
+}
+
+impl Default for DaemonConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            enable_ipc: true,
+            poll_interval: Duration::from_secs(1),
+            reminder_ttl: DEFAULT_REMINDER_TTL,
+            allow_reminders: true,
+        }
+    }
+}
+
+struct SharedRuntime {
+    ipc: Mutex<Option<IpcServer>>,
+    worker: Mutex<Option<ServiceWorker>>,
+}
+
+impl SharedRuntime {
+    fn shutdown(&self) {
+        // Stop IPC first so no new requests enter while the worker finishes in-flight work.
+        if let Some(mut ipc) = self.ipc.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            ipc.shutdown();
+        }
+        if let Some(mut worker) = self.worker.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            worker.shutdown();
+        }
+    }
+}
+
+/// Running embedded daemon instance (worker thread + optional local IPC server).
+///
+/// Dropping `DaemonHost` cleanly stops the IPC server, unlinks the Unix socket, clears
+/// pending reminders, and joins the HID worker thread.
+pub struct DaemonHost {
+    runtime: Arc<SharedRuntime>,
+    handle: DaemonHandle,
+}
+
+impl DaemonHost {
+    /// Start the daemon with a custom [`HardwareTransport`] and event callback.
+    pub fn start<T, F>(
+        config: DaemonConfig,
+        transport: T,
+        on_event: F,
+    ) -> Result<Self, IpcStartError>
+    where
+        T: HardwareTransport,
+        F: Fn(DaemonEvent) + Send + Sync + 'static,
+    {
+        let (mut worker, sender) = ServiceWorker::spawn(
+            transport,
+            config.poll_interval,
+            config.reminder_ttl,
+            config.allow_reminders,
+            on_event,
+        )?;
+
+        let (ipc_server, endpoint) = if config.enable_ipc {
+            let ep = config.endpoint.unwrap_or_else(default_endpoint);
+            match IpcServer::start(ep, sender.clone()) {
+                Ok(server) => {
+                    let bound = server.endpoint().clone();
+                    (Some(server), Some(bound))
+                }
+                Err(err) => {
+                    worker.shutdown();
+                    return Err(err);
+                }
+            }
+        } else {
+            (None, None)
+        };
+
+        let runtime = Arc::new(SharedRuntime {
+            ipc: Mutex::new(ipc_server),
+            worker: Mutex::new(Some(worker)),
+        });
+        let handle = DaemonHandle {
+            sender,
+            endpoint,
+            runtime: Arc::clone(&runtime),
+        };
+        Ok(Self { runtime, handle })
+    }
+
+    /// Convenience constructor using the real [`HidTransport`].
+    pub fn start_hid<F>(config: DaemonConfig, on_event: F) -> Result<Self, IpcStartError>
+    where
+        F: Fn(DaemonEvent) + Send + Sync + 'static,
+    {
+        Self::start(config, HidTransport::default(), on_event)
+    }
+
+    /// Return a cloneable handle for interacting with the daemon in-process.
+    pub fn handle(&self) -> DaemonHandle {
+        self.handle.clone()
+    }
+
+    /// Bound local IPC endpoint, if IPC was enabled and bound.
+    pub fn ipc_endpoint(&self) -> Option<&IpcEndpoint> {
+        self.handle.ipc_endpoint()
+    }
+
+    /// Returns `true` if this daemon successfully bound and owns the local IPC endpoint.
+    pub fn is_ipc_owner(&self) -> bool {
+        self.handle.is_ipc_owner()
+    }
+
+    /// Stop the IPC server and HID worker thread cleanly (idempotent).
+    pub fn shutdown(&self) {
+        self.runtime.shutdown();
+    }
+}
+
+impl Drop for DaemonHost {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Cloneable in-process handle to a running [`DaemonHost`].
+#[derive(Clone)]
+pub struct DaemonHandle {
+    sender: ServiceSender,
+    endpoint: Option<IpcEndpoint>,
+    runtime: Arc<SharedRuntime>,
+}
+
+impl DaemonHandle {
+    pub fn ipc_endpoint(&self) -> Option<&IpcEndpoint> {
+        self.endpoint.as_ref()
+    }
+
+    /// Returns `true` iff this daemon successfully bound the local IPC server.
+    pub fn is_ipc_owner(&self) -> bool {
+        self.endpoint.is_some()
+    }
+
+    pub fn list(&self) -> Result<Vec<DaemonDeviceInfo>, DaemonError> {
+        match self.sender.send_request(Request::ListDevices)? {
+            Response::Devices { devices } => Ok(devices),
+            other => Err(DaemonError::BadResponse {
+                message: format!("unexpected daemon response to ListDevices: {other:?}"),
+            }),
+        }
+    }
+
+    pub fn read(&self, path: Option<&str>) -> Result<DaemonDeviceRead, DaemonError> {
+        match self.sender.send_request(Request::ReadDevice {
+            path: path.map(str::to_owned),
+        })? {
+            Response::DeviceRead { read } => Ok(read),
+            other => Err(DaemonError::BadResponse {
+                message: format!("unexpected daemon response to ReadDevice: {other:?}"),
+            }),
+        }
+    }
+
+    pub fn read_reports(
+        &self,
+        path: Option<&str>,
+    ) -> Result<(ModelId, Vec<u8>, Vec<u8>), DaemonError> {
+        match self.sender.send_request(Request::ReadReports {
+            path: path.map(str::to_owned),
+        })? {
+            Response::Reports {
+                model,
+                values,
+                status,
+            } => Ok((model, values, status)),
+            other => Err(DaemonError::BadResponse {
+                message: format!("unexpected daemon response to ReadReports: {other:?}"),
+            }),
+        }
+    }
+
+    pub fn plan_set(
+        &self,
+        path: Option<&str>,
+        expected_serial: Option<&str>,
+        id: &str,
+        value: i32,
+        confirm: bool,
+        apply: bool,
+    ) -> Result<DaemonPlanOutcome, DaemonError> {
+        match self.sender.send_request(Request::PlanSet {
+            path: path.map(str::to_owned),
+            expected_serial: expected_serial.map(str::to_owned),
+            id: id.to_owned(),
+            value,
+            confirm,
+            apply,
+        })? {
+            Response::PlanOutcome { outcome } => Ok(*outcome),
+            other => Err(DaemonError::BadResponse {
+                message: format!("unexpected daemon response to PlanSet: {other:?}"),
+            }),
+        }
+    }
+
+    pub fn plan_switch_mode(
+        &self,
+        path: Option<&str>,
+        expected_serial: Option<&str>,
+        profile: ModeProfile,
+        confirm: bool,
+        apply: bool,
+    ) -> Result<DaemonPlanOutcome, DaemonError> {
+        match self.sender.send_request(Request::PlanSwitchMode {
+            path: path.map(str::to_owned),
+            expected_serial: expected_serial.map(str::to_owned),
+            profile,
+            confirm,
+            apply,
+        })? {
+            Response::PlanOutcome { outcome } => Ok(*outcome),
+            other => Err(DaemonError::BadResponse {
+                message: format!("unexpected daemon response to PlanSwitchMode: {other:?}"),
+            }),
+        }
+    }
+
+    /// Trigger manual short Panel Protect maintenance (in-process only; not exposed over IPC).
+    pub fn panel_protect_manual(
+        &self,
+        path: Option<&str>,
+        expected_serial: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, DaemonError> {
+        self.sender.panel_protect_manual(
+            path.map(str::to_owned),
+            expected_serial.map(str::to_owned),
+        )
+    }
+
+    pub fn set_reminders_enabled(&self, enabled: bool) -> Result<(), DaemonError> {
+        self.sender.set_reminders_enabled(enabled)
+    }
+
+    /// Stop future Panel Protect reminder polling immediately while keeping any
+    /// already-consumed pending reminder alive so the host can finish presenting it.
+    pub fn pause_reminder_polling(&self) -> Result<(), DaemonError> {
+        self.sender.pause_reminder_polling()
+    }
+
+    pub fn reply_reminder(
+        &self,
+        id: u64,
+        device_path: &str,
+        event: ReminderEvent,
+        reply: ReminderReply,
+    ) -> Result<ReminderReplyOutcome, DaemonError> {
+        self.sender
+            .reply_reminder(id, device_path.to_owned(), event, reply)
+    }
+
+    pub fn dismiss_reminder(&self, id: u64) -> Result<bool, DaemonError> {
+        self.sender.dismiss_reminder(id)
+    }
+
+    /// Shut down the owning [`DaemonHost`] cleanly (idempotent).
+    pub fn shutdown(&self) {
+        self.runtime.shutdown();
+    }
+}

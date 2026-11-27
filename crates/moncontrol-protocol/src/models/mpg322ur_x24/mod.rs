@@ -12,6 +12,7 @@ pub mod mode;
 pub mod plan;
 pub mod profile;
 pub mod profiles;
+pub mod reminder;
 pub mod settings;
 
 pub use codec::{Payload, PAYLOAD_LEN};

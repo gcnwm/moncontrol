@@ -1,6 +1,7 @@
 //! Output rendering (JSON contract and human-readable text) and error taxonomy.
 
 use crate::args::{ParseError, HELP_TEXT, USAGE_LINE};
+use moncontrol_daemon::{DaemonError, IpcClientError};
 use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::ModelId;
@@ -65,11 +66,126 @@ impl CliError {
             HidError::Unsupported => (1, "unsupported"),
             HidError::Hid(_) => (1, "hid_error"),
             HidError::PostWriteRead(_) => (4, "verification_read_failed"),
+            HidError::InvalidReminderReply(_) => (1, "invalid_reminder_reply"),
         };
         Self::Simple {
             code,
             kind,
             message: err.to_string(),
+            show_usage: false,
+        }
+    }
+
+    pub fn from_daemon(err: DaemonError) -> Self {
+        match err {
+            DaemonError::MultipleDevices { devices } => Self::MultipleDevices {
+                devices: devices.into_iter().map(DeviceInfo::from).collect(),
+            },
+            DaemonError::Refused(refusal) => Self::Refusal(refusal),
+            DaemonError::VersionMismatch { .. } => Self::Simple {
+                code: 1,
+                kind: "daemon_version_mismatch",
+                message: err.to_string(),
+                show_usage: false,
+            },
+            DaemonError::NotFound { message } => Self::Simple {
+                code: 1,
+                kind: "not_found",
+                message,
+                show_usage: false,
+            },
+            DaemonError::Busy { message } => Self::Simple {
+                code: 1,
+                kind: "busy",
+                message,
+                show_usage: false,
+            },
+            DaemonError::Timeout { message } => Self::Simple {
+                code: 1,
+                kind: "timeout",
+                message,
+                show_usage: false,
+            },
+            DaemonError::BadResponse { message } => Self::Simple {
+                code: 1,
+                kind: "bad_response",
+                message,
+                show_usage: false,
+            },
+            DaemonError::Unsupported { message } => Self::Simple {
+                code: 1,
+                kind: "unsupported",
+                message,
+                show_usage: false,
+            },
+            DaemonError::ModelMismatch { message } => Self::Simple {
+                code: 1,
+                kind: "model_mismatch",
+                message,
+                show_usage: false,
+            },
+            DaemonError::Hid { message } => Self::Simple {
+                code: 1,
+                kind: "hid_error",
+                message,
+                show_usage: false,
+            },
+            DaemonError::Codec { message } => Self::Simple {
+                code: 1,
+                kind: "codec_error",
+                message,
+                show_usage: false,
+            },
+            DaemonError::PostWriteRead { message, .. } => Self::Simple {
+                code: 4,
+                kind: "verification_read_failed",
+                message,
+                show_usage: false,
+            },
+            DaemonError::StaleReminder { message } => Self::Simple {
+                code: 1,
+                kind: "stale_reminder",
+                message,
+                show_usage: false,
+            },
+            DaemonError::InvalidReply { message } => Self::Simple {
+                code: 1,
+                kind: "invalid_reminder_reply",
+                message,
+                show_usage: false,
+            },
+            DaemonError::InvalidRequest { message } => Self::Simple {
+                code: 1,
+                kind: "daemon_error",
+                message,
+                show_usage: false,
+            },
+        }
+    }
+
+    pub fn from_ipc_client(err: IpcClientError) -> Self {
+        match err {
+            IpcClientError::Daemon(d) => Self::from_daemon(d),
+            IpcClientError::Io(e) => Self::Simple {
+                code: 1,
+                kind: "daemon_error",
+                message: format!("IPC error communicating with MonControl daemon: {e}"),
+                show_usage: false,
+            },
+            IpcClientError::Protocol(msg) => Self::Simple {
+                code: 1,
+                kind: "daemon_error",
+                message: format!("IPC protocol error from MonControl daemon: {msg}"),
+                show_usage: false,
+            },
+        }
+    }
+
+    pub fn from_ipc_connect(err: std::io::Error) -> Self {
+        Self::Simple {
+            code: 1,
+            kind: "daemon_error",
+            message: format!("failed to connect to MonControl daemon: {err}"),
             show_usage: false,
         }
     }
@@ -294,12 +410,22 @@ pub fn render_verification_read_failed(
     human_plan: String,
     json_mode: bool,
 ) -> CommandOutcome {
+    render_verification_read_failed_message(model, plan, err.to_string(), human_plan, json_mode)
+}
+
+pub fn render_verification_read_failed_message(
+    model: ModelId,
+    plan: Plan,
+    msg: String,
+    human_plan: String,
+    json_mode: bool,
+) -> CommandOutcome {
     render_unverified(
         model,
         plan,
         Vec::new(),
         "verification_read_failed",
-        err.to_string(),
+        msg,
         human_plan,
         json_mode,
     )
