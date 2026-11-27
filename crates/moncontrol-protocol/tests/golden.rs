@@ -9,7 +9,7 @@ use moncontrol_protocol::models::mpg322ur_x24::{behavior, codec, load_state, Mod
 
 fn golden() -> Value {
     let path = std::env::var_os("X24_GOLDEN").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research/golden/x24-golden.json")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/golden/x24-golden.json")
     });
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&text).expect("golden json")

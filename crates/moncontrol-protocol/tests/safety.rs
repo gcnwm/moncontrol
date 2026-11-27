@@ -7,11 +7,11 @@ use moncontrol_protocol::models::mpg322ur_x24::{settings::SETTINGS, Payload};
 use moncontrol_protocol::plan::{Context, Refusal};
 
 fn research() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
 }
 
 fn report(name: &str) -> Payload {
-    let text = std::fs::read_to_string(research().join(name)).unwrap();
+    let text = std::fs::read_to_string(research().join("snapshots").join(name)).unwrap();
     let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
     let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
     assert_eq!(bytes.len(), 257);

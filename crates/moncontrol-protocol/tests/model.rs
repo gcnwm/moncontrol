@@ -6,7 +6,7 @@ use moncontrol_protocol::models::mpg322ur_x24;
 use std::path::PathBuf;
 
 fn report(name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research").join(name);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/snapshots").join(name);
     let text = std::fs::read_to_string(path).unwrap();
     let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
     let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();

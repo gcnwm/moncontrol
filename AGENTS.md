@@ -1,0 +1,93 @@
+# AGENTS.md
+
+Guidance for AI agents working in this repository. Read this before touching code.
+For desktop app / NSH specifics, also read `crates/moncontrol-app/AGENTS.md` and `crates/moncontrol-app/DESIGN.md`.
+
+## What this is
+
+Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence.
+Supported now: **MSI MPG322UR X24** (MPG 322UR QD-OLED X24; USB `1462:3FA4`, HID interface 0).
+The monitor exposes one 256-byte combined Feature report (`0x11`) that Gaming Intelligence rewrites
+whole on almost every setting change. We reproduce that byte for byte and enforce safety checks
+the vendor app lacks.
+
+```
+Cargo.toml, Cargo.lock          Rust workspace (edition 2024, rust 1.100, MIT).
+crates/
+  moncontrol-protocol/          Pure protocol models. No I/O. Start here.
+    src/model.rs                Model registry (ModelId, ModelInfo, MODELS) + dispatch.
+    src/models/mpg322ur_x24/    MPG322UR X24: codec, fields, behavior, settings, planner, reminder.
+  moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
+  moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
+  moncontrol-cli/               `moncontrol` binary. Routes via App IPC when running; dry-run unless --apply.
+  moncontrol-app/               NSH tray + main window app hosting `moncontrol-daemon`.
+skills/                         Shipped MonControl agent skill.
+research/                       (gitignored, NAS-synced) RE artefacts, golden vectors, captures, vendor refs.
+```
+
+## Crates and the trust boundary
+
+| Crate | I/O? | Depends on device? | Testable offline? |
+| --- | --- | --- | --- |
+| `moncontrol-protocol` | No | No | Fully — golden, safety, model, profiles, reminder tests. |
+| `moncontrol-hid` | Yes | Yes | Lock unit tests offline; live HID calls need the monitor. |
+| `moncontrol-daemon` | Yes | Optional | Fully — IPC, planner, and reminder state-machine tests with `FakeTransport`. |
+| `moncontrol-cli` | Yes | Optional | Parser, direct fake-backend, and real-IPC tests offline; live cmds need device. |
+| `moncontrol-app` | Yes | No (via daemon) | Headless flows, reminder/notification, and CLI installer tests (`tests/app.rs`). |
+
+`moncontrol-protocol` is the safety core. Everything else only calls `ModelId` methods (`snapshot`,
+`plan_set`, `plan_switch_mode`, `verify`, `capture_profile`); CLI and app never import
+`models::mpg322ur_x24`. Adding a model: implement `models::<name>/`, register a `ModelInfo` row,
+and add one match arm per `ModelId` method.
+
+## Safety invariants — do not break these
+
+Every change to write planning must preserve all seven invariants (read `plan.rs` and
+`models/mpg322ur_x24/plan.rs` before editing planning):
+
+1. **Two identical snapshots before planning.** `read_stable` reads values+status twice and requires equality.
+2. **Only the model's catalog is writable** (`ModelId::catalog` / `settings::SETTINGS`). Each entry has an evidence-backed `Domain`. Anything unlisted (input source, KVM, PBP, Type-C charging, presence sensing, hotkeys, OSD rotate, reserved bytes) is read-only.
+3. **Refuse when HDR is on or unknown.** Planners require `ctx.hdr_active == Some(false)` and status agreement (`hdr_from_status`).
+4. **Interlock review, then byte-level review.** Run `behavior::update_behavior`, then inspect `wire_changes`: no byte in `PROTECTED_OFFSETS` may change, and any side effect requires `confirm_side_effects`. Only `plan_switch_mode` may change offset 71 (from a stored profile, always confirmed).
+5. **No two-step writes.** If `pre_send_sync` requests a preliminary write, refuse (`PreliminaryWriteRequired`).
+6. **Re-read and verify after sending.** `Monitor::apply` writes, waits, re-reads stably, and runs `ModelId::verify`.
+7. **No raw bytes from the UI.** The app's device layer only calls planners; never add a raw-byte path.
+
+## Build and test
+
+```sh
+cargo test --workspace                                      # all tests, no device needed
+cargo test -p moncontrol-protocol                           # golden (223 snapshots, 1947 changes) + safety
+cargo run -p moncontrol-cli -- show                         # needs the monitor
+cargo run -p moncontrol-cli -- set gamma 4                  # dry run; prints bytes and side effects
+cargo run -p moncontrol-cli -- set gamma 4 --apply          # sends + verifies (device connected)
+cargo run -p moncontrol-cli -- mode fps --gi research/backup/current_config.txt --confirm
+cd crates/moncontrol-app && nsh check && nsh run            # app; nsh test --target macos for screenshots
+```
+
+Verification before claiming done: `cargo test -p moncontrol-protocol` must pass offline. Live
+writes require the monitor connected, HDR off, and Gaming Intelligence closed.
+
+## Golden vectors & `research/`
+
+`crates/moncontrol-protocol/tests/golden.rs` checks `codec`, `behavior`, `profile`, and `fields`
+byte-exact against `research/golden/x24-golden.json` (generated by `research/tools/oracle`).
+Never hand-edit golden expectations; regenerate via the oracle if behavior intentionally changes.
+`fields.rs` is generated — keep its `use super::` line.
+
+`research/` is gitignored and synced via NAS (`TrueNAS:SN750/share/moncontrol`); see
+`research/README.md` for directory layout and `rclone sync` commands.
+
+## Platform notes
+
+- **Windows**: stock HidUsb driver; `moncontrol-hid` acquires the vendor `USB_HID` named mutex. Close Gaming Intelligence anyway (it polls in the background).
+- **Linux**: needs a udev rule for hidraw (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"`). Lock is in-process only.
+- **macOS**: works over USB-C; `hidapi` lists the interface once per HID usage and `list()` dedupes by path. OS display name is `MPG 322U X24`.
+
+## Conventions
+
+- Keep exact `=` dependency version pins in `Cargo.toml` (prefer latest compatible versions).
+- Workspace `edition = "2024"`, `rust-version = "1.100"`, license MIT.
+- No I/O in `moncontrol-protocol` (`std::fs`, `hidapi`, network belong outside it).
+- Writes default to dry run (`--apply` in CLI; confirmation for side effects in app).
+- `research/` is evidence, not source — never import from it in production crate code.

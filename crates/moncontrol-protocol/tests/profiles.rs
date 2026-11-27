@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 fn export() -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research/backup/current_config.txt");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/backup/current_config.txt");
     std::fs::read_to_string(path).unwrap()
 }
 

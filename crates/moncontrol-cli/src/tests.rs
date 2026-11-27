@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 fn research() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
 }
 
 fn load_report(name: &str) -> Vec<u8> {
-    let text = std::fs::read_to_string(research().join(name)).expect("read research report");
+    let text = std::fs::read_to_string(research().join("snapshots").join(name)).expect("read research report");
     let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
     let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
     assert_eq!(bytes.len(), 257);

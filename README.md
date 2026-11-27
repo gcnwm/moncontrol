@@ -29,7 +29,7 @@ Gaming Intelligence changes almost every setting by rewriting the whole 256-byte
 - `tests/safety.rs`: planner safety properties on captured states, including mode switching.
 - `tests/model.rs`, `tests/profiles.rs`: registry dispatch and Gaming Intelligence export import.
 - `moncontrol-app/tests/app.rs`: the app's flows headless against a fake device built from a captured state.
-- Live (Windows, 2026-11-04): brightness 70→69→70 via combined write, verified each step (`research/rust-live-write-brightness.txt`).
+- Live (Windows, 2026-11-04): brightness 70→69→70 via combined write, verified each step (`research/captures/rust-live-write-brightness.txt`).
 - Live (macOS, 2026-11-14): discovery and stable reads (`moncontrol show`).
 
 ## Usage
@@ -39,7 +39,7 @@ cargo test --workspace
 cargo run -p moncontrol-cli -- show
 cargo run -p moncontrol-cli -- set gamma 4            # dry run: shows bytes and side effects
 cargo run -p moncontrol-cli -- set gamma 4 --apply    # send and verify
-cargo run -p moncontrol-cli -- mode fps --gi ../research/backup/current_config.txt --confirm   # dry run
+cargo run -p moncontrol-cli -- mode fps --gi research/backup/current_config.txt --confirm   # dry run
 cd crates/moncontrol-app && nsh run                    # tray app
 ```
 

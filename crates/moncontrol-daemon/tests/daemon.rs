@@ -16,11 +16,11 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn research() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../research")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
 }
 
 fn load_report(name: &str) -> Vec<u8> {
-    let text = std::fs::read_to_string(research().join(name)).expect("read research report");
+    let text = std::fs::read_to_string(research().join("snapshots").join(name)).expect("read research report");
     let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
     let bytes: Vec<u8> = rx[3..]
         .split('-')

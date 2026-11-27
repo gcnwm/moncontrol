@@ -1,7 +1,12 @@
 target/
 
-# Installed skills (local tooling, not project code)
+# Reverse-engineering artefacts, vendor files, and local research notes (NAS-synced, not in git)
+research/
+
+# Installed skills & local agent tooling
 .agents/
+.claude/
+skills-lock.json
 
 # OS / editor noise
 .DS_Store
