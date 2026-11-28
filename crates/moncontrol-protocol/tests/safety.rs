@@ -24,6 +24,18 @@ fn pair(base: &str) -> (Payload, Payload) {
 
 const SDR: Context = Context { hdr_active: Some(false) };
 
+/// The payload bytes of catalogued setting `id`.
+fn span_of(id: &str) -> std::ops::Range<usize> {
+    use moncontrol_protocol::models::mpg322ur_x24::settings::{find, wire_span};
+    wire_span(find(id).unwrap().1)
+}
+
+/// A mode switch keeps a global setting as the device has it: its bytes are not written.
+fn untouched(plan: &moncontrol_protocol::Plan, id: &str) -> bool {
+    let span = span_of(id);
+    plan.wire_changes.iter().all(|c| !span.contains(&c.offset)) && plan.effects.iter().all(|e| e.id != id)
+}
+
 fn candidates(d: &Domain) -> Vec<i32> {
     match *d {
         Domain::Bool => vec![0, 1],
@@ -231,26 +243,31 @@ fn mode_switch_enforces_catalog_domains() {
     assert!(plan_set(&v, &s, SDR, "six_axis_g", 90, false).is_ok());
     assert_eq!(plan_set(&v, &s, SDR, "six_axis_g", 91, false).unwrap_err(), Refusal::OutOfDomain { id: "six_axis_g", value: 91 });
 
-    // 2. Tampered FPS profiles with out-of-domain enabled fields are refused, including fields
-    // that only become enabled after update_all_behavior clears an interlock.
-    for (path, val, expected_id) in [
-        ("Image.Brightness", 101, "brightness"),
-        ("Image.ScreenSize", 3, "screen_size"),
-    ] {
-        let mut tampered = fps.clone();
-        tampered.data["cmds"][path] = json!([val, true, true]);
-        match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &tampered, true) {
-            Err(err) => assert_eq!(err, Refusal::OutOfDomain { id: expected_id, value: val }, "{path}={val}"),
-            Ok(_) => panic!("{path}={val} must be refused"),
-        }
-    }
-    let (av, as_) = pair("x24-ai-light-sensor-on");
+    // 2. A tampered FPS profile with an out-of-domain mode-scoped field is refused. A tampered
+    // global field (Screen Size) is not the switch's to apply: it is ignored, not refused.
+    let mut tampered = fps.clone();
+    tampered.data["cmds"]["Image.Brightness"] = json!([101, true, true]);
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "brightness", value: 101 }
+    );
+    let mut tampered = fps.clone();
+    tampered.data["cmds"]["Image.ScreenSize"] = json!([3, true, true]);
+    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap();
+    assert!(untouched(&plan, "screen_size"), "{:?}", plan.wire_changes);
     let mut user_bad_contrast = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
     user_bad_contrast.data["cmds"]["Image.Contrast"] = json!([101, true, true]);
-    match MPG322UR_X24.plan_switch_mode(&av, &as_, SDR, &user_bad_contrast, true) {
-        Err(err) => assert_eq!(err, Refusal::OutOfDomain { id: "contrast", value: 101 }),
-        Ok(_) => panic!("post-interlock out-of-domain contrast must be refused"),
-    }
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &user_bad_contrast, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "contrast", value: 101 }
+    );
+    // With AI Light Sensor on, Contrast is disabled. The light sensor is global, so the stored
+    // profile (sensor off) no longer turns it off: Contrast stays disabled and is sent as 0xFF,
+    // so its out-of-domain stored value never reaches the wire.
+    let (av, as_) = pair("x24-ai-light-sensor-on");
+    let plan = MPG322UR_X24.plan_switch_mode(&av, &as_, SDR, &user_bad_contrast, true).unwrap();
+    assert!(span_of("contrast").all(|i| plan.payload[i] == 0xFF), "{:?}", &plan.payload[span_of("contrast")]);
+    assert!(untouched(&plan, "contrast") && untouched(&plan, "ai_light_sensor"), "{:?}", plan.wire_changes);
 
     // 3. Disabled DisplayHDR = [3, false, true] in SDR mode switches cleanly without touching offset 37.
     let mut disabled_hdr = fps.clone();
@@ -316,7 +333,8 @@ fn multi_icon_detection_write_and_parent_gating() {
         Refusal::OutOfDomain { id: "multi_icon_level", value: 99 }
     );
 
-    // 3. Mode-switch parent gating and domain enforcement.
+    // 3. OLED care is global: a mode switch never writes Multi Icon Detection or its level,
+    // whatever the stored profile holds (in or out of domain), with the parent on or off.
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     let with_multi_icon = |det: i32, lvl: i32| {
         let mut p = fps.clone();
@@ -324,35 +342,13 @@ fn multi_icon_detection_write_and_parent_gating() {
         p.data["cmds"]["MSIOLEDCare.MultiIconDetectionReducingLevel"] = json!([lvl, true, true]);
         p
     };
-
-    // cur (178=0, 179=0) + target (178=0, 179=2) -> Ok, blocks applying inactive child (offset 179 untouched, no effect)
-    let inactive_keep = MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 2), true).unwrap();
-    assert_eq!(inactive_keep.payload[179], v_off[179]);
-    assert!(inactive_keep.wire_changes.iter().all(|c| c.offset != 179), "{:?}", inactive_keep.wire_changes);
-    assert!(inactive_keep.effects.iter().all(|e| e.id != "multi_icon_level"), "{:?}", inactive_keep.effects);
-    assert!(MPG322UR_X24.verify(&inactive_keep, &inactive_keep.expected_values).is_empty());
-
-    // cur (178=1, 179=0) + target (178=0, 179=2) -> Ok, turns parent off (178) while blocking inactive child (179)
-    let disable_parent = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &with_multi_icon(0, 2), true).unwrap();
-    assert!(disable_parent.wire_changes.iter().any(|c| c.offset == 178 && c.from == 0x31 && c.to == 0x30));
-    assert_eq!(disable_parent.payload[179], v[179]);
-    assert!(disable_parent.wire_changes.iter().all(|c| c.offset != 179), "{:?}", disable_parent.wire_changes);
-    assert!(disable_parent.effects.iter().all(|e| e.id != "multi_icon_level"), "{:?}", disable_parent.effects);
-    assert!(MPG322UR_X24.verify(&disable_parent, &disable_parent.expected_values).is_empty());
-
-    // cur (178=0, 179=0) + target (178=0, 179=99) -> OutOfDomain
-    assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 99), true).unwrap_err(),
-        Refusal::OutOfDomain { id: "multi_icon_level", value: 99 }
-    );
-    // cur (178=0, 179=0) + target (178=0, 179=0) -> Ok, offset 179 not in wire_changes
-    let same_off = MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(0, 0), true).unwrap();
-    assert!(same_off.wire_changes.iter().all(|c| c.offset != 179), "{:?}", same_off.wire_changes);
-    // cur (178=0, 179=0) + target (178=1, 179=2) -> Ok, both offsets 178 and 179 written cleanly
-    let enable_and_set = MPG322UR_X24.plan_switch_mode(&v_off, &s, SDR, &with_multi_icon(1, 2), true).unwrap();
-    assert!(enable_and_set.wire_changes.iter().any(|c| c.offset == 178 && c.from == 0x30 && c.to == 0x31));
-    assert!(enable_and_set.wire_changes.iter().any(|c| c.offset == 179 && c.from == 0x30 && c.to == 0x32));
-    assert!(MPG322UR_X24.verify(&enable_and_set, &enable_and_set.expected_values).is_empty());
+    for (values, det, lvl) in [(v_off, 0, 2), (v, 0, 2), (v_off, 0, 99), (v_off, 0, 0), (v_off, 1, 2)] {
+        let plan = MPG322UR_X24.plan_switch_mode(&values, &s, SDR, &with_multi_icon(det, lvl), true).unwrap();
+        assert_eq!(plan.payload[178], values[178], "({det}, {lvl})");
+        assert_eq!(plan.payload[179], values[179], "({det}, {lvl})");
+        assert!(untouched(&plan, "multi_icon_detection") && untouched(&plan, "multi_icon_level"), "({det}, {lvl}): {:?}", plan.wire_changes);
+        assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+    }
 }
 
 #[test]
@@ -387,12 +383,13 @@ fn oled_care_and_pip_parent_gates_enforced() {
     assert!(pip_plan.effects.iter().all(|e| e.id != "pip_size"), "{:?}", pip_plan.effects);
     assert!(MPG322UR_X24.verify(&pip_plan, &pip_plan.expected_values).is_empty());
 
-    // Tampered out-of-domain pip_size is still refused with OutOfDomain even when pip is cleared.
+    // PIP is global: none of it is applied by a switch, so even an out-of-domain stored
+    // pip_size is ignored (not refused), and Adaptive-Sync / PIP keep the device's values.
     fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([99, true, true]);
-    assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap_err(),
-        Refusal::OutOfDomain { id: "pip_size", value: 99 }
-    );
+    let pip_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
+    for id in ["adaptive_sync", "pip", "pip_size"] {
+        assert!(untouched(&pip_plan, id), "{id}: {:?}", pip_plan.wire_changes);
+    }
 
     // 2. x24-pip-on (pip == 1): PIP children are available/writable in snapshot and pass the
     // parent gate in plan_set (hitting pre_send_sync's PreliminaryWriteRequired for HDMI2_1+PIP,
@@ -433,12 +430,12 @@ fn oled_care_and_pip_parent_gates_enforced() {
     assert!(static_plan.effects.iter().all(|e| e.id != "static_screen_level"), "{:?}", static_plan.effects);
     assert!(MPG322UR_X24.verify(&static_plan, &static_plan.expected_values).is_empty());
 
-    // Enabling parent + child in target writes both offsets cleanly.
+    // Static Screen Detection is global: a profile that has it on doesn't turn it on.
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([1, true, true]);
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
     let static_enable = MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
-    assert!(static_enable.wire_changes.iter().any(|c| c.offset == 115 && c.from == 0x30 && c.to == 0x31));
-    assert_eq!(static_enable.payload[118], 0x30 + 3);
+    assert!(untouched(&static_enable, "static_screen_detection") && untouched(&static_enable, "static_screen_level"), "{:?}", static_enable.wire_changes);
+    assert_eq!(static_enable.payload[115], v_static_off[115]);
     assert!(MPG322UR_X24.verify(&static_enable, &static_enable.expected_values).is_empty());
 }
 
@@ -495,23 +492,16 @@ fn phase_6_2_settings_domains_and_parent_gates() {
     assert!(fps_plan.effects.iter().all(|e| e.id != "ai_brightness_custom"), "{:?}", fps_plan.effects);
     assert!(MPG322UR_X24.verify(&fps_plan, &fps_plan.expected_values).is_empty());
 
-    // Tampered FPS with AIBrightness=2, AIBrightnessCustom=65 writes both offsets 29 and 30.
-    let mut fps_custom = fps.clone();
-    fps_custom.data["cmds"]["Gaming.AIBrightness"] = json!([2, true, true]);
-    fps_custom.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([65, true, true]);
-    let custom_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_custom, true).unwrap();
-    assert!(custom_plan.wire_changes.iter().any(|c| c.offset == 29 && c.to == 0x32));
-    assert!(custom_plan.wire_changes.iter().any(|c| c.offset == 30 && c.to == 0x30 + 65));
-    assert!(MPG322UR_X24.verify(&custom_plan, &custom_plan.expected_values).is_empty());
-
-    // Tampered FPS with AIBrightness=0, AIBrightnessCustom=101 returns OutOfDomain.
-    let mut fps_bad_ai = fps.clone();
-    fps_bad_ai.data["cmds"]["Gaming.AIBrightness"] = json!([0, true, true]);
-    fps_bad_ai.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([101, true, true]);
-    assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_bad_ai, true).unwrap_err(),
-        Refusal::OutOfDomain { id: "ai_brightness_custom", value: 101 }
-    );
+    // AI Brightness is global: a stored profile's AI Brightness / custom level, in or out of
+    // domain, is never applied by a switch (offsets 29 and 30 keep the device's values).
+    for (mode, custom) in [(2, 65), (0, 101)] {
+        let mut fps_ai = fps.clone();
+        fps_ai.data["cmds"]["Gaming.AIBrightness"] = json!([mode, true, true]);
+        fps_ai.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([custom, true, true]);
+        let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_ai, true).unwrap();
+        assert!(untouched(&plan, "ai_brightness") && untouched(&plan, "ai_brightness_custom"), "{:?}", plan.wire_changes);
+        assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+    }
 
     // 2. alarm_clock_min_1..4 / alarm_clock_sec_1..4 (offsets 42..=49), ungated.
     for (id, off, max_val) in [
@@ -771,5 +761,128 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
         ai_plan.effects.contains(&Effect { id: "brightness", from: 70, to: 80 }),
         "expected brightness: 70 -> 80 in {:?}",
         ai_plan.effects
+    );
+}
+
+/// The operator's rule (2026-11-28): a mode switch changes only the mode's own picture settings
+/// and the mode byte. Checked on the final bytes against an independently specified allowed set:
+/// the mode-scoped settings' bytes, offset 71, and what the mode interlock itself may change on
+/// its way into a normal mode (`behavior::mode`: it re-enables AI Light Sensor and AI Brightness;
+/// its other changes are enabled flags of mode-scoped fields). A stored profile whose every
+/// global setting differs from the device changes none of them, and a raw global byte the
+/// decoder clamps (offset 45 = 0x6c, a 60 s timer) goes out unchanged.
+#[test]
+fn mode_switch_changes_only_mode_scoped_settings() {
+    use moncontrol_protocol::model::ModelId;
+    use moncontrol_protocol::models::mpg322ur_x24::settings::MODE_SCOPED;
+    use moncontrol_protocol::models::mpg322ur_x24::{load_state, plan::MODE_OFFSET, Mode};
+    use std::collections::BTreeSet;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+
+    // `wire_changes` lists every byte (below the checksum) the payload changes.
+    let mut allowed: BTreeSet<usize> = BTreeSet::from([MODE_OFFSET]);
+    for id in MODE_SCOPED.iter().chain(&["ai_light_sensor", "ai_brightness"]) {
+        allowed.extend(span_of(id));
+    }
+    let clamped = {
+        let (mut v, s) = pair("x24-presence-all-restored");
+        v[45] = 0x6c;
+        (v, s)
+    };
+    let mut checked = 0;
+    for (base, (v, s)) in ["x24-presence-all-restored", "x24-pip-on", "x24-dsc-on", "x24-ai-light-sensor-on"]
+        .map(|b| (b, pair(b)))
+        .into_iter()
+        .chain([("x24-presence-all-restored, offset 45 = 0x6c", clamped)])
+    {
+        let live = MPG322UR_X24.capture_profile(&v, &s).unwrap();
+        let (_, modes) = load_state(&v, &s).unwrap();
+        for target in imported_profiles() {
+            let mode = Mode::from_key(target.mode).unwrap();
+            if !modes.get(mode) || !mode.allowed_while_hdr() {
+                continue;
+            }
+            // The stored picture settings, with every global setting set to another in-domain
+            // value than the device's.
+            let mut other_globals = live.clone();
+            other_globals.mode = target.mode;
+            for id in MODE_SCOPED {
+                let ptr = MPG322UR_X24.profile_value_pointer(id).unwrap();
+                *other_globals.data.pointer_mut(&ptr).unwrap() = target.data.pointer(&ptr).unwrap().clone();
+            }
+            for st in SETTINGS.iter().filter(|st| !MODE_SCOPED.contains(&st.id)) {
+                let ptr = MPG322UR_X24.profile_value_pointer(st.id).unwrap();
+                let cur = other_globals.data.pointer(&ptr).unwrap().as_i64().unwrap() as i32;
+                if let Some(other) = candidates(&st.domain).into_iter().find(|c| *c != cur) {
+                    *other_globals.data.pointer_mut(&ptr).unwrap() = serde_json::json!(other);
+                }
+            }
+            let plan = match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &other_globals, true) {
+                Ok(plan) => plan,
+                Err(Refusal::PreliminaryWriteRequired) => continue,
+                Err(e) => panic!("{base} -> {}: {e}", target.mode),
+            };
+            checked += 1;
+            for ch in &plan.wire_changes {
+                assert!(allowed.contains(&ch.offset), "{base} -> {}: offset {} is outside the mode's picture settings", target.mode, ch.offset);
+            }
+            for e in &plan.effects {
+                assert!(
+                    span_of(e.id).any(|o| allowed.contains(&o)),
+                    "{base} -> {}: effect on global {}", target.mode, e.id
+                );
+            }
+            assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+        }
+    }
+    assert!(checked > 20, "{checked}");
+    // The clamped timer specifically.
+    let (v, s) = pair("x24-presence-all-restored");
+    let mut v45 = v;
+    v45[45] = 0x6c;
+    let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    let plan = MPG322UR_X24.plan_switch_mode(&v45, &s, SDR, &fps, true).unwrap();
+    assert_eq!(plan.payload[45], 0x6c);
+    assert!(untouched(&plan, "alarm_clock_sec_2"), "{:?} {:?}", plan.wire_changes, plan.effects);
+}
+
+/// A mode-scoped field the stored copy holds as disabled was not observed when captured (its
+/// value may be a decoder default): a switch keeps the device's value for it.
+#[test]
+fn mode_switch_never_applies_an_unobserved_value() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    let (v, s) = pair("x24-presence-all-restored");
+    assert_eq!(v[72], 0x30 + 70, "the device's Brightness is 70");
+    let mut fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    // Captured under AI Brightness: decoded as the default 80, marked disabled.
+    fps.data["cmds"]["Image.Brightness"] = json!([80, false, true]);
+    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    assert_eq!(plan.payload[72], v[72]);
+    assert!(untouched(&plan, "brightness"), "{:?}", plan.effects);
+    // Observed, the same value is applied.
+    fps.data["cmds"]["Image.Brightness"] = json!([80, true, true]);
+    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    assert_eq!(plan.payload[72], 0x30 + 80);
+}
+
+/// A field the switch itself enables is domain-checked after the interlocks: from FPS
+/// (Saturation disabled) to User with a stored Saturation of 71 is refused.
+#[test]
+fn mode_switch_checks_fields_it_enables() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    let (mut v, mut s) = pair("x24-presence-all-restored");
+    v[71] = 0x33; // FPS on screen...
+    s[59] = 0x30; // ...which reports Saturation disabled (status item 59)
+    let snap = snapshot(&v, &s).unwrap();
+    assert!(!snap.iter().find(|x| x.id == "saturation").unwrap().available, "FPS disables Saturation");
+    let mut user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
+    user.data["cmds"]["Image.Saturation"] = json!([71, true, true]);
+    assert_eq!(
+        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &user, true).unwrap_err(),
+        Refusal::OutOfDomain { id: "saturation", value: 71 }
     );
 }

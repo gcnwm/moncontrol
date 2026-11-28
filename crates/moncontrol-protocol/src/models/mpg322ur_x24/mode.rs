@@ -99,6 +99,8 @@ impl Mode {
     }
 
     /// Stable model-independent key (also used in stored profiles), in [`Mode::ALL`] order.
+    /// `hdr` keeps Gaming Intelligence's name for mode 8, which the monitor's OSD calls sRGB
+    /// (mode 8 read back with the OSD on sRGB and HDR off, operator 2026-11-28).
     pub const KEYS: [&'static str; Mode::COUNT] =
         ["eco", "user", "premium_color", "fps", "racing", "rts", "rpg", "black_white", "hdr", "adobe_rgb", "display_p3"];
 

@@ -189,6 +189,55 @@ pub fn find(id: &str) -> Option<(&'static SettingInfo, Target)> {
     SETTINGS.iter().position(|s| s.id == id).map(|i| (&SETTINGS[i], TARGETS[i]))
 }
 
+/// Settings the monitor itself greys out while HDR is on (marked in its OSD): AI Vision, AI
+/// Brightness, AI Light Sensor, Optix Scope, SDR Brightness, and the whole PIP/PBP menu, with
+/// the children reached only through them. Evidence: the operator's description of the FW
+/// `.015` OSD (2026-11-27). Display metadata only: every write is refused while HDR is on.
+pub fn disabled_in_hdr(id: &str) -> bool {
+    matches!(
+        id,
+        "ai_vision"
+            | "ai_brightness"
+            | "ai_brightness_custom"
+            | "ai_light_sensor"
+            | "optix_scope"
+            | "optix_scope_ratio"
+            | "sdr_brightness_mode"
+            | "pip"
+            | "pip_size"
+            | "pip_ratio"
+            | "pip_position"
+            | "pip_x"
+            | "pip_y"
+            | "pbp"
+    )
+}
+
+/// The settings each picture mode keeps for itself: a mode switch applies these from the stored
+/// profile (plus the mode byte) and nothing else; every other setting is global and stays as the
+/// device has it. Operator rule, 2026-11-28 (the OSD's picture settings per mode): Brightness,
+/// Contrast, Sharpness, Image Enhancement, Color Temperature with its custom R/G/B, Low Blue
+/// Light, Saturation, the six Six-Axis Color channels, and Gamma.
+pub const MODE_SCOPED: &[&str] = &[
+    "brightness",
+    "contrast",
+    "sharpness",
+    "image_enhancement",
+    "color_temperature",
+    "color_r",
+    "color_g",
+    "color_b",
+    "low_blue_light",
+    "saturation",
+    "six_axis_r",
+    "six_axis_g",
+    "six_axis_b",
+    "six_axis_c",
+    "six_axis_m",
+    "six_axis_y",
+    "gamma",
+];
+
 /// Protocol-level parent-state gates for child settings that have no status byte of their
 /// own in `SyncStatusToProfile` and are only active when all parent predicates hold.
 pub fn parent_gates(id: &str) -> &'static [(&'static str, i32)] {

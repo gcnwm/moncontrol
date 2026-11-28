@@ -21,6 +21,13 @@ pub use profile::{CmdState, ModeList, Profile};
 
 use crate::error::CodecError;
 
+/// The picture mode byte 71 of a values report names, or `None` for a byte outside the known
+/// indices. [`load_state`] (and so snapshots and captured profiles) maps such a byte to Eco, as
+/// the application does; callers that must not mistake it for Eco check this first.
+pub fn recognized_mode(values: &Payload) -> Option<Mode> {
+    values[plan::MODE_OFFSET].checked_sub(0x30).and_then(|i| Mode::from_index(i32::from(i)))
+}
+
 /// Reconstruct the application's in-memory state from a device snapshot, in the exact order
 /// the application uses (`LoadMonitorStatus`, then the post-write refresh
 /// `ViewModel_OnSetLongCMD`: UpdateAllBehavior + status + values).
