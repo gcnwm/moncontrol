@@ -6,7 +6,7 @@ use moncontrol_daemon::{
 };
 use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Plan, Refusal};
+use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::import_gi_export;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use std::collections::{HashMap, VecDeque};
@@ -142,6 +142,11 @@ impl FakeTransport {
     fn set_serial(&self, path: &str, serial: Option<&str>) {
         let mut st = self.state.lock().unwrap();
         st.devices.get_mut(path).unwrap().info.serial = serial.map(str::to_owned);
+    }
+
+    fn set_value_byte(&self, path: &str, offset: usize, byte: u8) {
+        let mut st = self.state.lock().unwrap();
+        st.devices.get_mut(path).unwrap().values[offset] = byte;
     }
 
     fn set_fail_hdr(&self, path: &str, fail: bool) {
@@ -522,6 +527,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
             id: "brightness".into(),
             value: 69,
             confirm: false,
+            reviewed: None,
             apply: false,
         })
         .unwrap()
@@ -541,6 +547,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
         id: "mprt".into(),
         value: 1,
         confirm: false,
+        reviewed: None,
         apply: true,
     });
     assert!(matches!(
@@ -559,6 +566,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
             id: "brightness".into(),
             value: 69,
             confirm: false,
+            reviewed: None,
             apply: true,
         })
         .unwrap()
@@ -669,6 +677,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
             id: "brightness".into(),
             value: 69,
             confirm: false,
+            reviewed: None,
             apply: true,
         })
         .unwrap()
@@ -693,6 +702,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
         id: "brightness".into(),
         value: 69,
         confirm: false,
+        reviewed: None,
         apply: true,
     });
     match pwr {
@@ -718,14 +728,29 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
         expected_serial: None,
         profile: fps.clone(),
         confirm: false,
+        reviewed: None,
         apply: true,
     });
-    assert!(matches!(
-        unconfirmed,
-        Err(IpcClientError::Daemon(DaemonError::Refused(
-            Refusal::NeedsConfirmation { id: "mode", .. }
-        )))
-    ));
+    let mode_fp = match unconfirmed {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation {
+            id: "mode",
+            fingerprint: Some(fp),
+            ..
+        }))) => fp,
+        other => panic!("expected NeedsConfirmation with a fingerprint, got {other:?}"),
+    };
+    assert_eq!(transport.apply_calls(), 2);
+
+    // A bare `confirm` on an apply is refused: only a reviewed fingerprint confirms a send.
+    let bare = client.request(Request::PlanSwitchMode {
+        path: None,
+        expected_serial: None,
+        profile: fps.clone(),
+        confirm: true,
+        reviewed: None,
+        apply: true,
+    });
+    assert!(matches!(bare, Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::UnreviewedConfirm)))), "{bare:?}");
     assert_eq!(transport.apply_calls(), 2);
 
     let dry_mode = match client
@@ -734,6 +759,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
             expected_serial: None,
             profile: fps.clone(),
             confirm: true,
+            reviewed: None,
             apply: false,
         })
         .unwrap()
@@ -751,6 +777,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
             expected_serial: None,
             profile: fps,
             confirm: true,
+            reviewed: Some(Reviewed { fingerprint: mode_fp, from_mode: Some("user") }.into()),
             apply: true,
         })
         .unwrap()
@@ -882,6 +909,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         "brightness",
         69,
         false,
+        None,
         true,
     );
     assert!(matches!(wrong_sn, Err(DaemonError::NotFound { .. })));
@@ -895,6 +923,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
             "brightness",
             69,
             false,
+            None,
             true,
         )
         .expect("matching serial apply");
@@ -921,7 +950,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
         let mut raw = UnixStream::connect(sock_path).expect("raw connect");
         raw.write_all(
-            br#"{"protocol_version":1,"request":{"op":"panel_protect_manual","path":null}}"#,
+            br#"{"protocol_version":2,"request":{"op":"panel_protect_manual","path":null}}"#,
         )
         .unwrap();
         raw.write_all(b"\n").unwrap();
@@ -985,7 +1014,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
 
     let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
     let mut raw = UnixStream::connect(sock_path).expect("raw connect");
-    raw.write_all(br#"{"protocol_version":1,"request":{"op":"ping"}}"#)
+    raw.write_all(br#"{"protocol_version":2,"request":{"op":"ping"}}"#)
         .unwrap();
     raw.flush().unwrap();
     raw.shutdown(Shutdown::Write).unwrap();
@@ -1744,4 +1773,296 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     );
     assert_eq!(transport3.sent_replies().len(), 1);
     host3.shutdown();
+}
+
+const X24_PATH: &str = "/fake/x24-0";
+
+fn start_in_process(transport: &FakeTransport) -> DaemonHost {
+    DaemonHost::start(
+        DaemonConfig {
+            enable_ipc: false,
+            poll_interval: Duration::from_secs(60),
+            ..DaemonConfig::default()
+        },
+        transport.clone(),
+        |_| {},
+    )
+    .expect("start daemon")
+}
+
+fn needs_confirmation(result: Result<moncontrol_daemon::DaemonPlanOutcome, DaemonError>) -> (Vec<Effect>, PlanFingerprint) {
+    match result {
+        Err(DaemonError::Refused(Refusal::NeedsConfirmation { effects, fingerprint: Some(fp), .. })) => (effects, fp),
+        other => panic!("expected NeedsConfirmation with a fingerprint, got {other:?}"),
+    }
+}
+
+fn reviewed(fingerprint: PlanFingerprint, from_mode: Option<&'static str>) -> Option<Reviewed> {
+    Some(Reviewed { fingerprint, from_mode })
+}
+
+#[test]
+fn confirmed_set_sends_only_the_reviewed_plan() {
+    let transport = FakeTransport::single_x24();
+    let host = start_in_process(&transport);
+    let handle = host.handle();
+    let set = |confirm, rev| handle.plan_set(Some(X24_PATH), None, "mprt", 1, confirm, rev, true);
+
+    let (effects, fp) = needs_confirmation(set(false, None));
+    assert!(effects.iter().any(|e| e.id == "adaptive_sync" && e.from == 1 && e.to == 0), "{effects:?}");
+    assert_eq!(transport.apply_calls(), 0);
+
+    // A bare confirm on an apply is refused before the device is touched.
+    match set(true, None) {
+        Err(DaemonError::Refused(Refusal::UnreviewedConfirm)) => {}
+        other => panic!("expected UnreviewedConfirm, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+
+    // The monitor changes after review (adaptive sync already off): nothing is sent.
+    transport.set_value_byte(X24_PATH, 40, b'0');
+    let (new_effects, new_fp) = match set(true, reviewed(fp, None)) {
+        Err(DaemonError::Refused(Refusal::PlanChanged { id: "mprt", effects, fingerprint, change, from_mode })) => {
+            assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
+            assert_eq!(from_mode, "user");
+            (effects, fingerprint)
+        }
+        other => panic!("expected PlanChanged, got {other:?}"),
+    };
+    assert_ne!(new_fp, fp);
+    assert_ne!(new_effects, effects);
+    assert_eq!(transport.apply_calls(), 0);
+
+    let applied = set(true, reviewed(new_fp, None)).expect("reviewed plan is sent");
+    assert_eq!(applied.result, PlanExecResult::Verified);
+    assert_eq!(transport.apply_calls(), 1);
+    host.shutdown();
+}
+
+#[test]
+fn confirmed_set_on_an_unchanged_device_sends_once() {
+    let transport = FakeTransport::single_x24();
+    let host = start_in_process(&transport);
+    let handle = host.handle();
+    let (_, fp) = needs_confirmation(handle.plan_set(Some(X24_PATH), None, "mprt", 1, false, None, true));
+    let dry = handle.plan_set(Some(X24_PATH), None, "mprt", 1, true, None, false).expect("preview");
+    assert_eq!(dry.result, PlanExecResult::DryRun);
+    assert_eq!(ModelId::Mpg322urQdOledX24.plan_fingerprint(&dry.read.unwrap().values, &dry.plan), fp);
+    assert_eq!(transport.apply_calls(), 0);
+
+    let applied = handle.plan_set(Some(X24_PATH), None, "mprt", 1, true, reviewed(fp, None), true).unwrap();
+    assert_eq!(applied.result, PlanExecResult::Verified);
+    assert_eq!(transport.apply_calls(), 1);
+    host.shutdown();
+}
+
+#[test]
+fn confirmed_mode_switch_sends_only_the_reviewed_plan() {
+    let transport = FakeTransport::single_x24();
+    let host = start_in_process(&transport);
+    let handle = host.handle();
+    let fps = load_fps_profile();
+    let switch = |confirm, rev| handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), confirm, rev, true);
+
+    let (effects, fp) = needs_confirmation(switch(false, None));
+    assert_eq!(transport.apply_calls(), 0);
+
+    // A reviewed switch must name the mode it started from.
+    match switch(true, reviewed(fp, None)) {
+        Err(DaemonError::Refused(Refusal::StartingModeUnknown)) => {}
+        other => panic!("expected StartingModeUnknown, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+
+    // The OSD changed brightness meanwhile: the effects differ, so the review is void.
+    transport.set_value_byte(X24_PATH, 72, 0x30 + 42);
+    let (new_effects, new_fp) = match switch(true, reviewed(fp, Some("user"))) {
+        Err(DaemonError::Refused(Refusal::PlanChanged { id: "mode", effects, fingerprint, change, from_mode })) => {
+            assert_eq!(change, Change::Mode { from: "user", to: "fps" });
+            assert_eq!(from_mode, "user");
+            (effects, fingerprint)
+        }
+        other => panic!("expected PlanChanged, got {other:?}"),
+    };
+    assert_ne!(new_fp, fp);
+    assert_ne!(new_effects, effects);
+    assert!(new_effects.iter().any(|e| e.id == "brightness" && e.from == 42), "{new_effects:?}");
+    assert_eq!(transport.apply_calls(), 0);
+
+    let applied = switch(true, reviewed(new_fp, Some("user"))).expect("reviewed switch is sent");
+    assert_eq!(applied.result, PlanExecResult::Verified);
+    assert_eq!(transport.apply_calls(), 1);
+    host.shutdown();
+}
+
+#[test]
+fn reviewed_starting_mode_must_still_match() {
+    let transport = FakeTransport::single_x24();
+    let host = start_in_process(&transport);
+    let handle = host.handle();
+    let model = ModelId::Mpg322urQdOledX24;
+    let fps = load_fps_profile();
+    let start = model.recognized_mode(&load_report("x24-presence-all-restored-values.txt")).unwrap();
+    let switch = |rev| handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), true, rev, true);
+
+    let (_, fp) = needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), false, None, true));
+
+    let other_byte = 0x30 + model.picture_modes().iter().position(|m| *m != start && *m != "fps").unwrap() as u8;
+    transport.set_value_byte(X24_PATH, 71, other_byte);
+    let mut dev = [0u8; 256];
+    dev[71] = other_byte;
+    let found = model.recognized_mode(&dev);
+    assert!(found.is_some());
+    match switch(reviewed(fp, Some(start))) {
+        Err(DaemonError::Refused(Refusal::ModeChanged { expected, found: f })) => {
+            assert_eq!(expected, start);
+            assert_eq!(f, found);
+        }
+        other => panic!("expected ModeChanged, got {other:?}"),
+    }
+
+    transport.set_value_byte(X24_PATH, 71, 0xff);
+    match switch(reviewed(fp, Some(start))) {
+        Err(DaemonError::Refused(Refusal::ModeChanged { found: None, .. })) => {}
+        other => panic!("expected ModeChanged with an unknown mode, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+    host.shutdown();
+}
+
+fn ipc_daemon(name: &str, transport: &FakeTransport) -> (TempEndpoint, DaemonHost) {
+    let tmp = TempEndpoint::new(name);
+    let host = DaemonHost::start(
+        DaemonConfig {
+            endpoint: Some(tmp.endpoint.clone()),
+            enable_ipc: true,
+            poll_interval: Duration::from_secs(60),
+            ..DaemonConfig::default()
+        },
+        transport.clone(),
+        |_| {},
+    )
+    .expect("start daemon");
+    (tmp, host)
+}
+
+fn plan_set_request(confirm: bool, reviewed: Option<moncontrol_daemon::WireReviewed>, apply: bool) -> Request {
+    Request::PlanSet {
+        path: Some(X24_PATH.into()),
+        expected_serial: None,
+        id: "mprt".into(),
+        value: 1,
+        confirm,
+        reviewed,
+        apply,
+    }
+}
+
+#[test]
+fn ipc_bare_confirm_on_an_apply_is_refused_without_touching_the_device() {
+    let transport = FakeTransport::single_x24();
+    let (tmp, host) = ipc_daemon("bareconfirm", &transport);
+    let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
+    match client.request(plan_set_request(true, None, true)) {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::UnreviewedConfirm))) => {}
+        other => panic!("expected UnreviewedConfirm, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+    host.shutdown();
+}
+
+#[test]
+fn ipc_refusals_carry_the_change_and_starting_mode() {
+    use moncontrol_daemon::WireReviewed;
+    let transport = FakeTransport::single_x24();
+    let (tmp, host) = ipc_daemon("refusalchange", &transport);
+    let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
+
+    let fp = match client.request(plan_set_request(false, None, true)) {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation {
+            change: Some(change),
+            from_mode: Some("user"),
+            fingerprint: Some(fp),
+            ..
+        }))) => {
+            assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
+            fp
+        }
+        other => panic!("expected NeedsConfirmation with change and mode, got {other:?}"),
+    };
+
+    transport.set_value_byte(X24_PATH, 40, b'0');
+    let reviewed = WireReviewed { fingerprint: fp.to_string(), from_mode: None };
+    match client.request(plan_set_request(true, Some(reviewed), true)) {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged { change, from_mode, fingerprint, .. }))) => {
+            assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
+            assert_eq!(from_mode, "user");
+            assert_ne!(fingerprint, fp);
+        }
+        other => panic!("expected PlanChanged, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+    host.shutdown();
+}
+
+#[test]
+fn a_reviewed_switch_over_an_unknown_mode_is_refused() {
+    let transport = FakeTransport::single_x24();
+    let host = start_in_process(&transport);
+    let handle = host.handle();
+    let fps = load_fps_profile();
+    let (_, fp) = needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), false, None, true));
+    transport.set_value_byte(X24_PATH, 71, 0xff);
+    for from in [None, Some("user")] {
+        let r = handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), true, reviewed(fp, from), true);
+        match (from, r) {
+            (None, Err(DaemonError::Refused(Refusal::StartingModeUnknown)))
+            | (Some(_), Err(DaemonError::Refused(Refusal::ModeChanged { found: None, .. }))) => {}
+            (_, other) => panic!("{from:?}: {other:?}"),
+        }
+    }
+    assert!(matches!(
+        handle.plan_switch_mode(Some(X24_PATH), None, fps, false, None, true),
+        Err(DaemonError::Refused(Refusal::StartingModeUnknown))
+    ));
+    assert_eq!(transport.apply_calls(), 0);
+    host.shutdown();
+}
+
+#[test]
+fn invalid_reviewed_is_an_invalid_request() {
+    use moncontrol_daemon::WireReviewed;
+    let tmp = TempEndpoint::new("badreviewed");
+    let transport = FakeTransport::single_x24();
+    let host = DaemonHost::start(
+        DaemonConfig {
+            endpoint: Some(tmp.endpoint.clone()),
+            enable_ipc: true,
+            poll_interval: Duration::from_secs(60),
+            ..DaemonConfig::default()
+        },
+        transport.clone(),
+        |_| {},
+    )
+    .expect("start daemon");
+    let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
+    let mut send = |reviewed: WireReviewed| {
+        client.request(Request::PlanSet {
+            path: Some(X24_PATH.into()),
+            expected_serial: None,
+            id: "mprt".into(),
+            value: 1,
+            confirm: true,
+            reviewed: Some(reviewed),
+            apply: true,
+        })
+    };
+    for bad in [
+        WireReviewed { fingerprint: "not-a-fingerprint".into(), from_mode: None },
+        WireReviewed { fingerprint: "00000000000000ab".into(), from_mode: Some("nope".into()) },
+    ] {
+        assert!(matches!(send(bad), Err(IpcClientError::Daemon(DaemonError::InvalidRequest { .. }))));
+    }
+    assert_eq!(transport.apply_calls(), 0);
+    host.shutdown();
 }

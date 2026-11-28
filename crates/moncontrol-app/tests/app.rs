@@ -11,7 +11,7 @@ use moncontrol_app::store::reminder_notification_id;
 use moncontrol_app::{App, MainPreview, TrayPanelPreview};
 use moncontrol_daemon::{DaemonDeviceRead, DaemonEvent, PendingReminder, ReminderClearReason};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::Context;
+use moncontrol_protocol::plan::{Confirmation, Context, Reviewed};
 use moncontrol_protocol::profiles::{import_profile_backup, ModeProfile};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use nsh_core::{element::Root, platform::Os, prelude::px, time::Clock, DialogButtonStyle, Size};
@@ -269,10 +269,10 @@ impl DeviceBackend for FakeBackend {
         target: Option<&DeviceTarget>,
         id: &str,
         value: i32,
-        confirm: bool,
+        reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError> {
         self.write_targets.lock().unwrap().push(target.cloned());
-        self.calls.lock().unwrap().push(if confirm { "set-confirmed" } else { "set" });
+        self.calls.lock().unwrap().push(if reviewed.is_some() { "set-confirmed" } else { "set" });
         if let Some(e) = self.set_error_once.lock().unwrap().take() {
             return Err(e);
         }
@@ -281,18 +281,20 @@ impl DeviceBackend for FakeBackend {
             gate.wait_inside();
         }
         let (v, s) = self.state.lock().unwrap().clone();
-        let plan = MODEL.plan_set(&v, &s, SDR, id, value, confirm)?;
+        let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
+        let plan = MODEL.plan_set_with(&v, &s, SDR, id, value, confirmation)?;
         Ok(self.apply(plan))
     }
     fn switch_mode(
         &self,
         target: Option<&DeviceTarget>,
         profile: &ModeProfile,
-        confirm: bool,
+        reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError> {
         self.write_targets.lock().unwrap().push(target.cloned());
         let (v, s) = self.state.lock().unwrap().clone();
-        let plan = MODEL.plan_switch_mode(&v, &s, SDR, profile, confirm)?;
+        let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
+        let plan = MODEL.plan_switch_mode_with(&v, &s, SDR, profile, confirmation)?;
         Ok(self.apply(plan))
     }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError> {
@@ -2704,7 +2706,7 @@ fn apply_offers_through_both_real_dialogs() -> Result<(), String> {
     assert!(backend.write_targets().is_empty(), "nothing is planned before Apply");
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
     app.wait_until("the switch confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
-    assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some("Brightness: 70 → 33"));
+    assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some("Apply the saved settings of User\nBrightness: 70 → 33"));
     assert_eq!(backend.write_count(), 0);
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
     app.wait_until("User's copy is the applied one", Duration::from_secs(3), |_| stored_brightness(&storage, "user") == Some(33))?;
@@ -3750,7 +3752,7 @@ fn phase3_a_queued_mode_scoped_write_is_not_sent_in_another_mode() -> Result<(),
 }
 
 #[test]
-fn phase3_the_confirmed_send_follows_the_recheck_with_no_read_between() -> Result<(), String> {
+fn phase3_an_unrelated_device_change_does_not_cost_the_confirmed_send_a_recheck() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
     app.press("id:nav-gaming")?;
@@ -3760,7 +3762,7 @@ fn phase3_the_confirmed_send_follows_the_recheck_with_no_read_between() -> Resul
     app.press("id:mprt >> role:switch")?;
     app.wait_until("the confirmation opened", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
 
-    // The device changes behind the app's back (not the reviewed effect); the update is read.
+    // The device changes behind the app's back (not the reviewed plan); the update is read.
     backend.set_raw_value_byte(72, 0x30 + 42);
     backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
     app.idle(Duration::from_millis(300))?;
@@ -3770,17 +3772,219 @@ fn phase3_the_confirmed_send_follows_the_recheck_with_no_read_between() -> Resul
     backend.calls.lock().unwrap().clear();
     let writes = backend.write_count();
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
-    assert!(gate.wait_until_entered(Duration::from_secs(3)), "the recheck is being sent");
-    // A refresh is asked for while the recheck is in flight.
+    assert!(gate.wait_until_entered(Duration::from_secs(3)), "the confirmed send is in flight");
+    // A refresh is asked for while the confirmed send is in flight.
     backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
     app.idle(Duration::from_millis(200))?;
     gate.release();
     app.wait_until("the confirmed write", Duration::from_secs(5), |_| backend.write_count() > writes)?;
     app.idle(Duration::from_millis(400))?;
     let calls = backend.calls.lock().unwrap().clone();
-    assert_eq!(&calls[..2], ["set", "set-confirmed"], "no read between the recheck and the confirmed send: {calls:?}");
-    assert!(calls[2..].contains(&"read"), "the asked refresh runs after: {calls:?}");
+    assert_eq!(calls[0], "set-confirmed", "the reviewed plan is sent once, with no recheck first: {calls:?}");
+    assert_eq!(calls.iter().filter(|c| **c == "set-confirmed").count(), 1, "{calls:?}");
+    assert!(!calls.contains(&"set"), "{calls:?}");
+    assert!(calls[1..].contains(&"read"), "the asked refresh runs after: {calls:?}");
     Ok(())
+}
+
+const MODE_CHANGED: &str = "The monitor's picture mode changed, so nothing was sent.";
+
+#[test]
+fn a_switch_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Result<(), String> {
+    let (_guard, backend, _) = acquire_env();
+    let seeded_profiles = serde_json::json!([{
+        "profile": {
+            "model": "mpg322ur_qd_oled_x24",
+            "mode": "rts",
+            "data": { "cmds": { "Image.Brightness": [90, true, true] }, "nums": {} }
+        },
+        "source": "imported"
+    }])
+    .to_string();
+    let storage = MemoryStorage::new([
+        ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),
+        ("mode_profiles_v1".to_owned(), seeded_profiles),
+    ]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    app.press("label:Modes")?;
+    app.wait_for("id:tab-rts")?;
+    app.answer_dialogs_myself();
+    app.press("id:tab-rts")?;
+    app.wait_until("the switch confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    assert!(app.pending_dialog().and_then(|d| d.message.clone()).is_some_and(|m| m.contains("70 → 90")));
+
+    // The monitor changes (the OSD) and the app is not told: no DeviceUpdated, no read.
+    backend.set_raw_value_byte(72, 0x30 + 42);
+    let writes = backend.write_count();
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    app.wait_until("asked again with the new effects", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+    assert!(app.pending_dialog().and_then(|d| d.message.clone()).is_some_and(|m| m.contains("42 → 90")), "{:?}", app.pending_dialog());
+    assert_eq!(backend.write_count(), writes, "nothing was sent for the stale review");
+
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    wait_selected(&mut app, "rts")?;
+    assert_eq!(backend.write_count(), writes + 1, "the re-reviewed plan is sent once");
+    Ok(())
+}
+
+#[test]
+fn a_setting_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-gaming")?;
+    app.wait_for("id:mprt >> role:switch")?;
+    app.answer_dialogs_myself();
+    app.press("id:mprt >> role:switch")?;
+    app.wait_until("the confirmation opened", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+
+    // Adaptive-Sync is switched off on the monitor, unseen: the reviewed effect no longer holds.
+    backend.set_raw_value_byte(40, b'0');
+    let writes = backend.write_count();
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    app.wait_until("asked again", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+    assert_eq!(backend.write_count(), writes, "nothing was sent for the stale review");
+
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    app.wait_until("the re-reviewed write", Duration::from_secs(5), |_| backend.write_count() > writes)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), writes + 1);
+    Ok(())
+}
+
+#[test]
+fn every_confirmation_dialog_names_the_requested_change() -> Result<(), String> {
+    use moncontrol_app::store::ModeSync;
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-gaming")?;
+    app.wait_for("id:mprt >> role:switch")?;
+    app.answer_dialogs_myself();
+    app.press("id:mprt >> role:switch")?;
+    app.wait_until("the confirmation opened", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    let body = app.pending_dialog().and_then(|d| d.message.clone()).ok_or("no body")?;
+    assert_eq!(body, "SLMB: Off → On\nAdaptive-Sync: On → Off");
+
+    // Adaptive-Sync is switched off on the monitor, unseen: no side effect is left to list, but
+    // the requested change still is.
+    backend.set_raw_value_byte(40, b'0');
+    let writes = backend.write_count();
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    app.wait_until("asked again", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+    assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some("SLMB: Off → On"));
+    assert_eq!(backend.write_count(), writes);
+    app.answer_dialog(DialogAnswer::Press("Cancel".to_owned()))?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), writes, "canceled");
+
+    // A copy equal to the monitor's own settings lists no effects: the body still says what is applied.
+    let mut app = start_probe(en_storage(None));
+    wait_sync(&mut app, "user", ModeSync::Synced)?;
+    *MODE_SYNC_COPIES.lock().unwrap() = vec![user_copy_with_brightness(&backend, 70)];
+    app.press("id:probe-restore")?;
+    app.answer_dialogs_myself();
+    app.press("id:probe-apply")?;
+    app.wait_until("the confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some("Apply the saved settings of User"));
+    Ok(())
+}
+
+#[test]
+fn a_saved_switch_keeps_the_mode_it_was_asked_in_and_stops_when_the_monitor_moved() -> Result<(), String> {
+    let (_guard, backend, _) = acquire_env();
+    let seeded_profiles = serde_json::json!([{
+        "profile": {
+            "model": "mpg322ur_qd_oled_x24",
+            "mode": "rts",
+            "data": { "cmds": { "Image.Brightness": [90, true, true] }, "nums": {} }
+        },
+        "source": "imported"
+    }])
+    .to_string();
+    let storage = MemoryStorage::new([
+        ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),
+        ("mode_profiles_v1".to_owned(), seeded_profiles),
+    ]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    app.press("id:nav-modes")?;
+    app.wait_for("id:tab-rts")?;
+    app.wait_for("id:brightness")?;
+    app.answer_dialogs_myself();
+    app.press("id:tab-rts")?;
+    app.wait_until("the switch confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    let body = app.pending_dialog().and_then(|d| d.message.clone()).ok_or("no body")?;
+    assert!(body.starts_with("Picture mode: User → RTS\n"), "{body}");
+
+    // The OSD moves the monitor to another mode and the app reads it while the dialog is open.
+    let other = 0x32;
+    assert_ne!(backend.state.lock().unwrap().0[71], other);
+    backend.set_raw_value_byte(71, other);
+    backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
+    app.idle(Duration::from_millis(400))?;
+
+    // The fresh read after the refusal is held, so the app has no established mode meanwhile.
+    let writes = backend.write_count();
+    let gate = Arc::new(Gate::new());
+    *backend.read_gate.lock().unwrap() = Some(gate.clone());
+    backend.calls.lock().unwrap().clear();
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    assert!(gate.wait_until_entered(Duration::from_secs(3)), "a fresh read was requested");
+    assert!(app.shows(MODE_CHANGED), "{}", shot(&app));
+    assert_eq!(backend.write_count(), writes, "the switch carried the mode it was asked in and sent nothing");
+    assert_eq!(app.screen().dialogs().len(), 1, "no second confirmation was asked");
+    assert_eq!(backend.calls.lock().unwrap().iter().filter(|c| **c == "read").count(), 1);
+
+    // A mode-scoped edit asked before that read lands is not sent.
+    let targets = backend.write_targets().len();
+    let thumb = app.screen().press_target("role:adjustable[Brightness]")?.ok_or("no brightness thumb")?;
+    let nudge = |app: &Headless| {
+        app.engine().control().dispatch_event(
+            thumb,
+            nsh_core::EventKind::AccessibilityAction,
+            nsh_core::EventPayload::Map(vec![("actionName", nsh_core::PayloadValue::Str("increment".into()))]),
+        );
+    };
+    nudge(&app);
+    app.idle(Duration::from_millis(200))?;
+    release_read(&backend, &gate);
+    app.idle(Duration::from_millis(600))?;
+    assert_eq!(backend.write_count(), writes, "brightness was not sent before the mode was read again");
+    assert_eq!(backend.write_targets().len(), targets);
+
+    // Once the read has re-established the mode, writes work again.
+    nudge(&app);
+    app.wait_until("brightness written", Duration::from_secs(5), |_| backend.write_count() > writes)?;
+    assert_eq!(backend.write_count(), writes + 1);
+    Ok(())
+}
+
+fn offer_then_change_mode_byte(byte: u8) -> Result<(), String> {
+    use moncontrol_app::store::ModeSync;
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_probe(en_storage(None));
+    wait_sync(&mut app, "user", ModeSync::Synced)?;
+    *MODE_SYNC_COPIES.lock().unwrap() = vec![user_copy_with_brightness(&backend, 33)];
+    app.press("id:probe-restore")?;
+    app.answer_dialogs_myself();
+    app.press("id:probe-apply")?;
+    app.wait_until("the confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+
+    // The OSD changes the mode and the app is not told.
+    backend.set_raw_value_byte(71, byte);
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    app.wait_for(&format!("text:{MODE_CHANGED}"))?;
+    assert_eq!(backend.write_count(), 0, "the offer was not turned into a mode switch");
+    assert_eq!(backend.snapshot().values[71], byte);
+    Ok(())
+}
+
+#[test]
+fn an_offer_is_not_sent_when_the_mode_changed_unseen() -> Result<(), String> {
+    offer_then_change_mode_byte(0x35)
+}
+
+#[test]
+fn an_offer_is_not_sent_when_the_mode_became_unrecognized_unseen() -> Result<(), String> {
+    offer_then_change_mode_byte(0xff)
 }
 
 #[test]

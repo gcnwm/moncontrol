@@ -27,11 +27,12 @@ pub use transport::{
 };
 pub use wire::{
     DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, PlanExecResult, Request,
-    RequestEnvelope, Response, ResponseEnvelope, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    RequestEnvelope, Response, ResponseEnvelope, WireReviewed, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 
 use ipc::IpcServer;
 use moncontrol_protocol::model::ModelId;
+use moncontrol_protocol::plan::Reviewed;
 use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use service::{ServiceSender, ServiceWorker};
@@ -237,6 +238,7 @@ impl DaemonHandle {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn plan_set(
         &self,
         path: Option<&str>,
@@ -244,6 +246,7 @@ impl DaemonHandle {
         id: &str,
         value: i32,
         confirm: bool,
+        reviewed: Option<Reviewed>,
         apply: bool,
     ) -> Result<DaemonPlanOutcome, DaemonError> {
         match self.sender.send_request(Request::PlanSet {
@@ -252,6 +255,7 @@ impl DaemonHandle {
             id: id.to_owned(),
             value,
             confirm,
+            reviewed: reviewed.map(WireReviewed::from),
             apply,
         })? {
             Response::PlanOutcome { outcome } => Ok(*outcome),
@@ -267,6 +271,7 @@ impl DaemonHandle {
         expected_serial: Option<&str>,
         profile: ModeProfile,
         confirm: bool,
+        reviewed: Option<Reviewed>,
         apply: bool,
     ) -> Result<DaemonPlanOutcome, DaemonError> {
         match self.sender.send_request(Request::PlanSwitchMode {
@@ -274,6 +279,7 @@ impl DaemonHandle {
             expected_serial: expected_serial.map(str::to_owned),
             profile,
             confirm,
+            reviewed: reviewed.map(WireReviewed::from),
             apply,
         })? {
             Response::PlanOutcome { outcome } => Ok(*outcome),

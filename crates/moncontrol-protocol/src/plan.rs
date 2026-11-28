@@ -5,7 +5,9 @@
 
 use crate::error::CodecError;
 use crate::model::ModelId;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
+use std::fmt;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", rename_all = "snake_case")]
@@ -17,7 +19,22 @@ pub enum Refusal {
     /// or another setting overrides it). Writing it would be silently ignored as 0xFF.
     NotAvailable { id: &'static str },
     HdrActive,
-    NeedsConfirmation { id: &'static str, effects: Vec<Effect> },
+    NeedsConfirmation {
+        id: &'static str,
+        effects: Vec<Effect>,
+        change: Option<Change>,
+        from_mode: Option<&'static str>,
+        fingerprint: Option<PlanFingerprint>,
+    },
+    /// The monitor changed after the plan was reviewed; nothing was sent. Carries the new plan.
+    PlanChanged { id: &'static str, effects: Vec<Effect>, change: Change, from_mode: &'static str, fingerprint: PlanFingerprint },
+    /// The monitor's picture mode is not recognized (or the review did not name the mode it
+    /// started from), so no plan can be confirmed or sent.
+    StartingModeUnknown,
+    /// A bare confirmation on an apply: only a reviewed fingerprint confirms a send.
+    UnreviewedConfirm,
+    /// The picture mode differs from the one the plan was reviewed in; nothing was sent.
+    ModeChanged { expected: &'static str, found: Option<&'static str> },
     ProtectedFieldTouched { offset: usize, name: &'static str },
     PreliminaryWriteRequired,
     Codec { message: String },
@@ -36,6 +53,23 @@ impl std::fmt::Display for Refusal {
             Refusal::NotAvailable { id } => write!(f, "{id} is currently unavailable on the monitor"),
             Refusal::HdrActive => write!(f, "writes are disabled while HDR is active"),
             Refusal::NeedsConfirmation { id, .. } => write!(f, "{id} changes other settings; confirmation required"),
+            Refusal::PlanChanged { id, .. } => write!(
+                f,
+                "the monitor changed since {id} was reviewed; nothing was sent — review the new effects and confirm again"
+            ),
+            Refusal::StartingModeUnknown => write!(
+                f,
+                "the monitor's picture mode is not recognized (or the review did not name the mode it started from); nothing can be confirmed or sent"
+            ),
+            Refusal::UnreviewedConfirm => write!(
+                f,
+                "--confirm only previews; to send, confirm the reviewed plan with its fingerprint (--confirm-plan <fp>); nothing was sent"
+            ),
+            Refusal::ModeChanged { expected, found } => write!(
+                f,
+                "the picture mode changed since it was reviewed (expected {expected}, monitor shows {}); nothing was sent",
+                found.unwrap_or("an unknown mode")
+            ),
             Refusal::ProtectedFieldTouched { offset, name } => write!(f, "change would alter protected field {name} (offset {offset})"),
             Refusal::PreliminaryWriteRequired => write!(f, "change needs a two-step write; not supported"),
             Refusal::Codec { message } => write!(f, "encoding error: {message}"),
@@ -60,6 +94,14 @@ pub struct Effect {
     pub to: i32,
 }
 
+/// The change the user asked for, as reviewed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    Setting { id: &'static str, from: i32, to: i32 },
+    Mode { from: &'static str, to: &'static str },
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ByteChange {
     pub offset: usize,
@@ -73,6 +115,7 @@ pub struct Plan {
     pub model: ModelId,
     pub id: &'static str,
     pub value: i32,
+    pub change: Change,
     /// Exact payload to send (the report ID is added by the transport).
     #[serde(skip)]
     pub payload: Vec<u8>,
@@ -91,4 +134,73 @@ pub struct Plan {
 pub struct Context {
     /// Result of the standard HDR status read (CommandType 83); `None` if unknown.
     pub hdr_active: Option<bool>,
+}
+
+/// Stable 64-bit digest of what a confirmed write would change (see
+/// [`crate::model::ModelId::plan_fingerprint`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PlanFingerprint(pub u64);
+
+impl fmt::Display for PlanFingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:016x}", self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseFingerprintError;
+
+impl fmt::Display for ParseFingerprintError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a plan fingerprint is exactly 16 hex digits")
+    }
+}
+impl std::error::Error for ParseFingerprintError {}
+
+impl FromStr for PlanFingerprint {
+    type Err = ParseFingerprintError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.len() != 16 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(ParseFingerprintError);
+        }
+        u64::from_str_radix(s, 16).map(PlanFingerprint).map_err(|_| ParseFingerprintError)
+    }
+}
+
+impl Serialize for PlanFingerprint {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// The plan a user reviewed: its fingerprint and, when the write must apply in place or switch
+/// from a known mode, the picture mode it was reviewed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reviewed {
+    pub fingerprint: PlanFingerprint,
+    pub from_mode: Option<&'static str>,
+}
+
+/// How a write request treats side effects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirmation {
+    /// Side effects are refused with [`Refusal::NeedsConfirmation`].
+    None,
+    /// Dry runs only: plan as confirmed so the confirmed plan and its fingerprint can be
+    /// shown. Must never be sent.
+    Preview,
+    /// Exactly the reviewed plan, or nothing.
+    Reviewed(Reviewed),
+}
+
+impl Confirmation {
+    /// A bare `confirm` on an apply is refused: only a reviewed fingerprint confirms a send.
+    pub fn for_request(confirm: bool, reviewed: Option<Reviewed>, apply: bool) -> Result<Self, Refusal> {
+        match reviewed {
+            Some(r) => Ok(Confirmation::Reviewed(r)),
+            None if confirm && apply => Err(Refusal::UnreviewedConfirm),
+            None if confirm => Ok(Confirmation::Preview),
+            None => Ok(Confirmation::None),
+        }
+    }
 }

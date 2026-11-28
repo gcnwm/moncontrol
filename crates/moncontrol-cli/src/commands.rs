@@ -1,19 +1,19 @@
 //! Command execution, daemon-first IPC auto-routing, and device selection logic.
 
-use crate::args::{has_json_flag, parse_args, Command};
+use crate::args::{has_json_flag, parse_args, Command, ReviewedArg};
 use crate::backend::{CliBackend, CliMonitor, CliMonitorTx, HidBackend};
 use crate::output::{
-    device_json, format_plan_human, render_error, render_help, render_verification_mismatch,
+    device_json, format_plan_human, render_error, rerun_command, render_help, render_verification_mismatch,
     render_verification_read_failed, render_verification_read_failed_message, CliError,
     CommandOutcome,
 };
 use moncontrol_daemon::{
     default_endpoint, DaemonError, DaemonPlanOutcome, IpcClient, IpcClientError, IpcConnectError,
-    IpcEndpoint, PlanExecResult, Request, Response,
+    IpcEndpoint, PlanExecResult, Request, Response, WireReviewed,
 };
 use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Context, Plan, Refusal};
+use moncontrol_protocol::plan::{Confirmation, Context, Plan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{import_gi_export, ModeProfile};
 use serde_json::json;
 use std::ffi::OsString;
@@ -38,6 +38,7 @@ enum PreparedCommand<'a> {
         value: i32,
         device: Option<&'a str>,
         confirm: bool,
+        reviewed: Option<ReviewedArg>,
         apply: bool,
     },
     Mode {
@@ -45,6 +46,7 @@ enum PreparedCommand<'a> {
         profile: ModeProfile,
         device: Option<&'a str>,
         confirm: bool,
+        reviewed: Option<ReviewedArg>,
         apply: bool,
     },
 }
@@ -63,12 +65,14 @@ fn prepare_device_command(cmd: Command<'_>) -> Result<PreparedCommand<'_>, CliEr
             value,
             device,
             confirm,
+            reviewed,
             apply,
         } => Ok(PreparedCommand::Set {
             id,
             value,
             device,
             confirm,
+            reviewed,
             apply,
         }),
         Command::Mode {
@@ -76,6 +80,7 @@ fn prepare_device_command(cmd: Command<'_>) -> Result<PreparedCommand<'_>, CliEr
             gi_file,
             device,
             confirm,
+            reviewed,
             apply,
         } => {
             let profile = prepare_mode_profile(mode, gi_file)?;
@@ -84,6 +89,7 @@ fn prepare_device_command(cmd: Command<'_>) -> Result<PreparedCommand<'_>, CliEr
                 profile,
                 device,
                 confirm,
+                reviewed,
                 apply,
             })
         }
@@ -175,15 +181,19 @@ fn execute_direct<B: CliBackend>(
             value,
             device,
             confirm,
+            reviewed,
             apply,
-        } => cmd_set(backend, id, value, device, confirm, apply, json),
+        } => confirmation(confirm, reviewed, apply)
+            .and_then(|request| cmd_set(backend, id, value, device, request, json)),
         PreparedCommand::Mode {
             gi_file,
             profile,
             device,
             confirm,
+            reviewed,
             apply,
-        } => cmd_mode(backend, gi_file, profile, device, confirm, apply, json),
+        } => confirmation(confirm, reviewed, apply)
+            .and_then(|request| cmd_mode(backend, gi_file, profile, device, request, json)),
     };
     match res {
         Ok(outcome) => outcome,
@@ -419,18 +429,30 @@ fn cmd_dump<B: CliBackend>(
     render_dump(m.model(), &v, &s, json_mode)
 }
 
+/// How the direct path plans a write: only a reviewed fingerprint confirms a send.
+struct PlanRequest {
+    confirmation: Confirmation,
+    apply: bool,
+}
+
+fn confirmation(confirm: bool, reviewed: Option<ReviewedArg>, apply: bool) -> Result<PlanRequest, CliError> {
+    let reviewed = reviewed.map(|r| Reviewed { fingerprint: r.fingerprint, from_mode: r.from_mode });
+    let confirmation = Confirmation::for_request(confirm, reviewed, apply).map_err(CliError::Refusal)?;
+    Ok(PlanRequest { confirmation, apply })
+}
+
 fn cmd_set<B: CliBackend>(
     backend: &B,
     id: &str,
     value: i32,
     device: Option<&str>,
-    confirm: bool,
-    apply: bool,
+    request: PlanRequest,
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
     let m = open_selected(backend, device)?;
-    run_plan_tx(&m, apply, json_mode, |model, v, s, ctx| {
-        model.plan_set(v, s, ctx, id, value, confirm)
+    let preview = request.confirmation == Confirmation::Preview;
+    run_plan_tx(&m, request.apply, preview, json_mode, |model, v, s, ctx| {
+        model.plan_set_with(v, s, ctx, id, value, request.confirmation)
     })
 }
 
@@ -509,8 +531,7 @@ fn cmd_mode<B: CliBackend>(
     gi_file: &Path,
     profile: ModeProfile,
     device: Option<&str>,
-    confirm: bool,
-    apply: bool,
+    request: PlanRequest,
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
     let m = open_selected(backend, device)?;
@@ -518,8 +539,9 @@ fn cmd_mode<B: CliBackend>(
     if profile.model != model {
         return Err(wrong_model_error(gi_file, profile.model, model));
     }
-    run_plan_tx(&m, apply, json_mode, |model, v, s, ctx| {
-        model.plan_switch_mode(v, s, ctx, &profile, confirm)
+    let preview = request.confirmation == Confirmation::Preview;
+    run_plan_tx(&m, request.apply, preview, json_mode, |model, v, s, ctx| {
+        model.plan_switch_mode_with(v, s, ctx, &profile, request.confirmation)
     })
 }
 
@@ -529,6 +551,7 @@ fn cmd_mode<B: CliBackend>(
 fn run_plan_tx<M: CliMonitor>(
     m: &M,
     apply: bool,
+    preview: bool,
     json_mode: bool,
     plan_fn: impl FnOnce(ModelId, &[u8], &[u8], Context) -> Result<Plan, Refusal>,
 ) -> Result<CommandOutcome, CliError> {
@@ -540,7 +563,7 @@ fn run_plan_tx<M: CliMonitor>(
             hdr_active: Some(hdr),
         };
         let planned = plan_fn(model, &v, &s, ctx);
-        Ok(finish_plan_on_tx(tx, planned, apply, json_mode))
+        Ok(finish_plan_on_tx(tx, planned, &v, apply, preview, json_mode))
     })
     .map_err(CliError::from_hid)?
 }
@@ -548,7 +571,9 @@ fn run_plan_tx<M: CliMonitor>(
 fn finish_plan_on_tx(
     tx: &dyn CliMonitorTx,
     planned: Result<Plan, Refusal>,
+    pre_values: &[u8],
     apply: bool,
+    preview: bool,
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
     let model = tx.model();
@@ -558,6 +583,8 @@ fn finish_plan_on_tx(
         Err(r) => return Err(CliError::Refusal(r)),
     };
     let mut human_out = format_plan_human(&p);
+    let fingerprint = model.plan_fingerprint(pre_values, &p);
+    let from_mode = model.recognized_mode(pre_values);
 
     if p.wire_changes.is_empty() {
         if json_mode {
@@ -565,8 +592,12 @@ fn finish_plan_on_tx(
                 "model": model,
                 "result": "no_change",
                 "plan": p,
+                "change": p.change,
+                "fingerprint": fingerprint,
+                "from_mode": from_mode,
             })));
         }
+        let _ = writeln!(human_out, "fingerprint: {fingerprint}");
         human_out.push_str("nothing to change\n");
         return Ok(CommandOutcome::ok(human_out));
     }
@@ -577,9 +608,13 @@ fn finish_plan_on_tx(
                 "model": model,
                 "result": "dry_run",
                 "plan": p,
+                "change": p.change,
+                "fingerprint": fingerprint,
+                "from_mode": from_mode,
             })));
         }
-        human_out.push_str("dry run; add --apply to send\n");
+        let _ = writeln!(human_out, "fingerprint: {fingerprint}");
+        write_dry_run_next_step(&mut human_out, preview, fingerprint, from_mode);
         return Ok(CommandOutcome::ok(human_out));
     }
 
@@ -610,6 +645,20 @@ fn finish_plan_on_tx(
             human_out,
             json_mode,
         ))
+    }
+}
+
+fn write_dry_run_next_step(
+    out: &mut String,
+    preview: bool,
+    fingerprint: PlanFingerprint,
+    from_mode: Option<&str>,
+) {
+    match (preview, from_mode) {
+        (true, Some(mode)) => {
+            let _ = writeln!(out, "dry run\n{}", rerun_command(fingerprint, mode));
+        }
+        _ => out.push_str("dry run; add --apply to send\n"),
     }
 }
 
@@ -663,8 +712,14 @@ fn daemon_read_reports(
     }
 }
 
-fn render_daemon_plan_outcome(outcome: DaemonPlanOutcome, json_mode: bool) -> CommandOutcome {
+fn render_daemon_plan_outcome(outcome: DaemonPlanOutcome, preview: bool, json_mode: bool) -> CommandOutcome {
     let mut human_out = format_plan_human(&outcome.plan);
+    let fingerprint = outcome
+        .read
+        .as_ref()
+        .map(|read| outcome.model.plan_fingerprint(&read.values, &outcome.plan));
+    let from_mode = outcome.read.as_ref().and_then(|read| outcome.model.recognized_mode(&read.values));
+    let change = &outcome.plan.change;
     match outcome.result {
         PlanExecResult::NoChange => {
             if json_mode {
@@ -672,8 +727,14 @@ fn render_daemon_plan_outcome(outcome: DaemonPlanOutcome, json_mode: bool) -> Co
                     "model": outcome.model,
                     "result": "no_change",
                     "plan": outcome.plan,
+                    "change": change,
+                    "fingerprint": fingerprint,
+                    "from_mode": from_mode,
                 }))
             } else {
+                if let Some(fp) = fingerprint {
+                    let _ = writeln!(human_out, "fingerprint: {fp}");
+                }
                 human_out.push_str("nothing to change\n");
                 CommandOutcome::ok(human_out)
             }
@@ -684,9 +745,18 @@ fn render_daemon_plan_outcome(outcome: DaemonPlanOutcome, json_mode: bool) -> Co
                     "model": outcome.model,
                     "result": "dry_run",
                     "plan": outcome.plan,
+                    "change": change,
+                    "fingerprint": fingerprint,
+                    "from_mode": from_mode,
                 }))
             } else {
-                human_out.push_str("dry run; add --apply to send\n");
+                if let Some(fp) = fingerprint {
+                    let _ = writeln!(human_out, "fingerprint: {fp}");
+                }
+                match fingerprint {
+                    Some(fp) => write_dry_run_next_step(&mut human_out, preview, fp, from_mode),
+                    None => human_out.push_str("dry run; add --apply to send\n"),
+                }
                 CommandOutcome::ok(human_out)
             }
         }
@@ -717,12 +787,13 @@ fn handle_daemon_plan_response(
     device: Option<&str>,
     gi_file: Option<&Path>,
     apply: bool,
+    preview: bool,
     res: Result<Response, IpcClientError>,
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
     match res {
         Ok(Response::PlanOutcome { outcome }) => {
-            Ok(render_daemon_plan_outcome(*outcome, json_mode))
+            Ok(render_daemon_plan_outcome(*outcome, preview, json_mode))
         }
         Ok(other) => Err(CliError::from_daemon(DaemonError::BadResponse {
             message: format!("unexpected daemon response to plan request: {other:?}"),
@@ -766,6 +837,13 @@ fn handle_daemon_plan_response(
     }
 }
 
+fn wire_reviewed(reviewed: Option<ReviewedArg>) -> Option<WireReviewed> {
+    reviewed.map(|r| WireReviewed {
+        fingerprint: r.fingerprint.to_string(),
+        from_mode: r.from_mode.map(str::to_owned),
+    })
+}
+
 fn execute_via_daemon(
     client: &mut IpcClient,
     prepared: PreparedCommand<'_>,
@@ -800,6 +878,7 @@ fn execute_via_daemon(
             value,
             device,
             confirm,
+            reviewed,
             apply,
         } => {
             let res = client.request(Request::PlanSet {
@@ -808,15 +887,17 @@ fn execute_via_daemon(
                 id: id.to_owned(),
                 value,
                 confirm,
+                reviewed: wire_reviewed(reviewed),
                 apply,
             });
-            handle_daemon_plan_response(client, device, None, apply, res, json_mode)
+            handle_daemon_plan_response(client, device, None, apply, confirm && reviewed.is_none(), res, json_mode)
         }
         PreparedCommand::Mode {
             gi_file,
             profile,
             device,
             confirm,
+            reviewed,
             apply,
         } => {
             let res = client.request(Request::PlanSwitchMode {
@@ -824,9 +905,10 @@ fn execute_via_daemon(
                 expected_serial: None,
                 profile,
                 confirm,
+                reviewed: wire_reviewed(reviewed),
                 apply,
             });
-            handle_daemon_plan_response(client, device, Some(gi_file), apply, res, json_mode)
+            handle_daemon_plan_response(client, device, Some(gi_file), apply, confirm && reviewed.is_none(), res, json_mode)
         }
     }
 }

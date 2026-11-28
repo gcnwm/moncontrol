@@ -1072,6 +1072,7 @@ mod tests {
             model: ModelId::Mpg322urQdOledX24,
             id: "brightness",
             value: (to_byte - 0x30) as i32,
+            change: moncontrol_protocol::plan::Change::Setting { id: "brightness", from: 0, to: (to_byte - 0x30) as i32 },
             payload: payload.to_vec(),
             expected_values: expected_values.to_vec(),
             effects: Vec::new(),

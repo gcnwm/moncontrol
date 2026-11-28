@@ -7,13 +7,13 @@
 
 use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::model::{ModelId, MODELS};
-use moncontrol_protocol::plan::{Effect, Plan, Refusal};
+use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Current local IPC wire protocol version.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -47,6 +47,8 @@ pub enum Request {
         id: String,
         value: i32,
         confirm: bool,
+        #[serde(default)]
+        reviewed: Option<WireReviewed>,
         apply: bool,
     },
     PlanSwitchMode {
@@ -56,8 +58,38 @@ pub enum Request {
         #[serde(with = "serde_mode_profile")]
         profile: ModeProfile,
         confirm: bool,
+        #[serde(default)]
+        reviewed: Option<WireReviewed>,
         apply: bool,
     },
+}
+
+/// The plan a client reviewed before confirming: its fingerprint (16 hex digits) and, for
+/// in-place applies and switches, the picture mode it was reviewed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireReviewed {
+    pub fingerprint: String,
+    #[serde(default)]
+    pub from_mode: Option<String>,
+}
+
+impl From<Reviewed> for WireReviewed {
+    fn from(r: Reviewed) -> Self {
+        Self { fingerprint: r.fingerprint.to_string(), from_mode: r.from_mode.map(str::to_owned) }
+    }
+}
+
+impl WireReviewed {
+    /// Validate against the known fingerprint format and picture modes.
+    pub fn decode(&self) -> Result<Reviewed, String> {
+        let fingerprint: PlanFingerprint =
+            self.fingerprint.parse().map_err(|e| format!("invalid reviewed fingerprint: {e}"))?;
+        let from_mode = match &self.from_mode {
+            None => None,
+            Some(m) => Some(lookup_mode(m).ok_or_else(|| format!("unknown reviewed picture mode {m:?}"))?),
+        };
+        Ok(Reviewed { fingerprint, from_mode })
+    }
 }
 
 /// Successful responses returned by the daemon over local IPC.
@@ -353,6 +385,31 @@ struct WireEffect {
 }
 
 #[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum WireChange {
+    Setting { id: String, from: i32, to: i32 },
+    Mode { from: String, to: String },
+}
+
+fn decode_change(model: Option<ModelId>, change: WireChange) -> Result<Change, String> {
+    match change {
+        WireChange::Setting { id, from, to } => {
+            let id = match model {
+                Some(m) => lookup_setting_id_for_model(m, &id, false),
+                None => lookup_setting_id(&id, false),
+            }
+            .ok_or_else(|| format!("unknown change setting id {id:?}"))?;
+            Ok(Change::Setting { id, from, to })
+        }
+        WireChange::Mode { from, to } => {
+            let from = lookup_mode(&from).ok_or_else(|| format!("unknown picture mode {from:?}"))?;
+            let to = lookup_mode(&to).ok_or_else(|| format!("unknown picture mode {to:?}"))?;
+            Ok(Change::Mode { from, to })
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct WireByteChange {
     offset: usize,
     from: u8,
@@ -378,7 +435,7 @@ fn decode_effects(model: Option<ModelId>, effects: Vec<WireEffect>) -> Result<Ve
 }
 
 mod serde_plan {
-    use super::{decode_effects, lookup_setting_id_for_model, WireByteChange, WireEffect};
+    use super::{decode_change, decode_effects, lookup_setting_id_for_model, WireByteChange, WireChange, WireEffect};
     use moncontrol_protocol::model::ModelId;
     use moncontrol_protocol::plan::{ByteChange, Plan};
     use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
@@ -388,6 +445,7 @@ mod serde_plan {
         model: ModelId,
         id: String,
         value: i32,
+        change: WireChange,
         effects: Vec<WireEffect>,
         wire_changes: Vec<WireByteChange>,
     }
@@ -402,6 +460,7 @@ mod serde_plan {
         let id = lookup_setting_id_for_model(wire.model, &wire.id, true)
             .ok_or_else(|| de::Error::custom(format!("unknown plan setting id {:?}", wire.id)))?;
         let effects = decode_effects(Some(wire.model), wire.effects).map_err(de::Error::custom)?;
+        let change = decode_change(Some(wire.model), wire.change).map_err(de::Error::custom)?;
         let wire_changes = wire
             .wire_changes
             .into_iter()
@@ -415,6 +474,7 @@ mod serde_plan {
             model: wire.model,
             id,
             value: wire.value,
+            change,
             payload: Vec::new(),
             expected_values: Vec::new(),
             effects,
@@ -439,11 +499,11 @@ mod serde_boxed_plan {
 
 mod serde_refusal {
     use super::{
-        decode_effects, lookup_blocked, lookup_mode, lookup_protected, lookup_setting_id,
-        WireEffect,
+        decode_change, decode_effects, lookup_blocked, lookup_mode, lookup_protected, lookup_setting_id,
+        WireChange, WireEffect,
     };
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::plan::Refusal;
+    use moncontrol_protocol::plan::{PlanFingerprint, Refusal};
     use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Deserialize)]
@@ -454,7 +514,20 @@ mod serde_refusal {
         OutOfDomain { id: String, value: i32 },
         NotAvailable { id: String },
         HdrActive,
-        NeedsConfirmation { id: String, effects: Vec<WireEffect> },
+        NeedsConfirmation {
+            id: String,
+            effects: Vec<WireEffect>,
+            #[serde(default)]
+            change: Option<WireChange>,
+            #[serde(default)]
+            from_mode: Option<String>,
+            #[serde(default)]
+            fingerprint: Option<String>,
+        },
+        PlanChanged { id: String, effects: Vec<WireEffect>, change: WireChange, from_mode: String, fingerprint: String },
+        StartingModeUnknown,
+        UnreviewedConfirm,
+        ModeChanged { expected: String, found: Option<String> },
         ProtectedFieldTouched { offset: usize, name: String },
         PreliminaryWriteRequired,
         Codec { message: String },
@@ -488,12 +561,42 @@ mod serde_refusal {
                 Ok(Refusal::NotAvailable { id })
             }
             WireRefusal::HdrActive => Ok(Refusal::HdrActive),
-            WireRefusal::NeedsConfirmation { id, effects } => {
+            WireRefusal::NeedsConfirmation { id, effects, change, from_mode, fingerprint } => {
                 let id = lookup_setting_id(&id, true).ok_or_else(|| {
                     de::Error::custom(format!("unknown needs_confirmation setting {id:?}"))
                 })?;
                 let effects = decode_effects(None, effects).map_err(de::Error::custom)?;
-                Ok(Refusal::NeedsConfirmation { id, effects })
+                let fingerprint = fingerprint
+                    .map(|f| f.parse::<PlanFingerprint>().map_err(de::Error::custom))
+                    .transpose()?;
+                let change = change.map(|c| decode_change(None, c).map_err(de::Error::custom)).transpose()?;
+                let from_mode = from_mode
+                    .map(|m| lookup_mode(&m).ok_or_else(|| de::Error::custom(format!("unknown picture mode {m:?}"))))
+                    .transpose()?;
+                Ok(Refusal::NeedsConfirmation { id, effects, change, from_mode, fingerprint })
+            }
+            WireRefusal::StartingModeUnknown => Ok(Refusal::StartingModeUnknown),
+            WireRefusal::UnreviewedConfirm => Ok(Refusal::UnreviewedConfirm),
+            WireRefusal::PlanChanged { id, effects, change, from_mode, fingerprint } => {
+                let id = lookup_setting_id(&id, true).ok_or_else(|| {
+                    de::Error::custom(format!("unknown plan_changed setting {id:?}"))
+                })?;
+                let effects = decode_effects(None, effects).map_err(de::Error::custom)?;
+                let fingerprint = fingerprint.parse::<PlanFingerprint>().map_err(de::Error::custom)?;
+                let change = decode_change(None, change).map_err(de::Error::custom)?;
+                let from_mode = lookup_mode(&from_mode)
+                    .ok_or_else(|| de::Error::custom(format!("unknown picture mode {from_mode:?}")))?;
+                Ok(Refusal::PlanChanged { id, effects, change, from_mode, fingerprint })
+            }
+            WireRefusal::ModeChanged { expected, found } => {
+                let expected = lookup_mode(&expected)
+                    .ok_or_else(|| de::Error::custom(format!("unknown picture mode {expected:?}")))?;
+                let found = found
+                    .map(|m| {
+                        lookup_mode(&m).ok_or_else(|| de::Error::custom(format!("unknown picture mode {m:?}")))
+                    })
+                    .transpose()?;
+                Ok(Refusal::ModeChanged { expected, found })
             }
             WireRefusal::ProtectedFieldTouched { offset, name } => {
                 let name = lookup_protected(offset, &name).ok_or_else(|| {
@@ -523,7 +626,7 @@ mod tests {
 
     #[test]
     fn wire_rejects_panel_protect_manual_and_defaults_expected_serial() {
-        let manual = r#"{"protocol_version":1,"request":{"op":"panel_protect_manual","path":null}}"#;
+        let manual = r#"{"protocol_version":2,"request":{"op":"panel_protect_manual","path":null}}"#;
         assert!(serde_json::from_str::<RequestEnvelope>(manual).is_err());
 
         let legacy_set = r#"{"protocol_version":1,"request":{"op":"plan_set","path":null,"id":"brightness","value":69,"confirm":false,"apply":false}}"#;
@@ -534,6 +637,36 @@ mod tests {
             } => assert_eq!(expected_serial, None),
             other => panic!("unexpected request: {other:?}"),
         }
+    }
+
+    #[test]
+    fn wire_reviewed_roundtrips_and_defaults_to_none() {
+        let legacy = r#"{"protocol_version":2,"request":{"op":"plan_set","path":null,"id":"mprt","value":1,"confirm":true,"apply":true}}"#;
+        match serde_json::from_str::<RequestEnvelope>(legacy).unwrap().request {
+            Request::PlanSet { reviewed, confirm, .. } => assert!(confirm && reviewed.is_none()),
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let mode = ModelId::Mpg322urQdOledX24.picture_modes()[0];
+        let reviewed = Reviewed { fingerprint: PlanFingerprint(0xab), from_mode: Some(mode) };
+        let req = Request::PlanSet {
+            path: None,
+            expected_serial: None,
+            id: "mprt".into(),
+            value: 1,
+            confirm: true,
+            reviewed: Some(reviewed.into()),
+            apply: true,
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains("\"fingerprint\":\"00000000000000ab\""), "{json}");
+        match serde_json::from_str::<Request>(&json).unwrap() {
+            Request::PlanSet { reviewed: Some(w), .. } => assert_eq!(w.decode(), Ok(reviewed)),
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let bad = WireReviewed { fingerprint: "xyz".into(), from_mode: None };
+        assert!(bad.decode().is_err());
+        let bad = WireReviewed { fingerprint: "00000000000000ab".into(), from_mode: Some("nope".into()) };
+        assert!(bad.decode().is_err());
     }
 
     #[test]
@@ -568,6 +701,9 @@ mod tests {
                     from: 1,
                     to: 0,
                 }],
+                change: Some(Change::Setting { id: "mprt", from: 0, to: 1 }),
+                from_mode: Some(mode_key),
+                fingerprint: Some(PlanFingerprint(0x00ab_cdef_0123_4567)),
             },
             Refusal::NeedsConfirmation {
                 id: "mode",
@@ -576,7 +712,32 @@ mod tests {
                     from: 70,
                     to: 50,
                 }],
+                change: Some(Change::Mode { from: mode_key, to: model.picture_modes()[1] }),
+                from_mode: Some(mode_key),
+                fingerprint: None,
             },
+            Refusal::NeedsConfirmation {
+                id: "mprt",
+                effects: vec![],
+                change: None,
+                from_mode: None,
+                fingerprint: None,
+            },
+            Refusal::PlanChanged {
+                id: "mprt",
+                effects: vec![Effect {
+                    id: "adaptive_sync",
+                    from: 0,
+                    to: 1,
+                }],
+                change: Change::Setting { id: "brightness", from: 20, to: 69 },
+                from_mode: mode_key,
+                fingerprint: PlanFingerprint(7),
+            },
+            Refusal::StartingModeUnknown,
+            Refusal::UnreviewedConfirm,
+            Refusal::ModeChanged { expected: mode_key, found: Some(model.picture_modes()[1]) },
+            Refusal::ModeChanged { expected: mode_key, found: None },
             Refusal::ProtectedFieldTouched {
                 offset: prot_off,
                 name: prot_name,
@@ -617,6 +778,7 @@ mod tests {
             model: ModelId::Mpg322urQdOledX24,
             id: "brightness",
             value: 69,
+            change: Change::Setting { id: "brightness", from: 70, to: 69 },
             payload: vec![0xAA; 256],
             expected_values: vec![0xBB; 256],
             effects: vec![Effect {

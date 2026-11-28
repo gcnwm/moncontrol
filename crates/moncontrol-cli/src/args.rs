@@ -4,6 +4,7 @@
 //! model-selection error is detected before touching a device.
 
 use moncontrol_protocol::model::{by_key, ModelId, MODELS};
+use moncontrol_protocol::plan::PlanFingerprint;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
@@ -16,14 +17,21 @@ USAGE:
   moncontrol show [--device <path>] [--json]
   moncontrol get <id> [--device <path>] [--json]
   moncontrol dump [--device <path>] [--json]
-  moncontrol set <id> <value> [--device <path>] [--confirm] [--apply] [--json]
-  moncontrol mode <mode> --gi <file> [--device <path>] [--confirm] [--apply] [--json]
+  moncontrol set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]
+  moncontrol mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
 
 OPTIONS:
   --device <path>   Select a specific monitor by HID path
   --model <key>     Model key for offline `settings` catalog
   --gi <file>       Gaming Intelligence profile export file for `mode`
-  --confirm         Confirm side effects (or mode switch) before planning
+  --confirm         Preview the confirmed plan (side effects or mode switch) in a dry run
+  --confirm-plan <fingerprint>
+                    Confirm exactly the reviewed plan; required to --apply a change with
+                    side effects or a mode switch (the fingerprint is printed by the
+                    refusal or dry run)
+  --from-mode <mode>
+                    Picture mode the reviewed plan started from (printed with the
+                    fingerprint); required with --confirm-plan for `mode`
   --apply           Send the planned write over HID and verify read-back
   --json            Emit strictly one JSON object on stdout (success or error)
   -h, --help        Show this help message
@@ -33,6 +41,13 @@ NOTES:
 
 pub const USAGE_LINE: &str =
     "usage: moncontrol <list | settings | show | get | dump | set | mode> [options] (try --help)";
+
+/// A reviewed plan named on the command line: its fingerprint and the picture mode it started from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewedArg {
+    pub fingerprint: PlanFingerprint,
+    pub from_mode: Option<&'static str>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedCli<'a> {
@@ -62,6 +77,7 @@ pub enum Command<'a> {
         value: i32,
         device: Option<&'a str>,
         confirm: bool,
+        reviewed: Option<ReviewedArg>,
         apply: bool,
     },
     Mode {
@@ -69,6 +85,7 @@ pub enum Command<'a> {
         gi_file: &'a Path,
         device: Option<&'a str>,
         confirm: bool,
+        reviewed: Option<ReviewedArg>,
         apply: bool,
     },
 }
@@ -90,6 +107,8 @@ struct RawFlags<'a> {
     model: Option<&'a str>,
     gi: Option<&'a Path>,
     confirm: bool,
+    confirm_plan: Option<PlanFingerprint>,
+    from_mode: Option<&'static str>,
     apply: bool,
 }
 
@@ -118,10 +137,33 @@ fn reject_disallowed(
     if !allow_write && f.confirm {
         return Err(ParseError::usage(format!("--confirm is not valid for {cmd}")));
     }
+    if !allow_write && f.confirm_plan.is_some() {
+        return Err(ParseError::usage(format!("--confirm-plan is not valid for {cmd}")));
+    }
+    if !allow_write && f.from_mode.is_some() {
+        return Err(ParseError::usage(format!("--from-mode is not valid for {cmd}")));
+    }
     if !allow_write && f.apply {
         return Err(ParseError::usage(format!("--apply is not valid for {cmd}")));
     }
     Ok(())
+}
+
+fn reviewed_arg(f: &RawFlags<'_>, need_mode: bool) -> Result<Option<ReviewedArg>, ParseError> {
+    match f.confirm_plan {
+        Some(fingerprint) => {
+            if need_mode && f.from_mode.is_none() {
+                return Err(ParseError::usage(
+                    "--confirm-plan needs --from-mode <mode> (the picture mode the reviewed plan started from)",
+                ));
+            }
+            Ok(Some(ReviewedArg { fingerprint, from_mode: f.from_mode }))
+        }
+        None if f.from_mode.is_some() => {
+            Err(ParseError::usage("--from-mode is only valid together with --confirm-plan"))
+        }
+        None => Ok(None),
+    }
 }
 
 fn expect_arity(cmd: &str, pos: &[&str], expected: usize, usage_hint: &str) -> Result<(), ParseError> {
@@ -144,6 +186,8 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
         model: None,
         gi: None,
         confirm: false,
+        confirm_plan: None,
+        from_mode: None,
         apply: false,
     };
 
@@ -157,7 +201,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
             "--help" | "-h" => help = true,
             "--confirm" => flags.confirm = true,
             "--apply" => flags.apply = true,
-            "--device" | "--model" | "--gi" => {
+            "--device" | "--model" | "--gi" | "--confirm-plan" | "--from-mode" => {
                 let Some(raw) = args.get(i + 1).map(OsString::as_os_str) else {
                     return Err(ParseError::usage(format!("missing value for {a}")));
                 };
@@ -170,6 +214,34 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                             return Err(ParseError::usage(format!("duplicate flag {a}")));
                         }
                         flags.gi = Some(Path::new(raw));
+                    }
+                    "--confirm-plan" => {
+                        if flags.confirm_plan.is_some() {
+                            return Err(ParseError::usage(format!("duplicate flag {a}")));
+                        }
+                        let fingerprint = raw
+                            .to_str()
+                            .and_then(|s| s.parse::<PlanFingerprint>().ok())
+                            .ok_or_else(|| {
+                                ParseError::usage("--confirm-plan expects a 16 hex digit plan fingerprint")
+                            })?;
+                        flags.confirm_plan = Some(fingerprint);
+                    }
+                    "--from-mode" => {
+                        if flags.from_mode.is_some() {
+                            return Err(ParseError::usage(format!("duplicate flag {a}")));
+                        }
+                        let key = raw
+                            .to_str()
+                            .map(str::to_ascii_lowercase)
+                            .and_then(|k| {
+                                MODELS
+                                    .iter()
+                                    .flat_map(|m| m.id.picture_modes().iter().copied())
+                                    .find(|m| *m == k)
+                            })
+                            .ok_or_else(|| ParseError::usage("--from-mode expects a known picture mode key"))?;
+                        flags.from_mode = Some(key);
                     }
                     "--device" | "--model" => {
                         let Some(val) = raw.to_str() else {
@@ -247,29 +319,43 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
         }
         "set" => {
             reject_disallowed("set", &flags, true, false, false, true)?;
-            expect_arity("set", &pos, 3, "set <id> <value> [--device <path>] [--confirm] [--apply] [--json]")?;
+            expect_arity(
+                "set",
+                &pos,
+                3,
+                "set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]",
+            )?;
             let value = pos[2].parse::<i32>().map_err(|_| {
                 ParseError::usage(format!("invalid integer value {:?} for set", pos[2]))
             })?;
+            let reviewed = reviewed_arg(&flags, false)?;
             Command::Set {
                 id: pos[1],
                 value,
                 device: flags.device,
                 confirm: flags.confirm,
+                reviewed,
                 apply: flags.apply,
             }
         }
         "mode" => {
             reject_disallowed("mode", &flags, true, false, true, true)?;
-            expect_arity("mode", &pos, 2, "mode <mode> --gi <file> [--device <path>] [--confirm] [--apply] [--json]")?;
+            expect_arity(
+                "mode",
+                &pos,
+                2,
+                "mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]",
+            )?;
             let gi_file = flags
                 .gi
                 .ok_or_else(|| ParseError::usage("mode: missing required flag --gi <file>"))?;
+            let reviewed = reviewed_arg(&flags, true)?;
             Command::Mode {
                 mode: pos[1],
                 gi_file,
                 device: flags.device,
                 confirm: flags.confirm,
+                reviewed,
                 apply: flags.apply,
             }
         }

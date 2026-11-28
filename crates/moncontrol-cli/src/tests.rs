@@ -302,7 +302,179 @@ fn set_mprt_requires_confirmation_with_effects() {
     assert_eq!(v["error"]["refusal"]["code"], "needs_confirmation");
     let fx = v["error"]["effects"].as_array().unwrap();
     assert!(fx.iter().any(|e| e["id"] == "adaptive_sync" && e["from"] == 1 && e["to"] == 0), "{v}");
+    assert_eq!(v["error"]["fingerprint"].as_str().unwrap().len(), 16);
+    assert_eq!(v["error"]["from_mode"], "user");
+    assert_eq!(v["error"]["change"], serde_json::json!({ "kind": "setting", "id": "mprt", "from": 0, "to": 1 }));
     assert_eq!(backend.calls().5, 0);
+
+    let human = run(&backend, &["set", "mprt", "1"]);
+    assert_eq!(human.code, 3);
+    let fp = v["error"]["fingerprint"].as_str().unwrap();
+    assert!(human.stderr.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")), "{}", human.stderr);
+    assert!(human.stderr.contains("  mprt: 0 -> 1\n  adaptive_sync: 1 -> 0\n"), "{}", human.stderr);
+}
+
+#[test]
+fn confirm_preview_prints_the_exact_rerun_command() {
+    let backend = FakeCliBackend::single_x24();
+    let human = run(&backend, &["set", "brightness", "69", "--confirm"]);
+    assert_eq!(human.code, 0);
+    let fp = human.stdout.lines().find_map(|l| l.strip_prefix("fingerprint: ")).unwrap().to_owned();
+    assert!(human.stdout.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")), "{}", human.stdout);
+    assert!(!human.stdout.contains("add --apply"), "{}", human.stdout);
+
+    let json = parse_single_json(&run(&backend, &["set", "brightness", "69", "--confirm", "--json"]));
+    assert_eq!(json["result"], "dry_run");
+    assert_eq!(json["fingerprint"], fp.as_str());
+    assert_eq!(json["from_mode"], "user");
+    assert_eq!(json["change"], serde_json::json!({ "kind": "setting", "id": "brightness", "from": 70, "to": 69 }));
+
+    let plain = run(&backend, &["set", "brightness", "69"]);
+    assert!(plain.stdout.contains("dry run; add --apply to send"), "{}", plain.stdout);
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
+fn bare_confirm_with_apply_is_refused_before_the_device_is_opened() {
+    let backend = FakeCliBackend::single_x24();
+    for argv in [
+        vec!["set", "brightness", "69", "--confirm", "--apply"],
+        vec!["mode", "fps", "--gi", &gi_export_path(), "--confirm", "--apply"],
+    ] {
+        let human = run(&backend, &argv);
+        assert_eq!(human.code, 3, "{argv:?}");
+        assert!(
+            human.stderr.contains("--confirm only previews; to send, confirm the reviewed plan with its fingerprint (--confirm-plan <fp>); nothing was sent"),
+            "{}",
+            human.stderr
+        );
+        let mut json_argv = argv.clone();
+        json_argv.push("--json");
+        let v = parse_single_json(&run(&backend, &json_argv));
+        assert_eq!(v["error"]["refusal"]["code"], "unreviewed_confirm");
+    }
+    assert_eq!(backend.calls().0, 0, "the device must not be listed or opened");
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
+fn a_moved_value_shows_the_new_change_in_the_second_prompt() {
+    let backend = FakeCliBackend::single_x24();
+    let preview = parse_single_json(&run(&backend, &["set", "brightness", "69", "--confirm", "--json"]));
+    let fp = preview["fingerprint"].as_str().unwrap().to_owned();
+
+    backend.set_value_byte("/fake/x24-0", 72, 0x30 + 20);
+    let json = parse_single_json(&run(&backend, &["set", "brightness", "69", "--confirm-plan", &fp, "--from-mode", "user", "--apply", "--json"]));
+    assert_eq!(json["error"]["refusal"]["code"], "plan_changed");
+    assert_eq!(json["error"]["change"], serde_json::json!({ "kind": "setting", "id": "brightness", "from": 20, "to": 69 }));
+    assert_eq!(json["error"]["from_mode"], "user");
+    let new_fp = json["error"]["fingerprint"].as_str().unwrap().to_owned();
+    assert_ne!(new_fp, fp);
+
+    let human = run(&backend, &["set", "brightness", "69", "--confirm-plan", &fp, "--from-mode", "user", "--apply"]);
+    assert_eq!(human.code, 3);
+    assert!(human.stderr.contains("  brightness: 20 -> 69\n"), "{}", human.stderr);
+    assert!(human.stderr.contains(&format!("re-run with --confirm-plan {new_fp} --from-mode user --apply")), "{}", human.stderr);
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
+fn mode_confirm_plan_needs_the_starting_mode() {
+    let backend = FakeCliBackend::single_x24();
+    let gi = gi_export_path();
+    let fp = "0123456789abcdef";
+    for argv in [
+        vec!["mode", "fps", "--gi", &gi, "--confirm-plan", fp, "--apply", "--json"],
+        vec!["mode", "fps", "--gi", &gi, "--from-mode", "user", "--json"],
+        vec!["mode", "fps", "--gi", &gi, "--confirm-plan", fp, "--from-mode", "nope", "--json"],
+        vec!["set", "brightness", "69", "--from-mode", "user", "--json"],
+        vec!["show", "--from-mode", "user", "--json"],
+    ] {
+        let out = run(&backend, &argv);
+        assert_eq!(out.code, 2, "{argv:?}");
+        assert_eq!(parse_single_json(&out)["error"]["kind"], "usage", "{argv:?}");
+    }
+    assert_eq!(backend.calls().0, 0);
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
+fn a_mismatched_starting_mode_sends_nothing() {
+    let backend = FakeCliBackend::single_x24();
+    let gi = gi_export_path();
+    let fp = parse_single_json(&run(&backend, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]))["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let out = run(&backend, &["mode", "fps", "--gi", &gi, "--confirm-plan", &fp, "--from-mode", "rts", "--apply", "--json"]);
+    assert_eq!(out.code, 3);
+    let v = parse_single_json(&out);
+    assert_eq!(v["error"]["refusal"]["code"], "mode_changed");
+    assert_eq!(v["error"]["refusal"]["expected"], "rts");
+    assert_eq!(v["error"]["refusal"]["found"], "user");
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
+fn confirm_plan_applies_only_the_reviewed_plan() {
+    let backend = FakeCliBackend::single_x24();
+    let refusal = parse_single_json(&run(&backend, &["set", "mprt", "1", "--json"]));
+    let old_fp = refusal["error"]["fingerprint"].as_str().unwrap().to_owned();
+
+    let dry = parse_single_json(&run(&backend, &["set", "mprt", "1", "--confirm", "--json"]));
+    assert_eq!(dry["result"], "dry_run");
+    assert_eq!(dry["fingerprint"], old_fp.as_str());
+
+    // A bare --confirm never sends.
+    let bare = run(&backend, &["set", "mprt", "1", "--confirm", "--apply", "--json"]);
+    assert_eq!(bare.code, 3);
+    assert_eq!(parse_single_json(&bare)["error"]["refusal"]["code"], "unreviewed_confirm");
+    assert_eq!(backend.calls().5, 0);
+
+    // The monitor changes after review: nothing is sent, the new plan is returned.
+    backend.set_value_byte("/fake/x24-0", 40, b'0');
+    let changed = run(&backend, &["set", "mprt", "1", "--confirm-plan", &old_fp, "--from-mode", "user", "--apply", "--json"]);
+    assert_eq!(changed.code, 3);
+    let vc = parse_single_json(&changed);
+    assert_eq!(vc["error"]["refusal"]["code"], "plan_changed");
+    let new_fp = vc["error"]["fingerprint"].as_str().unwrap().to_owned();
+    assert_ne!(new_fp, old_fp);
+    assert!(vc["error"]["effects"].is_array());
+    assert_eq!(vc["error"]["change"], serde_json::json!({ "kind": "setting", "id": "mprt", "from": 0, "to": 1 }));
+    assert_eq!(vc["error"]["from_mode"], "user");
+    assert_eq!(backend.calls().5, 0);
+
+    let human = run(&backend, &["set", "mprt", "1", "--confirm-plan", &old_fp, "--from-mode", "user", "--apply"]);
+    assert_eq!(human.code, 3);
+    assert!(
+        human.stderr.starts_with("the monitor changed since the plan was reviewed; nothing was sent. New plan:\n  mprt: 0 -> 1\n"),
+        "{}",
+        human.stderr
+    );
+    assert!(human.stderr.contains(&format!("re-run with --confirm-plan {new_fp} --from-mode user --apply")));
+
+    let applied = run(&backend, &["set", "mprt", "1", "--confirm-plan", &new_fp, "--apply", "--json"]);
+    assert_eq!(applied.code, 0);
+    assert_eq!(parse_single_json(&applied)["result"], "verified");
+    assert_eq!(backend.calls().5, 1);
+}
+
+#[test]
+fn confirm_plan_flag_is_validated_before_any_device_access() {
+    let backend = FakeCliBackend::single_x24();
+    let fp = "0123456789abcdef";
+    for argv in [
+        vec!["set", "mprt", "1", "--confirm-plan", "nope", "--json"],
+        vec!["set", "mprt", "1", "--confirm-plan", "0123456789abcde", "--json"],
+        vec!["set", "mprt", "1", "--confirm-plan", fp, "--confirm-plan", fp, "--json"],
+        vec!["show", "--confirm-plan", fp, "--json"],
+        vec!["set", "mprt", "1", "--confirm-plan", "--json"],
+    ] {
+        let out = run(&backend, &argv);
+        assert_eq!(out.code, 2, "{argv:?}");
+        assert_eq!(parse_single_json(&out)["error"]["kind"], "usage", "{argv:?}");
+    }
+    assert_eq!(backend.calls().0, 0);
 }
 
 #[test]
@@ -1085,11 +1257,23 @@ mod ipc_routing_tests {
         assert!(!vr["error"]["effects"].as_array().unwrap().is_empty());
         assert_eq!(daemon_backend.calls().5, 0);
 
-        // set --confirm --apply verified exit 0 + DeviceUpdated emitted
-        let applied = run_ep(
+        // A bare --confirm on an apply is refused by the daemon: nothing is sent.
+        let bare_set = run_ep(
             &tmp.endpoint,
             &fallback,
             &["set", "brightness", "69", "--confirm", "--apply", "--json"],
+        );
+        assert_eq!(bare_set.code, 3);
+        let vbare = parse_single_json(&bare_set);
+        assert_eq!(vbare["error"]["refusal"]["code"], "unreviewed_confirm");
+        assert!(vbare["error"]["message"].as_str().unwrap().contains("--confirm only previews"), "{vbare}");
+        assert_eq!(daemon_backend.calls().5, 0);
+
+        // set --apply verified exit 0 + DeviceUpdated emitted
+        let applied = run_ep(
+            &tmp.endpoint,
+            &fallback,
+            &["set", "brightness", "69", "--apply", "--json"],
         );
         assert_eq!(applied.code, 0);
         assert_eq!(parse_single_json(&applied)["result"], "verified");
@@ -1135,10 +1319,9 @@ mod ipc_routing_tests {
         let gi = gi_export_path();
         let mode_ref = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--json"]);
         assert_eq!(mode_ref.code, 3);
-        assert_eq!(
-            parse_single_json(&mode_ref)["error"]["refusal"]["code"],
-            "needs_confirmation"
-        );
+        let vmode_ref = parse_single_json(&mode_ref);
+        assert_eq!(vmode_ref["error"]["refusal"]["code"], "needs_confirmation");
+        let mode_fp = vmode_ref["error"]["fingerprint"].as_str().unwrap().to_owned();
 
         let mode_dry = run_ep(
             &tmp.endpoint,
@@ -1146,13 +1329,45 @@ mod ipc_routing_tests {
             &["mode", "fps", "--gi", &gi, "--confirm", "--json"],
         );
         assert_eq!(mode_dry.code, 0);
-        assert_eq!(parse_single_json(&mode_dry)["result"], "dry_run");
+        let vmode_dry = parse_single_json(&mode_dry);
+        assert_eq!(vmode_dry["result"], "dry_run");
+        assert_eq!(vmode_dry["fingerprint"], mode_fp.as_str());
+        assert_eq!(vmode_dry["from_mode"], "user");
+        assert_eq!(vmode_dry["change"], serde_json::json!({ "kind": "mode", "from": "user", "to": "fps" }));
+        assert_eq!(daemon_backend.calls().5, 3);
+
+        let mode_dry_human = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--confirm"]);
+        assert_eq!(mode_dry_human.code, 0);
+        assert!(
+            mode_dry_human.stdout.contains(&format!("re-run with --confirm-plan {mode_fp} --from-mode user --apply")),
+            "{}",
+            mode_dry_human.stdout
+        );
+
+        // A bare --confirm on an apply is refused: nothing is sent.
+        let bare = run_ep(
+            &tmp.endpoint,
+            &fallback,
+            &["mode", "fps", "--gi", &gi, "--confirm", "--apply", "--json"],
+        );
+        assert_eq!(bare.code, 3);
+        assert_eq!(parse_single_json(&bare)["error"]["refusal"]["code"], "unreviewed_confirm");
+        assert_eq!(daemon_backend.calls().5, 3);
+
+        // A reviewed plan from another starting mode is refused over IPC too.
+        let wrong_mode = run_ep(
+            &tmp.endpoint,
+            &fallback,
+            &["mode", "fps", "--gi", &gi, "--confirm-plan", &mode_fp, "--from-mode", "rts", "--apply", "--json"],
+        );
+        assert_eq!(wrong_mode.code, 3);
+        assert_eq!(parse_single_json(&wrong_mode)["error"]["refusal"]["code"], "mode_changed");
         assert_eq!(daemon_backend.calls().5, 3);
 
         let mode_apply = run_ep(
             &tmp.endpoint,
             &fallback,
-            &["mode", "fps", "--gi", &gi, "--confirm", "--apply", "--json"],
+            &["mode", "fps", "--gi", &gi, "--confirm-plan", &mode_fp, "--from-mode", "user", "--apply", "--json"],
         );
         assert_eq!(mode_apply.code, 0);
         assert_eq!(parse_single_json(&mode_apply)["result"], "verified");
@@ -1344,12 +1559,16 @@ mod ipc_routing_tests {
 
         // 3. Direct mode apply runs inside Monitor::transaction.
         let single = FakeCliBackend::single_x24();
+        let fp = parse_single_json(&run(&single, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]))["fingerprint"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let applied = run(
             &single,
-            &["mode", "fps", "--gi", &gi, "--confirm", "--apply", "--json"],
+            &["mode", "fps", "--gi", &gi, "--confirm-plan", &fp, "--from-mode", "user", "--apply", "--json"],
         );
         assert_eq!(applied.code, 0);
-        assert_eq!(single.tx_calls(), 1);
+        assert_eq!(single.tx_calls(), 2);
         assert_eq!(single.calls().5, 1);
 
         let _ = std::fs::remove_file(&bad_gi_path);

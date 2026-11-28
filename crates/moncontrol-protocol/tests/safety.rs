@@ -733,7 +733,7 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
     let mut v_clamped = v;
     v_clamped[45] = 0x6c;
     match plan_set(&v_clamped, &s, SDR, "alarm_clock_min_1", 16, false) {
-        Err(Refusal::NeedsConfirmation { id: "alarm_clock_min_1", effects }) => {
+        Err(Refusal::NeedsConfirmation { id: "alarm_clock_min_1", effects, .. }) => {
             assert!(
                 effects.contains(&Effect { id: "alarm_clock_sec_2", from: 60, to: 59 }),
                 "expected clamped side effect in {effects:?}"

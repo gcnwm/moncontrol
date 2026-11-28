@@ -59,7 +59,13 @@ on macOS), so it changes the user's saved page, groups and profiles; prefer head
 ## Store rules (`src/store.rs`)
 
 - Writes go through `set_setting` / `set_settings` / `set_color` / `switch_mode` / `apply_offer`
-  only; each plans, asks when there are effects, sends with `confirm`, and verifies.
+  only; each plans, asks when there are effects, then sends with the reviewed plan's fingerprint
+  (and, for switches and offers, the mode it started from) and verifies. The daemon re-plans in the
+  write transaction and sends nothing if the plan differs (`PlanChanged` / `ModeChanged`); the
+  store then asks again with the new change and effects. Every dialog body starts with the
+  requested change. A switch's starting mode is captured when it is asked; a refusal for another
+  mode (or a plan from one) ends the flow, forgets the displayed mode and requests a read, and
+  mode-scoped writes wait for that read (they are dropped, not sent, without a known mode).
 - The control shows the asked value at once (`shown_value`); a failed write returns the device
   value and puts the error on the row (the tray panel also gets a toast).
 - A write asked during a read waits its turn; it is dropped if the displayed monitor or, for
