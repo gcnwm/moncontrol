@@ -13,7 +13,7 @@ use super::settings::{self, Target, SETTINGS, TARGETS};
 use crate::catalog::{Risk, SettingView};
 use crate::error::CodecError;
 use crate::model::ModelId;
-use crate::plan::{ByteChange, Context, Effect, Plan, Refusal};
+use crate::plan::{ByteChange, Change, Context, Effect, Plan, Refusal};
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -145,7 +145,15 @@ fn hdr_refusal(status: &Payload, ctx: Context) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn finish(id: &'static str, value: i32, values: &Payload, payload: Payload, effects: Vec<Effect>, wire_changes: Vec<ByteChange>) -> Plan {
+fn finish(
+    id: &'static str,
+    value: i32,
+    change: Change,
+    values: &Payload,
+    payload: Payload,
+    effects: Vec<Effect>,
+    wire_changes: Vec<ByteChange>,
+) -> Plan {
     let mut expected_values = *values;
     for ch in &wire_changes {
         expected_values[ch.offset] = ch.to;
@@ -154,6 +162,7 @@ fn finish(id: &'static str, value: i32, values: &Payload, payload: Payload, effe
         model: MODEL,
         id,
         value,
+        change,
         payload: payload.to_vec(),
         expected_values: expected_values.to_vec(),
         effects,
@@ -200,9 +209,10 @@ pub fn plan_set(
 
     let fx = effects(values, &before, &p, &wire_changes, s.id);
     if (s.risk == Risk::SideEffects || !fx.is_empty()) && !confirm_side_effects {
-        return Err(Refusal::NeedsConfirmation { id: s.id, effects: fx });
+        return Err(Refusal::NeedsConfirmation { id: s.id, effects: fx, change: None, from_mode: None, fingerprint: None });
     }
-    Ok(finish(s.id, value, values, payload, fx, wire_changes))
+    let change = Change::Setting { id: s.id, from: read_setting(target, &before), to: value };
+    Ok(finish(s.id, value, change, values, payload, fx, wire_changes))
 }
 
 /// Domain check of the mode-scoped settings a switch applies (the others keep the device's
@@ -332,9 +342,10 @@ pub fn plan_switch_mode(
 
     let fx = effects(values, &cur, &p, &wire_changes, "mode");
     if !confirm_side_effects {
-        return Err(Refusal::NeedsConfirmation { id: "mode", effects: fx });
+        return Err(Refusal::NeedsConfirmation { id: "mode", effects: fx, change: None, from_mode: None, fingerprint: None });
     }
-    Ok(finish("mode", target.mode.index(), values, payload, fx, wire_changes))
+    let change = Change::Mode { from: cur.mode.key(), to: target.mode.key() };
+    Ok(finish("mode", target.mode.index(), change, values, payload, fx, wire_changes))
 }
 
 /// Verify the device's post-write values report against the plan.

@@ -103,3 +103,236 @@ fn every_catalogued_setting_has_a_profile_value_pointer() {
     }
 }
 
+mod reviewed_plans {
+    use super::*;
+    use moncontrol_protocol::plan::{Change, Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
+    use moncontrol_protocol::profiles::{import_gi_export, ModeProfile};
+
+    fn gi_profile(mode: &str) -> ModeProfile {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/backup/current_config.txt");
+        import_gi_export(&std::fs::read_to_string(path).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|i| i.profile)
+            .find(|p| p.mode == mode)
+            .unwrap()
+    }
+
+    const SDR: Context = Context { hdr_active: Some(false) };
+
+    fn pair() -> (Vec<u8>, Vec<u8>) {
+        (report("x24-presence-all-restored-values.txt"), report("x24-presence-all-restored-status.txt"))
+    }
+
+    fn fingerprint_of(v: &[u8], s: &[u8]) -> PlanFingerprint {
+        match MPG322UR_X24.plan_set_with(v, s, SDR, "mprt", 1, Confirmation::None) {
+            Err(Refusal::NeedsConfirmation { fingerprint: Some(fp), .. }) => fp,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn fingerprint_display_and_parse() {
+        let fp = PlanFingerprint(0x00ab_cdef_0123_4567);
+        assert_eq!(fp.to_string(), "00abcdef01234567");
+        assert_eq!("00abcdef01234567".parse(), Ok(fp));
+        assert_eq!("00ABCDEF01234567".parse(), Ok(fp));
+        for bad in ["", "abc", "00abcdef0123456", "00abcdef012345678", "00abcdef0123456g", "+0abcdef01234567", " 0abcdef01234567"] {
+            assert!(bad.parse::<PlanFingerprint>().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn fingerprint_is_stable_and_tracks_the_plan() {
+        let (v, s) = pair();
+        let plan = MPG322UR_X24.plan_set_with(&v, &s, SDR, "mprt", 1, Confirmation::Preview).unwrap();
+        assert_eq!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&v, &plan));
+        assert_eq!(fingerprint_of(&v, &s), MPG322UR_X24.plan_fingerprint(&v, &plan));
+        let mut other = plan.clone();
+        other.effects[0].from += 1;
+        assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&v, &other));
+        let mut other = plan.clone();
+        other.wire_changes[0].to ^= 1;
+        assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&v, &other));
+        let mut moved = v.clone();
+        moved[71] = 0x30;
+        assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&moved, &plan));
+        moved[71] = 0xff;
+        assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&moved, &plan));
+    }
+
+    #[test]
+    fn for_request_table() {
+        let r = Reviewed { fingerprint: PlanFingerprint(1), from_mode: None };
+        for (confirm, reviewed, apply, want) in [
+            (false, None, false, Ok(Confirmation::None)),
+            (false, None, true, Ok(Confirmation::None)),
+            (true, None, false, Ok(Confirmation::Preview)),
+            (true, None, true, Err(Refusal::UnreviewedConfirm)),
+            (false, Some(r), true, Ok(Confirmation::Reviewed(r))),
+            (true, Some(r), false, Ok(Confirmation::Reviewed(r))),
+            (true, Some(r), true, Ok(Confirmation::Reviewed(r))),
+        ] {
+            assert_eq!(Confirmation::for_request(confirm, reviewed, apply), want, "{confirm} {reviewed:?} {apply}");
+        }
+    }
+
+    #[test]
+    fn plan_set_with_branches() {
+        let (v, s) = pair();
+        let fp = fingerprint_of(&v, &s);
+        let reviewed = |fingerprint, from_mode| Confirmation::Reviewed(Reviewed { fingerprint, from_mode });
+
+        assert!(MPG322UR_X24.plan_set_with(&v, &s, SDR, "mprt", 1, Confirmation::Preview).is_ok());
+        let ok = MPG322UR_X24.plan_set_with(&v, &s, SDR, "mprt", 1, reviewed(fp, Some("user"))).unwrap();
+        assert_eq!(ok.id, "mprt");
+
+        match MPG322UR_X24.plan_set_with(&v, &s, SDR, "mprt", 1, reviewed(PlanFingerprint(fp.0 ^ 1), None)) {
+            Err(Refusal::PlanChanged { id: "mprt", fingerprint, effects, change, from_mode }) => {
+                assert_eq!(fingerprint, fp);
+                assert!(!effects.is_empty());
+                assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
+                assert_eq!(from_mode, "user");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let mut moved = v.clone();
+        moved[71] = 0x30;
+        let now = MPG322UR_X24.recognized_mode(&moved);
+        assert_eq!(
+            MPG322UR_X24.plan_set_with(&moved, &s, SDR, "mprt", 1, reviewed(fp, Some("user"))).unwrap_err(),
+            Refusal::ModeChanged { expected: "user", found: now }
+        );
+        moved[71] = 0xff;
+        assert_eq!(
+            MPG322UR_X24.plan_set_with(&moved, &s, SDR, "mprt", 1, reviewed(fp, Some("user"))).unwrap_err(),
+            Refusal::ModeChanged { expected: "user", found: None }
+        );
+        moved[71] = 0x32;
+        let r = MPG322UR_X24.plan_set_with(&moved, &s, SDR, "mprt", 1, reviewed(fp, None));
+        assert!(matches!(r, Err(Refusal::PlanChanged { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn no_change_and_other_refusals_pass_through() {
+        let (v, s) = pair();
+        let cur = MPG322UR_X24.snapshot(&v, &s).unwrap().settings.iter().find(|x| x.id == "brightness").unwrap().value;
+        let reviewed = Confirmation::Reviewed(Reviewed { fingerprint: PlanFingerprint(0), from_mode: None });
+        let p = MPG322UR_X24.plan_set_with(&v, &s, SDR, "brightness", cur, reviewed).unwrap();
+        assert!(p.wire_changes.is_empty());
+        assert!(matches!(
+            MPG322UR_X24.plan_set_with(&v, &s, SDR, "brightness", 101, Confirmation::None),
+            Err(Refusal::OutOfDomain { .. })
+        ));
+        assert!(matches!(
+            MPG322UR_X24.plan_set_with(&v, &s, Context { hdr_active: Some(true) }, "mprt", 1, Confirmation::None),
+            Err(Refusal::HdrActive)
+        ));
+    }
+
+    fn brightness(v: &[u8], s: &[u8]) -> i32 {
+        MPG322UR_X24.snapshot(v, s).unwrap().settings.iter().find(|x| x.id == "brightness").unwrap().value
+    }
+
+    #[test]
+    fn needs_confirmation_carries_the_change_and_starting_mode() {
+        let (v, s) = pair();
+        match MPG322UR_X24.plan_set_with(&v, &s, SDR, "mprt", 1, Confirmation::None) {
+            Err(Refusal::NeedsConfirmation { id: "mprt", change, from_mode, fingerprint: Some(_), effects }) => {
+                assert_eq!(change, Some(Change::Setting { id: "mprt", from: 0, to: 1 }));
+                assert_eq!(from_mode, Some("user"));
+                assert!(!effects.is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+        let fps = gi_profile("fps");
+        match MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, Confirmation::None) {
+            Err(Refusal::NeedsConfirmation { id: "mode", change, from_mode, fingerprint: Some(_), .. }) => {
+                assert_eq!(change, Some(Change::Mode { from: "user", to: "fps" }));
+                assert_eq!(from_mode, Some("user"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unrecognized_mode_byte_yields_no_fingerprint() {
+        let (v, s) = pair();
+        let mut unknown = v.clone();
+        unknown[71] = 0xff;
+        assert_eq!(MPG322UR_X24.recognized_mode(&unknown), None);
+        let fps = gi_profile("fps");
+        // An unknown byte re-encodes to a known one, so an ordinary set is already refused by the
+        // protected-field review before any fingerprint is issued.
+        assert!(matches!(
+            MPG322UR_X24.plan_set_with(&unknown, &s, SDR, "mprt", 1, Confirmation::None),
+            Err(Refusal::ProtectedFieldTouched { offset: 71, .. })
+        ));
+        assert_eq!(
+            MPG322UR_X24.plan_set_with(&unknown, &s, SDR, "mprt", 1, Confirmation::Preview).unwrap_err(),
+            Refusal::StartingModeUnknown
+        );
+        for c in [Confirmation::None, Confirmation::Preview] {
+            assert_eq!(MPG322UR_X24.plan_switch_mode_with(&unknown, &s, SDR, &fps, c).unwrap_err(), Refusal::StartingModeUnknown, "{c:?}");
+        }
+        let any = Reviewed { fingerprint: PlanFingerprint(1), from_mode: None };
+        assert_eq!(
+            MPG322UR_X24.plan_set_with(&unknown, &s, SDR, "mprt", 1, Confirmation::Reviewed(any)).unwrap_err(),
+            Refusal::StartingModeUnknown
+        );
+        let plain = MPG322UR_X24.plan_set_with(&unknown, &s, SDR, "brightness", brightness(&v, &s) - 1, Confirmation::None);
+        assert!(!matches!(plain, Err(Refusal::StartingModeUnknown)), "{plain:?}");
+    }
+
+    #[test]
+    fn a_reviewed_switch_must_name_its_starting_mode() {
+        let (v, s) = pair();
+        let fps = gi_profile("fps");
+        let fp = match MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, Confirmation::None) {
+            Err(Refusal::NeedsConfirmation { fingerprint: Some(fp), .. }) => fp,
+            other => panic!("{other:?}"),
+        };
+        let nameless = Confirmation::Reviewed(Reviewed { fingerprint: fp, from_mode: None });
+        assert_eq!(MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, nameless).unwrap_err(), Refusal::StartingModeUnknown);
+        let named = Confirmation::Reviewed(Reviewed { fingerprint: fp, from_mode: Some("user") });
+        assert_eq!(MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, named).unwrap().change, Change::Mode { from: "user", to: "fps" });
+    }
+
+    #[test]
+    fn a_moved_value_is_reported_as_the_new_change() {
+        let (v, s) = pair();
+        let (old, new) = (brightness(&v, &s), brightness(&v, &s) - 1);
+        let fp = {
+            let plan = MPG322UR_X24.plan_set_with(&v, &s, SDR, "brightness", new, Confirmation::Preview).unwrap();
+            assert_eq!(plan.change, Change::Setting { id: "brightness", from: old, to: new });
+            MPG322UR_X24.plan_fingerprint(&v, &plan)
+        };
+        let moved = MPG322UR_X24.plan_set_with(&v, &s, SDR, "brightness", 20, Confirmation::Preview).unwrap();
+        let moved_values = moved.expected_values.clone();
+        assert_eq!(brightness(&moved_values, &s), 20);
+        let reviewed = Confirmation::Reviewed(Reviewed { fingerprint: fp, from_mode: Some("user") });
+        match MPG322UR_X24.plan_set_with(&moved_values, &s, SDR, "brightness", new, reviewed) {
+            Err(Refusal::PlanChanged { change, from_mode, fingerprint, .. }) => {
+                assert_eq!(change, Change::Setting { id: "brightness", from: 20, to: new });
+                assert_eq!(from_mode, "user");
+                assert_ne!(fingerprint, fp);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_fingerprint_covers_the_change() {
+        let (v, s) = pair();
+        let plan = MPG322UR_X24.plan_set_with(&v, &s, SDR, "mprt", 1, Confirmation::Preview).unwrap();
+        let mut other = plan.clone();
+        let Change::Setting { from, .. } = &mut other.change else { panic!("{:?}", other.change) };
+        *from += 1;
+        assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&v, &other));
+        let mut mode = plan.clone();
+        mode.change = Change::Mode { from: "user", to: "fps" };
+        assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&v, &mode));
+    }
+}
+

@@ -9,11 +9,11 @@ use crate::transport::{
 };
 use crate::wire::{
     DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, PlanExecResult, Request,
-    Response,
+    Response, WireReviewed,
 };
 use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Context, Plan, Refusal};
+use moncontrol_protocol::plan::{Confirmation, Context, Plan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -650,48 +650,56 @@ impl<T: HardwareTransport> WorkerState<T> {
                 id,
                 value,
                 confirm,
+                reviewed,
                 apply,
-            } => self.handle_plan_tx(
-                path.as_deref(),
-                expected_serial.as_deref(),
-                apply,
-                deadline,
-                move |model, values, status, hdr| {
-                    model.plan_set(
-                        values,
-                        status,
-                        Context {
-                            hdr_active: Some(hdr),
-                        },
-                        &id,
-                        value,
-                        confirm,
-                    )
-                },
-            ),
+            } => {
+                let confirmation = confirmation_for(confirm, reviewed.as_ref(), apply)?;
+                self.handle_plan_tx(
+                    path.as_deref(),
+                    expected_serial.as_deref(),
+                    apply,
+                    deadline,
+                    move |model, values, status, hdr| {
+                        model.plan_set_with(
+                            values,
+                            status,
+                            Context {
+                                hdr_active: Some(hdr),
+                            },
+                            &id,
+                            value,
+                            confirmation,
+                        )
+                    },
+                )
+            }
             Request::PlanSwitchMode {
                 path,
                 expected_serial,
                 profile,
                 confirm,
+                reviewed,
                 apply,
-            } => self.handle_plan_tx(
-                path.as_deref(),
-                expected_serial.as_deref(),
-                apply,
-                deadline,
-                move |model, values, status, hdr| {
-                    model.plan_switch_mode(
-                        values,
-                        status,
-                        Context {
-                            hdr_active: Some(hdr),
-                        },
-                        &profile,
-                        confirm,
-                    )
-                },
-            ),
+            } => {
+                let confirmation = confirmation_for(confirm, reviewed.as_ref(), apply)?;
+                self.handle_plan_tx(
+                    path.as_deref(),
+                    expected_serial.as_deref(),
+                    apply,
+                    deadline,
+                    move |model, values, status, hdr| {
+                        model.plan_switch_mode_with(
+                            values,
+                            status,
+                            Context {
+                                hdr_active: Some(hdr),
+                            },
+                            &profile,
+                            confirmation,
+                        )
+                    },
+                )
+            }
         }
     }
 
@@ -1027,6 +1035,18 @@ impl<T: HardwareTransport> WorkerState<T> {
     }
 }
 
+fn confirmation_for(
+    confirm: bool,
+    reviewed: Option<&WireReviewed>,
+    apply: bool,
+) -> Result<Confirmation, DaemonError> {
+    let reviewed = reviewed
+        .map(WireReviewed::decode)
+        .transpose()
+        .map_err(|message| DaemonError::InvalidRequest { message })?;
+    Ok(Confirmation::for_request(confirm, reviewed, apply)?)
+}
+
 fn device_read_from_raw(raw: RawDeviceRead) -> DaemonDeviceRead {
     DaemonDeviceRead {
         path: raw.info.path,
@@ -1169,6 +1189,7 @@ mod tests {
                     id: "brightness".into(),
                     value: 69,
                     confirm: false,
+                    reviewed: None,
                     apply: true,
                 },
                 Some(Instant::now() + Duration::from_millis(30)),

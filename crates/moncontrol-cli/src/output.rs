@@ -5,7 +5,7 @@ use moncontrol_daemon::{DaemonError, IpcClientError};
 use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Plan, Refusal};
+use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal};
 use moncontrol_protocol::profiles::ImportError;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -259,6 +259,28 @@ pub fn format_plan_human(p: &Plan) -> String {
     out
 }
 
+fn write_effects(out: &mut String, effects: &[Effect]) {
+    for e in effects {
+        let _ = writeln!(out, "  {}: {} -> {}", e.id, e.from, e.to);
+    }
+}
+
+fn write_change(out: &mut String, change: &Change) {
+    match change {
+        Change::Setting { id, from, to } => {
+            let _ = writeln!(out, "  {id}: {from} -> {to}");
+        }
+        Change::Mode { from, to } => {
+            let _ = writeln!(out, "  mode: {from} -> {to}");
+        }
+    }
+}
+
+/// The command that sends exactly the plan a user reviewed.
+pub fn rerun_command(fingerprint: PlanFingerprint, from_mode: &str) -> String {
+    format!("re-run with --confirm-plan {fingerprint} --from-mode {from_mode} --apply")
+}
+
 pub fn render_help(json_mode: bool) -> CommandOutcome {
     if json_mode {
         CommandOutcome::json_ok(&json!({
@@ -269,8 +291,8 @@ pub fn render_help(json_mode: bool) -> CommandOutcome {
                 "show [--device <path>] [--json]",
                 "get <id> [--device <path>] [--json]",
                 "dump [--device <path>] [--json]",
-                "set <id> <value> [--device <path>] [--confirm] [--apply] [--json]",
-                "mode <mode> --gi <file> [--device <path>] [--confirm] [--apply] [--json]",
+                "set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]",
+                "mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]",
             ],
         }))
     } else {
@@ -325,11 +347,23 @@ pub fn render_error(err: CliError, json_mode: bool) -> CommandOutcome {
         CliError::Refusal(refusal) => {
             if json_mode {
                 let error_obj = match &refusal {
-                    Refusal::NeedsConfirmation { effects, .. } => json!({
+                    Refusal::NeedsConfirmation { effects, change, from_mode, fingerprint, .. } => json!({
                         "kind": "refusal",
                         "message": refusal.to_string(),
                         "refusal": refusal,
                         "effects": effects,
+                        "change": change,
+                        "from_mode": from_mode,
+                        "fingerprint": fingerprint,
+                    }),
+                    Refusal::PlanChanged { effects, change, from_mode, fingerprint, .. } => json!({
+                        "kind": "refusal",
+                        "message": refusal.to_string(),
+                        "refusal": refusal,
+                        "effects": effects,
+                        "change": change,
+                        "from_mode": from_mode,
+                        "fingerprint": fingerprint,
                     }),
                     _ => json!({
                         "kind": "refusal",
@@ -344,11 +378,28 @@ pub fn render_error(err: CliError, json_mode: bool) -> CommandOutcome {
                 }
             } else {
                 let stderr = match refusal {
-                    Refusal::NeedsConfirmation { id, effects } => {
-                        let mut s = format!("{id} changes other settings; re-run with --confirm:\n");
-                        for e in effects {
-                            let _ = writeln!(s, "  {}: {} -> {}", e.id, e.from, e.to);
+                    Refusal::NeedsConfirmation {
+                        id,
+                        effects,
+                        change,
+                        from_mode: Some(mode),
+                        fingerprint: Some(fp),
+                    } => {
+                        let mut s = format!("{id} needs confirmation:\n");
+                        if let Some(change) = &change {
+                            write_change(&mut s, change);
                         }
+                        write_effects(&mut s, &effects);
+                        let _ = writeln!(s, "{}", rerun_command(fp, mode));
+                        s
+                    }
+                    Refusal::PlanChanged { effects, change, from_mode, fingerprint, .. } => {
+                        let mut s = String::from(
+                            "the monitor changed since the plan was reviewed; nothing was sent. New plan:\n",
+                        );
+                        write_change(&mut s, &change);
+                        write_effects(&mut s, &effects);
+                        let _ = writeln!(s, "{}", rerun_command(fingerprint, from_mode));
                         s
                     }
                     other => format!("refused: {other}\n"),

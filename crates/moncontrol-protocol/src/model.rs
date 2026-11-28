@@ -7,7 +7,7 @@
 use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24;
-use crate::plan::{Context, Plan, Refusal};
+use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
 use crate::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use serde::{Deserialize, Serialize};
@@ -192,6 +192,104 @@ impl ModelId {
         }
     }
 
+    /// Set `id` to `value` under `c`: a confirmed send carries exactly the reviewed plan or nothing.
+    pub fn plan_set_with(self, values: &[u8], status: &[u8], ctx: Context, id: &str, value: i32, c: Confirmation) -> Result<Plan, Refusal> {
+        self.plan_with(values, c, false, |confirm| self.plan_set(values, status, ctx, id, value, confirm))
+    }
+
+    /// Like [`ModelId::plan_switch_mode`] under `c`.
+    pub fn plan_switch_mode_with(self, values: &[u8], status: &[u8], ctx: Context, target: &ModeProfile, c: Confirmation) -> Result<Plan, Refusal> {
+        self.plan_with(values, c, true, |confirm| self.plan_switch_mode(values, status, ctx, target, confirm))
+    }
+
+    fn plan_with(
+        self,
+        values: &[u8],
+        c: Confirmation,
+        is_switch: bool,
+        mut plan: impl FnMut(bool) -> Result<Plan, Refusal>,
+    ) -> Result<Plan, Refusal> {
+        match c {
+            Confirmation::Preview => {
+                self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
+                plan(true)
+            }
+            Confirmation::None => match plan(false) {
+                Err(Refusal::NeedsConfirmation { .. }) => {
+                    let from_mode = self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
+                    let p = plan(true)?;
+                    let fingerprint = Some(self.plan_fingerprint(values, &p));
+                    Err(Refusal::NeedsConfirmation { id: p.id, effects: p.effects, change: Some(p.change), from_mode: Some(from_mode), fingerprint })
+                }
+                other => other,
+            },
+            Confirmation::Reviewed(r) => {
+                if let Some(expected) = r.from_mode {
+                    let found = self.recognized_mode(values);
+                    if found != Some(expected) {
+                        return Err(Refusal::ModeChanged { expected, found });
+                    }
+                } else if is_switch {
+                    return Err(Refusal::StartingModeUnknown);
+                }
+                let from_mode = self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
+                let p = plan(true)?;
+                if p.wire_changes.is_empty() {
+                    return Ok(p);
+                }
+                let fingerprint = self.plan_fingerprint(values, &p);
+                if fingerprint != r.fingerprint {
+                    return Err(Refusal::PlanChanged { id: p.id, effects: p.effects, change: p.change, from_mode, fingerprint });
+                }
+                Ok(p)
+            }
+        }
+    }
+
+    /// FNV-1a digest of what `plan` changes on a device reporting `values`: the model, the
+    /// recognized picture mode, the request, its effects and the changed bytes. Unchanged
+    /// payload bytes are left out so unrelated activity does not invalidate a review.
+    pub fn plan_fingerprint(self, values: &[u8], plan: &Plan) -> PlanFingerprint {
+        let mut h = Fnv1a::new();
+        h.bytes(b"moncontrol-plan-v1\0");
+        h.bytes(self.info().key.as_bytes());
+        h.bytes(b"\0");
+        h.bytes(self.recognized_mode(values).unwrap_or("").as_bytes());
+        h.bytes(b"\0");
+        h.bytes(plan.id.as_bytes());
+        h.bytes(b"\0");
+        h.bytes(&plan.value.to_le_bytes());
+        match &plan.change {
+            Change::Setting { id, from, to } => {
+                h.bytes(b"setting\0");
+                h.bytes(id.as_bytes());
+                h.bytes(b"\0");
+                h.bytes(&from.to_le_bytes());
+                h.bytes(&to.to_le_bytes());
+            }
+            Change::Mode { from, to } => {
+                h.bytes(b"mode\0");
+                h.bytes(from.as_bytes());
+                h.bytes(b"\0");
+                h.bytes(to.as_bytes());
+                h.bytes(b"\0");
+            }
+        }
+        h.bytes(&(plan.effects.len() as u32).to_le_bytes());
+        for e in &plan.effects {
+            h.bytes(e.id.as_bytes());
+            h.bytes(b"\0");
+            h.bytes(&e.from.to_le_bytes());
+            h.bytes(&e.to.to_le_bytes());
+        }
+        h.bytes(&(plan.wire_changes.len() as u32).to_le_bytes());
+        for c in &plan.wire_changes {
+            h.bytes(&(c.offset as u32).to_le_bytes());
+            h.bytes(&[c.from, c.to]);
+        }
+        PlanFingerprint(h.0)
+    }
+
     /// Offsets of `after_values` that disagree with the plan (empty = verified).
     pub fn verify(self, plan: &Plan, after_values: &[u8]) -> Vec<usize> {
         match self {
@@ -264,6 +362,21 @@ impl ModelId {
     pub fn is_reminder_ack(self, raw: &[u8]) -> bool {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::reminder::is_ack(raw),
+        }
+    }
+}
+
+struct Fnv1a(u64);
+
+impl Fnv1a {
+    fn new() -> Self {
+        Fnv1a(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 ^= u64::from(*b);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
 }

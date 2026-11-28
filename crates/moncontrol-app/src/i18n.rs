@@ -63,6 +63,7 @@ keys! {
     Communicating => "正在与显示器通信", "Talking to the monitor…";
     RowWriteFailed => "未能更改。{reason}", "Couldn't change this. {reason}";
     WriteTargetChanged => "显示器或其画面模式已变化，所以未发送该更改。", "The monitor or its picture mode changed, so that change wasn't sent.";
+    ModeChanged => "显示器的画面模式已改变，未发送任何设置。", "The monitor's picture mode changed, so nothing was sent.";
     SaveFailed => "保存失败：存储空间不足", "Couldn't save: storage is full";
     CleanScreen => "屏幕清洁", "Clean screen";
     OpenApp => "打开主程序", "Open MonControl";
@@ -80,6 +81,8 @@ keys! {
     Cleaning => "正在清洁，约 {n} 分钟后可调整", "Cleaning — controls return in about {n} min";
     ScreenBack => "屏幕已恢复", "Screen is back";
     ConfirmSetTitle => "修改“{label}”会同时改变其他设置", "Changing “{label}” also changes other settings";
+    ConfirmModeChange => "画面模式：{from} → {to}", "Picture mode: {from} → {to}";
+    ConfirmModeRestore => "恢复“{mode}”模式的已保存设置", "Apply the saved settings of {mode}";
     ConfirmModeTitle => "切换到“{mode}”会改变 {n} 项设置", "Switching to “{mode}” changes {n} settings";
     Overview => "概览", "Overview";
     Preferences => "偏好设置", "Preferences";

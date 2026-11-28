@@ -14,7 +14,7 @@ use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
 use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason};
 use moncontrol_protocol::model::{ModelId, Snapshot};
-use moncontrol_protocol::plan::{Effect, Refusal};
+use moncontrol_protocol::plan::{Change, Effect, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportedProfile, ModeProfile};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use moncontrol_protocol::{ModelInfo, SettingView};
@@ -336,8 +336,29 @@ pub fn refusal_text(r: &Refusal) -> String {
         Refusal::NotAvailable { id } => tf(Key::SettingNotAvailable, &[("label", &setting_label(id, i18n::current()))]),
         Refusal::ModeUnavailable { .. } => t(Key::ModeUnavailable).into(),
         Refusal::WrongModel { .. } => t(Key::WrongModel).into(),
+        Refusal::ModeChanged { .. } => t(Key::ModeChanged).into(),
         other => other.to_string(),
     }
+}
+
+/// The dialog body of a review: the requested change first, then what else it changes.
+fn review_body(review: &Review) -> String {
+    let lang = i18n::current();
+    let change = match &review.change {
+        Change::Setting { id, from, to } => format!(
+            "{}: {} → {}",
+            setting_label(id, lang),
+            i18n::option_label(id, *from, lang),
+            i18n::option_label(id, *to, lang)
+        ),
+        Change::Mode { from, to } if from == to => tf(Key::ConfirmModeRestore, &[("mode", &i18n::mode_label(to, lang))]),
+        Change::Mode { from, to } => tf(
+            Key::ConfirmModeChange,
+            &[("from", &i18n::mode_label(from, lang)), ("to", &i18n::mode_label(to, lang))],
+        ),
+    };
+    let effects = effect_lines(&review.effects);
+    if effects.is_empty() { change } else { format!("{change}\n{effects}") }
 }
 
 fn effect_lines(effects: &[Effect]) -> String {
@@ -487,12 +508,30 @@ impl Future for WaitTurn {
     }
 }
 
+/// The plan a write needs confirmed: what the dialog lists, the picture mode the monitor was in
+/// when it was planned, and the fingerprint the confirmed send must carry.
+struct Review {
+    change: Change,
+    effects: Vec<Effect>,
+    from_mode: &'static str,
+    fingerprint: PlanFingerprint,
+}
+
 /// What a write was asked for: the displayed monitor, and for a mode-scoped setting the mode on
-/// screen. A write that waited is sent only while it still holds.
-#[derive(Clone, PartialEq)]
+/// screen. A write that waited is sent only while it still holds. `pinned` (the mode on screen
+/// whatever the setting) and `scoped` are not part of what must still hold.
+#[derive(Clone)]
 struct WriteAim {
     target: Option<DeviceTarget>,
     mode: Option<&'static str>,
+    scoped: bool,
+    pinned: Option<&'static str>,
+}
+
+impl PartialEq for WriteAim {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target && self.mode == other.mode
+    }
 }
 
 /// Why a request that waited is not sent.
@@ -520,9 +559,10 @@ impl From<Gone> for WriteEnd {
 /// What a mode switch applies: the mode's saved copy, or an offer from an import or restore.
 #[derive(Debug, Clone)]
 enum SwitchRequest {
-    /// A saved copy's mode, and the monitor shown when the user asked: the switch is refused if
-    /// another monitor is displayed by the time it runs or is confirmed.
-    Saved(&'static str, Option<DeviceTarget>),
+    /// A saved copy's mode, the monitor shown when the user asked (the switch is refused if
+    /// another monitor is displayed by the time it runs or is confirmed), and the mode on screen
+    /// then: the one the switch starts from, whatever later reads show.
+    Saved(&'static str, Option<DeviceTarget>, &'static str),
     Offer(ApplyOffer),
 }
 
@@ -1282,8 +1322,13 @@ impl Store {
         true
     }
 
-    fn finish_write(&self, result: Result<Result<WriteOutcome, DeviceError>, String>, row: Option<(&'static str, u64)>) -> Option<Vec<Effect>> {
-        let needs = self.settle(result, row);
+    fn finish_write(
+        &self,
+        result: Result<Result<WriteOutcome, DeviceError>, String>,
+        row: Option<(&'static str, u64)>,
+        pinned: Option<&'static str>,
+    ) -> Option<Review> {
+        let needs = self.settle(result, row, pinned);
         self.end_busy();
         needs
     }
@@ -1309,10 +1354,9 @@ impl Store {
 
     /// What a write of `id` asked for, as the app shows it now.
     fn aim(&self, id: &str) -> WriteAim {
-        let mode = self.read.with_untracked(|r| {
-            r.as_ref().filter(|r| r.model.mode_scoped_settings().contains(&id)).and_then(|r| r.model.recognized_mode(&r.values))
-        });
-        WriteAim { target: self.current_target(), mode }
+        let pinned = self.current_key().map(|(_, mode)| mode);
+        let scoped = self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.mode_scoped_settings().contains(&id)));
+        WriteAim { target: self.current_target(), mode: pinned.filter(|_| scoped), scoped, pinned }
     }
 
     /// `ticket` is still the request that owns `id`'s asked value.
@@ -1326,7 +1370,8 @@ impl Store {
         if !self.owns(id, ticket) {
             return Err(Gone::Superseded);
         }
-        if self.aim(id) != *aim {
+        let now = self.aim(id);
+        if now != *aim || (now.scoped && now.mode.is_none()) {
             self.unexpect(id, ticket);
             ui::toast(Tone::Info, t(Key::WriteTargetChanged));
             return Err(Gone::Retargeted);
@@ -1359,8 +1404,18 @@ impl Store {
     }
 
     /// Take in a write call's outcome (read-back, error toast, the row's value and error); the
-    /// effects it needs confirmed, if that is why it stopped. Leaves `busy` to the caller.
-    fn settle(&self, result: Result<Result<WriteOutcome, DeviceError>, String>, row: Option<(&'static str, u64)>) -> Option<Vec<Effect>> {
+    /// plan it needs reviewed (its effects and fingerprint), if that is why it stopped: it asked
+    /// for confirmation, or the monitor changed since the last review. Leaves `busy` to the caller.
+    ///
+    /// `pinned` is the picture mode the flow was asked in. A refusal because the monitor is in
+    /// another mode, or a plan made from another mode, stops the flow: the displayed monitor is
+    /// forgotten until a fresh read, which is requested.
+    fn settle(
+        &self,
+        result: Result<Result<WriteOutcome, DeviceError>, String>,
+        row: Option<(&'static str, u64)>,
+        pinned: Option<&'static str>,
+    ) -> Option<Review> {
         self.writing.set(None);
         let mut needs = None;
         let failed = |text: String| {
@@ -1383,7 +1438,21 @@ impl Store {
                 });
                 self.toast_failure(row, text);
             }
-            Ok(Err(DeviceError::Refused(Refusal::NeedsConfirmation { effects, .. }))) => needs = Some(effects),
+            Ok(Err(DeviceError::Refused(Refusal::NeedsConfirmation {
+                effects,
+                change: Some(change),
+                from_mode: Some(from_mode),
+                fingerprint: Some(fingerprint),
+                ..
+            })))
+            | Ok(Err(DeviceError::Refused(Refusal::PlanChanged { effects, change, from_mode, fingerprint, .. }))) => {
+                if pinned == Some(from_mode) {
+                    needs = Some(Review { change, effects, from_mode, fingerprint });
+                } else {
+                    self.mode_changed(failed);
+                }
+            }
+            Ok(Err(DeviceError::Refused(Refusal::ModeChanged { .. }))) => self.mode_changed(failed),
             Ok(Err(e)) => {
                 self.note_error(&e);
                 let text = error_text(&e);
@@ -1396,6 +1465,16 @@ impl Store {
             }
         }
         needs
+    }
+
+    /// The monitor is in another picture mode than the flow was asked in: nothing was sent, the
+    /// displayed mode can't be trusted until a fresh read, and the flow ends.
+    fn mode_changed(&self, failed: impl Fn(String)) {
+        self.lose_target();
+        self.refresh();
+        let text = t(Key::ModeChanged).to_string();
+        failed(tf(Key::RowWriteFailed, &[("reason", &text)]));
+        ui::toast(Tone::Danger, text);
     }
 
     /// A failed write's toast. When the row carries the error (a single setting's write), the main
@@ -1535,18 +1614,17 @@ impl Store {
         let this = self;
         let t1 = target.clone();
         let row = Some((id, ticket));
-        let first = blocking(move || backend().set(t1.as_ref(), id, value, false)).await.map_err(|e| e.to_string());
+        let first = blocking(move || backend().set(t1.as_ref(), id, value, None)).await.map_err(|e| e.to_string());
         let ok = matches!(first, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-        let Some(mut reviewed_effects) = this.finish_write(first, row) else {
+        let Some(mut review) = this.finish_write(first, row, aim.pinned) else {
             return WriteEnd::Done(ok);
         };
 
         loop {
-            let rev_before_prompt = this.read_revision.with(|r| *r);
             let lang = i18n::current();
             let answer = ui::ask(ui::Confirm {
                 title: tf(Key::ConfirmSetTitle, &[("label", &setting_label(id, lang))]),
-                body: effect_lines(&reviewed_effects),
+                body: review_body(&review),
                 confirm: ("apply", t(Key::Apply).into()),
                 destructive: false,
                 cancel: ("cancel", t(Key::Cancel).into()),
@@ -1563,32 +1641,16 @@ impl Store {
             }
             this.writing.set(Some(id));
 
-            // Re-check unconfirmed effects if the displayed device state changed while the
-            // confirmation dialog was open so unreviewed side effects are never applied. The
-            // monitor stays held from here through the confirmed send.
-            if this.read_revision.with(|r| *r) != rev_before_prompt {
-                let t_recheck = target.clone();
-                let recheck = blocking(move || backend().set(t_recheck.as_ref(), id, value, false)).await.map_err(|e| e.to_string());
-                let ok = matches!(recheck, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-                match this.settle(recheck, row) {
-                    None => {
-                        this.end_busy();
-                        return WriteEnd::Done(ok);
-                    }
-                    Some(new_effects) if new_effects != reviewed_effects => {
-                        this.end_busy();
-                        reviewed_effects = new_effects;
-                        continue;
-                    }
-                    Some(_) => this.writing.set(Some(id)),
-                }
-            }
-
+            // The daemon sends only the reviewed plan: if the monitor changed since, it sends
+            // nothing and returns the new plan, which is asked again.
+            let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(review.from_mode) };
             let t2 = target.clone();
-            let second = blocking(move || backend().set(t2.as_ref(), id, value, true)).await.map_err(|e| e.to_string());
+            let second = blocking(move || backend().set(t2.as_ref(), id, value, Some(&reviewed))).await.map_err(|e| e.to_string());
             let ok = matches!(second, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-            this.finish_write(second, row);
-            return WriteEnd::Done(ok);
+            match this.finish_write(second, row, aim.pinned) {
+                Some(new_review) => review = new_review,
+                None => return WriteEnd::Done(ok),
+            }
         }
     }
 
@@ -1602,7 +1664,11 @@ impl Store {
             ui::toast(Tone::Info, t(Key::ModeNotSavedHint));
             return;
         }
-        self.start_switch(SwitchRequest::Saved(mode, self.current_target()));
+        let Some((_, from_mode)) = self.current_key() else {
+            ui::toast(Tone::Danger, t(Key::ModeChanged));
+            return;
+        };
+        self.start_switch(SwitchRequest::Saved(mode, self.current_target(), from_mode));
     }
 
     /// Apply an import's or restore's copy of the mode on screen ("Apply now?" answered yes):
@@ -1637,7 +1703,7 @@ impl Store {
             return None;
         }
         match req {
-            SwitchRequest::Saved(mode, asked_on) => {
+            SwitchRequest::Saved(mode, asked_on, _) => {
                 if self.current_target() != *asked_on {
                     ui::toast(Tone::Danger, t(Key::WriteTargetChanged));
                     return None;
@@ -1672,22 +1738,22 @@ impl Store {
             return;
         };
         let mode = profile.mode;
+        let from_mode = self.starting_mode(&req);
         self.writing.set(Some("mode"));
         let (p1, t1) = (profile.clone(), target.clone());
-        let first = blocking(move || backend().switch_mode(t1.as_ref(), &p1, false)).await.map_err(|e| e.to_string());
-        let reviewed = self.settle(first, None);
+        let first = blocking(move || backend().switch_mode(t1.as_ref(), &p1, None)).await.map_err(|e| e.to_string());
+        let reviewed = self.settle(first, None, Some(from_mode));
         self.end_busy();
-        let Some(mut reviewed_effects) = reviewed else { return };
+        let Some(mut review) = reviewed else { return };
 
         loop {
-            let rev_before_prompt = self.read_revision.with(|r| *r);
             let lang = i18n::current();
             let answer = ui::ask(ui::Confirm {
                 title: tf(
                     Key::ConfirmModeTitle,
-                    &[("mode", &i18n::mode_label(mode, lang)), ("n", &reviewed_effects.len().to_string())],
+                    &[("mode", &i18n::mode_label(mode, lang)), ("n", &review.effects.len().to_string())],
                 ),
-                body: effect_lines(&reviewed_effects),
+                body: review_body(&review),
                 confirm: ("apply", t(Key::Apply).into()),
                 destructive: false,
                 cancel: ("cancel", t(Key::Cancel).into()),
@@ -1704,29 +1770,28 @@ impl Store {
                 return;
             };
             self.writing.set(Some("mode"));
-            let changed = self.read_revision.with(|r| *r) != rev_before_prompt || now_profile != profile || now_target != target;
             (profile, target) = (now_profile, now_target);
-            if changed {
-                // The device or the copy changed while the dialog was open: plan again so
-                // effects the user hasn't reviewed are never sent.
-                let (pr, tr) = (profile.clone(), target.clone());
-                let recheck = blocking(move || backend().switch_mode(tr.as_ref(), &pr, false)).await.map_err(|e| e.to_string());
-                let Some(new_effects) = self.settle(recheck, None) else {
-                    self.end_busy();
-                    return;
-                };
-                if new_effects != reviewed_effects {
-                    reviewed_effects = new_effects;
-                    self.end_busy();
-                    continue;
-                }
-                self.writing.set(Some("mode"));
-            }
+            // The daemon sends only the reviewed plan, from the mode it was reviewed in: if the
+            // monitor or the copy changed meanwhile it sends nothing and the new plan is asked.
+            let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(from_mode) };
             let (p2, t2) = (profile.clone(), target.clone());
-            let second = blocking(move || backend().switch_mode(t2.as_ref(), &p2, true)).await.map_err(|e| e.to_string());
-            self.settle(second, None);
+            let second = blocking(move || backend().switch_mode(t2.as_ref(), &p2, Some(&reviewed))).await.map_err(|e| e.to_string());
+            let again = self.settle(second, None, Some(from_mode));
             self.end_busy();
-            return;
+            match again {
+                Some(new_review) => review = new_review,
+                None => return,
+            }
+        }
+    }
+
+    /// The picture mode a switch request starts from: the offer's own mode (it applies in
+    /// place), or the mode on screen when a saved copy was asked for. Fixed at the request, never
+    /// recomputed from later reads.
+    fn starting_mode(&self, req: &SwitchRequest) -> &'static str {
+        match req {
+            SwitchRequest::Offer(o) => o.mode,
+            SwitchRequest::Saved(_, _, from_mode) => from_mode,
         }
     }
 

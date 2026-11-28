@@ -8,7 +8,7 @@ use moncontrol_daemon::{
     DaemonPlanOutcome, IpcStartError, PlanExecResult,
 };
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::Refusal;
+use moncontrol_protocol::plan::{Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
@@ -106,13 +106,13 @@ pub trait DeviceBackend: Send + Sync + 'static {
         target: Option<&DeviceTarget>,
         id: &str,
         value: i32,
-        confirm: bool,
+        reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError>;
     fn switch_mode(
         &self,
         target: Option<&DeviceTarget>,
         profile: &ModeProfile,
-        confirm: bool,
+        reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError>;
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError>;
     /// Whether this backend's reads are a real monitor whose current mode the store may back up
@@ -263,13 +263,13 @@ impl DeviceBackend for DaemonBackend {
         target: Option<&DeviceTarget>,
         id: &str,
         value: i32,
-        confirm: bool,
+        reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError> {
         let path = target.map(|t| t.path.as_str());
         let serial = target.and_then(|t| t.serial.as_deref());
         let outcome = self
             .handle()?
-            .plan_set(path, serial, id, value, confirm, true)?;
+            .plan_set(path, serial, id, value, reviewed.is_some(), reviewed.copied(), true)?;
         outcome_from_daemon(outcome)
     }
 
@@ -277,13 +277,18 @@ impl DeviceBackend for DaemonBackend {
         &self,
         target: Option<&DeviceTarget>,
         profile: &ModeProfile,
-        confirm: bool,
+        reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError> {
         let path = target.map(|t| t.path.as_str());
         let serial = target.and_then(|t| t.serial.as_deref());
-        let outcome = self
-            .handle()?
-            .plan_switch_mode(path, serial, profile.clone(), confirm, true)?;
+        let outcome = self.handle()?.plan_switch_mode(
+            path,
+            serial,
+            profile.clone(),
+            reviewed.is_some(),
+            reviewed.copied(),
+            true,
+        )?;
         outcome_from_daemon(outcome)
     }
 
@@ -412,7 +417,7 @@ pub fn demo_write_feedback() -> Option<String> {
 #[cfg(debug_assertions)]
 mod demo {
     use super::*;
-    use moncontrol_protocol::plan::Context;
+    use moncontrol_protocol::plan::{Confirmation, Context};
 
     pub struct DemoBackend {
         state: Mutex<(Vec<u8>, Vec<u8>)>,
@@ -467,7 +472,11 @@ mod demo {
         }
 
         fn snapshot(&self) -> DeviceRead {
-            let (values, status) = self.state.lock().expect("demo state").clone();
+            self.read_of(&self.state.lock().expect("demo state"))
+        }
+
+        fn read_of(&self, state: &(Vec<u8>, Vec<u8>)) -> DeviceRead {
+            let (values, status) = state.clone();
             DeviceRead {
                 path: "demo".into(),
                 serial: Some("DEMO".into()),
@@ -483,12 +492,20 @@ mod demo {
             Context { hdr_active: Some(self.hdr) }
         }
 
-        fn apply(&self, plan: moncontrol_protocol::Plan) -> WriteOutcome {
+        /// Plan from the current state, compare, update and build the returned read under one
+        /// lock, so a concurrent write can't land in between and be overwritten.
+        fn plan_and_apply(
+            &self,
+            plan: impl FnOnce(&[u8], &[u8], Context) -> Result<moncontrol_protocol::Plan, Refusal>,
+        ) -> Result<WriteOutcome, DeviceError> {
+            self.write_gate()?;
+            let mut state = self.state.lock().expect("demo state");
+            let plan = plan(&state.0, &state.1, self.ctx())?;
             if plan.wire_changes.is_empty() {
-                return WriteOutcome::NoChange(self.snapshot());
+                return Ok(WriteOutcome::NoChange(self.read_of(&state)));
             }
-            self.state.lock().expect("demo state").0 = plan.expected_values.clone();
-            WriteOutcome::Applied(self.snapshot())
+            state.0 = plan.expected_values;
+            Ok(WriteOutcome::Applied(self.read_of(&state)))
         }
     }
 
@@ -497,15 +514,13 @@ mod demo {
             self.wait();
             Ok(self.snapshot())
         }
-        fn set(&self, _: Option<&DeviceTarget>, id: &str, value: i32, confirm: bool) -> Result<WriteOutcome, DeviceError> {
-            self.write_gate()?;
-            let (v, s) = self.state.lock().expect("demo state").clone();
-            Ok(self.apply(ModelId::Mpg322urQdOledX24.plan_set(&v, &s, self.ctx(), id, value, confirm)?))
+        fn set(&self, _: Option<&DeviceTarget>, id: &str, value: i32, reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
+            let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
+            self.plan_and_apply(|v, s, ctx| ModelId::Mpg322urQdOledX24.plan_set_with(v, s, ctx, id, value, confirmation))
         }
-        fn switch_mode(&self, _: Option<&DeviceTarget>, profile: &ModeProfile, confirm: bool) -> Result<WriteOutcome, DeviceError> {
-            self.write_gate()?;
-            let (v, s) = self.state.lock().expect("demo state").clone();
-            Ok(self.apply(ModelId::Mpg322urQdOledX24.plan_switch_mode(&v, &s, self.ctx(), profile, confirm)?))
+        fn switch_mode(&self, _: Option<&DeviceTarget>, profile: &ModeProfile, reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
+            let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
+            self.plan_and_apply(|v, s, ctx| ModelId::Mpg322urQdOledX24.plan_switch_mode_with(v, s, ctx, profile, confirmation))
         }
         fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> {
             Ok(())
