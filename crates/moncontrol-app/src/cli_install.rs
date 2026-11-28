@@ -16,6 +16,7 @@ use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 /// Environment variable overriding bundled CLI binary discovery.
 pub const ENV_CLI_BIN: &str = "MONCONTROL_CLI_BIN";
@@ -32,6 +33,13 @@ pub enum CliInstallStatus {
         target: PathBuf,
     },
     Installed {
+        source: PathBuf,
+        target: PathBuf,
+        on_path: bool,
+    },
+    /// A MonControl-managed copy that differs from the CLI bundled with this app (`source`);
+    /// Update reinstalls it.
+    UpdateAvailable {
         source: PathBuf,
         target: PathBuf,
         on_path: bool,
@@ -150,8 +158,49 @@ pub fn find_cli_binary_with(
     None
 }
 
+/// The installer the Preferences page drives; tests replace it with a fake.
+pub trait CliInstaller: Send + Sync {
+    fn status(&self) -> CliInstallStatus;
+    fn install(&self) -> Result<CliInstallStatus, CliInstallError>;
+    fn uninstall(&self) -> Result<(), CliInstallError>;
+}
+
+static INSTALLER: RwLock<Option<Arc<dyn CliInstaller>>> = RwLock::new(None);
+
+/// Replace the CLI installer for the whole process (tests use a fake one).
+pub fn set_installer(installer: Arc<dyn CliInstaller>) {
+    *INSTALLER.write().expect("installer lock") = Some(installer);
+}
+
+fn installer_override() -> Option<Arc<dyn CliInstaller>> {
+    INSTALLER.read().expect("installer lock").clone()
+}
+
 /// Inspect the current user-space CLI installation state.
 pub fn status() -> CliInstallStatus {
+    match installer_override() {
+        Some(i) => i.status(),
+        None => real_status(),
+    }
+}
+
+/// Install the `moncontrol` CLI into the user-space bin directory.
+pub fn install() -> Result<CliInstallStatus, CliInstallError> {
+    match installer_override() {
+        Some(i) => i.install(),
+        None => real_install(),
+    }
+}
+
+/// Remove a MonControl-managed CLI installation, refusing to touch foreign files.
+pub fn uninstall() -> Result<(), CliInstallError> {
+    match installer_override() {
+        Some(i) => i.uninstall(),
+        None => real_uninstall(),
+    }
+}
+
+fn real_status() -> CliInstallStatus {
     let source = find_cli_binary();
     #[cfg(unix)]
     {
@@ -186,8 +235,7 @@ pub fn status() -> CliInstallStatus {
     }
 }
 
-/// Install the `moncontrol` CLI into the user-space bin directory.
-pub fn install() -> Result<CliInstallStatus, CliInstallError> {
+fn real_install() -> Result<CliInstallStatus, CliInstallError> {
     let source = find_cli_binary();
     #[cfg(unix)]
     {
@@ -208,8 +256,7 @@ pub fn install() -> Result<CliInstallStatus, CliInstallError> {
     }
 }
 
-/// Remove a MonControl-managed CLI installation, refusing to touch foreign files.
-pub fn uninstall() -> Result<(), CliInstallError> {
+fn real_uninstall() -> Result<(), CliInstallError> {
     #[cfg(unix)]
     {
         let home = std::env::var_os("HOME")
@@ -386,10 +433,14 @@ pub fn status_unix(
                 // Dangling managed symlink: offer reinstall to repair it atomically.
                 return CliInstallStatus::NotInstalled { source, target };
             }
-            CliInstallStatus::Installed {
-                source: resolved,
-                target,
-                on_path: is_dir_on_path_unix(&bin_dir, path_env),
+            let on_path = is_dir_on_path_unix(&bin_dir, path_env);
+            match source.filter(|s| s.is_file()) {
+                Some(source)
+                    if !paths_match_unix(&resolved, &source) && differs_from_bundled(&resolved, &source) =>
+                {
+                    CliInstallStatus::UpdateAvailable { source, target, on_path }
+                }
+                _ => CliInstallStatus::Installed { source: resolved, target, on_path },
             }
         }
     }
@@ -526,7 +577,22 @@ fn validate_path_reg_type(reg_type: RegPathType) -> Result<RegPathType, CliInsta
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+/// Whether `installed` is a different file from `bundled`: lengths first, contents (hash) only
+/// when the lengths match. An unreadable bundled file can't be told apart, so it is not different.
+fn differs_from_bundled(installed: &Path, bundled: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (std::fs::metadata(installed), std::fs::metadata(bundled)) else {
+        return false;
+    };
+    if a.len() != b.len() {
+        return true;
+    }
+    match (fnv1a_128_file(installed), fnv1a_128_file(bundled)) {
+        (Ok(x), Ok(y)) => x != y,
+        (Err(_), Ok(_)) => true,
+        _ => false,
+    }
+}
+
 fn fnv1a_128_file(path: &Path) -> Result<(u64, String), CliInstallError> {
     const OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
     const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
@@ -670,10 +736,12 @@ pub fn status_windows(
             if !is_managed_windows_exe(&target, &meta) {
                 return CliInstallStatus::Conflict { target };
             }
-            CliInstallStatus::Installed {
-                source: meta.source,
-                target,
-                on_path: is_dir_on_windows_path(&bin_dir.to_string_lossy(), path_env),
+            let on_path = is_dir_on_windows_path(&bin_dir.to_string_lossy(), path_env);
+            match source.filter(|s| s.is_file()) {
+                Some(source) if differs_from_bundled(&target, &source) => {
+                    CliInstallStatus::UpdateAvailable { source, target, on_path }
+                }
+                _ => CliInstallStatus::Installed { source: meta.source, target, on_path },
             }
         }
     }
@@ -1245,6 +1313,93 @@ mod tests {
             *self.entry.borrow_mut() = Some((value.to_owned(), reg_type));
             Ok(())
         }
+    }
+
+    #[test]
+    fn windows_stale_managed_copy_is_an_update_until_reinstalled() {
+        let dir = TestDir::new("win-update");
+        let local_app_data = dir.0.join("LocalAppData");
+        let target = local_app_data.join("MonControl").join("bin").join("moncontrol.exe");
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.0.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let src_v1 = write("v1.exe", b"MZ-moncontrol-cli-v1");
+        let src_v2 = write("v2.exe", b"MZ-moncontrol-cli-v2-updated");
+        let src_same_len = write("same-len.exe", b"MZ-moncontrol-cli-v9");
+        let store = MockWindowsPathStore::new(Some((r"C:\Windows\System32", RegPathType::Sz)));
+        install_windows_with_store(Some(src_v1.clone()), &local_app_data, &store).expect("install v1");
+        let path = store.entry.borrow().clone().unwrap().0;
+
+        assert!(matches!(
+            status_windows(Some(src_v1.clone()), &local_app_data, Some(&path)),
+            CliInstallStatus::Installed { on_path: true, .. }
+        ));
+        for src in [&src_v2, &src_same_len] {
+            assert_eq!(
+                status_windows(Some(src.clone()), &local_app_data, Some(&path)),
+                CliInstallStatus::UpdateAvailable { source: src.clone(), target: target.clone(), on_path: true }
+            );
+        }
+        assert!(matches!(
+            status_windows(None, &local_app_data, Some(&path)),
+            CliInstallStatus::Installed { .. }
+        ));
+
+        install_windows_with_store(Some(src_v2.clone()), &local_app_data, &store).expect("update");
+        assert_eq!(std::fs::read(&target).unwrap(), b"MZ-moncontrol-cli-v2-updated");
+        assert!(matches!(
+            status_windows(Some(src_v2), &local_app_data, Some(&path)),
+            CliInstallStatus::Installed { .. }
+        ));
+
+        std::fs::write(&target, b"USER-CUSTOM-BINARY").unwrap();
+        assert_eq!(
+            status_windows(Some(src_v1), &local_app_data, Some(&path)),
+            CliInstallStatus::Conflict { target }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_link_to_an_old_bundle_is_an_update_until_repointed() {
+        let dir = TestDir::new("unix-update");
+        let home = dir.0.join("home");
+        let target = home.join(".local/bin/moncontrol");
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.0.join(name).join("moncontrol");
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let old_bundle = write("old", b"cli-v1");
+        let new_bundle = write("new", b"cli-v2-updated");
+        let copy_of_old = write("copy", b"cli-v1");
+        install_unix(Some(old_bundle.clone()), &home, None).expect("install old");
+
+        assert_eq!(
+            status_unix(Some(new_bundle.clone()), &home, None),
+            CliInstallStatus::UpdateAvailable { source: new_bundle.clone(), target: target.clone(), on_path: false }
+        );
+        assert!(matches!(
+            status_unix(Some(copy_of_old), &home, None),
+            CliInstallStatus::Installed { .. }
+        ));
+        assert!(matches!(
+            status_unix(Some(old_bundle), &home, None),
+            CliInstallStatus::Installed { .. }
+        ));
+
+        install_unix(Some(new_bundle.clone()), &home, None).expect("repoint");
+        assert_eq!(
+            std::fs::canonicalize(&target).unwrap(),
+            std::fs::canonicalize(&new_bundle).unwrap()
+        );
+        assert!(matches!(
+            status_unix(Some(new_bundle), &home, None),
+            CliInstallStatus::Installed { .. }
+        ));
     }
 
     #[test]

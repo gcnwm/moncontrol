@@ -44,6 +44,13 @@ Write-feedback screenshots: `MONCONTROL_DEMO_LATENCY_MS=3000 [MONCONTROL_DEMO_FA
 on macOS), so it changes the user's saved page, groups and profiles; prefer headless tests and
 `nsh test`.
 
+## CLI install (`src/cli_install.rs`)
+
+A managed `moncontrol` copy or link that differs from the bundled CLI reports `UpdateAvailable`
+(Preferences shows Update, which runs the normal install): after an app upgrade the IPC protocol
+version of a stale copy no longer matches the daemon's, so it would be rejected. Tests swap the
+installer with `set_installer`.
+
 ## Layout (main window)
 
 - The sidebar mirrors the monitor's OSD: Overview (usage, Panel Protect, all OLED Care settings),

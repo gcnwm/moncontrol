@@ -181,6 +181,9 @@ keys! {
     CliStatusConflict => "目标位置 {target} 已存在其他文件，未做修改", "Another file already exists at {target} and was left untouched";
     CliPathHint => "提示：请将 {dir} 加入 PATH 后再在终端运行 moncontrol。", "Tip: add {dir} to your PATH to run moncontrol from any terminal.";
     CliInstalledToast => "已安装命令行工具到 {target}", "Installed moncontrol CLI at {target}";
+    CliStatusUpdateAvailable => "{target} 处的 moncontrol 命令已过期，无法与此版本的 MonControl 配合使用。", "The moncontrol command at {target} is out of date and won't work with this version of MonControl.";
+    CliUpdate => "更新", "Update";
+    CliUpdatedToast => "已更新 {target} 处的 moncontrol 命令", "Updated the moncontrol command at {target}";
     CliUninstalledToast => "已卸载命令行工具", "Uninstalled moncontrol CLI";
     NavMonitor => "显示器", "Monitor";
     CatAiNavigator => "AI 导航", "AI Navigator";
