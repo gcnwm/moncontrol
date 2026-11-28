@@ -35,8 +35,10 @@ research/                       (gitignored, NAS-synced) RE artefacts, golden ve
 | `moncontrol-cli` | Yes | Optional | Parser, direct fake-backend, and real-IPC tests offline; live cmds need device. |
 | `moncontrol-app` | Yes | No (via daemon) | Headless flows, reminder/notification, and CLI installer tests (`tests/app.rs`). |
 
-`moncontrol-protocol` is the safety core. Everything else only calls `ModelId` methods (`snapshot`,
-`plan_set`, `plan_switch_mode`, `verify`, `capture_profile`); CLI and app never import
+`moncontrol-protocol` is the safety core. Everything else only calls `ModelId` methods: the planners
+and readers (`snapshot`, `plan_set`, `plan_switch_mode`, `verify`, `capture_profile`) and pure model
+metadata (`catalog`, `picture_modes`, `recognized_mode`, `mode_scoped_settings`, `disabled_in_hdr`,
+`parent_gates`, `profile_value_pointer` / `profile_field_pointer`). CLI and app never import
 `models::mpg322ur_x24`. Adding a model: implement `models::<name>/`, register a `ModelInfo` row,
 and add one match arm per `ModelId` method.
 
@@ -48,7 +50,7 @@ Every change to write planning must preserve all seven invariants (read `plan.rs
 1. **Two identical snapshots before planning.** `read_stable` reads values+status twice and requires equality.
 2. **Only the model's catalog is writable** (`ModelId::catalog` / `settings::SETTINGS`). Each entry has an evidence-backed `Domain`. Anything unlisted (input source, KVM, PBP, Type-C charging, presence sensing, hotkeys, OSD rotate, reserved bytes) is read-only.
 3. **Refuse when HDR is on or unknown.** Planners require `ctx.hdr_active == Some(false)` and status agreement (`hdr_from_status`).
-4. **Interlock review, then byte-level review.** Run `behavior::update_behavior`, then inspect `wire_changes`: no byte in `PROTECTED_OFFSETS` may change, and any side effect requires `confirm_side_effects`. Only `plan_switch_mode` may change offset 71 (from a stored profile, always confirmed).
+4. **Interlock review, then byte-level review.** Run `behavior::update_behavior`, then inspect `wire_changes`: no byte in `PROTECTED_OFFSETS` may change, and any side effect requires `confirm_side_effects`. Only `plan_switch_mode` may change offset 71 (from a stored profile, always confirmed). A mode switch starts from the live device state and takes from the profile only the mode-scoped picture settings (`settings::MODE_SCOPED`: brightness, contrast, sharpness, image enhancement, color temperature + custom RGB, low blue light, saturation, six-axis, gamma) plus offset 71; every other byte keeps the device's raw value, and a field the profile stored unobserved (`enabled=false`) keeps the device's value.
 5. **No two-step writes.** If `pre_send_sync` requests a preliminary write, refuse (`PreliminaryWriteRequired`).
 6. **Re-read and verify after sending.** `Monitor::apply` writes, waits, re-reads stably, and runs `ModelId::verify`.
 7. **No raw bytes from the UI.** The app's device layer only calls planners; never add a raw-byte path.
@@ -91,3 +93,10 @@ Never hand-edit golden expectations; regenerate via the oracle if behavior inten
 - No I/O in `moncontrol-protocol` (`std::fs`, `hidapi`, network belong outside it).
 - Writes default to dry run (`--apply` in CLI; confirmation for side effects in app).
 - `research/` is evidence, not source — never import from it in production crate code.
+- Widening a `Domain` or admitting a setting needs evidence: an OSD read-back via `moncontrol show`
+  plus a verified `--apply` write, recorded in `research/docs/GI_PARITY.md` and cited in a comment on
+  the `settings.rs` entry (e.g. Saturation `0..=100`, 2026-11-28).
+- Operator-confirmed OSD facts (category, order, names, HDR-disabled items) decide the app's layout;
+  the protocol catalog decides domains, writability and interlocks.
+- Follow-up work is tracked as GitHub issues (`gh issue list`); hardware-dependent issues need a
+  capture or a device test before code.

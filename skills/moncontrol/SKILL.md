@@ -58,7 +58,7 @@ Never include `--apply` when reading or previewing settings.
 - **Never add `--apply`** unless the user explicitly asked to apply a change to the monitor.
 - **Never pass `--confirm` automatically.** If `set` or `mode` exits with code `3` and `error.refusal.code == "needs_confirmation"`, read `error.effects`, display every side effect (`<id>: <from> -> <to>`) to the user, and ask for explicit confirmation before re-running with `--confirm` (plus `--apply` only if the user asked to apply).
 - **Never bypass safety refusals** (`hdr_active`, `blocked`, `not_available`, `protected_field_touched`, `preliminary_write_required`, `out_of_domain`, `mode_unavailable`, `wrong_model`). Report the refusal reason to the user and stop.
-- **Never invoke Panel Protect maintenance or raw HID byte commands.** Blocked settings (`input_source`, `type_c_pd_charge`, `kvm_upstream`, `pbp`, `presence_sensing`, `mode` via single-byte `set`) are read-only; picture mode changes must go through `moncontrol mode <mode> --gi <file>` with explicit user confirmation.
+- **Never invoke Panel Protect maintenance or raw HID byte commands.** Blocked settings (`input_source`, `type_c_pd_charge`, `kvm_upstream`, `pbp`, `presence_sensing`, `mode` via single-byte `set`) are read-only; picture mode changes must go through `moncontrol mode <mode> --gi <file>` with explicit user confirmation. A mode switch applies only that mode's picture settings (brightness, contrast, sharpness, image enhancement, color temperature and its RGB, low blue light, saturation, six-axis, gamma); other settings stay as the monitor has them.
 
 ## 5. Exit Codes & Verification Mismatches
 
