@@ -65,7 +65,7 @@ installer with `set_installer`.
   disables it), greyed with "Not
   available while HDR is on."; there is no HDR banner. HDR Brightness sits under DisplayHDR on
   the Gaming page (`osd::HDR_DISCLOSURES`), present only while HDR is on and writable under EOTF Boost too.
-  After a read-back mismatch the store reads the monitor again once, 1.5 s later.
+  After a read-back mismatch, or when a write or switch leaves the monitor unreadable (it can re-enumerate on USB), the store runs one recovery schedule of reads only (at about 1, 3, 7 and 15 s) that keeps the last values, disables writes while the screen is stale, ends at the first good read and gives up with the normal failure.
 - Mode tabs switch on click (arrow keys do nothing on purpose; the switch dialog is the one
   confirmation).
 

@@ -131,6 +131,10 @@ struct FakeBackend {
     /// `transient_status_once`, that outcome's read also has DisplayHDR unavailable (status 26).
     mismatch_once: Mutex<Option<Vec<usize>>>,
     transient_status_once: AtomicBool,
+    /// While above zero, `read` counts it down and fails with `NotFound` (the monitor re-enumerating).
+    read_failures: AtomicUsize,
+    /// The next `set` / `switch_mode` applies its plan, then fails with `Unverified`.
+    unverified_once: AtomicBool,
 }
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
@@ -172,6 +176,8 @@ impl FakeBackend {
             calls: Mutex::new(Vec::new()),
             mismatch_once: Mutex::new(None),
             transient_status_once: AtomicBool::new(false),
+            read_failures: AtomicUsize::new(0),
+            unverified_once: AtomicBool::new(false),
         }
     }
     fn set_hdr(&self, on: bool) {
@@ -290,11 +296,25 @@ impl FakeBackend {
         }
         WriteOutcome::Applied(self.snapshot())
     }
+    fn apply_checked(&self, plan: moncontrol_protocol::Plan) -> Result<WriteOutcome, DeviceError> {
+        let outcome = self.apply(plan);
+        if self.unverified_once.swap(false, Ordering::SeqCst) {
+            return Err(DeviceError::Unverified("read-back failed".into()));
+        }
+        Ok(outcome)
+    }
+    fn read_count(&self) -> usize {
+        self.calls.lock().unwrap().iter().filter(|c| **c == "read").count()
+    }
 }
 
 impl DeviceBackend for FakeBackend {
     fn read(&self) -> Result<DeviceRead, DeviceError> {
         self.calls.lock().unwrap().push("read");
+        if self.read_failures.load(Ordering::SeqCst) > 0 {
+            self.read_failures.fetch_sub(1, Ordering::SeqCst);
+            return Err(DeviceError::NotFound);
+        }
         let gate = self.read_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.wait_inside();
@@ -323,7 +343,7 @@ impl DeviceBackend for FakeBackend {
         let (v, s) = self.state.lock().unwrap().clone();
         let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
         let plan = MODEL.plan_set_with(&v, &s, self.ctx(), id, value, confirmation)?;
-        Ok(self.apply(plan))
+        self.apply_checked(plan)
     }
     fn switch_mode(
         &self,
@@ -335,7 +355,7 @@ impl DeviceBackend for FakeBackend {
         let (v, s) = self.state.lock().unwrap().clone();
         let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
         let plan = MODEL.plan_switch_mode_with(&v, &s, self.ctx(), profile, confirmation)?;
-        Ok(self.apply(plan))
+        self.apply_checked(plan)
     }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError> {
         let gate = self.protect_gate.lock().unwrap().clone();
@@ -2393,6 +2413,45 @@ fn a_mismatch_on_display_hdr_keeps_the_row_enabled_and_shows_the_new_value() -> 
     assert_eq!(app.screen().count(&format!("id:display_hdr >> text:{DISPLAY_HDR_OFF_REASON}"))?, 0, "{}", shot(&app));
     assert!(!app.screen().accessibility_state(DISPLAY_HDR_CONTROL)?.disabled, "{}", shot(&app));
     app.wait_for(PEAK_1000)?;
+    assert_eq!(backend.write_count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_write_whose_monitor_reconnects_recovers_without_a_focus_change() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    backend.unverified_once.store(true, Ordering::SeqCst);
+    backend.read_failures.store(2, Ordering::SeqCst);
+    let reads_before = backend.read_count();
+    pick_peak_1000(&mut app)?;
+    app.idle(Duration::from_millis(600))?;
+    assert_eq!(app.screen().count("text:No supported monitor found")?, 0, "{}", shot(&app));
+    assert!(app.screen().accessibility_state(DISPLAY_HDR_CONTROL)?.disabled, "{}", shot(&app));
+    app.wait_until("the recovery reads the monitor again", Duration::from_secs(10), |s| {
+        s.accessibility_state(DISPLAY_HDR_CONTROL).map(|a| a.disabled) == Ok(false) && s.count(PEAK_1000).unwrap_or(0) > 0
+    })?;
+    assert_eq!(device_value(&backend, "display_hdr"), 1);
+    assert_eq!(app.screen().count("id:display_hdr >> text:Couldn't change this")?, 0, "{}", shot(&app));
+    assert_eq!(backend.write_count(), 1);
+    assert_eq!(backend.read_count() - reads_before, 3);
+    Ok(())
+}
+
+#[test]
+fn the_recovery_schedule_stops_after_a_success_and_does_not_stack() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    backend.emit_updates.store(true, Ordering::SeqCst);
+    backend.unverified_once.store(true, Ordering::SeqCst);
+    backend.read_failures.store(1, Ordering::SeqCst);
+    let reads_before = backend.read_count();
+    pick_peak_1000(&mut app)?;
+    app.wait_until("the row is enabled with the new value", Duration::from_secs(6), |s| {
+        s.accessibility_state(DISPLAY_HDR_CONTROL).map(|a| a.disabled) == Ok(false) && s.count(PEAK_1000).unwrap_or(0) > 0
+    })?;
+    app.idle(Duration::from_millis(4500))?;
+    assert_eq!(backend.read_count() - reads_before, 2);
     assert_eq!(backend.write_count(), 1);
     Ok(())
 }
