@@ -1,6 +1,7 @@
 //! The app's styled component layer. Features compose these; they never import controls from
 //! `nsh_base` or write colors, radii, paddings or font sizes.
 
+pub mod busy;
 pub mod button;
 pub mod checkbox;
 pub mod color_field;
@@ -26,6 +27,7 @@ pub mod toast;
 pub mod tokens;
 pub mod tooltip;
 
+pub use busy::{busy_overlay, spinner_slot, value_readout};
 pub use button::{btn, btn_with, Size, Variant};
 pub use color_field::{color_field, ColorLabels};
 pub use dialog::{ask, show_choices, ChoiceDialog, Confirm};
@@ -38,10 +40,10 @@ pub use icon_choice::{icon_choice, IconOption};
 pub use menu::{more_menu, MenuEntry};
 pub use nav::{nav, nav_button, NavEntry};
 pub use number_field::number_field;
-pub use layout::{badge, banner, empty, row, separator, skeleton, spinner, surface, BadgeVariant, BannerVariant};
+pub use layout::{badge, banner, empty, row, row_with_error, separator, skeleton, spinner, surface, BadgeVariant, BannerVariant};
 pub use segmented::{segmented, SegOption};
 pub use select::{choice_select, Choice};
 pub use slider::value_slider;
-pub use switch::toggle_switch;
+pub use switch::{toggle_switch, toggle_switch_with};
 pub use tab_strip::{tab_strip, TabItem};
-pub use toast::{show as toast, toast_host, Tone};
+pub use toast::{show as toast, show_besides_row as toast_besides_row, toast_host, Host as ToastHost, Tone};

@@ -61,6 +61,8 @@ keys! {
     WrongModel => "该配置属于其他型号", "That profile is for another model";
     Mismatch => "已发送，但读回有 {n} 处与预期不同", "Sent, but {n} values read back differently";
     Communicating => "正在与显示器通信", "Talking to the monitor…";
+    RowWriteFailed => "未能更改。{reason}", "Couldn't change this. {reason}";
+    WriteTargetChanged => "显示器或其画面模式已变化，所以未发送该更改。", "The monitor or its picture mode changed, so that change wasn't sent.";
     SaveFailed => "保存失败：存储空间不足", "Couldn't save: storage is full";
     CleanScreen => "屏幕清洁", "Clean screen";
     OpenApp => "打开主程序", "Open MonControl";

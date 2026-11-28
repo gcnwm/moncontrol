@@ -300,6 +300,19 @@ fn slot_ids(n: i32) -> (&'static str, &'static str) {
     }
 }
 
+/// The settings the timer row's spinner follows: the duration and the four slots' times.
+const TIMER_IDS: [&str; 9] = [
+    "alarm_clock_preset",
+    "alarm_clock_min_1",
+    "alarm_clock_sec_1",
+    "alarm_clock_min_2",
+    "alarm_clock_sec_2",
+    "alarm_clock_min_3",
+    "alarm_clock_sec_3",
+    "alarm_clock_min_4",
+    "alarm_clock_sec_4",
+];
+
 /// The timer's duration: one of its four slots (each labelled with its time), and under it the
 /// command that edits the four together.
 fn duration_row() -> AnyElement {
@@ -319,14 +332,11 @@ fn duration_row() -> AnyElement {
             view()
                 .items_end()
                 .gap(px(ui::tokens::S1))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(ui::tokens::S2))
-                        .child(when(move || s.writing() == Some(id) || s.writing().is_some_and(|w| w.starts_with("alarm_clock_")), ui::spinner))
-                        .child(control),
-                )
+                .child(ui::busy_overlay(
+                    move || TIMER_IDS.iter().any(|id| s.row_writing(id)),
+                    crate::controls::communicating,
+                    control,
+                ))
                 .child(ui::btn_with(
                     || SharedString::from(t(Key::EditDurations)),
                     Variant::Ghost,

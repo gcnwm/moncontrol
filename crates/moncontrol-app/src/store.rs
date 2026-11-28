@@ -91,6 +91,16 @@ pub struct Store {
     busy: Signal<bool>,
     /// A setting id whose write is in flight (row spinner).
     writing: Signal<Option<&'static str>>,
+    /// The value the user asked for, per setting, from the request until its write flow ends:
+    /// what the controls show meanwhile ([`Store::shown_value`]).
+    optimistic: Signal<BTreeMap<&'static str, i32>>,
+    /// Which write flow (ticket) owns each optimistic value.
+    optimistic_owner: Stored<BTreeMap<&'static str, u64>>,
+    ticket_seq: Stored<u64>,
+    /// Why the last write of a setting failed, until its next write is requested.
+    row_errors: Signal<BTreeMap<&'static str, String>>,
+    /// Setting write flows (one `set_setting`, one `run_settings`) from request to end.
+    write_flows: Stored<u32>,
     error: Signal<Option<DeviceError>>,
     profiles: Signal<Profiles>,
     /// The current mode's settings as of the latest trusted live read in this session (never
@@ -153,6 +163,11 @@ impl Store {
             loaded: signal(false),
             busy: signal(false),
             writing: signal(None),
+            optimistic: signal(BTreeMap::new()),
+            optimistic_owner: stored(BTreeMap::new()),
+            ticket_seq: stored(0),
+            row_errors: signal(BTreeMap::new()),
+            write_flows: stored(0),
             error: signal(None),
             profiles: signal(profiles),
             live: signal(None),
@@ -472,6 +487,36 @@ impl Future for WaitTurn {
     }
 }
 
+/// What a write was asked for: the displayed monitor, and for a mode-scoped setting the mode on
+/// screen. A write that waited is sent only while it still holds.
+#[derive(Clone, PartialEq)]
+struct WriteAim {
+    target: Option<DeviceTarget>,
+    mode: Option<&'static str>,
+}
+
+/// Why a request that waited is not sent.
+enum Gone {
+    Superseded,
+    Retargeted,
+}
+
+/// How [`Store::write_after_begin`] ended (the monitor is released in every case).
+enum WriteEnd {
+    Done(bool),
+    Superseded,
+    Stopped,
+}
+
+impl From<Gone> for WriteEnd {
+    fn from(g: Gone) -> Self {
+        match g {
+            Gone::Superseded => WriteEnd::Superseded,
+            Gone::Retargeted => WriteEnd::Stopped,
+        }
+    }
+}
+
 /// What a mode switch applies: the mode's saved copy, or an offer from an import or restore.
 #[derive(Debug, Clone)]
 enum SwitchRequest {
@@ -497,6 +542,19 @@ impl Store {
     }
     pub fn writing(&self) -> Option<&'static str> {
         self.writing.get()
+    }
+    /// What a control of `id` shows: the value the user asked for while its write is under way,
+    /// else the monitor's. Availability and gates keep reading [`Store::value`].
+    pub fn shown_value(&self, id: &str) -> Option<i32> {
+        self.optimistic.with(|m| m.get(id).copied()).or_else(|| self.value(id))
+    }
+    /// A write of `id` is requested or in flight.
+    pub fn row_writing(&self, id: &str) -> bool {
+        self.optimistic.with(|m| m.contains_key(id))
+    }
+    /// Why the last write of `id` failed.
+    pub fn row_error(&self, id: &str) -> Option<String> {
+        self.row_errors.with(|m| m.get(id).cloned())
     }
     pub fn error(&self) -> Option<DeviceError> {
         self.error.get()
@@ -1196,7 +1254,8 @@ impl Store {
         });
     }
 
-    fn begin_write(&self) -> bool {
+    /// Hold the monitor for a write now, or tell the user it is busy (Panel Protect doesn't wait).
+    fn try_begin_write(&self) -> bool {
         if self.busy.get_untracked() {
             ui::toast(Tone::Info, t(Key::Communicating));
             return false;
@@ -1209,45 +1268,180 @@ impl Store {
         true
     }
 
-    fn finish_write(&self, result: Result<Result<WriteOutcome, DeviceError>, String>) -> Option<Vec<Effect>> {
-        let needs = self.settle(result);
+    /// Wait for the monitor's turn (a read in flight finishes first) and hold it for a write;
+    /// false (nothing held) when writes are off.
+    async fn begin_write(self) -> bool {
+        self.take_turn().await;
+        if let Some(reason) = untracked(|| self.write_block()) {
+            ui::toast(Tone::Danger, reason);
+            self.end_busy();
+            return false;
+        }
+        true
+    }
+
+    fn finish_write(&self, result: Result<Result<WriteOutcome, DeviceError>, String>, row: Option<(&'static str, u64)>) -> Option<Vec<Effect>> {
+        let needs = self.settle(result, row);
         self.end_busy();
         needs
     }
 
-    /// Take in a write call's outcome (read-back, error toast); the effects it needs confirmed,
-    /// if that is why it stopped. Leaves `busy` to the caller.
-    fn settle(&self, result: Result<Result<WriteOutcome, DeviceError>, String>) -> Option<Vec<Effect>> {
+    /// `value` is asked for `id`: the controls show it from now on, and a failure shown on the
+    /// row is forgotten. The ticket marks the flow that owns it.
+    fn expect(&self, id: &'static str, value: i32) -> u64 {
+        let ticket = self.ticket_seq.with(|n| {
+            *n += 1;
+            *n
+        });
+        batch(|| {
+            self.row_errors.update(|m| {
+                m.remove(id);
+            });
+            self.optimistic_owner.with(|m| m.insert(id, ticket));
+            self.optimistic.update(|m| {
+                m.insert(id, value);
+            });
+        });
+        ticket
+    }
+
+    /// What a write of `id` asked for, as the app shows it now.
+    fn aim(&self, id: &str) -> WriteAim {
+        let mode = self.read.with_untracked(|r| {
+            r.as_ref().filter(|r| r.model.mode_scoped_settings().contains(&id)).and_then(|r| r.model.recognized_mode(&r.values))
+        });
+        WriteAim { target: self.current_target(), mode }
+    }
+
+    /// `ticket` is still the request that owns `id`'s asked value.
+    fn owns(&self, id: &str, ticket: u64) -> bool {
+        self.optimistic_owner.with(|m| m.get(id) == Some(&ticket))
+    }
+
+    /// May request `ticket` of `id`, aimed at `aim`, still be sent now (the monitor is held)? A
+    /// newer request owns it silently; a changed monitor or picture mode drops it with a toast.
+    fn still_wanted(&self, id: &'static str, ticket: u64, aim: &WriteAim) -> Result<(), Gone> {
+        if !self.owns(id, ticket) {
+            return Err(Gone::Superseded);
+        }
+        if self.aim(id) != *aim {
+            self.unexpect(id, ticket);
+            ui::toast(Tone::Info, t(Key::WriteTargetChanged));
+            return Err(Gone::Retargeted);
+        }
+        Ok(())
+    }
+
+    /// The flow `ticket` ends for `id`: the controls show the monitor's value again, unless a
+    /// newer request owns it.
+    fn unexpect(&self, id: &'static str, ticket: u64) {
+        if self.optimistic_owner.with(|m| m.get(id) == Some(&ticket)) {
+            self.optimistic_owner.with(|m| m.remove(id));
+            self.optimistic.update(|m| {
+                m.remove(id);
+            });
+        }
+    }
+
+    /// The write flow `ticket` of `id` failed with `text`: the row says so in the same update
+    /// that takes the asked value back.
+    fn fail_row(&self, id: &'static str, ticket: u64, text: String) {
+        batch(|| {
+            if self.optimistic_owner.with(|m| m.get(id) == Some(&ticket)) {
+                self.row_errors.update(|m| {
+                    m.insert(id, text);
+                });
+            }
+            self.unexpect(id, ticket);
+        });
+    }
+
+    /// Take in a write call's outcome (read-back, error toast, the row's value and error); the
+    /// effects it needs confirmed, if that is why it stopped. Leaves `busy` to the caller.
+    fn settle(&self, result: Result<Result<WriteOutcome, DeviceError>, String>, row: Option<(&'static str, u64)>) -> Option<Vec<Effect>> {
         self.writing.set(None);
         let mut needs = None;
+        let failed = |text: String| {
+            if let Some((id, ticket)) = row {
+                self.fail_row(id, ticket, text);
+            }
+        };
         match result {
-            Ok(Ok(WriteOutcome::Applied(r) | WriteOutcome::NoChange(r))) => self.accept(r),
+            Ok(Ok(WriteOutcome::Applied(r) | WriteOutcome::NoChange(r))) => batch(|| {
+                if let Some((id, ticket)) = row {
+                    self.unexpect(id, ticket);
+                }
+                self.accept(r);
+            }),
             Ok(Ok(WriteOutcome::Mismatch { read, offsets })) => {
-                self.accept(read);
-                ui::toast(Tone::Danger, tf(Key::Mismatch, &[("n", &offsets.len().to_string())]));
+                let text = tf(Key::Mismatch, &[("n", &offsets.len().to_string())]);
+                batch(|| {
+                    failed(text.clone());
+                    self.accept(read);
+                });
+                self.toast_failure(row, text);
             }
             Ok(Err(DeviceError::Refused(Refusal::NeedsConfirmation { effects, .. }))) => needs = Some(effects),
             Ok(Err(e)) => {
                 self.note_error(&e);
-                ui::toast(Tone::Danger, error_text(&e));
+                let text = error_text(&e);
+                failed(tf(Key::RowWriteFailed, &[("reason", &text)]));
+                self.toast_failure(row, text);
             }
-            Err(e) => ui::toast(Tone::Danger, e),
+            Err(e) => {
+                failed(tf(Key::RowWriteFailed, &[("reason", &e)]));
+                self.toast_failure(row, e);
+            }
         }
         needs
     }
 
+    /// A failed write's toast. When the row carries the error (a single setting's write), the main
+    /// window's row already says it, so only the tray panel shows the toast.
+    fn toast_failure(&self, row: Option<(&'static str, u64)>, text: String) {
+        if row.is_some() {
+            ui::toast_besides_row(Tone::Danger, text);
+        } else {
+            ui::toast(Tone::Danger, text);
+        }
+    }
+
+    /// A write (or a mode switch) is under way or queued.
+    fn write_in_flight(&self) -> bool {
+        self.writing.get_untracked().is_some() || self.switching.with(|s| *s) || self.write_flows.with(|n| *n > 0)
+    }
+
+    fn end_flow(&self) {
+        self.write_flows.with(|n| *n = n.saturating_sub(1));
+    }
+
     /// Write one setting. Asks first when the change has side effects, pinning the displayed
-    /// monitor identity and re-prompting if a concurrent update changed the side effects.
+    /// monitor identity and re-prompting if a concurrent update changed the side effects. The
+    /// controls show `value` from now until the flow ends. A second request while a write (or a
+    /// mode switch) is under way is dropped with a toast; one made during a read waits for its
+    /// turn.
     pub fn set_setting(&self, id: &'static str, value: i32) {
-        if !self.begin_write() {
+        if self.write_in_flight() {
+            ui::toast(Tone::Info, t(Key::Communicating));
             return;
         }
+        if let Some(reason) = untracked(|| self.write_block()) {
+            ui::toast(Tone::Danger, reason);
+            return;
+        }
+        let aim = self.aim(id);
+        let ticket = self.expect(id, value);
+        self.write_flows.with(|n| *n += 1);
         let this = *self;
         // Detached from the triggering view so a concurrent DeviceUpdated or page switch
         // never cancels an in-flight write or open confirmation dialog.
         Owner::detached().run(move || {
             spawn(async move {
-                this.write_after_begin(id, value).await;
+                if this.begin_write().await {
+                    this.write_after_begin(id, value, ticket, aim).await;
+                }
+                this.unexpect(id, ticket);
+                this.end_flow();
             });
         });
     }
@@ -1280,44 +1474,69 @@ impl Store {
     }
 
     /// `set_settings`, optionally as commit `seq` of color control `key` (dropped once a newer
-    /// commit of that control exists).
+    /// commit of that control exists). Every channel's asked value shows from the request.
     fn run_settings(&self, writes: Vec<(&'static str, i32)>, commit: Option<(&'static str, u64)>) {
         let this = *self;
+        let writes: Vec<(&'static str, i32, u64, WriteAim)> = writes
+            .into_iter()
+            .map(|(id, value)| {
+                let aim = this.aim(id);
+                (id, value, this.expect(id, value), aim)
+            })
+            .collect();
+        this.write_flows.with(|n| *n += 1);
         Owner::detached().run(move || {
             spawn(async move {
                 let superseded = || commit.is_some_and(|(key, seq)| this.color_commits.with(|m| m.get(key) != Some(&seq)));
-                for (id, value) in writes {
+                for (id, value, ticket, aim) in &writes {
+                    let (id, value, ticket) = (*id, *value, *ticket);
                     if superseded() {
-                        return;
+                        break;
+                    }
+                    if !this.owns(id, ticket) {
+                        continue;
                     }
                     this.take_turn().await;
                     if superseded() {
                         this.end_busy();
-                        return;
+                        break;
                     }
                     if let Some(reason) = untracked(|| this.write_block()) {
                         ui::toast(Tone::Danger, reason);
                         this.end_busy();
-                        return;
+                        break;
                     }
-                    if !this.write_after_begin(id, value).await {
-                        return;
+                    match this.write_after_begin(id, value, ticket, aim.clone()).await {
+                        WriteEnd::Done(true) | WriteEnd::Superseded => {}
+                        WriteEnd::Done(false) | WriteEnd::Stopped => break,
                     }
                 }
+                for &(id, _, ticket, _) in &writes {
+                    this.unexpect(id, ticket);
+                }
+                this.end_flow();
             });
         });
     }
 
-    /// The body of one write after `begin_write` succeeded; true when it completed.
-    async fn write_after_begin(self, id: &'static str, value: i32) -> bool {
-        let target = self.current_target();
+    /// The body of one write once the monitor is held: it sends only if the request still
+    /// stands (before the first send, and again once the confirmation's turn is held), to the
+    /// monitor it was asked of. The turn is kept from the effects' recheck through the confirmed
+    /// send, so no read changes the effects in between.
+    async fn write_after_begin(self, id: &'static str, value: i32, ticket: u64, aim: WriteAim) -> WriteEnd {
+        if let Err(gone) = self.still_wanted(id, ticket, &aim) {
+            self.end_busy();
+            return gone.into();
+        }
+        let target = aim.target.clone();
         self.writing.set(Some(id));
         let this = self;
         let t1 = target.clone();
+        let row = Some((id, ticket));
         let first = blocking(move || backend().set(t1.as_ref(), id, value, false)).await.map_err(|e| e.to_string());
         let ok = matches!(first, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-        let Some(mut reviewed_effects) = this.finish_write(first) else {
-            return ok;
+        let Some(mut reviewed_effects) = this.finish_write(first, row) else {
+            return WriteEnd::Done(ok);
         };
 
         loop {
@@ -1331,37 +1550,43 @@ impl Store {
                 cancel: ("cancel", t(Key::Cancel).into()),
             })
             .await;
-            if answer.as_deref() != Some("apply") || !this.begin_write() {
+            if answer.as_deref() != Some("apply") || !this.begin_write().await {
+                this.unexpect(id, ticket);
                 this.refresh();
-                return false;
+                return WriteEnd::Stopped;
+            }
+            if let Err(gone) = this.still_wanted(id, ticket, &aim) {
+                this.end_busy();
+                return gone.into();
             }
             this.writing.set(Some(id));
 
             // Re-check unconfirmed effects if the displayed device state changed while the
-            // confirmation dialog was open so unreviewed side effects are never applied.
+            // confirmation dialog was open so unreviewed side effects are never applied. The
+            // monitor stays held from here through the confirmed send.
             if this.read_revision.with(|r| *r) != rev_before_prompt {
                 let t_recheck = target.clone();
                 let recheck = blocking(move || backend().set(t_recheck.as_ref(), id, value, false)).await.map_err(|e| e.to_string());
                 let ok = matches!(recheck, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-                let Some(new_effects) = this.finish_write(recheck) else {
-                    return ok;
-                };
-                if new_effects != reviewed_effects {
-                    reviewed_effects = new_effects;
-                    continue;
+                match this.settle(recheck, row) {
+                    None => {
+                        this.end_busy();
+                        return WriteEnd::Done(ok);
+                    }
+                    Some(new_effects) if new_effects != reviewed_effects => {
+                        this.end_busy();
+                        reviewed_effects = new_effects;
+                        continue;
+                    }
+                    Some(_) => this.writing.set(Some(id)),
                 }
-                if !this.begin_write() {
-                    this.refresh();
-                    return false;
-                }
-                this.writing.set(Some(id));
             }
 
             let t2 = target.clone();
             let second = blocking(move || backend().set(t2.as_ref(), id, value, true)).await.map_err(|e| e.to_string());
             let ok = matches!(second, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-            this.finish_write(second);
-            return ok;
+            this.finish_write(second, row);
+            return WriteEnd::Done(ok);
         }
     }
 
@@ -1444,7 +1669,7 @@ impl Store {
         self.writing.set(Some("mode"));
         let (p1, t1) = (profile.clone(), target.clone());
         let first = blocking(move || backend().switch_mode(t1.as_ref(), &p1, false)).await.map_err(|e| e.to_string());
-        let reviewed = self.settle(first);
+        let reviewed = self.settle(first, None);
         self.end_busy();
         let Some(mut reviewed_effects) = reviewed else { return };
 
@@ -1480,7 +1705,7 @@ impl Store {
                 // effects the user hasn't reviewed are never sent.
                 let (pr, tr) = (profile.clone(), target.clone());
                 let recheck = blocking(move || backend().switch_mode(tr.as_ref(), &pr, false)).await.map_err(|e| e.to_string());
-                let Some(new_effects) = self.settle(recheck) else {
+                let Some(new_effects) = self.settle(recheck, None) else {
                     self.end_busy();
                     return;
                 };
@@ -1493,7 +1718,7 @@ impl Store {
             }
             let (p2, t2) = (profile.clone(), target.clone());
             let second = blocking(move || backend().switch_mode(t2.as_ref(), &p2, true)).await.map_err(|e| e.to_string());
-            self.settle(second);
+            self.settle(second, None);
             self.end_busy();
             return;
         }
@@ -1513,7 +1738,7 @@ impl Store {
                     cancel: ("cancel", t(Key::Cancel).into()),
                 })
                 .await;
-                if answer.as_deref() != Some("start") || !this.begin_write() {
+                if answer.as_deref() != Some("start") || !this.try_begin_write() {
                     return;
                 }
                 let result = blocking(move || backend().panel_protect(target.as_ref())).await;

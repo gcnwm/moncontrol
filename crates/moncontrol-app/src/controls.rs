@@ -26,6 +26,11 @@ pub enum Availability {
     ReadOnly,
 }
 
+/// The spinner's accessible name.
+pub fn communicating() -> SharedString {
+    t(Key::Communicating).into()
+}
+
 fn label(id: &str) -> String {
     setting_label(id, i18n::current())
 }
@@ -87,17 +92,29 @@ fn segmented_fits(id: &str, options: &[(i32, &str)]) -> bool {
     })
 }
 
+/// Whether `id`'s control is a slider with a value readout.
+fn is_slider(id: &str, domain: Domain) -> bool {
+    id != "crosshair_icon" && matches!(domain, Domain::Range { .. } | Domain::Position { .. } | Domain::Color) && id != "alarm_clock_preset"
+}
+
 /// The control of setting `id` (domain fixed at build: rows are made per model).
 pub fn control(id: &'static str, domain: Domain) -> AnyElement {
     let s = store();
     let a11y = move || SharedString::from(label(id));
     let off = disabled(id);
-    let value = move || s.value(id);
+    let value = move || s.shown_value(id);
     match (id, domain) {
         ("crosshair_icon", Domain::Range { min, max }) => crosshair_icons(id, min, max),
         ("alarm_clock_preset", _) => timer_duration(),
         (_, Domain::Bool) => {
-            ui::toggle_switch(Prop::bind(move || value() == Some(1)), a11y, Prop::bind(off), move |on| s.set_setting(id, on as i32)).into_element()
+            ui::toggle_switch_with(
+                Prop::bind(move || value() == Some(1)),
+                a11y,
+                Prop::bind(off),
+                move |on| s.set_setting(id, on as i32),
+                move || s.row_error(id).is_some(),
+            )
+            .into_element()
         }
         (_, Domain::Enum { options }) if segmented_fits(id, options) => ui::segmented(
             options
@@ -139,7 +156,7 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
 fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
     let s = store();
     let draft = signal(None::<i32>);
-    let committed = computed(move || s.value(id).unwrap_or(min));
+    let committed = computed(move || s.shown_value(id).unwrap_or(min));
     // A device value arriving (after a write or a refresh) ends the draft: on a failed write
     // the thumb moves back to the device value.
     effect(move || {
@@ -159,16 +176,17 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
             max,
             move || SharedString::from(label(id)),
             Prop::bind(disabled(id)),
-            move |v| s.set_setting(id, v),
+            move |v| {
+                s.set_setting(id, v);
+                // An accepted request shows through `shown_value`; a dropped one leaves no draft.
+                draft.set(None);
+            },
         ))
-        .child(
-            text(move || (draft.get().unwrap_or_else(|| committed.get()) + offset).to_string())
-                .w(px(ui::tokens::VALUE_W))
-                .text_size(ui::tokens::caption_size())
-                .tabular_nums()
-                .text_right()
-                .text_color(move || theme().muted_foreground),
-        )
+        .child(ui::value_readout(
+            move || (draft.get().unwrap_or_else(|| committed.get()) + offset).to_string(),
+            move || s.row_writing(id),
+            communicating,
+        ))
         .into_element()
 }
 
@@ -198,7 +216,7 @@ fn crosshair_icons(id: &'static str, min: i32, max: i32) -> AnyElement {
                 label: Box::new(move || crosshair_name(i, i18n::current()).into()),
             })
             .collect(),
-        move || s.value(id).unwrap_or(i32::MIN),
+        move || s.shown_value(id).unwrap_or(i32::MIN),
         disabled(id),
         move |v| s.set_setting(id, v),
     )
@@ -220,7 +238,7 @@ fn timer_duration() -> AnyElement {
     let id = "alarm_clock_preset";
     ui::segmented(
         (1..=4).map(|n| SegOption { value: n, label: Box::new(move || slot_label(n).into()) }).collect(),
-        move || s.value(id).unwrap_or(i32::MIN),
+        move || s.shown_value(id).unwrap_or(i32::MIN),
         disabled(id),
         move |v| s.set_setting(id, v),
     )
@@ -260,20 +278,19 @@ pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_not
     let domain = domain_of(id)?;
     let s = store();
     let read_only = move || availability(id) == Availability::ReadOnly;
-    let trailing = view()
-        .flex_row()
-        .items_center()
-        .gap(px(ui::tokens::S2))
-        .child(when(move || s.writing() == Some(id), || {
-            let delay = motion().entering(ui::motion::fade_in(ui::motion::FAST).timing(|t| t.delay(150.0)));
-            ui::spinner().bind_motion(&delay)
-        }))
-        .child(when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id)));
+    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id));
+    // A slider's spinner is in its value readout; every other control has an overlay before it.
+    let trailing = if is_slider(id, domain) {
+        view().flex_row().items_center().child(control_or_value)
+    } else {
+        ui::busy_overlay(move || s.row_writing(id), communicating, control_or_value)
+    };
     let describe = description(id, show_notes);
     // One level in, the parent names the subject: the short in-context label ("Reducing Level");
     // the control keeps the full one as its accessible name.
     let shown = move || if level > 0 { i18n::context_label(id, i18n::current()) } else { label(id) };
-    Some(ui::row(level, icon, move || shown().into(), Some(Box::new(describe)), trailing).test_id(id))
+    let error: Box<dyn Fn() -> Option<SharedString>> = Box::new(move || s.row_error(id).map(Into::into));
+    Some(ui::row_with_error(level, icon, move || shown().into(), Some(Box::new(describe)), Some(error), trailing).test_id(id))
 }
 
 /// A row of a page: `setting_row` placed by the OSD rules (indent, Custom-only reveal with its
@@ -364,12 +381,7 @@ pub fn custom_color_row(ids: [&'static str; 3], selector: &'static str, want: i3
         when(move || s.value(selector) == Some(want), move || {
             ui::motion::glide();
             let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
-            let trailing = view()
-                .flex_row()
-                .items_center()
-                .gap(px(ui::tokens::S2))
-                .child(when(move || s.writing().is_some_and(|w| ids.contains(&w)), ui::spinner))
-                .child(color_setting(ids, || t(Key::CustomColor).into()));
+            let trailing = ui::busy_overlay(move || ids.iter().any(|id| s.row_writing(id)), communicating, color_setting(ids, || t(Key::CustomColor).into()).unwrap_or_else(|| view().into_element()));
             ui::divided(ui::row(level, None, || t(Key::CustomColor).into(), None, trailing).test_id("custom-color")).bind_motion(&enter)
         })
         .into_element(),

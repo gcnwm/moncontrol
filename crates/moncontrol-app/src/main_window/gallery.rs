@@ -148,6 +148,9 @@ pub fn page() -> impl IntoElement {
     ];
     view()
         .gap(px(ui::tokens::S4))
+        .child(crate::device::demo_write_feedback().map(|note| {
+            text(note).test_id("demo-write-feedback").text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)
+        }))
         .child(group(
             "Button",
             view()

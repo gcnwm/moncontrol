@@ -7,6 +7,10 @@ pub const FAST: f32 = 180.0;
 pub const BASE: f32 = 240.0;
 pub const SLOW: f32 = 360.0;
 pub const SLOWER: f32 = 500.0;
+/// Fluent's ControlFasterAnimationDuration, used only by the Windows switch.
+pub const CONTROL_FASTER: f32 = 83.0;
+/// A write shorter than this shows no spinner.
+pub const SPINNER_DELAY: f32 = 150.0;
 
 /// Distances, points.
 pub const D1: f32 = 4.0;

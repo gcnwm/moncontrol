@@ -23,6 +23,16 @@ pub enum Tone {
 pub struct ToastMsg {
     pub tone: Tone,
     pub text: SharedString,
+    /// Already said on the setting's row in the main window ([`show_besides_row`]): only the
+    /// tray panel, whose rows have no room for an error line, shows it as a toast.
+    pub on_row: bool,
+}
+
+/// Which window a host belongs to: the main window leaves out toasts its rows already show.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Host {
+    Main,
+    Panel,
 }
 
 /// The toasts shown lately, numbered: every host shows each one once (a host remembers the last
@@ -38,18 +48,27 @@ const RECENT: usize = 8;
 
 /// Shows a toast in every mounted host (the focused window's is the one seen).
 pub fn show(tone: Tone, text: impl Into<SharedString>) {
-    let text = text.into();
+    push(tone, text.into(), false);
+}
+
+/// A toast for a write whose setting row shows the same error: the tray panel shows it, the main
+/// window does not repeat it.
+pub fn show_besides_row(tone: Tone, text: impl Into<SharedString>) {
+    push(tone, text.into(), true);
+}
+
+fn push(tone: Tone, text: SharedString, on_row: bool) {
     log::info!("toast {tone:?}: {text}");
     global::<Pending>().update(|p| {
         p.next += 1;
-        p.recent.push((p.next, ToastMsg { tone, text }));
+        p.recent.push((p.next, ToastMsg { tone, text, on_row }));
         if p.recent.len() > RECENT {
             p.recent.remove(0);
         }
     });
 }
 
-pub fn toast_host() -> nsh_base::ToastStackElement {
+pub fn toast_host(host: Host) -> nsh_base::ToastStackElement {
     let manager = stored(ToastManager::<u64, ToastMsg>::new(ToastMotion::sonner()));
     let shown = signal(Vec::new());
     let next = stored(0u64);
@@ -59,7 +78,7 @@ pub fn toast_host() -> nsh_base::ToastStackElement {
     let sync = move || shown.set(manager.with(|m| m.visible(3).map(|(id, t, s)| (*id, t.clone(), s)).collect::<Vec<_>>()));
     effect(move || {
         let last = taken.get();
-        let pending: Vec<ToastMsg> = global::<Pending>().with(|p| p.recent.iter().filter(|(n, _)| *n > last).map(|(_, m)| m.clone()).collect());
+        let pending: Vec<ToastMsg> = global::<Pending>().with(|p| p.recent.iter().filter(|(n, m)| *n > last && !(host == Host::Main && m.on_row)).map(|(_, m)| m.clone()).collect());
         if pending.is_empty() {
             return;
         }

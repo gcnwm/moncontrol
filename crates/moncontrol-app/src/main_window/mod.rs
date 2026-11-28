@@ -221,7 +221,7 @@ pub fn shell() -> impl IntoElement {
                 }))
                 // Toasts float over the page, centered in the content pane (never over the
                 // sidebar).
-                .child(ui::toast_host().test_id("main-toasts")),
+                .child(ui::toast_host(ui::ToastHost::Main).test_id("main-toasts")),
         )
 }
 
