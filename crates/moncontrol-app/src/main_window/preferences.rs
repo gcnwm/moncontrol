@@ -113,6 +113,7 @@ fn cli_tool_card() -> impl IntoElement {
             return;
         }
         busy.set(true);
+        let was_update = matches!(status.get_untracked(), CliInstallStatus::UpdateAvailable { .. });
         spawn(async move {
             let res = blocking(cli_install::install).await;
             busy.set(false);
@@ -120,7 +121,8 @@ fn cli_tool_card() -> impl IntoElement {
                 Ok(Ok(next)) => {
                     if let CliInstallStatus::Installed { ref target, .. } = next {
                         let target_str = target.display().to_string();
-                        ui::toast(Tone::Success, tf(Key::CliInstalledToast, &[("target", &target_str)]));
+                        let key = if was_update { Key::CliUpdatedToast } else { Key::CliInstalledToast };
+                        ui::toast(Tone::Success, tf(key, &[("target", &target_str)]));
                     }
                     status.set(next);
                 }
@@ -175,7 +177,8 @@ fn cli_tool_card() -> impl IntoElement {
                                 None,
                                 Prop::bind(move || busy.get()),
                                 do_uninstall,
-                            ),
+                            )
+                            .test_id("cli-uninstall"),
                         ))
                         .child(when(
                             move || !on_path,
@@ -211,9 +214,43 @@ fn cli_tool_card() -> impl IntoElement {
                             None,
                             Prop::bind(move || busy.get() || !has_source),
                             do_install,
-                        ),
+                        )
+                        .test_id("cli-install"),
                     )
                     .into_element()
+                }
+                CliInstallStatus::UpdateAvailable { target, on_path, .. } => {
+                    let target_str = target.display().to_string();
+                    let hint_dir = cli_install::path_hint_dir(&target);
+                    view()
+                        .gap(px(ui::tokens::S2))
+                        .child(ui::row(
+                            0,
+                            None,
+                            move || tf(Key::CliStatusUpdateAvailable, &[("target", &target_str)]).into(),
+                            None,
+                            ui::btn_with(
+                                || SharedString::from(t(Key::CliUpdate)),
+                                Variant::Secondary,
+                                Size::Sm,
+                                None,
+                                Prop::bind(move || busy.get()),
+                                do_install,
+                            )
+                            .test_id("cli-update"),
+                        ))
+                        .child(when(
+                            move || !on_path,
+                            move || {
+                                let dir = hint_dir.clone();
+                                ui::banner(
+                                    BannerVariant::Info,
+                                    move || tf(Key::CliPathHint, &[("dir", &dir)]).into(),
+                                    None,
+                                )
+                            },
+                        ))
+                        .into_element()
                 }
                 CliInstallStatus::Conflict { target } => {
                     let target_str = target.display().to_string();

@@ -1,6 +1,7 @@
 //! The app's flows on the real engine, headless, against a fake device built from a captured
 //! MPG322UR X24 state. Writes go through the protocol planner exactly as on the device.
 
+use moncontrol_app::cli_install::{set_installer, CliInstallError, CliInstallStatus, CliInstaller};
 use moncontrol_app::device::{
     set_backend, DeviceBackend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome,
 };
@@ -478,6 +479,34 @@ impl NotifierBackend for FakeNotifier {
     }
 }
 
+struct FakeInstaller {
+    status: Mutex<CliInstallStatus>,
+    installs: AtomicUsize,
+}
+
+impl FakeInstaller {
+    fn new(status: CliInstallStatus) -> Self {
+        Self { status: Mutex::new(status), installs: AtomicUsize::new(0) }
+    }
+}
+
+impl CliInstaller for FakeInstaller {
+    fn status(&self) -> CliInstallStatus {
+        self.status.lock().unwrap().clone()
+    }
+    fn install(&self) -> Result<CliInstallStatus, CliInstallError> {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+        let mut status = self.status.lock().unwrap();
+        if let CliInstallStatus::UpdateAvailable { source, target, on_path } = status.clone() {
+            *status = CliInstallStatus::Installed { source, target, on_path };
+        }
+        Ok(status.clone())
+    }
+    fn uninstall(&self) -> Result<(), CliInstallError> {
+        Ok(())
+    }
+}
+
 struct TestGuard {
     _lock: MutexGuard<'static, ()>,
     backend: Arc<FakeBackend>,
@@ -498,6 +527,10 @@ fn acquire_env() -> (TestGuard, Arc<FakeBackend>, Arc<FakeNotifier>) {
     let notifier = Arc::new(FakeNotifier::new(NotificationPermission::Granted));
     set_backend(backend.clone());
     set_notifier(notifier.clone());
+    set_installer(Arc::new(FakeInstaller::new(CliInstallStatus::NotInstalled {
+        source: None,
+        target: PathBuf::from("/fake/bin/moncontrol"),
+    })));
     let guard = TestGuard {
         _lock: lock,
         backend: backend.clone(),
@@ -3408,6 +3441,47 @@ fn phase1_preferences_opens_from_the_gear() -> Result<(), String> {
     assert!(app.screen().accessibility_state("id:nav-gallery")?.selected);
     // The gallery's commands sit in the title bar's trailing slot.
     app.wait_for("text:Back up profiles…")?;
+    Ok(())
+}
+
+fn start_preferences_with_cli(status: CliInstallStatus) -> Result<(Headless, Arc<FakeInstaller>), String> {
+    let installer = Arc::new(FakeInstaller::new(status));
+    set_installer(installer.clone());
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    app.press("role:button[Preferences]")?;
+    app.wait_for("id:cli-tool-card")?;
+    Ok((app, installer))
+}
+
+fn stale_cli() -> CliInstallStatus {
+    CliInstallStatus::UpdateAvailable {
+        source: PathBuf::from("/fake/app/moncontrol"),
+        target: PathBuf::from("/fake/bin/moncontrol"),
+        on_path: true,
+    }
+}
+
+#[test]
+fn a_stale_cli_copy_shows_update() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let (mut app, installer) = start_preferences_with_cli(stale_cli())?;
+    app.wait_for("id:cli-update >> text:Update")?;
+    app.wait_for("text:The moncontrol command at /fake/bin/moncontrol is out of date and won't work with this version of MonControl.")?;
+    assert_eq!(app.screen().count("id:cli-uninstall")?, 0);
+    assert_eq!(installer.installs.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn update_replaces_the_stale_cli_copy() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let (mut app, installer) = start_preferences_with_cli(stale_cli())?;
+    app.press("id:cli-update")?;
+    app.wait_for("id:cli-uninstall")?;
+    assert_eq!(installer.installs.load(Ordering::SeqCst), 1);
+    assert_eq!(app.screen().count("id:cli-update")?, 0);
+    app.wait_for("text:Updated the moncontrol command at /fake/bin/moncontrol")?;
     Ok(())
 }
 
