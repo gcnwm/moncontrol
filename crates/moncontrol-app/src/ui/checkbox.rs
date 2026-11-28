@@ -2,10 +2,9 @@
 
 use super::icon::{icon, IconName, IconSize};
 use super::motion::{self, FAST, INSTANT};
-use super::tokens::{self, S2};
+use super::tokens::{self, ICON, S2};
 use nsh_base::{checkbox, theme};
 use nsh_core::prelude::*;
-use nsh_core::platform::Os;
 
 pub fn check(
     checked: impl Into<Prop<bool>>,
@@ -19,15 +18,15 @@ pub fn check(
         .flex_row()
         .items_center()
         .gap(px(S2))
-        .rounded(move || tokens::radius())
-        .focus_visible(|s| s.outline(px(2.0)).outline_offset(px(2.0)).outline_color(move || theme().ring))
+        .rounded(tokens::radius)
+        .focus_visible(tokens::focus_ring)
         .hover(|s| s.opacity(0.9))
         .active(|s| s.opacity(0.75))
         .transition_opacity()
         .duration(INSTANT)
         .indicator_style(|s| {
-            s.size(px(16.0))
-                .rounded(px(if os() == Os::Windows { 3.0 } else { 4.0 }))
+            s.size(px(ICON))
+                .rounded(tokens::radius_sm())
                 .border_1()
                 .border_color(tokens::control_border)
                 .bg(move || theme().secondary)
@@ -36,7 +35,7 @@ pub fn check(
                 .text_color(move || theme().background.opacity(0.0))
                 .transition_colors()
                 .duration(move || motion::ms(FAST))
-                .checked(|s| s.bg(move || theme().primary).border_color(move || theme().primary).text_color(move || theme().primary_foreground))
+                .checked(|s| s.bg(tokens::accent).border_color(tokens::accent).text_color(tokens::accent_foreground))
         })
         .indicator(icon(IconName::Check, IconSize::Sm))
         .child(text(label).text_size(tokens::body_size()))

@@ -1,6 +1,7 @@
 //! `Toast`: transient messages (info / success / danger), mounted once per window by
-//! [`toast_host`]; [`show`] pushes one from anywhere. They rise 8pt and fade in (`SLOW`);
-//! leaving is a fade; under reduced motion they only fade.
+//! [`toast_host`]; [`show`] pushes one from anywhere. Each hugs its text up to `TOAST_MAX_W`,
+//! centered at the bottom of the window. They rise 8pt and fade in (`SLOW`); leaving is a fade;
+//! under reduced motion they only fade.
 
 use super::icon::{icon, IconName, IconSize};
 use super::motion::{self, SLOW};
@@ -24,29 +25,46 @@ pub struct ToastMsg {
     pub text: SharedString,
 }
 
-/// Toasts waiting to be shown: pushed from anywhere, drained by the host.
+/// The toasts shown lately, numbered: every host shows each one once (a host remembers the last
+/// number it took), so a toast reaches every mounted host, not only the first to look.
 #[derive(Default, Clone, PartialEq)]
-pub struct Pending(pub Vec<ToastMsg>);
+pub struct Pending {
+    next: u64,
+    recent: Vec<(u64, ToastMsg)>,
+}
+
+/// How many recent toasts are kept for hosts that have not taken them yet.
+const RECENT: usize = 8;
 
 /// Shows a toast in every mounted host (the focused window's is the one seen).
 pub fn show(tone: Tone, text: impl Into<SharedString>) {
     let text = text.into();
     log::info!("toast {tone:?}: {text}");
-    global::<Pending>().update(|p| p.0.push(ToastMsg { tone, text }));
+    global::<Pending>().update(|p| {
+        p.next += 1;
+        p.recent.push((p.next, ToastMsg { tone, text }));
+        if p.recent.len() > RECENT {
+            p.recent.remove(0);
+        }
+    });
 }
 
-pub fn toast_host() -> impl IntoElement {
+pub fn toast_host() -> nsh_base::ToastStackElement {
     let manager = stored(ToastManager::<u64, ToastMsg>::new(ToastMotion::sonner()));
     let shown = signal(Vec::new());
     let next = stored(0u64);
     let state = ToastStackState::new();
+    // Toasts shown before this host was mounted are not its.
+    let taken = stored(untracked(|| global::<Pending>().with(|p| p.next)));
     let sync = move || shown.set(manager.with(|m| m.visible(3).map(|(id, t, s)| (*id, t.clone(), s)).collect::<Vec<_>>()));
     effect(move || {
-        let pending = global::<Pending>().with(|p| p.0.clone());
+        let last = taken.get();
+        let pending: Vec<ToastMsg> = global::<Pending>().with(|p| p.recent.iter().filter(|(n, _)| *n > last).map(|(_, m)| m.clone()).collect());
         if pending.is_empty() {
             return;
         }
         untracked(|| {
+            taken.replace(global::<Pending>().with(|p| p.next));
             for msg in pending {
                 let id = next.with(|n| {
                     *n += 1;
@@ -55,7 +73,6 @@ pub fn toast_host() -> impl IntoElement {
                 let timeout = if msg.tone == Tone::Danger { 8 } else { 4 };
                 manager.with(|m| m.push(id, msg, ToastOptions::timeout(Some(Duration::from_secs(timeout))), now()));
             }
-            global::<Pending>().set(Pending::default());
             sync();
         });
     });
@@ -69,7 +86,7 @@ pub fn toast_host() -> impl IntoElement {
         .placement(Anchor::BottomCenter)
         .state(state)
         .absolute()
-        .bottom(px(16.0))
+        .bottom(px(tokens::S4))
         .left(px(0.0))
         .right(px(0.0))
         .items_center()
@@ -90,24 +107,29 @@ pub fn toast_host() -> impl IntoElement {
                         manager.with(|m| m.dismiss(&item.get_untracked().0, now()));
                         sync();
                     })
+                    .test_id("toast")
+                    // Hugs its content, centered, never wider than `TOAST_MAX_W` (the stack's
+                    // items span the window; the toast does not).
+                    .self_center()
+                    .max_w(px(tokens::TOAST_MAX_W))
                     .flex_row()
                     .items_center()
-                    .gap(px(S2))
-                    .px(px(S3))
-                    .py(px(10.0))
-                    .rounded(move || tokens::radius_lg())
+                    .gap(px(S3))
+                    .px(px(tokens::S4))
+                    .py(px(S2))
+                    .rounded(tokens::radius_lg)
                     .border(tokens::separator_width())
                     .border_color(move || theme().border)
                     .bg(tokens::material_fill)
-                    .when(matches!(os(), Os::MacOs | Os::Windows), |t| t.glass_effect(GlassEffect::Regular).backdrop_blur(px(24.0)))
+                    .when(matches!(os(), Os::MacOs | Os::Windows), |t| t.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR)))
                     .shadow_lg()
                     .transition_all()
                     .duration(move || motion::ms(SLOW))
                     .ease_out()
                     .starting_class(if motion::reduced() { "opacity-0" } else { "opacity-0 translate-y-2" })
                     .ending_class("opacity-0")
-                    .child(icon(ic, IconSize::Md).text_color(move || fg()))
-                    .child(text(move || item.with(|i| i.1.text.clone())).flex_1().text_size(tokens::body_size()))
+                    .child(icon(ic, IconSize::Md).text_color(fg))
+                    .child(text(move || item.with(|i| i.1.text.clone())).flex_shrink(1.0).min_w(px(0.0)).text_size(tokens::body_size()))
             },
         ))
 }

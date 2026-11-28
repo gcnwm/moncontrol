@@ -4,7 +4,7 @@
 
 use super::icon::{icon, IconName, IconSize};
 use super::motion::{self, FAST, INSTANT, PRESS};
-use super::tokens::{self, H_MD, H_SM, S2, S3};
+use super::tokens::{self, H_MD, H_SM, S1, S2, S3};
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
@@ -28,7 +28,7 @@ pub enum Size {
 pub(crate) fn fill(variant: Variant) -> AdaptiveColor {
     let t = theme();
     match variant {
-        Variant::Primary => t.primary,
+        Variant::Primary => tokens::accent(),
         Variant::Secondary => t.secondary,
         Variant::Ghost => t.background.opacity(0.0),
         Variant::Outline => t.secondary,
@@ -39,7 +39,8 @@ pub(crate) fn fill(variant: Variant) -> AdaptiveColor {
 pub(crate) fn ink(variant: Variant) -> AdaptiveColor {
     let t = theme();
     match variant {
-        Variant::Primary | Variant::Danger => t.primary_foreground,
+        Variant::Primary => tokens::accent_foreground(),
+        Variant::Danger => t.primary_foreground,
         Variant::Secondary => t.secondary_foreground,
         Variant::Ghost | Variant::Outline => t.foreground,
     }
@@ -49,7 +50,7 @@ pub(crate) fn ink(variant: Variant) -> AdaptiveColor {
 pub(crate) fn wash(variant: Variant, pressed: bool) -> AdaptiveColor {
     let t = theme();
     match variant {
-        Variant::Primary => t.primary.opacity(if pressed { 0.8 } else { 0.9 }),
+        Variant::Primary => tokens::accent().opacity(if pressed { 0.8 } else { 0.9 }),
         Variant::Danger => tokens::danger().opacity(if pressed { 0.8 } else { 0.9 }),
         Variant::Secondary | Variant::Ghost | Variant::Outline => {
             if pressed { t.foreground.opacity(0.12) } else { t.accent }
@@ -68,7 +69,7 @@ pub(crate) fn pressable<E: ComponentBuilder>(el: E, variant: Variant, scale: f32
             let s = s.bg(move || wash(variant, true));
             if motion::reduced() { s } else { s.scale(scale).transition_transform().duration(FAST).ease_bezier(0.22, 1.0, 0.36, 1.0) }
         })
-        .focus_visible(|s| s.outline(px(2.0)).outline_offset(px(2.0)).outline_color(move || theme().ring))
+        .focus_visible(tokens::focus_ring)
         .disabled_style(move |s| s.opacity(0.5).bg(move || fill(variant)).scale(1.0))
 }
 
@@ -90,9 +91,10 @@ pub fn btn_with(
     disabled: impl Into<Prop<bool>>,
     on_press: impl Fn() + 'static,
 ) -> nsh_base::ButtonElement {
-    let (h, px_, text_size) = match size {
-        Size::Sm => (H_SM, S2, IconSize::Sm),
-        Size::Md => (H_MD, S3, IconSize::Md),
+    // One size sets height, padding, icon and the icon/label gap together.
+    let (h, px_, text_size, gap) = match size {
+        Size::Sm => (H_SM, S2, IconSize::Sm, S1),
+        Size::Md => (H_MD, S3, IconSize::Md, S2),
     };
     let el = button()
         .disabled(disabled.into())
@@ -102,8 +104,8 @@ pub fn btn_with(
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(6.0))
-        .rounded(move || tokens::radius())
+        .gap(px(gap))
+        .rounded(tokens::radius)
         .text_color(move || ink(variant))
         .when(matches!(variant, Variant::Secondary | Variant::Outline), |b| {
             b.border(tokens::separator_width()).border_color(tokens::control_border).shadow_2xs()

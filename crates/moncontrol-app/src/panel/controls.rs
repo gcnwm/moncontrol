@@ -6,12 +6,21 @@ use crate::store::store;
 use crate::ui::IconName;
 use nsh_core::prelude::*;
 
+/// Brightness gets its sun; every other control the icon of its OSD page.
 fn icon_for(id: &str) -> IconName {
+    use crate::osd::Category::*;
     if id == "brightness" {
         return IconName::Sun;
     }
-    let group = store().model().and_then(|m| m.catalog().iter().find(|s| s.id == id).map(|s| s.group)).unwrap_or("");
-    IconName::for_group(group)
+    match crate::osd::category_of(id) {
+        Some(AiNavigator) => IconName::Sparkle,
+        Some(Gaming) => IconName::Gamepad,
+        Some(Modes) => IconName::Image,
+        Some(Input) => IconName::Input,
+        Some(Pip) => IconName::Pip,
+        Some(OledCare) => IconName::Shield,
+        _ => IconName::Sliders,
+    }
 }
 
 pub fn quick_controls() -> impl IntoElement {
@@ -22,7 +31,7 @@ pub fn quick_controls() -> impl IntoElement {
         let Some(model) = s.model() else { return view().into_element() };
         untracked(|| {
             view()
-                .gap(px(2.0))
+                .gap(px(crate::ui::tokens::S0))
                 .children(ids.into_iter().filter_map(|id| {
                     let id: &'static str = model.catalog().iter().find(|x| x.id == id)?.id;
                     setting_row(id, 0, Some(icon_for(id)), false)

@@ -1,8 +1,9 @@
-//! Preferences: which settings the tray panel shows (and their order) and language.
+//! Preferences: language, which settings the tray panel shows (and their order), whether the app
+//! keeps running after its window closes, and the optional command-line tool.
 
-use super::{card_title, title};
 use crate::cli_install::{self, CliInstallStatus};
-use crate::i18n::{self, group_label, group_order, setting_label, t, tf, Key};
+use crate::i18n::{self, setting_label, t, tf, Key};
+use crate::osd::{self, Category};
 use crate::store::store;
 use crate::ui::{self, BannerVariant, IconName, SegOption, Size, Tone, Variant};
 use moncontrol_protocol::catalog::Risk;
@@ -49,7 +50,7 @@ fn chosen_list() -> impl IntoElement {
                             .items_center()
                             .gap(px(ui::tokens::S2))
                             .min_h(px(ui::tokens::ROW))
-                            .child(text(move || setting_label(id, i18n::current())).flex_1().text_sm())
+                            .child(text(move || setting_label(id, i18n::current())).flex_1().text_size(ui::tokens::body_size()))
                             .child(ui::icon_btn(IconName::ArrowUp, || t(Key::MoveUp).into(), Variant::Ghost, Size::Sm, i == 0, move || move_quick(id, -1)))
                             .child(ui::icon_btn(IconName::ArrowDown, || t(Key::MoveDown).into(), Variant::Ghost, Size::Sm, i + 1 == n, move || move_quick(id, 1)))
                             .child(ui::toggle_switch(true, move || setting_label(id, i18n::current()).into(), false, move |on| set_quick(id, on))),
@@ -60,6 +61,7 @@ fn chosen_list() -> impl IntoElement {
     })
 }
 
+/// Every writable setting as a switch, under its OSD page's name.
 fn all_settings() -> impl IntoElement {
     let s = store();
     dynamic(move || {
@@ -68,11 +70,21 @@ fn all_settings() -> impl IntoElement {
             let Some(model) = model else { return view().into_element() };
             view()
                 .gap(px(ui::tokens::S2))
-                .children(group_order().filter(|g| *g != "blocked").map(move |g| {
-                    let ids: Vec<&'static str> =
-                        model.catalog().iter().filter(|x| x.group == g && x.risk != Risk::Blocked).map(|x| x.id).collect();
+                .children(Category::ALL.into_iter().map(move |c| {
+                    let ids: Vec<&'static str> = osd::groups(c)
+                        .flat_map(|g| g.ids.iter().copied())
+                        .filter(|id| !osd::drawn_elsewhere(id))
+                        .filter(|id| model.catalog().iter().any(|x| x.id == *id && x.risk != Risk::Blocked))
+                        .collect();
                     view()
-                        .child(text(move || group_label(g, i18n::current())).text_xs().font_weight(FontWeight::MEDIUM).text_color(move || theme().muted_foreground).py(px(ui::tokens::S1)))
+                        .child(
+                            text(move || t(c.label()))
+                                .text_size(ui::tokens::caption_size())
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().muted_foreground)
+                                .py(px(ui::tokens::S1))
+                                .role(AccessibilityRole::Header),
+                        )
                         .children(ids.into_iter().map(move |id| {
                             let on = move || s.prefs().quick_controls.iter().any(|x| x == id);
                             ui::row(
@@ -140,11 +152,7 @@ fn cli_tool_card() -> impl IntoElement {
         });
     };
 
-    ui::surface()
-        .test_id("cli-tool-card")
-        .child(card_title(Key::CliTool))
-        .child(text(move || t(Key::CliToolHint)).text_xs().text_color(move || theme().muted_foreground))
-        .child(dynamic(move || {
+    let body = dynamic(move || {
             let st = status.get();
             untracked(move || match st {
                 CliInstallStatus::Installed { target, on_path, .. } => {
@@ -214,7 +222,13 @@ fn cli_tool_card() -> impl IntoElement {
                     .into_element()
                 }
             })
-        }))
+        });
+    ui::form_group(
+        Some(ui::txt(|| t(Key::CliTool).into())),
+        [view().py(px(ui::tokens::S2)).child(body).into_element()],
+        Some(ui::txt(|| t(Key::CliToolHint).into())),
+    )
+    .test_id("cli-tool-card")
 }
 
 pub fn page() -> impl IntoElement {
@@ -224,39 +238,50 @@ pub fn page() -> impl IntoElement {
         "en" => 2,
         _ => 0,
     };
-    view()
-        .gap(px(ui::tokens::S4))
-        .child(title(Key::Preferences))
-        .child(
-            ui::surface()
-                .child(card_title(Key::Language))
-                .child(ui::segmented(
-                    vec![
-                        SegOption { value: 0, label: Box::new(|| t(Key::FollowSystem).into()) },
-                        SegOption { value: 1, label: Box::new(|| "中文".into()) },
-                        SegOption { value: 2, label: Box::new(|| "English".into()) },
-                    ],
-                    lang_value,
-                    || false,
-                    move |v| {
-                        s.update_prefs(|p| {
-                            p.language = match v {
-                                1 => "zh",
-                                2 => "en",
-                                _ => "system",
-                            }
-                            .to_string()
-                        })
-                    },
-                )),
+    let language = ui::segmented(
+        vec![
+            SegOption { value: 0, label: Box::new(|| t(Key::FollowSystem).into()) },
+            SegOption { value: 1, label: Box::new(|| "中文".into()) },
+            SegOption { value: 2, label: Box::new(|| "English".into()) },
+        ],
+        lang_value,
+        || false,
+        move |v| {
+            s.update_prefs(|p| {
+                p.language = match v {
+                    1 => "zh",
+                    2 => "en",
+                    _ => "system",
+                }
+                .to_string()
+            })
+        },
+    )
+    .accessibility_label(Prop::bind(|| Some(SharedString::from(t(Key::Language)))));
+    ui::form_page([
+        ui::form_group(None, [ui::row(0, None, || t(Key::Language).into(), None, language).into_element()], None).into_element(),
+        ui::form_group(
+            Some(ui::txt(|| t(Key::QuickControls).into())),
+            [view().py(px(ui::tokens::S2)).gap(px(ui::tokens::S2)).child(chosen_list()).child(ui::separator()).child(all_settings()).into_element()],
+            Some(ui::txt(|| t(Key::QuickControlsHint).into())),
         )
-        .child(cli_tool_card())
-        .child(
-            ui::surface()
-                .child(card_title(Key::QuickControls))
-                .child(text(move || t(Key::QuickControlsHint)).text_xs().text_color(move || theme().muted_foreground))
-                .child(chosen_list())
-                .child(ui::separator())
-                .child(all_settings()),
+        .into_element(),
+        ui::form_group(
+            Some(ui::txt(|| t(Key::GroupBackground).into())),
+            [ui::row(
+                0,
+                None,
+                || t(Key::KeepRunning).into(),
+                Some(Box::new(|| t(Key::KeepRunningHint).into())),
+                ui::toggle_switch(Prop::bind(move || s.keep_running()), || t(Key::KeepRunning).into(), false, move |on| {
+                    s.update_prefs(|p| p.keep_running = Some(on))
+                }),
+            )
+            .test_id("keep-running")
+            .into_element()],
+            None,
         )
+        .into_element(),
+        cli_tool_card().into_element(),
+    ])
 }

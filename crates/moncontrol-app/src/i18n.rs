@@ -80,21 +80,23 @@ keys! {
     ConfirmSetTitle => "修改“{label}”会同时改变其他设置", "Changing “{label}” also changes other settings";
     ConfirmModeTitle => "切换到“{mode}”会改变 {n} 项设置", "Switching to “{mode}” changes {n} settings";
     Overview => "概览", "Overview";
-    MonitorSettings => "显示器设置", "Monitor settings";
-    ModesImport => "模式与导入", "Modes & import";
     Preferences => "偏好设置", "Preferences";
     Gallery => "组件库", "Components";
+    ColorArea => "饱和度和亮度", "Saturation and brightness";
+    ColorHue => "色相", "Hue";
+    Done => "完成", "Done";
+    CustomColor => "自定义颜色", "Custom color";
+    MoreProfileActions => "更多配置操作", "More profile actions";
     TotalUse => "总用时", "Total use";
     RecordedByApp => "本应用记录", "Recorded by this app";
     SinceClean => "距上次清洁", "Since last cleaning";
     LastClean => "上次清洁", "Last cleaning";
     NoRecord => "尚无记录", "No record yet";
-    PanelCare => "面板保护", "Panel care";
-    HdrBanner => "HDR 已开启：为安全起见暂不支持修改设置", "HDR is on: settings are read-only for safety";
+    PanelCare => "护理状态", "Panel care";
+    HdrBanner => "HDR 已开启：为安全起见，MonControl 暂不修改显示器设置。", "HDR is on, so MonControl won't change monitor settings for safety.";
     SixAxis => "六轴颜色", "Six-axis color";
     Imported => "导入", "Imported";
     FromMonitor => "从显示器读取", "Read from monitor";
-    NoProfile => "无", "None";
     CurrentMode => "当前", "Current";
     Switch => "切换", "Switch";
     ImportGi => "导入 Gaming Intelligence 配置…", "Import Gaming Intelligence profiles…";
@@ -135,9 +137,6 @@ keys! {
     MoveDown => "下移", "Move down";
     Language => "语言", "Language";
     FollowSystem => "跟随系统", "System";
-    Brightness => "亮度", "Brightness";
-    Group => "组", "Group";
-    ReadOnly => "只读", "Read-only";
     MultipleDevices => "已连接 {n} 台支持的显示器，请在命令行中指定设备路径", "Multiple supported monitors connected ({n}); select a device path in the CLI";
     ReminderStale => "该提醒已失效或显示器已断开", "This reminder is no longer active or the monitor disconnected";
     ReminderInvalidReply => "该提醒不支持所选操作", "That action is not supported for this reminder";
@@ -179,6 +178,63 @@ keys! {
     CliPathHint => "提示：请将 {dir} 加入 PATH 后再在终端运行 moncontrol。", "Tip: add {dir} to your PATH to run moncontrol from any terminal.";
     CliInstalledToast => "已安装命令行工具到 {target}", "Installed moncontrol CLI at {target}";
     CliUninstalledToast => "已卸载命令行工具", "Uninstalled moncontrol CLI";
+    NavMonitor => "显示器", "Monitor";
+    CatAiNavigator => "AI 导航", "AI Navigator";
+    CatGaming => "游戏功能", "Gaming Features";
+    CatModes => "模式", "Modes";
+    CatInput => "输入源", "Input Source";
+    CatPip => "画中画 / 分屏", "PIP/PBP";
+    CatOledCare => "OLED 护理", "OLED Care";
+    CatGeneral => "通用", "General";
+    GroupCrosshair => "AI 准星", "AI Crosshair";
+    GroupAiBrightness => "AI 亮度", "AI Brightness";
+    GroupOptixScope => "Optix Scope", "Optix Scope";
+    GroupTimer => "计时器", "Timer";
+    GroupRefreshRate => "刷新率", "Refresh Rate";
+    GroupModeList => "图像模式", "Picture mode";
+    GroupPicture => "画面", "Picture";
+    GroupProfiles => "模式配置", "Profiles";
+    GroupPip => "画中画", "PIP";
+    GroupPanelProtect => "面板保护", "Panel Protect";
+    GroupStaticScreen => "静态画面检测", "Static Screen Detection";
+    GroupElementDetection => "画面元素检测", "Element Detection";
+    GroupAutoDim => "Auto DIM 控制", "Auto DIM Control";
+    GroupAudio => "音频", "Audio";
+    GroupOsdMenu => "OSD 菜单", "OSD Menu";
+    GroupPanel => "面板", "Panel";
+    GroupBackground => "后台", "Background";
+    FooterInput => "MonControl 不会切换输入源或 USB-C 供电：两者都可能中断画面信号或笔记本的供电。", "MonControl doesn't switch inputs or USB-C power: either can drop the video signal or a laptop's power.";
+    FooterReducing => "降低效果取决于“亮度”或“DisplayHDR”设置。", "Reducing effect depends on Brightness or DisplayHDR.";
+    FooterProfiles => "切换模式时会把该模式已保存的画面设置应用到显示器，其他设置保持不变。", "Switching a mode applies its saved picture settings to the monitor; other settings stay as they are.";
+    ReasonTurnOn => "打开“{parent}”后可更改。", "Turn on {parent} to change this.";
+    ReasonSetTo => "将“{parent}”设为“{value}”后可更改。", "Set {parent} to {value} to change this.";
+    ReasonHdrMonitor => "HDR 开启时不可用。", "Not available while HDR is on.";
+    ChangeOnMonitor => "请在显示器上更改。", "Change this on the monitor.";
+    PipHdr => "HDR 开启时不能使用画中画 / 分屏。", "PIP/PBP isn't available while HDR is on.";
+    UsbUpstream => "Type B 上行接口", "USB upstream (Type B)";
+    NoInputs => "无", "None";
+    UnknownValue => "未知", "Unknown";
+    EditDurations => "编辑时长…", "Edit durations…";
+    DurationsTitle => "计时器时长", "Timer durations";
+    DurationSlot => "时长 {n}", "Duration {n}";
+    Minutes => "分", "Minutes";
+    Seconds => "秒", "Seconds";
+    Save => "保存", "Save";
+    KeepRunning => "关闭窗口后继续运行", "Keep running after the window closes";
+    KeepRunningHint => "仍可从菜单栏或系统托盘打开 MonControl", "MonControl stays available from the menu bar or system tray";
+    PreferencesMenu => "偏好设置…", "Preferences…";
+    AboutApp => "关于 MonControl", "About MonControl";
+    ChangeCare => "在“OLED 护理”中更改", "Change in OLED Care";
+    // Modes: saved-copy sync status (`store::ModeSync`, #12).
+    ModeSynced => "已同步", "Synced";
+    ModeSaved => "已保存", "Saved";
+    ModeNotSaved => "未保存", "Not saved";
+    ModeNotSavedHint => "请先在显示器上选择一次该模式，或导入、恢复备份。MonControl 随后会自动保存。", "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.";
+    ApplyNowBody => "如果不应用，MonControl 会保留显示器上该模式的当前设置。", "If you don't apply it, MonControl keeps the monitor's current settings for this mode.";
+    AlreadySwitching => "正在切换模式，请等待完成。", "A mode switch is already in progress.";
+    OfferStale => "显示器或其模式已改变，未应用任何设置。如需应用，请重新导入或恢复。", "The monitor or its mode changed, so nothing was applied. Import or restore again to apply it.";
+    ModeSwitchUnsupported => "MonControl 暂时还不能切换到此模式。", "MonControl can't switch to this mode yet.";
+    CopySkippedUnsupported => "已跳过“{mode}”：MonControl 暂时还不能切换到此模式，该模式保留显示器上的设置。", "Skipped “{mode}”: MonControl can't switch to this mode yet, so it keeps the monitor's settings.";
 }
 
 /// `text` with `{name}` placeholders filled.
@@ -188,6 +244,12 @@ pub fn fmt(key: Key, lang: Lang, args: &[(&str, &str)]) -> String {
         s = s.replace(&format!("{{{name}}}"), value);
     }
     s
+}
+
+/// Two sentences as one line: a space between English sentences, none between Chinese ones.
+pub fn sentences(first: &str, second: &str) -> String {
+    let sep = if current() == Lang::Zh { "" } else { " " };
+    format!("{first}{sep}{second}")
 }
 
 pub fn t(key: Key) -> &'static str {
@@ -282,7 +344,7 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("auto_dim_level", "Auto DIM：降低等级"),
     ("ai_brightness", "AI 亮度"),
     ("ai_brightness_custom", "AI 亮度级别"),
-    ("ai_light_sensor", "AI 光线感应"),
+    ("ai_light_sensor", "AI 光传感器"),
     ("osd_transparency", "OSD 透明度"),
     ("osd_timeout", "OSD 显示时间"),
     ("osd_x", "OSD 水平位置"),
@@ -335,17 +397,19 @@ const OPTION_ZH: &[(&str, &str)] = &[
 ];
 
 const MODES: &[(&str, &str, &str)] = &[
-    ("eco", "省电", "ECO"),
+    ("eco", "省电", "Eco"),
     ("user", "用户", "User"),
     ("premium_color", "高级感配色", "Premium Color"),
     ("fps", "FPS", "FPS"),
     ("racing", "比赛", "Racing"),
     ("rts", "RTS", "RTS"),
     ("rpg", "RPG", "RPG"),
-    ("black_white", "黑白", "Black White"),
-    ("hdr", "HDR", "HDR"),
-    ("adobe_rgb", "AdobeRGB", "AdobeRGB"),
-    ("display_p3", "DisplayP3", "DisplayP3"),
+    ("black_white", "黑白", "Black-White"),
+    // The protocol's `hdr` (mode index 8, GI's "HDR") is the OSD's sRGB: read back as mode 8 with
+    // the OSD on sRGB and HDR off (operator, 2026-11-28).
+    ("hdr", "sRGB", "sRGB"),
+    ("adobe_rgb", "Adobe RGB", "Adobe RGB"),
+    ("display_p3", "Display-P3", "Display-P3"),
 ];
 
 const GROUPS: &[(&str, &str, &str)] = &[
@@ -366,7 +430,29 @@ fn english_label(id: &str) -> Option<&'static str> {
         .map(|s| s.label)
 }
 
+/// The OSD's own names where the catalog's (Gaming Intelligence's) differ: (id, zh, en).
+const OSD_NAMES: &[(&str, &str, &str)] = &[
+    ("alarm_clock", "计时器", "Timer"),
+    ("alarm_clock_preset", "计时器时长", "Timer Duration"),
+    ("alarm_clock_position", "计时器位置", "Timer Position"),
+    ("alarm_clock_x", "计时器 X", "Timer X"),
+    ("alarm_clock_y", "计时器 Y", "Timer Y"),
+    ("refresh_rate_overlay", "刷新率", "Refresh Rate"),
+    ("info_on_screen", "屏幕信息", "Info. on Screen"),
+    ("protect_notice", "面板保护提醒", "Protect Notice"),
+    ("auto_scan", "自动扫描", "Auto Scan"),
+    ("type_c_pd_charge", "Type-C PD 充电", "Type C PD Charging"),
+    ("presence_sensing", "AI Care 传感器", "AI Care Sensor"),
+    ("input_source", "输入源", "Input Source"),
+    ("kvm_upstream", "KVM", "KVM"),
+    ("mprt", "SLMB", "SLMB"),
+    ("display_hdr", "DisplayHDR", "DisplayHDR"),
+];
+
 pub fn setting_label(id: &str, lang: Lang) -> String {
+    if let Some((_, zh, en)) = OSD_NAMES.iter().find(|(k, _, _)| *k == id) {
+        return if lang == Lang::Zh { zh } else { en }.to_string();
+    }
     let zh = || SETTING_ZH.iter().find(|(k, _)| *k == id).map(|(_, v)| *v);
     match lang {
         Lang::Zh => zh().or_else(|| english_label(id)),
@@ -376,25 +462,81 @@ pub fn setting_label(id: &str, lang: Lang) -> String {
     .to_string()
 }
 
-pub fn setting_note(id: &str, lang: Lang) -> Option<&'static str> {
-    let en = moncontrol_protocol::MODELS
+/// What a user needs to know before changing a setting: its side effects or limits, written for
+/// people (the catalog's notes are evidence notes for developers). (id, zh, en).
+const NOTES: &[(&str, &str, &str)] = &[
+    ("screen_size", "16:10 不能与 DSC 或画中画/分屏同时开启。", "16:10 can't be on together with DSC or PIP/PBP."),
+    ("adaptive_sync", "不能与 SLMB、画中画/分屏、画面比例或 Optix Scope 同时开启。OLED Anti-Flicker PRO 需要开启它。", "Can't be on together with SLMB, PIP/PBP, Screen Size or Optix Scope. OLED Anti-Flicker PRO needs it on."),
+    ("mprt", "开启后会关闭 Adaptive-Sync；关闭 SLMB 后不会自动恢复。", "Turning on switches Adaptive-Sync off; it isn't restored when SLMB is turned off."),
+    ("dsc", "不能与画中画/分屏或画面比例同时开启。", "Can't be on together with PIP/PBP or Screen Size."),
+    ("optix_scope", "开启后会关闭 Adaptive-Sync 和画中画。", "Turning on switches Adaptive-Sync and PIP off."),
+    (
+        "pip",
+        "开启后会关闭 Adaptive-Sync、Optix Scope、HDMI CEC 和 DSC，并禁用 DisplayHDR；关闭画中画后 Adaptive-Sync 不会自动恢复。",
+        "Turning on switches Adaptive-Sync, Optix Scope, HDMI CEC and DSC off and disables DisplayHDR. Adaptive-Sync isn't restored when PIP closes.",
+    ),
+    ("protect_notice", "显示器何时提醒运行面板保护；不会自动开始。", "When the monitor reminds you to run Panel Protect. It never starts it."),
+    ("static_screen_detection", "关闭会降低防烧屏保护。", "Off reduces burn-in protection."),
+    ("multi_icon_detection", "关闭会降低防烧屏保护。", "Off reduces burn-in protection."),
+    ("ai_brightness", "“自动”和“自定义”会接管亮度，并关闭自适应调暗。", "Auto and Custom take over brightness and turn Adaptive Dim off."),
+    ("ai_light_sensor", "开启后会在所有模式中禁用对比度、色温和低蓝光，并禁用 sRGB、Adobe RGB 和 Display-P3 模式。", "Turning on disables Contrast, Color Temperature and Low Blue Light in every mode, and the sRGB, Adobe RGB and Display-P3 modes."),
+    ("rgb_led", "显示器基础灯效开关（不含 Glow Sync）；RGB 光效由灯效控制程序单独管理。", "Basic monitor LED switch (Glow Sync excluded); RGB effects are managed separately."),
+    ("ultra_low_power", "改变显示器的待机行为。", "Changes how the monitor behaves in standby."),
+    ("audio_mute", "取消静音后可能立即以当前音量播放声音。", "Unmuting may play audio at the current volume right away."),
+    ("type_c_pd_charge", "关闭会切断对所连笔记本电脑的 USB-C 供电。", "Turning it off cuts USB-C power to a connected laptop."),
+    ("pbp", "在测试设备上开启 PBP 导致画面错乱。", "Turning on PBP garbled the picture on the test unit."),
+    ("presence_sensing", "离开时可能会关闭屏幕或锁定电脑。", "It can blank the screen or lock your computer when you leave."),
+    ("kvm_upstream", "共享 USB Type B 上行接口的输入源。", "The inputs that share the USB Type B upstream port."),
+];
+
+/// Why a setting the monitor itself turned off is unavailable, when known (shown only then).
+const UNAVAILABLE: &[(&str, &str, &str)] = &[
+    ("brightness", "AI 亮度为“自动”或“自定义”时不可用。", "Unavailable while AI Brightness is Auto or Custom."),
+    ("contrast", "AI 光线感应开启时及部分图像模式下不可用。", "Unavailable while AI Light Sensor is on and in some picture modes."),
+    ("saturation", "当前图像模式下不可用。", "Unavailable in the current picture mode."),
+    ("mprt", "画中画、PBP 或 16:10 画面比例开启时不可用。", "Unavailable while PIP, PBP or the 16:10 screen size is on."),
+    ("display_hdr", "仅在 HDR 开启时可选。", "Only available while HDR is on."),
+    ("hdr_brightness", "仅在 HDR 开启时生效。", "Only applies while HDR is on."),
+];
+
+pub fn unavailable_reason(id: &str, lang: Lang) -> Option<&'static str> {
+    UNAVAILABLE.iter().find(|(k, _, _)| *k == id).map(|(_, zh, en)| if lang == Lang::Zh { *zh } else { *en })
+}
+
+/// Short labels for a row shown one level under its parent (a switch disclosure's child, an
+/// indented level), where the parent already names the subject: (setting, Chinese, English).
+/// The full label stays the control's accessible name, and every other place (tray quick
+/// controls, Preferences, dialogs) uses it.
+const CONTEXT_LABELS: &[(&str, &str, &str)] = &[
+    ("static_screen_start", "开始时间", "Starting In"),
+    ("static_screen_required", "所需时间", "Time Required"),
+    ("static_screen_level", "降低等级", "Reducing Level"),
+    ("multi_logo_level", "降低等级", "Reducing Level"),
+    ("multi_icon_level", "降低等级", "Reducing Level"),
+    ("taskbar_level", "降低等级", "Reducing Level"),
+    ("boundary_level", "降低等级", "Reducing Level"),
+    ("v_split_level", "降低等级", "Reducing Level"),
+    ("auto_dim_start", "开始速度", "Starting Speed"),
+    ("auto_dim_reduce", "降低速度", "Reducing Speed"),
+    ("auto_dim_level", "降低等级", "Reducing Level"),
+    ("crosshair_icon", "图标", "Icon"),
+    ("crosshair_color_mode", "颜色", "Color"),
+    ("crosshair_size", "大小", "Size"),
+    ("crosshair_x", "位置 X", "Position X"),
+    ("crosshair_y", "位置 Y", "Position Y"),
+    ("optix_scope_ratio", "倍率", "Ratio"),
+];
+
+/// The short label of `id` under its parent ([`CONTEXT_LABELS`]), else its full label.
+pub fn context_label(id: &str, lang: Lang) -> String {
+    CONTEXT_LABELS
         .iter()
-        .flat_map(|m| m.id.catalog())
-        .find(|s| s.id == id)
-        .map(|s| s.notes)
-        .filter(|n| !n.is_empty())?;
-    Some(match (en, lang) {
-        ("Off reduces burn-in protection.", Lang::Zh) => "关闭会降低防烧屏保护",
-        ("Only active when AI Brightness is Custom.", Lang::Zh) => "仅在 AI 亮度为“自定义”时生效。",
-        ("Only active when Alarm Clock is on and Position is Custom.", Lang::Zh) => "仅在闹钟开启且位置为“自定义”时生效。",
-        ("Only active when Refresh Rate Overlay is on and Position is Custom.", Lang::Zh) => "仅在刷新率显示开启且位置为“自定义”时生效。",
-        ("Only active when PIP is on and Position is Custom.", Lang::Zh) => "仅在画中画开启且位置为“自定义”时生效。",
-        ("Basic monitor LED switch (Glow Sync excluded); RGB effects are managed separately.", Lang::Zh) => {
-            "显示器基础灯效开关（不含 Glow Sync）；RGB 光效由灯效控制程序单独管理。"
-        }
-        ("Only active when RGB LED is on.", Lang::Zh) => "仅在 RGB 灯效开启时生效。",
-        (en, _) => en,
-    })
+        .find(|(k, _, _)| *k == id)
+        .map_or_else(|| setting_label(id, lang), |(_, zh, en)| if lang == Lang::Zh { zh } else { en }.to_string())
+}
+
+pub fn setting_note(id: &str, lang: Lang) -> Option<&'static str> {
+    NOTES.iter().find(|(k, _, _)| *k == id).map(|(_, zh, en)| if lang == Lang::Zh { *zh } else { *en })
 }
 
 /// The label of option `value` of setting `id` (enum domains), else the number.
@@ -409,6 +551,10 @@ pub fn option_label(id: &str, value: i32, lang: Lang) -> String {
             Domain::Bool => Some(if value == 0 { "Off" } else { "On" }),
             _ => None,
         });
+    // Options the OSD names differently from the catalog.
+    if let Some((_, _, zh, en)) = OPTION_OVERRIDES.iter().find(|(k, v, _, _)| *k == id && *v == value) {
+        return if lang == Lang::Zh { zh } else { en }.to_string();
+    }
     match (en, lang) {
         (Some("On"), Lang::Zh) => "开".to_string(),
         (Some(en), Lang::Zh) => OPTION_ZH.iter().find(|(k, _)| *k == en).map_or(en, |(_, v)| *v).to_string(),
@@ -416,6 +562,14 @@ pub fn option_label(id: &str, value: i32, lang: Lang) -> String {
         (None, _) => value.to_string(),
     }
 }
+
+/// Option labels as the OSD writes them, where they differ from the catalog's: (setting, value,
+/// Chinese, English).
+const OPTION_OVERRIDES: &[(&str, i32, &str, &str)] = &[
+    ("screen_size", 1, "4:3（强制）", "4:3 (Forced)"),
+    ("screen_size", 2, "16:9（强制）", "16:9 (Forced)"),
+    ("screen_size", 5, "16:10（强制）", "16:10 (Forced)"),
+];
 
 pub fn mode_label(key: &str, lang: Lang) -> String {
     MODES
@@ -466,20 +620,20 @@ mod tests {
         assert_eq!(option_label("color_temperature", 5, Lang::Zh), "自定义");
         assert_eq!(mode_label("premium_color", Lang::Zh), "高级感配色");
         assert_eq!(setting_note("multi_icon_detection", Lang::En), Some("Off reduces burn-in protection."));
-        assert_eq!(setting_note("multi_icon_detection", Lang::Zh), Some("关闭会降低防烧屏保护"));
-        for (id, zh) in [
-            ("ai_brightness_custom", "仅在 AI 亮度为“自定义”时生效。"),
-            ("alarm_clock_x", "仅在闹钟开启且位置为“自定义”时生效。"),
-            ("refresh_rate_x", "仅在刷新率显示开启且位置为“自定义”时生效。"),
-            ("pip_x", "仅在画中画开启且位置为“自定义”时生效。"),
-            ("rgb_led", "显示器基础灯效开关（不含 Glow Sync）；RGB 光效由灯效控制程序单独管理。"),
-            ("rgb_brightness", "仅在 RGB 灯效开启时生效。"),
-        ] {
-            let en = setting_note(id, Lang::En).expect(id);
-            let got = setting_note(id, Lang::Zh).expect(id);
-            assert_eq!(got, zh, "{id}");
-            assert_ne!(got, en, "{id} should be translated in Chinese");
+        assert_eq!(setting_note("multi_icon_detection", Lang::Zh), Some("关闭会降低防烧屏保护。"));
+        // Notes are written for people: every one exists in both languages, ends as a sentence,
+        // names a catalogued setting, and never leaks the catalog's developer notes.
+        for (id, zh, en) in NOTES {
+            assert!(MODELS.iter().any(|m| m.id.catalog().iter().any(|s| s.id == *id)), "{id}");
+            assert!(en.ends_with('.') && zh.ends_with('。'), "{id}");
+            assert!(!en.contains("protocol") && !en.contains("tested") && !en.contains("UI level"), "{id}");
         }
+        assert_eq!(setting_note("corner_uniformity", Lang::En), None, "developer notes stay out of the UI");
+        assert_eq!(setting_label("alarm_clock", Lang::En), "Timer", "the OSD's name wins");
+        assert_eq!(setting_label("presence_sensing", Lang::En), "AI Care Sensor");
+        assert_eq!(mode_label("black_white", Lang::En), "Black-White");
+        assert_eq!(mode_label("hdr", Lang::En), "sRGB", "mode 8 is the OSD's sRGB");
+        assert_eq!(setting_label("mprt", Lang::Zh), "SLMB", "the OSD's name for the anti-blur switch");
     }
 
     #[test]

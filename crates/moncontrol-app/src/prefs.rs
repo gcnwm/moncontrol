@@ -11,12 +11,37 @@ pub struct Prefs {
     pub language: String,
     /// Setting ids shown in the tray panel, in order.
     pub quick_controls: Vec<String>,
-    /// Setting groups the user collapsed (main window).
+    /// Disclosure groups the user collapsed (main window), by id.
     pub collapsed_groups: Vec<String>,
+    /// Disclosure groups the user expanded, by id: with `collapsed_groups` it records the user's
+    /// choice whichever way a group starts ([`Prefs::group_open`]).
+    pub expanded_groups: Vec<String>,
     /// Main window page key.
     pub page: String,
     /// Opt-in Panel Protect reminder polling & OS notification delivery (off by default).
     pub panel_reminders: bool,
+    /// Keep running (in the tray) after the main window closes; `None` follows the platform
+    /// default ([`keep_running_default`]).
+    pub keep_running: Option<bool>,
+}
+
+/// Whether the app keeps running in the tray once its window closes, unless the user chose:
+/// macOS and Windows always have a menu bar / notification area; a Linux desktop may have no
+/// tray, so there the window is the app.
+pub fn keep_running_default(os: nsh_core::platform::Os) -> bool {
+    !matches!(os, nsh_core::platform::Os::Linux)
+}
+
+/// What a launch does: open the main window (first launch, or when the window is the app), and
+/// whether closing it quits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchPolicy {
+    pub show_window: bool,
+    pub quit_on_close: bool,
+}
+
+pub fn launch_policy(first_launch: bool, keep_running: bool) -> LaunchPolicy {
+    LaunchPolicy { show_window: first_launch || !keep_running, quit_on_close: !keep_running }
 }
 
 impl Default for Prefs {
@@ -24,15 +49,55 @@ impl Default for Prefs {
         Self {
             language: "system".into(),
             quick_controls: DEFAULT_QUICK_CONTROLS.iter().map(|s| s.to_string()).collect(),
-            collapsed_groups: vec!["blocked".into(), "six_axis".into()],
+            collapsed_groups: Vec::new(),
+            expanded_groups: Vec::new(),
             page: "dashboard".into(),
             panel_reminders: false,
+            keep_running: None,
         }
+    }
+}
+
+impl Prefs {
+    /// Whether disclosure group `id` is open: the user's last choice, else `default_open`.
+    pub fn group_open(&self, id: &str, default_open: bool) -> bool {
+        if self.collapsed_groups.iter().any(|g| g == id) {
+            false
+        } else if self.expanded_groups.iter().any(|g| g == id) {
+            true
+        } else {
+            default_open
+        }
+    }
+
+    /// Records the user opening or closing disclosure group `id`.
+    pub fn set_group_open(&mut self, id: &str, open: bool) {
+        self.collapsed_groups.retain(|g| g != id);
+        self.expanded_groups.retain(|g| g != id);
+        let list = if open { &mut self.expanded_groups } else { &mut self.collapsed_groups };
+        list.push(id.to_string());
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn disclosure_state_follows_the_user_whichever_way_it_starts() {
+        let mut p = Prefs::default();
+        assert!(!p.group_open("six_axis", false));
+        assert!(p.group_open("other", true));
+        p.set_group_open("six_axis", true);
+        p.set_group_open("other", false);
+        assert!(p.group_open("six_axis", false));
+        assert!(!p.group_open("other", true));
+        p.set_group_open("six_axis", false);
+        assert!(!p.group_open("six_axis", false));
+        assert_eq!(p.collapsed_groups, vec!["other", "six_axis"]);
+        assert!(p.expanded_groups.is_empty());
+        let back: Prefs = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
+    }
+
     use super::*;
 
     #[test]
@@ -52,6 +117,22 @@ mod tests {
         assert_eq!(p.collapsed_groups, Prefs::default().collapsed_groups);
         assert_eq!(p.page, "dashboard");
         assert!(!p.panel_reminders);
+    }
+
+    #[test]
+    fn linux_without_a_chosen_background_opens_its_window_and_quits_on_close() {
+        use nsh_core::platform::Os;
+        assert!(keep_running_default(Os::MacOs));
+        assert!(keep_running_default(Os::Windows));
+        assert!(!keep_running_default(Os::Linux));
+        // A tray-less Linux desktop never starts with no reachable window.
+        assert_eq!(launch_policy(false, keep_running_default(Os::Linux)), LaunchPolicy { show_window: true, quit_on_close: true });
+        // macOS / Windows start in the tray after the first launch and keep running.
+        assert_eq!(launch_policy(false, true), LaunchPolicy { show_window: false, quit_on_close: false });
+        assert_eq!(launch_policy(true, true), LaunchPolicy { show_window: true, quit_on_close: false });
+        let p: Prefs = serde_json::from_str(r#"{"keep_running":true}"#).unwrap();
+        assert_eq!(p.keep_running, Some(true));
+        assert_eq!(Prefs::default().keep_running, None);
     }
 
     #[test]

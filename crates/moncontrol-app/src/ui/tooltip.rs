@@ -8,14 +8,20 @@ use nsh_core::{GlassEffect, platform::Os};
 
 /// A hint for `.tooltip(..)` on any interactive element.
 pub fn hint(label: impl Fn() -> SharedString + 'static) -> AnyElement {
+    hint_if(label, || true)
+}
+
+/// A hint shown only while `shown` holds (a tab's reason, present only for some states).
+pub fn hint_if(label: impl Fn() -> SharedString + 'static, shown: impl Fn() -> bool + 'static) -> AnyElement {
     tooltip()
+        .disabled(Prop::bind(move || !shown()))
         .starting_style(|s| s.opacity(0.0).translate_y(px(D1)))
         .ending_style(|s| s.opacity(0.0))
         .px(px(S2))
         .py(px(S1))
-        .rounded(move || tokens::radius())
+        .rounded(tokens::radius)
         .bg(tokens::material_fill)
-        .when(matches!(os(), Os::MacOs | Os::Windows), |t| t.glass_effect(GlassEffect::Regular).backdrop_blur(px(24.0)))
+        .when(matches!(os(), Os::MacOs | Os::Windows), |t| t.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR)))
         .shadow_sm()
         .transition_opacity()
         .transition_transform()

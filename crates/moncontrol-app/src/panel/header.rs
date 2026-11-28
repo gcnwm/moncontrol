@@ -79,10 +79,10 @@ pub fn mode_select() -> impl IntoElement {
         Prop::bind(move || s.write_block().is_some()),
         move |v| {
             let Some(model) = s.model() else { return };
-            if let Some(&m) = model.picture_modes().iter().find(|m| **m == v.as_str()) {
-                if Some(m) != s.mode() {
-                    s.switch_mode(m);
-                }
+            if let Some(&m) = model.picture_modes().iter().find(|m| **m == v.as_str())
+                && Some(m) != s.mode()
+            {
+                s.switch_mode(m);
             }
         },
     )

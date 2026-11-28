@@ -1,26 +1,74 @@
 //! One setting as a control row, chosen by its domain: Range / Position / Color → slider,
-//! Bool → switch, Enum of ≤ 3 → segmented, other Enum → select. Shared by the tray panel,
-//! the dashboard and the settings page; every write goes through `Store::set_setting`.
+//! Bool → switch, a short Enum → segmented, other Enum → select; the crosshair icon is an icon
+//! choice and the timer's duration a choice of its four slots. Shared by the tray panel and the
+//! main window's pages; every write goes through `Store::set_setting`.
+//!
+//! Availability follows DESIGN.md, "States": a protocol parent gate keeps the row visible and
+//! disabled with the reason; a setting the monitor greys out in HDR says so; a catalog-blocked
+//! setting is a read-only value.
 
-use crate::i18n::{self, option_label, setting_label, t, Key};
+use crate::i18n::{self, option_label, setting_label, t, tf, Key, Lang};
+use crate::osd;
 use crate::store::store;
-use crate::ui::{self, Choice, IconName, SegOption, Variant};
-use moncontrol_protocol::catalog::Domain;
+use crate::ui::{self, Choice, IconName, IconOption, SegOption, Variant};
+use moncontrol_protocol::catalog::{Domain, Risk};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-/// Why this setting cannot be written now, if it cannot.
-fn blocked_reason(id: &'static str) -> Option<String> {
+/// What a row can do now.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Availability {
+    Writable,
+    /// Disabled; `Some` reason when it belongs on the row (a gate, HDR on the monitor, the mode).
+    /// App-wide reasons (not connected, HDR, cleaning) are told once, by a banner.
+    Disabled(Option<String>),
+    /// Never written by MonControl (catalog `Blocked`).
+    ReadOnly,
+}
+
+fn label(id: &str) -> String {
+    setting_label(id, i18n::current())
+}
+
+/// Why `id`'s protocol parent gate is closed, if it is.
+fn gate_reason(id: &str) -> Option<String> {
     let s = store();
-    if let Some(reason) = s.write_block() {
-        return Some(reason);
+    let model = s.model()?;
+    let lang = i18n::current();
+    model.parent_gates(id).iter().find(|(parent, want)| s.value(parent) != Some(*want)).map(|(parent, want)| {
+        let is_bool = model.catalog().iter().any(|x| x.id == *parent && x.domain == Domain::Bool);
+        if is_bool && *want == 1 {
+            tf(Key::ReasonTurnOn, &[("parent", &label(parent))])
+        } else {
+            tf(Key::ReasonSetTo, &[("parent", &label(parent)), ("value", &option_label(parent, *want, lang))])
+        }
+    })
+}
+
+pub fn availability(id: &str) -> Availability {
+    let s = store();
+    let Some(v) = s.setting(id) else { return Availability::Disabled(None) };
+    if v.risk == Risk::Blocked {
+        return Availability::ReadOnly;
     }
-    match s.setting(id) {
-        Some(v) if !v.available => Some(t(Key::NotAvailable).into()),
-        Some(v) if !v.writable => Some(t(Key::ReadOnly).into()),
-        Some(_) => None,
-        None => Some(t(Key::NotConnected).into()),
+    if s.hdr() {
+        let mine = s.model().is_some_and(|m| m.disabled_in_hdr(id));
+        return Availability::Disabled(mine.then(|| t(Key::ReasonHdrMonitor).to_string()));
     }
+    if s.write_block().is_some() {
+        return Availability::Disabled(None);
+    }
+    if !v.available || !v.writable {
+        let reason = gate_reason(id)
+            .or_else(|| i18n::unavailable_reason(id, i18n::current()).map(str::to_string))
+            .unwrap_or_else(|| t(Key::NotAvailable).to_string());
+        return Availability::Disabled(Some(reason));
+    }
+    Availability::Writable
+}
+
+fn disabled(id: &'static str) -> impl Fn() -> bool + Copy {
+    move || availability(id) != Availability::Writable
 }
 
 fn domain_of(id: &str) -> Option<Domain> {
@@ -31,28 +79,38 @@ fn ui_offset(id: &str) -> i32 {
     store().model().and_then(|m| m.catalog().iter().find(|s| s.id == id).map(|s| s.ui_offset)).unwrap_or(0)
 }
 
+/// Whether an enum's options fit a segmented control (in either language).
+fn segmented_fits(id: &str, options: &[(i32, &str)]) -> bool {
+    [Lang::En, Lang::Zh].iter().all(|&lang| {
+        let labels: Vec<String> = options.iter().map(|&(v, _)| option_label(id, v, lang)).collect();
+        ui::segmented::fits(&labels)
+    })
+}
+
 /// The control of setting `id` (domain fixed at build: rows are made per model).
 pub fn control(id: &'static str, domain: Domain) -> AnyElement {
     let s = store();
-    let label = move || SharedString::from(setting_label(id, i18n::current()));
-    let disabled = move || blocked_reason(id).is_some();
+    let a11y = move || SharedString::from(label(id));
+    let off = disabled(id);
     let value = move || s.value(id);
-    match domain {
-        Domain::Bool => ui::toggle_switch(Prop::bind(move || value() == Some(1)), label, Prop::bind(disabled), move |on| {
-            s.set_setting(id, on as i32)
-        })
-        .into_element(),
-        Domain::Enum { options } if options.len() <= 3 => ui::segmented(
+    match (id, domain) {
+        ("crosshair_icon", Domain::Range { min, max }) => crosshair_icons(id, min, max),
+        ("alarm_clock_preset", _) => timer_duration(),
+        (_, Domain::Bool) => {
+            ui::toggle_switch(Prop::bind(move || value() == Some(1)), a11y, Prop::bind(off), move |on| s.set_setting(id, on as i32)).into_element()
+        }
+        (_, Domain::Enum { options }) if segmented_fits(id, options) => ui::segmented(
             options
                 .iter()
                 .map(|&(v, _)| SegOption { value: v, label: Box::new(move || option_label(id, v, i18n::current()).into()) })
                 .collect(),
             move || value().unwrap_or(i32::MIN),
-            disabled,
+            off,
             move |v| s.set_setting(id, v),
         )
+        .accessibility_label(Prop::bind(move || Some(a11y())))
         .into_element(),
-        Domain::Enum { options } => ui::choice_select(
+        (_, Domain::Enum { options }) => ui::choice_select(
             move || {
                 options
                     .iter()
@@ -61,10 +119,10 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
             },
             move || value().map(|v| v.to_string().into()),
             move || value().map(|v| option_label(id, v, i18n::current())).unwrap_or_default().into(),
-            label,
+            a11y,
             Variant::Outline,
             true,
-            Prop::bind(disabled),
+            Prop::bind(off),
             move |v| {
                 if let Ok(v) = v.parse() {
                     s.set_setting(id, v)
@@ -72,9 +130,9 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
             },
         )
         .into_element(),
-        Domain::Range { min, max } => slider_control(id, min, max),
-        Domain::Position { max } => slider_control(id, 0, max),
-        Domain::Color => slider_control(id, 0, 255),
+        (_, Domain::Range { min, max }) => slider_control(id, min, max),
+        (_, Domain::Position { max }) => slider_control(id, 0, max),
+        (_, Domain::Color) => slider_control(id, 0, 255),
     }
 }
 
@@ -93,20 +151,20 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(ui::tokens::S2))
-        .w(px(168.0))
+        .w(px(ui::tokens::SLIDER_W))
         .child(ui::value_slider(
             committed,
             draft,
             min,
             max,
-            move || SharedString::from(setting_label(id, i18n::current())),
-            Prop::bind(move || blocked_reason(id).is_some()),
+            move || SharedString::from(label(id)),
+            Prop::bind(disabled(id)),
             move |v| s.set_setting(id, v),
         ))
         .child(
             text(move || (draft.get().unwrap_or_else(|| committed.get()) + offset).to_string())
-                .w(px(32.0))
-                .text_sm()
+                .w(px(ui::tokens::VALUE_W))
+                .text_size(ui::tokens::caption_size())
                 .tabular_nums()
                 .text_right()
                 .text_color(move || theme().muted_foreground),
@@ -114,13 +172,94 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
         .into_element()
 }
 
-/// A full row for setting `id`: icon, label, notes (optional), the control, and a spinner
-/// while its write is in flight. `None` when the connected model has no such setting.
+/// The names of the crosshair's eight icons (`crosshair_icon` 0…7), after the OSD's pictures.
+fn crosshair_name(i: i32, lang: Lang) -> String {
+    let (zh, en) = match i {
+        0 => ("角框", "corner brackets"),
+        1 => ("十字缺口", "open cross"),
+        2 => ("测距", "rangefinder"),
+        3 => ("斜十字", "diagonal ticks"),
+        4 => ("圆括号", "circle brackets"),
+        5 => ("三角", "triangle"),
+        6 => ("加号", "plus"),
+        _ => ("圆点", "dot"),
+    };
+    let n = i + 1;
+    if lang == Lang::Zh { format!("准星 {n}：{zh}") } else { format!("Crosshair {n}: {en}") }
+}
+
+fn crosshair_icons(id: &'static str, min: i32, max: i32) -> AnyElement {
+    let s = store();
+    ui::icon_choice(
+        (min..=max)
+            .map(|i| IconOption {
+                value: i,
+                icon: IconName::Crosshair(i as u8),
+                label: Box::new(move || crosshair_name(i, i18n::current()).into()),
+            })
+            .collect(),
+        move || s.value(id).unwrap_or(i32::MIN),
+        disabled(id),
+        move |v| s.set_setting(id, v),
+    )
+    .accessibility_label(Prop::bind(move || Some(SharedString::from(label(id)))))
+    .into_element()
+}
+
+/// "mm:ss" of timer slot `n` (1…4), from its minute and second settings.
+pub fn slot_label(n: i32) -> String {
+    let s = store();
+    let min = s.value(&format!("alarm_clock_min_{n}")).unwrap_or(0);
+    let sec = s.value(&format!("alarm_clock_sec_{n}")).unwrap_or(0);
+    format!("{min}:{sec:02}")
+}
+
+/// The timer's duration: one of its four slots, each labelled with its time.
+fn timer_duration() -> AnyElement {
+    let s = store();
+    let id = "alarm_clock_preset";
+    ui::segmented(
+        (1..=4).map(|n| SegOption { value: n, label: Box::new(move || slot_label(n).into()) }).collect(),
+        move || s.value(id).unwrap_or(i32::MIN),
+        disabled(id),
+        move |v| s.set_setting(id, v),
+    )
+    .accessibility_label(Prop::bind(move || Some(SharedString::from(label(id)))))
+    .into_element()
+}
+
+/// The muted value of a read-only setting.
+fn read_only_value(id: &'static str) -> impl IntoElement {
+    let s = store();
+    text(move || s.setting(id).map(|v| option_label(id, v.value, i18n::current())).unwrap_or_default())
+        .text_size(ui::tokens::body_size())
+        .tabular_nums()
+        .text_color(move || theme().muted_foreground)
+}
+
+/// The row's description: the reason while disabled for its own sake, the read-only note, or
+/// its note for people.
+fn description(id: &'static str, show_notes: bool) -> impl Fn() -> SharedString {
+    move || {
+        let note = if show_notes { i18n::setting_note(id, i18n::current()) } else { None };
+        match availability(id) {
+            Availability::Disabled(Some(reason)) => reason.into(),
+            Availability::ReadOnly => match note {
+                Some(n) => i18n::sentences(t(Key::ChangeOnMonitor), n).into(),
+                None => t(Key::ChangeOnMonitor).into(),
+            },
+            _ => note.unwrap_or_default().into(),
+        }
+    }
+}
+
+/// A full row for setting `id`: icon, label, description, the control (or its read-only value),
+/// and a spinner while its write is in flight. `None` when the connected model has no such
+/// setting.
 pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_notes: bool) -> Option<View> {
     let domain = domain_of(id)?;
     let s = store();
-    let has_notes = show_notes && i18n::setting_note(id, i18n::Lang::En).is_some();
-    let writable = move || s.setting(id).is_some_and(|v| v.writable);
+    let read_only = move || availability(id) == Availability::ReadOnly;
     let trailing = view()
         .flex_row()
         .items_center()
@@ -129,17 +268,110 @@ pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_not
             let delay = motion().entering(ui::motion::fade_in(ui::motion::FAST).timing(|t| t.delay(150.0)));
             ui::spinner().bind_motion(&delay)
         }))
-        .child(
-            when(writable, move || control(id, domain)).otherwise(move || {
-                text(move || s.setting(id).map(|v| option_label(id, v.value, i18n::current())).unwrap_or_default())
-                    .text_sm()
-                    .tabular_nums()
-                    .text_color(move || theme().muted_foreground)
-            }),
-        );
-    let description: Option<Box<dyn Fn() -> SharedString>> = has_notes.then(|| {
-        Box::new(move || i18n::setting_note(id, i18n::current()).unwrap_or_default().into())
-            as Box<dyn Fn() -> SharedString>
-    });
-    Some(ui::row(level, icon, move || setting_label(id, i18n::current()).into(), description, trailing).test_id(id))
+        .child(when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id)));
+    let describe = description(id, show_notes);
+    // One level in, the parent names the subject: the short in-context label ("Reducing Level");
+    // the control keeps the full one as its accessible name.
+    let shown = move || if level > 0 { i18n::context_label(id, i18n::current()) } else { label(id) };
+    Some(ui::row(level, icon, move || shown().into(), Some(Box::new(describe)), trailing).test_id(id))
+}
+
+/// A row of a page: `setting_row` placed by the OSD rules (indent, Custom-only reveal with its
+/// own divider).
+pub fn page_row(id: &'static str) -> Option<ui::FormItem> {
+    page_row_at(id, u8::from(osd::indented(id)))
+}
+
+/// [`page_row`] at hierarchy `level` (a switch disclosure's children are one level in).
+pub fn page_row_at(id: &'static str, level: u8) -> Option<ui::FormItem> {
+    match osd::custom_only(id) {
+        None => setting_row(id, level, None, true).map(|r| ui::FormItem::Row(r.into_element())),
+        Some((selector, want)) => {
+            domain_of(id)?;
+            let s = store();
+            Some(ui::FormItem::Revealed(
+                when(move || s.value(selector) == Some(want), move || {
+                    ui::motion::glide();
+                    let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
+                    setting_row(id, level, None, true).map(|r| ui::divided(r).bind_motion(&enter))
+                })
+                .into_element(),
+            ))
+        }
+    }
+}
+
+/// A Bool setting's row whose `children` exist only while the setting is on (the OSD hides them
+/// while their parent is off). `None` when the model has no such setting.
+pub fn switch_disclosure(id: &'static str, children: Vec<ui::FormItem>) -> Option<AnyElement> {
+    let row = setting_row(id, 0, None, true)?;
+    let s = store();
+    Some(ui::switch_disclosure(row, move || s.value(id) == Some(1), children).into_element())
+}
+
+/// A group the user expands and collapses, its state kept in the preferences under `id`
+/// (`default_open` until the user chooses).
+pub fn disclosure(
+    id: &'static str,
+    title: impl Fn() -> SharedString + 'static,
+    default_open: bool,
+    content: impl IntoElement,
+) -> AnyElement {
+    let s = store();
+    ui::disclosure(title, move || s.prefs().group_open(id, default_open), move |open| s.update_prefs(|p| p.set_group_open(id, open)), content)
+        .into_element()
+}
+
+/// An RGB color of three `Color` settings (`ids`: red, green, blue) as a color field: when the
+/// user commits it (Done, a press outside; Escape drops it), only the channels that changed are
+/// written, in R, G, B order, each planned,
+/// confirmed if needed and verified on its own (`Store::set_settings`). A color chosen while
+/// another write is in flight is written once it ends. `None` when the model lacks one of them.
+pub fn color_setting(ids: [&'static str; 3], name: impl Fn() -> SharedString + 'static) -> Option<AnyElement> {
+    for id in ids {
+        domain_of(id)?;
+    }
+    let s = store();
+    let rgb = move || Some([s.value(ids[0])?, s.value(ids[1])?, s.value(ids[2])?]);
+    let channel = move |i: usize| -> ui::TextFn { Box::new(move || label(ids[i]).into()) };
+    Some(
+        ui::color_field(
+            rgb,
+            ui::ColorLabels {
+                swatch: Box::new(name),
+                area: Box::new(|| t(Key::ColorArea).into()),
+                hue: Box::new(|| t(Key::ColorHue).into()),
+                channels: [channel(0), channel(1), channel(2)],
+                done: Box::new(|| t(Key::Done).into()),
+            },
+            move || ids.iter().any(|id| availability(id) != Availability::Writable),
+            // `set_color` writes only the channels edited since the popover opened, waits for the
+            // monitor itself, and drops an older commit's unsent channels.
+            move |from, want| s.set_color(ids, from, want),
+        )
+        .into_element(),
+    )
+}
+
+/// An RGB triple (`ids`) as one "Custom color" row with a color field, shown while `selector`
+/// is `want` (Custom), as Custom-only fields are; one level in at `level`.
+pub fn custom_color_row(ids: [&'static str; 3], selector: &'static str, want: i32, level: u8) -> Option<ui::FormItem> {
+    for id in ids {
+        domain_of(id)?;
+    }
+    let s = store();
+    Some(ui::FormItem::Revealed(
+        when(move || s.value(selector) == Some(want), move || {
+            ui::motion::glide();
+            let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
+            let trailing = view()
+                .flex_row()
+                .items_center()
+                .gap(px(ui::tokens::S2))
+                .child(when(move || s.writing().is_some_and(|w| ids.contains(&w)), ui::spinner))
+                .child(color_setting(ids, || t(Key::CustomColor).into()));
+            ui::divided(ui::row(level, None, || t(Key::CustomColor).into(), None, trailing).test_id("custom-color")).bind_motion(&enter)
+        })
+        .into_element(),
+    ))
 }

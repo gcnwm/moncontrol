@@ -1,91 +1,136 @@
 # MonControl app — design foundations
 
 The app's design standards. Every screen is composed from `src/ui/`; colors come only from
-`theme.json`; motion durations, easings, distances and scales only from `src/ui/motion.rs`.
+`theme.json`; sizes from `src/ui/tokens.rs`; motion durations, easings, distances and scales only
+from `src/ui/motion.rs`. Platform differences live only in `src/ui/{material,tokens}.rs`, the shared
+`src/ui/` controls and `theme.json` — pages never branch on the OS.
 
 ## Task
 
 - **Primary task:** adjust brightness and panel care from the tray, in a few seconds, without
   opening anything else.
-- **Secondary:** occasionally open the main window for the full setting tree, usage, importing
-  Gaming Intelligence profiles, and preferences.
+- **Secondary:** open the main window for the monitor's full setting tree (organised like its OSD),
+  usage, picture modes and their profiles, and preferences.
 - The subject is always *the connected monitor*. Titles and capability switches (Panel Protect)
   come from `ModelInfo`; no screen names a model.
   The current model is the MSI MPG322UR X24 (`short_name` "322UR X24"); "X24" is its
   refresh-rate tier, not the model.
 
+## Information architecture (mirrors the monitor's OSD)
+
+The sidebar follows six of the OSD's seven top-level menus (operator, FW `.015`, 2026-11-27) so a
+setting is where the user finds it on the monitor; the seventh, MSI OLED Care, is Overview (D1,
+2026-11-28: the panel's care is what Overview is for). ★ = the monitor greys it out while HDR is on.
+
+| Sidebar (EN / ZH) | OSD menu | Contents (catalog ids) |
+|---|---|---|
+| Overview / 概览 | MSI OLED Care | Panel: usage, Clean screen (time since, last date), protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
+| *Monitor / 显示器* (section title) | | |
+| AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, X/Y), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器"), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
+| Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr, dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
+| Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure, and HDR brightness while HDR is on); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
+| Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
+| PIP/PBP / 画中画 / 分屏 | PIP/PBP (whole menu ★) | pip (+ size, ratio, position, X/Y), pbp (read-only) |
+| General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
+| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language, tray panel controls, background behaviour, command-line tool |
+
+- OSD items without a catalog entry are not shown: OLED Anti-Flicker PRO, OSD Language, Navi Key,
+  Service Info., Reset All, PIP Sub Input / Display Swap / Audio Swap (catalog gaps in
+  `research/docs/GI_PARITY.md`). The OSD's SLMB is the catalog's `mprt` (offset 34, Gaming
+  Intelligence's "MPRT"); the monitor has no separate MPRT. The protocol's `hdr` picture mode is the
+  OSD's sRGB (read back as mode 8 on sRGB, 2026-11-28); its key stays `hdr`.
+- HDR and SDR grey out what the monitor does: with HDR on, the ★ settings say "Not available while
+  HDR is on." and HDR brightness appears; in SDR only DisplayHDR is off for HDR's sake. Every write
+  is still refused while HDR is on (protocol invariant 3), which the page banner says.
+- Names follow the OSD; "MSI OLED Care" drops the brand. "Gaming Features" keeps the OSD's word
+  "Features" (normally a wrapper word to avoid) so the label matches the monitor.
+- The OSD decides category, order, names, which children it hides with their switch and which it
+  greys; the protocol decides domains, writability and side effects. A stored `oled_care` page
+  opens Overview; `mod+1`… follow the six-menu sidebar (Overview, then the menus; Preferences 8).
+- A group title that only repeats its first row's name (the switch heading the card: "AI
+  Crosshair", "Optix Scope", "Static Screen Detection", "Auto DIM Control", "AI Brightness") is
+  left out (`category::build_group`); titles that add something stay ("Panel", "Element
+  Detection"). The Modes page's picture group is plainly "Picture": the selected tab names the mode.
+- A row one level under its parent shows a short in-context label (`i18n::CONTEXT_LABELS`:
+  "Reducing Level", "Starting In", "Icon", "Ratio" …); its control keeps the full label
+  ("Multi Logo: Reducing Level") as its accessible name, and the tray, Preferences and dialogs use
+  the full label. Segmented and icon-choice groups are named with their setting.
+- Option names follow the OSD where they differ from the catalog: Screen Size's "4:3 (Forced)",
+  "16:9 (Forced)", "16:10 (Forced)" (`i18n::OPTION_OVERRIDES`).
+
 ## Platforms and density
 
-- Desktop only: macOS, Windows, Linux. Pointer and keyboard; compact density.
+- Desktop only: macOS (reference), Windows, Linux. Pointer and keyboard; compact density.
 - Control height 32 (md), 24 (sm), 20 (xs); icons 16 (14 in sm controls); rows 36.
-- Tray panel width 320; main window 960 × 680, sidebar 200.
-- Spacing scale 4 / 8 / 12 / 16 / 24. Control radius 6 on macOS/Linux, 4 on Windows;
-  card and floating-surface radius 10 on macOS/Linux, 8 on Windows. Segmented selection
-  radius is the control radius minus its 2pt inset.
-- The system UI font stays the backend's default (SF on macOS, Segoe UI on Windows,
-  the desktop font on Linux). Shared control labels and sidebar labels are 13pt on macOS,
-  14pt elsewhere; captions are 12pt, headings 16/20pt and the usage figure 24pt.
-  Regular and medium are the two weights.
-- One icon family: 16 px, 1.5 stroke, round caps, `currentColor` (`assets/*.svg`).
+- Tray panel width 320; main window 960 × 680 (minimum 760 × 520), sidebar 200, content ≤ 760.
+- Spacing scale 2 / 4 / 8 / 12 / 16 / 24 (`S0`…`S6` in `tokens.rs`).
+- One icon family: 16 px, 1.5 stroke, round caps, `currentColor` (`assets/*.svg`); the eight
+  crosshair icons are drawn in the same family.
 
-## Tokens
+### Platform tokens
 
-`theme.json` (shadcn `cssVars`, light and dark): neutral grays, blue `primary`, plus
-`success`, `warning`, and `danger`. No raw color appears outside `theme.json`.
+| | macOS | Windows (Fluent 2) | Linux (GTK backend) |
+|---|---|---|---|
+| UI font | SF (backend default) | Segoe UI (backend default) | desktop font |
+| Body / caption / subtitle / title | 13 / 11 / 15 / 20 | 14 / 12 / 16 / 20 | 14 / 12 / 16 / 20 |
+| Control / container radius | 6 / 10 | 4 / 8 | 6 / 10 |
+| Accent (`accent-mac`, `accent-fluent`, `primary`) | `#007AFF` / `#0A84FF` | `#005FB8` / `#60CDFF` | theme `primary` |
+| Focus ring | 3pt accent halo outside the border | 2pt `focus-outer` + 1pt `focus-inner` (Fluent double stroke) | 2pt `ring` |
+| Switch (track, thumb) | 36 × 20, 16 | 40 × 20, 12, outlined off track; off thumb takes the secondary text color | 42 × 24, 20 |
+| Slider thumb | 16 white knob, hairline, shadow | 20 ring around a 12 accent dot | 16 white knob |
+| Main window | transparent, `Backdrop::Window`, hidden 40pt title bar | Mica (`Backdrop::Window`), hidden title bar, system caption buttons | system title bar, opaque |
+| Sidebar | NSVisualEffectView `Sidebar`, follows window activation | Mica shows through | opaque `sidebar` |
+| Cards | `card` over the window surface | `card-fluent` + `card-stroke-fluent` layer over Mica | opaque `card` |
+| Floating (tray, select, tooltip, toast) | Liquid Glass (macOS 26+), tinted blur before | Acrylic window (tray), tinted blur in-window | opaque `popover` |
+| Separators | 0.5pt | 1pt | 1pt |
 
-### System materials and platform treatment
-
-- `ui/material.rs` owns the OS branches. The main window uses `Backdrop::Window` on
-  macOS and Windows (NSVisualEffectView window background and Windows 11 Mica).
-  macOS has a transparent window and a hidden 40pt title bar. Its traffic-light area is
-  reserved using `title_bar().top`; a draggable strip spans the content pane and the
-  device heading also drags the window. Windows and Linux retain their system title bars.
-- The macOS sidebar is a real `NSVisualEffectView` with `Sidebar`, `BehindWindow`, and
-  `FollowsWindowActiveState`. Its app fill is transparent, so the material is visible.
-  Windows leaves its Mica visible in the sidebar and uses a translucent content fill.
-  The macOS content pane uses the window-background token for a quiet grouped form.
-- Floating surfaces (tray panel, select menu, tooltip, toast) use `GlassEffect::Regular`
-  and 24pt backdrop blur on macOS: Liquid Glass on macOS 26+, a tinted blur on older
-  systems. There is no opaque fill over macOS glass. The rounded panel is inside a
-  transparent popup window rather than over a rectangular window material; its corners
-  therefore belong to the panel. Windows uses `Backdrop::Popover` (Acrylic) for the tray
-  window, and tinted backdrop blur for in-window flyouts. Linux uses opaque theme surfaces
-  because NSH's GTK backend does not draw backdrop filters.
-- Cards use grouped fills and hairlines rather than glass: light cards are white over a
-  gray window surface, dark cards are a subtle raised neutral. Floating surfaces, selected
-  segments and controls use small shadows. macOS separators are 0.5pt; other targets use 1pt.
-- `control-thumb` stays white in both appearances; `control-border`, `selected-control`
-  and `switch-off` distinguish control parts from the window background. The accent is
-  system-blue-like, specified in the theme; NSH does not expose the user's chosen system
-  accent here. Switch metrics are macOS 36×20 / 16pt thumb, Windows 40×20 / 12pt thumb
-  with an outlined off track, Linux 42×24 / 20pt thumb. Drawn fallback motion is unchanged.
-- Native pointer conventions use the default cursor on controls. Semantic roles, focus
-  rings, i18n and controlled-value/event ownership stay in the existing `ui` wrappers.
-  Linux uses the GTK backend's font, appearance and window chrome; its control palette
-  remains app-owned rather than reading an arbitrary installed GTK theme.
+- The title bar band (40pt) is the app's own on macOS and Windows: the sidebar half carries the
+  device name, the content half the page title. Window controls' room comes only from
+  `title_bar()` (`left` for traffic lights, `right` for caption buttons); the band is
+  `window_drag(true)`, its controls `window_drag(false)`.
+- Sidebar selection is one sliding fill (`sidebar-accent`). Windows' NavigationView draws an
+  extra leading pill; the design guide forbids leading-edge selection bars, so it is left out.
+- NSH 0.7.2 exposes no system accent colour; the accents above are the platforms' defaults.
+- `control-thumb` stays white in both appearances; `control-border`, `selected-control` and
+  `switch-off` separate control parts from the window background.
 
 ### NSSwitch spike (NSH 0.5.1)
 
-Registration is possible from a Rust root without replacing the runner. The root-level
-`#[native_components(macos)]` entry is called by the hosts generated by `nsh run`,
-`nsh test --target macos` and packaging; `set_components` wires the same registration into
-an explicit `run_app` binary. Each `AppView` receives its own registry before loading.
-`NativeComponent::view` can return an NSSwitch, props can drive state/enabled/label, and
-`ComponentContext::emit` can forward a target/action change to the controlled owner.
-The existing AppKit dependency does not enable the `NSSwitch` feature, so a direct pinned
-objc2-app-kit dependency would be needed to enable it.
+A native `NSSwitch` can be registered as a native component, but `toggle_switch` returns
+`nsh_base::SwitchElement`, whose root owns accessibility, focus and keyboard activation; embedding a
+native switch would create two focus owners, and no registered-component availability query lets
+headless tests select the drawn fallback. Every platform keeps the drawn, semantic switch.
 
-The spike stops at findings to preserve the wrapper contract cleanly. `toggle_switch`
-currently returns `nsh_base::SwitchElement`, whose root owns switch accessibility, focus
-and keyboard activation. A `native()` element has a different return type; embedding an
-NSSwitch inside that root would create two controls and two accessibility/focus owners.
-Also, `os()` and `platform_name()` both report macOS in macOS-configured headless tests;
-NSH 0.5.1 exposes no registered-component availability query to select the drawn fallback.
-Selecting solely on `cfg(target_os)` or `os()` would leave an empty native container in
-those tests. A real replacement needs an explicit per-surface native-host capability and
-a neutral return type, plus AppKit Tab/Space/VoiceOver and controlled rollback verification.
-That is beyond this spike's unchanged API constraint. No native factory or dependency is
-left installed; every platform keeps the fully drawn, semantic switch.
+## Layout
+
+```
+┌────────────────┬───────────────────────────────────────────────┐
+│ ● ● ●          │ Gaming Features                      [— ▢ ✕] │  40pt title bar band
+│ 322UR X24      │  ⚠ HDR is on. MonControl doesn't change …     │
+│ ◉ Overview     │  Optix Scope                                  │  group title (sm, medium, header)
+│ Monitor        │  ┌─────────────────────────────────────────┐  │
+│ ▣ AI Navigator │  │ Optix Scope                     [●   ]  │  │  form group (radius-lg, card, hairline)
+│ ▣ Gaming …  ◀  │  │ Not available while HDR is on.          │  │
+│ ▣ Modes        │  │─────────────────────────────────────────│  │  inset separator from the label lane
+│ …              │  │ Scope ratio                  [x1.5 ▾]   │  │
+│ [⚙] [▦]        │  └─────────────────────────────────────────┘  │  bottom bar: Preferences, Components (debug)
+└────────────────┴───────────────────────────────────────────────┘
+```
+
+- **Sidebar:** the destination list has a fixed height and never scrolls (it fits the 520pt
+  minimum); Preferences is the gear in the bottom bar pinned under it (selected fill while
+  shown, named "Preferences", `nav-preferences`), with the debug gallery's grid beside it.
+- **Title band actions:** a page's commands sit at the trailing end of the band
+  (`material::title_actions`, `window_drag(false)`); on Windows the band's own insets keep them
+  clear of the caption buttons. They cross-fade with the page title.
+- **Form group:** title → card `S2`; card → footer `S1`; group → group `S6`. Rows: min height
+  `ROW`, `S3` horizontal / `S1` vertical padding; separators drawn once by the card, inset by `S3`.
+- **Row lanes:** icon slot · label + description (`flex-1`, `min-w-0`, two lines) · spinner slot ·
+  control lane (≤ 280; sliders `SLIDER_W`, value `VALUE_W`, tabular, end-aligned).
+- **Control by domain** (`controls::control`): Bool → switch; Enum ≤ 3 short options →
+  segmented (falls back to a select when it does not fit); other Enum → select; Range / Position /
+  Color → slider + value. Crosshair icon → `icon_choice`; timer slot durations → `number_field`.
+- Indentation (`INDENT`) only for a real level: a detection's reducing level under it.
 
 ## States
 
@@ -94,19 +139,31 @@ left installed; every platform keeps the fully drawn, semantic switch.
 | Loading (first read) | Skeleton rows |
 | Not connected | Empty state + Retry |
 | Held by Gaming Intelligence | Error line at the bottom of the panel |
-| HDR on (read-only) | Warning banner; write controls disabled with the reason |
+| HDR on | Warning banner ("MonControl doesn't change monitor settings while HDR is on"); every write control disabled; ★ rows add "Not available while HDR is on."; the PIP/PBP page explains the whole menu is off |
+| Child of a switch disclosure (`osd::DISCLOSURES`: AI Crosshair's settings, Static Screen Detection's, each detection's level, Auto DIM's) | **Hidden** while the switch is off (the region closes), shown one level in while it is on: never greyed |
+| Protocol parent gate closed (`ModelId::parent_gates`, `available == false`) on a row outside a disclosure | Row stays visible and disabled; description becomes "Turn on {parent} to change this." |
+| Setting the current picture mode leaves out (`osd::hidden_in_mode`: FPS → Saturation; Black-White → Saturation, six-axis; sRGB / Adobe RGB / Display P3 → Contrast, Low Blue Light, Saturation, six-axis; AI Light Sensor on → Contrast, Color Temperature (+ RGB), Low Blue Light) | **Hidden** on the Modes page only; elsewhere the usual availability (greyed with the reason) |
+| Ungated child of an off switch outside a disclosure (scope ratio, …) | Stays usable, as on the OSD |
+| Custom-only field (custom RGB, X/Y) | Appears when its selector is Custom (glide + fade) |
+| Read-only (catalog `Blocked`) | Muted value; "Change this on the monitor." + the catalog's risk note |
 | Cleaning | Writes disabled, countdown line, "Screen is back" button |
 | Writing | Spinner at the row's end |
 | Verification mismatch | Danger toast |
 | Capability not supported by the model | The control is hidden |
-| Panel Protect reminder due | Multi-monitor warning banners on Overview & tray popup ("Review reminder" with monitor identity) + session-scoped OS notification opening native decision dialog (explicit `Run Panel Protect`, optional `Later`, explicit `Cancel` actions, plus native `Dismiss` bound to Escape with zero HID writes) |
-| Optional CLI install (`Preferences`) | Card showing install status, target path (Unix symlink / Windows `moncontrol.exe` copy), `PATH` tip when needed, foreign-file conflict banner, and Install / Uninstall button |
+| Panel Protect reminder due | Banners on Overview & tray ("Review reminder") + session-scoped OS notification opening the native decision dialog (explicit `Run Panel Protect`, optional `Later`, explicit `Cancel`; native `Dismiss` bound to Escape with zero HID writes) |
+| Optional CLI install (Preferences) | Install status, target path, `PATH` tip, conflict banner, Install / Uninstall |
+| Linux desktop without a tray | The main window opens at every launch; closing it quits unless "Keep running after the window closes" is on |
+
+Copy for descriptions comes from the catalog notes first (protocol truth), then the OSD's notices
+as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else nothing.
 
 ## Keyboard
 
-- Tray panel Tab order: Clean → Open app → Quit → Mode → each control.
-- Slider: arrows ±1, PageUp / PageDown ±10. Escape closes the panel.
-- Main window: arrow keys move through the sidebar; Enter / Space toggle a section header.
+- Tray panel Tab order: Clean → Open app → Quit → Mode → each control. Escape closes the panel.
+- Slider: arrows ±1, PageUp / PageDown ±10.
+- Main window: arrow keys move through the sidebar; `mod+1` … `mod+9` open its pages in order;
+  the macOS app menu has About, Settings… (⌘,), Hide, Hide Others, Show All and Quit.
+- Dialogs return focus to the control that opened them.
 - Every icon-only button has an accessibility label, also shown as its tooltip.
 
 ## Quick controls (default)
@@ -129,57 +186,129 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 
 ### Motion inventory
 
-The table records intended motion. The native-look pass preserves these tokens and reduced-motion
-branches; its screenshot run verifies page navigation and settled states, not every animation.
-Device-write, cleaning, import and error transitions are not exercised on the real monitor.
-
 | Screen | Change | Motion | Reduced motion |
 |---|---|---|---|
-| Panel | Icon button hover / press | Accent wash `INSTANT` ease-out; press scales to 0.95, `FAST` soft settle | Wash kept, no scale |
+| All | Button / icon button hover, press | Wash `INSTANT` ease-out; press scales to 0.97 (icon 0.95), `FAST` soft settle | Wash kept, no scale |
+| All | Switch | Thumb slides, track recolors, `FAST` | Instant |
+| All | Segmented / icon choice | One selection block slides, `BASE` ease-in-out | Instant |
+| All | Select / menu opens | Grows from the trigger sliding 8pt, `SLOW`; closes `BASE` | Fade, `INSTANT` |
+| All | Dragging a slider | None (value changes many times a second) | Same |
+| All | Write → done | Row-end spinner fades in after 150 ms, `FAST`; fades out | Spinner static |
+| All | Write failed, thumb returns | Thumb moves back, `BASE` ease-in-out | Jumps back |
+| All | Gated row enables / disables | Opacity and color transition, `FAST` | Instant |
+| All | Custom-only field appears / leaves | `LayoutAnimation` `BASE` + fade in `FAST` | Instant |
+| All | Banner (HDR, error, cleaning, reminder) appears | `LayoutAnimation` expands, fades in `FAST` | Appears at once |
+| All | Toast | Rises 8pt and fades in, `SLOW`; leaves `BASE`. Hugs its text (≤ `TOAST_MAX_W` 420), centered at the bottom of the content pane (the main window) | Fade, `INSTANT` |
+| All | Switch disclosure: children appear / leave with their switch | `Collapsible` reveal: the clipped height springs open and shut (response `BASE`, critically damped); what follows moves with it; content leaves once closed | Instant |
+| All | Disclosure opened / closed by the user | Same reveal; the chevron turns right → down, `BASE` ease-in-out; the header (a group title, no fill at rest) washes faintly on hover, `INSTANT` | Instant |
+| All | Tab strip selection moves (once the device reports the new value) | One selection block slides to the tab (`View::follow`, `BASE` ease-in-out); the row scrolls the selected tab into view, animated | Instant; scroll jumps |
+| All | Tab strip overflow edge fades | An alpha mask fades out the edge that hides more tabs (`FADE_W` 24); follows the scroll offset, no motion of its own (drawn on macOS and Linux; Windows keeps the plain clip) | Same |
+| All | Color popover opens / closes | Grows from the swatch sliding 8pt from 0.97, `SLOW` ease-out; leaves `BASE` ease-in (Done, a press outside or the swatch commit; Escape drops the draft); focus returns to the swatch | Appears at once |
+| Main | Sidebar selection changes | One selection background slides, `BASE` ease-in-out | Instant |
+| Main | Bottom-bar gear / grid hover, press, selected | Wash `INSTANT`; press 0.95 `FAST` soft settle; selected takes the sidebar fill | Wash kept, no scale |
+| Main | Title band actions change with the page | Cross-fade with the title, `FAST` | Instant |
+| Main | Page changes (siblings) | Content cross-fades, `FAST`; title in the bar swaps by fading, `FAST` | Instant |
+| Main | Timer duration labels change | New label fades in rising 4pt, `BASE` | Replaced in place |
+| Main | Edit durations dialog | Rises 10pt from 0.97 while the scrim fades, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
+| Main | Mode switching (tab pressed) | The switch's native confirmation; a spinner at the strip's end while it writes; the selection block slides to the new mode once the monitor reports it, `BASE` ease-in-out | Spinner static; block jumps |
+| Main | Modes page: a mode's hidden settings leave / return as the mode changes | Rows come and go with the read (no motion: they change with the whole page's data) | Same |
+| Overview / AI Navigator | Switch disclosure children appear / leave | `Collapsible` reveal (see All) | Instant |
+| Main | Import / backup / restore preview list | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
 | Panel | Panel content appears | Fades in rising 4pt, `SLOW` ease-out | Appears at once |
 | Panel | HDR badge appears / leaves | Fades in, scale 0.9→1, `BASE`; leaves `FAST` | Instant |
-| Panel | Mode select opens | Grows from the trigger sliding 8pt, `SLOW`; closes `BASE` | Fade, `INSTANT` |
 | Panel | Usage time ticks each minute | New figure fades in rising 4pt, `BASE` | Replaced in place |
-| Panel | Dragging a slider | None (value changes many times a second) | Same |
-| Panel | Committing → done | Row-end spinner fades in after 150 ms, `FAST`; fades out when done | Spinner static |
-| Panel | Write failed, thumb returns | Thumb moves back to the device value, `BASE` ease-in-out | Jumps back |
-| Panel | Switch | Thumb slides, track color changes, `FAST` | Instant |
-| Panel | Segmented | Selection block slides, `BASE` ease-in-out | Instant |
-| Panel | Error line / cleaning banner appears | LayoutAnimation expands and fades in, `BASE` | Appears at once |
+| Panel | Panel height follows its content | `LayoutAnimation`, `BASE` | Jumps |
 | Panel | First load | Skeleton breathes; content cross-fades in, `FAST` | Skeleton static |
-| Main | Sidebar selection changes | One selection background slides, `BASE` ease-in-out | Instant |
-| Main | Page changes | Content cross-fades, `FAST` | Instant |
-| Main | Section collapses / expands | `reveal` height spring; chevron rotates 90°, `BASE` | Instant |
-| Main | Parent switch reveals children | LayoutAnimation `BASE`; children fade in `FAST` | Instant |
-| Main | Toast | Rises 8pt and fades in, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
-| Main | Import preview list appears | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
-| Main | Backup / restore preview list appears | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
 
-## Native-look verification (2026-11-17)
+## Components added in round 2 (`src/ui/`)
 
-The light/dark desktop screenshots cover dashboard, settings, modes/import, preferences,
-the component gallery, its feedback states, and its embedded 320pt tray panel. The screenshot
-test only navigates and scrolls. It never presses a setting or maintenance control.
+| Component | Wraps | Notes |
+|---|---|---|
+| `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting. |
+| `disclosure::disclosure(title, open, on_toggle, content)` | `Collapsible` (`reveal`) | A user-toggled header styled as a group title (`group_title`'s type and inset, no fill at rest, faint hover wash, focus ring; button role, `expanded` state, Space / Return) with a small chevron at the end of the title row, as macOS's disclosure groups. `controls::disclosure(id, title, default_open, content)` keeps the choice in `prefs.collapsed_groups` / `expanded_groups`, so a group may start collapsed. |
+| `color_field::color_field(rgb, labels, disabled, on_commit)` | `Popover`, `ColorPicker` (`ColorArea`, `ColorSlider`, `ColorField`, `ColorSwatch`), `Button` | A swatch button with the hex value; the popover is a draft: Done, a press outside or the swatch commit it once, Escape drops it; R / G / B typed as numbers. `controls::color_setting(ids, name)` writes only the changed channels in R, G, B order through `Store::set_settings` (each planned, confirmed and verified alone), deferring while another write runs. |
+| `tab_strip::tab_strip(items, selected, label, on_press)` | `Tab`s (outside `Tabs`) in a named tab-list row, in a horizontal `Scroll` | One sliding selection block (`View::follow`) on `selected`, the device's value, moving only once the device reports it; a press (click, Space, Return) calls `on_press`. **Arrow keys, Home and End are disabled on purpose:** NSH 0.7.2's `Tabs` activates the tab the arrows reach, and a press here is a confirmed monitor write, so each enabled tab is its own Tab stop. Scrolls sideways when the tabs do not fit, with an alpha-mask fade at each edge that hides more (not drawn on Windows); per-tab disabled, status dot and hint (tooltip + accessibility description). |
+| `nav::nav_button(id, icon, label, selected, on_press)` | `Button` | An icon-only sidebar destination (the bottom bar), named, tooltip, selected state. |
+| `material::title_actions(content)` | — | The title band's trailing slot. |
 
-Compared with the first pass, the main window has native sidebar vibrancy and traffic-light
-clearance, the content has quieter grouped cards, and the blue icons and compact labels give
-the sidebar a familiar Mac hierarchy. White slider knobs stay visible in dark mode. Inspection
-also exposed the old slider's fully blue rail: NSH calls the rail `indicator` and the filled
-portion `range`. Both are now styled separately, and the 20pt drag area surrounds the 4pt rail.
-The tray preview has a translucent glass surface without a second opaque panel fill.
+## Overlays
 
-Finishing review: radius, typography, spacing, alignment, color, static selected/disabled
-states and the embedded panel are inspected in both appearances. Rounded group containment
-and label/control lanes hold; row labels can shrink and wrap inside the 320pt panel.
-Hover, press and focus treatments remain in shared semantic controls, with the default
-desktop cursor. Headless flows cover role/label selectors and controlled writes against a
-fake backend. Native hover/press timing, VoiceOver, keyboard-only completion, larger text,
-minimum-width layout and live reduced-motion behavior have not been manually verified.
-The navigation screenshots do not prove those groups, or the full motion inventory.
+- Native `AlertDialog` for confirmations (side effects, mode switch, cleaning, Panel Protect
+  reminders); Escape is the native Cancel role and never sends a command.
+- The color field's popover shares the popup surface of selects and menus; Escape, a press
+  outside or the swatch close it, and the focus goes back to the swatch (`Popover`'s own).
+- In-window dialogs (`ui::dialog::form_dialog`: the timer's durations, the profile previews) are
+  centered over a `scrim`, rise 10pt from 0.97, close on Escape / Cancel, and give the focus back
+  to the command that opened them.
+- The tray popup's height is fixed before it opens (`tray::panel_height`, 124 + 44 per control):
+  on Windows it opens above the taskbar and must not grow past its anchor. The room below the
+  controls holds one banner line.
 
-The actual tray popup's placement, transparency against moving desktop content and shadow
-are not visually verified (the runner cannot click the tray without Accessibility access).
-Windows Mica/Acrylic and Linux rendering cannot be run on this Mac. Those branches use the
-shared NSH APIs with no platform-only imports; their appearances and the older-macOS material
-fallback still need verification on those systems.
+## Verification
 
+### 2026-11-27 — OSD layout, macOS real host
+
+Evidence: `research/docs/macos-ui-2026-11-27.md` and `research/captures/ui-2026-11-27/`
+(macOS 27.2.1; 8 configurations of light / dark × EN / ZH × 960×680 / 760×520, an HDR set,
+and accessibility / keyboard checks on the running app against the debug demo monitor).
+
+Finishing checklist:
+
+- **Radius:** pass. Controls use `radius` (6 / 4 on Windows), cards `radius_lg`, small parts
+  `radius_sm`, segment fills `radius_inset`. `rounded_full` only on switches, thumbs and spinners.
+- **Typography:** pass. Body / caption / subtitle / display steps come from `tokens`; muted
+  text uses `muted-foreground`. Fixed: catalog developer notes ("UI level 1..4 = protocol 0..3")
+  no longer reach the UI.
+- **Spacing and gaps:** pass. Every value is on the scale; remaining literals are audited
+  (`SLIDER_W`, `VALUE_W`, `OPTION_H`, `NUMBER_W`, dialog widths). Fixed: an empty banner stack
+  no longer adds a gap at the top of a page.
+- **Alignment:** pass. Group titles and footers sit on the row text spine (`S3` inside the
+  card); the page title aligns with the cards; values are end-aligned with tabular figures.
+  Fixed: hidden Custom-only rows stacked three dividers.
+- **Color and surfaces:** pass. Every color is a token; accents are per platform; light and
+  dark are balanced; one popup surface; shadows only on floating surfaces.
+- **Hover / pressed:** shared in `button::pressable`, `nav`, `segmented`, `icon_choice` and
+  the number field's step buttons. Disabled controls show neither. Hover timing was checked
+  only in code, not live.
+- **`ui` layer:** pass. Pages compose `ui` only (no `nsh_base` controls, colors, radii or font
+  sizes). New in `ui`: `form`, `nav`, `icon_choice`, `number_field`, `field`, `menu`, and
+  `dialog::form_dialog`; the gallery shows each one. The unused `section` was removed.
+- **Motion:** the inventory lines for sidebar slide, page cross-fade, gated rows, Custom
+  reveal, dialog entrance and the first-load swap were seen in the running app. Reduced motion
+  was checked in code only (the system setting was not changed).
+- **Accessibility and keyboard (blocking):** pass on macOS through the accessibility tree:
+  roles, names and states; `⌘1`…`⌘9`; Tab into the page; Escape; focus returns after dialogs.
+  VoiceOver speech, Narrator and Orca were not run.
+- **Platforms:** macOS witnessed. Windows (hidden title bar + Mica, Acrylic tray, Fluent
+  metrics) and Linux (tray-less launch policy) are implemented and render headless on their
+  tokens (`every_page_renders_on_each_desktop`), but are **not witnessed** on real hosts.
+- **States of content:** not connected (empty + Retry), first load, HDR, cleaning, gated,
+  read-only, reminders due: designed; HDR and gated states seen live on the demo monitor.
+
+Design review:
+
+1. **Task:** the sidebar reads like the monitor's own menu, and Overview answers "what does
+   the panel need now?" first.
+2. **Actions:** every switch or select writes through the same planner and confirmation path.
+   Read-only items say where to change them.
+3. **Hierarchy:** one accent (selection and on-states); banners only for HDR, cleaning and
+   reminders.
+4. **Restraint:** "Modes & import" became part of Modes (round 2: profiles' commands moved to the
+   title bar); Overview holds OLED Care's controls (round 2, D1) instead of a read-only summary;
+   the only user-collapsed group is six-axis color (rarely changed); other children follow their
+   switch.
+5. **Structure:** see Alignment.
+6. **Component system:** each control wraps its `nsh_base` element.
+7. **Constraints:** 760×520 in EN and ZH, HDR and disconnected states checked; larger text
+   and right-to-left were not checked.
+8. **Motion:** tokens only.
+9. **Real platforms:** macOS only (see above).
+
+2026-11-28 corrections from the operator: SLMB is the catalog's `mprt` (moved to Gaming Features,
+labelled SLMB); mode 8 (`hdr`) is labelled sRGB after a read-only check; HDR brightness only
+shows with HDR, so in SDR only DisplayHDR is off for HDR's sake.
+
+### 2026-11-17 — first native-look pass (old layout)
+
+Light / dark macOS screenshots; sidebar vibrancy, traffic-light clearance and the slider's
+separate `indicator` / `range` parts were fixed then.

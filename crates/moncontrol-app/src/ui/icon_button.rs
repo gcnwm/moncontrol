@@ -32,7 +32,7 @@ pub fn icon_btn(
         .size(px(side))
         .items_center()
         .justify_center()
-        .rounded(move || tokens::radius())
+        .rounded(tokens::radius)
         .text_color(move || ink(variant))
         .child(icon(name, isize));
     view().tooltip(hint(label)).child(pressable(el, variant, PRESS_ICON))

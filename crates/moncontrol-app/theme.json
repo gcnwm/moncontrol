@@ -47,7 +47,17 @@
       "control-thumb": "rgb(255 255 255)",
       "control-border": "rgb(0 0 0 / 16%)",
       "selected-control": "rgb(255 255 255)",
-      "switch-off": "rgb(0 0 0 / 20%)"
+      "switch-off": "rgb(0 0 0 / 20%)",
+      "accent-mac": "rgb(0 122 255)",
+      "accent-mac-foreground": "rgb(255 255 255)",
+      "accent-fluent": "rgb(0 95 184)",
+      "accent-fluent-foreground": "rgb(255 255 255)",
+      "layer-fluent": "rgb(255 255 255 / 50%)",
+      "card-fluent": "rgb(255 255 255 / 70%)",
+      "card-stroke-fluent": "rgb(0 0 0 / 6%)",
+      "focus-outer": "rgb(0 0 0 / 89%)",
+      "focus-inner": "rgb(255 255 255 / 70%)",
+      "scrim": "rgb(0 0 0 / 20%)"
     },
     "dark": {
       "background": "rgb(32 32 34)",
@@ -91,7 +101,17 @@
       "control-thumb": "rgb(255 255 255)",
       "control-border": "rgb(0 0 0 / 20%)",
       "selected-control": "rgb(102 102 106)",
-      "switch-off": "rgb(255 255 255 / 23%)"
+      "switch-off": "rgb(255 255 255 / 23%)",
+      "accent-mac": "rgb(10 132 255)",
+      "accent-mac-foreground": "rgb(255 255 255)",
+      "accent-fluent": "rgb(96 205 255)",
+      "accent-fluent-foreground": "rgb(0 0 0)",
+      "layer-fluent": "rgb(58 58 58 / 30%)",
+      "card-fluent": "rgb(255 255 255 / 5%)",
+      "card-stroke-fluent": "rgb(0 0 0 / 10%)",
+      "focus-outer": "rgb(255 255 255)",
+      "focus-inner": "rgb(0 0 0 / 70%)",
+      "scrim": "rgb(0 0 0 / 45%)"
     }
   }
 }

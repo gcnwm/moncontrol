@@ -18,6 +18,7 @@ pub enum IconName {
     Sliders,
     Layers,
     Settings,
+    Gear,
     Image,
     Gamepad,
     Pip,
@@ -30,6 +31,9 @@ pub enum IconName {
     Info,
     X,
     Monitor,
+    More,
+    Input,
+    Crosshair(u8),
 }
 
 impl IconName {
@@ -47,6 +51,7 @@ impl IconName {
             IconName::Sliders => asset!("sliders.svg"),
             IconName::Layers => asset!("layers.svg"),
             IconName::Settings => asset!("settings.svg"),
+            IconName::Gear => asset!("gear.svg"),
             IconName::Image => asset!("image.svg"),
             IconName::Gamepad => asset!("gamepad.svg"),
             IconName::Pip => asset!("pip.svg"),
@@ -59,19 +64,16 @@ impl IconName {
             IconName::Info => asset!("info.svg"),
             IconName::X => asset!("x.svg"),
             IconName::Monitor => asset!("monitor.svg"),
-        }
-    }
-
-    /// The icon of a setting group.
-    pub fn for_group(group: &str) -> IconName {
-        match group {
-            "image" => IconName::Image,
-            "gaming" => IconName::Gamepad,
-            "pip" => IconName::Pip,
-            "oled_care" => IconName::Shield,
-            "ai" => IconName::Sparkle,
-            "system" => IconName::Settings,
-            _ => IconName::Sliders,
+            IconName::More => asset!("more.svg"),
+            IconName::Input => asset!("input.svg"),
+            IconName::Crosshair(0) => asset!("crosshair-1.svg"),
+            IconName::Crosshair(1) => asset!("crosshair-2.svg"),
+            IconName::Crosshair(2) => asset!("crosshair-3.svg"),
+            IconName::Crosshair(3) => asset!("crosshair-4.svg"),
+            IconName::Crosshair(4) => asset!("crosshair-5.svg"),
+            IconName::Crosshair(5) => asset!("crosshair-6.svg"),
+            IconName::Crosshair(6) => asset!("crosshair-7.svg"),
+            IconName::Crosshair(_) => asset!("crosshair-8.svg"),
         }
     }
 }

@@ -3,7 +3,8 @@
 //! call the methods.
 //!
 //! Device calls run in `blocking(..)` and write back on the engine thread. While one is in
-//! flight a refresh is only remembered (`pending_refresh`) and a write is refused with a toast.
+//! flight a refresh is only remembered (`pending_refresh`) and a write is refused with a toast;
+//! a mode switch (one at a time) waits for it instead and then goes first (`end_busy`).
 
 use crate::device::{backend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome};
 use crate::i18n::{self, setting_label, t, tf, Key, Lang};
@@ -11,7 +12,7 @@ use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
 use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
-use moncontrol_daemon::{DaemonEvent, PendingReminder};
+use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason};
 use moncontrol_protocol::model::{ModelId, Snapshot};
 use moncontrol_protocol::plan::{Effect, Refusal};
 use moncontrol_protocol::profiles::{ImportedProfile, ModeProfile};
@@ -21,9 +22,12 @@ use nsh_core::element::DialogCloser;
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use nsh_core::time::unix_ms;
-use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::task::{Context as TaskContext, Poll, Waker};
 use std::sync::OnceLock;
 
 pub const PREFS_KEY: &str = "prefs_v1";
@@ -49,6 +53,30 @@ pub struct StoredProfile {
 
 pub type Profiles = BTreeMap<(ModelId, &'static str), StoredProfile>;
 
+/// How a picture mode's saved copy relates to the monitor ([`Store::mode_sync`]).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ModeSync {
+    /// The saved copy equals the live settings: the current mode, read in this session.
+    Synced,
+    /// A saved copy exists but does not match a trusted live read: any mode other than the
+    /// current one, or the current one when its read can't be trusted as its SDR settings (HDR
+    /// on by either check, an unknown mode byte, no monitor or several) or its backup could not
+    /// be saved.
+    Saved,
+    /// No saved copy: the mode can't be switched to, because switching applies that copy.
+    NotSaved,
+}
+
+impl ModeSync {
+    pub fn label(self) -> Key {
+        match self {
+            ModeSync::Synced => Key::ModeSynced,
+            ModeSync::Saved => Key::ModeSaved,
+            ModeSync::NotSaved => Key::ModeNotSaved,
+        }
+    }
+}
+
 struct OpenReminderDialog {
     id: u64,
     closer: Option<DialogCloser>,
@@ -65,6 +93,24 @@ pub struct Store {
     writing: Signal<Option<&'static str>>,
     error: Signal<Option<DeviceError>>,
     profiles: Signal<Profiles>,
+    /// The current mode's settings as of the latest trusted live read in this session (never
+    /// persisted): what [`Store::mode_sync`] compares a saved copy with.
+    live: Signal<Option<LiveCapture>>,
+    /// The displayed monitor and its mode are known: a read succeeded and nothing since said
+    /// the monitor is gone, ambiguous or in an unknown state ([`Store::lose_target`]).
+    established: Stored<bool>,
+    /// The last auto-backup could not be saved; its error was shown once. Every later read
+    /// retries; the toast shows again only after a save has succeeded in between.
+    backup_save_failed: Stored<bool>,
+    /// A mode switch owns the switch flow, from its request to its completion (single flight).
+    switching: Stored<bool>,
+    /// Flows waiting for the monitor (a switch, a color's channel writes), first come first
+    /// served: each end of a busy call hands the monitor to the first of them.
+    turn_waiters: Stored<VecDeque<Rc<Turn>>>,
+    /// The latest commit of each color control (keyed by its first channel id): an older
+    /// commit's channels not yet sent are dropped once a newer one exists.
+    color_commits: Stored<BTreeMap<&'static str, u64>>,
+    color_commit_seq: Stored<u64>,
     prefs: Signal<Prefs>,
     usage: Signal<BTreeMap<String, Usage>>,
     cleaning_until: Signal<Option<u64>>,
@@ -83,7 +129,7 @@ pub struct Store {
 
 impl Store {
     fn new() -> Self {
-        let _ = Storage::remove_item("exposure_v1");
+        Storage::remove_item("exposure_v1");
         let prefs = load::<Prefs>(PREFS_KEY).unwrap_or_default();
         let initial_reminders = prefs.panel_reminders;
         // `[{"profile": ModeProfile::to_json, "source": "imported" | "monitor"}]`
@@ -109,6 +155,13 @@ impl Store {
             writing: signal(None),
             error: signal(None),
             profiles: signal(profiles),
+            live: signal(None),
+            established: stored(false),
+            backup_save_failed: stored(false),
+            switching: stored(false),
+            turn_waiters: stored(VecDeque::new()),
+            color_commits: stored(BTreeMap::new()),
+            color_commit_seq: stored(0),
             prefs: signal(prefs),
             usage: signal(load(USAGE_KEY).unwrap_or_default()),
             cleaning_until: signal(None),
@@ -152,9 +205,18 @@ fn load<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     }
 }
 
-fn try_save<T: serde::Serialize>(key: &str, value: &T) -> bool {
+/// Whether storage took `value`. This is NSH's synchronous answer (quota, a refused value). On
+/// the native hosts NSH writes the file afterwards and only logs a later disk error, so `true`
+/// means "accepted into app storage", not "on disk": a disk failure after it is not reported
+/// here, and the app may show a backup as saved (and `Synced`) that a restart won't find.
+/// (Known limit, tracked separately; NSH exposes no acknowledged write.)
+fn save_quiet<T: serde::Serialize>(key: &str, value: &T) -> bool {
     let text = serde_json::to_string(value).expect("serializable state");
-    if Storage::set_item(key, text).is_err() {
+    Storage::set_item(key, text).is_ok()
+}
+
+fn try_save<T: serde::Serialize>(key: &str, value: &T) -> bool {
+    if !save_quiet(key, value) {
         ui::toast(Tone::Danger, t(Key::SaveFailed));
         return false;
     }
@@ -248,7 +310,7 @@ pub fn error_text(e: &DeviceError) -> String {
         DeviceError::Unsupported => t(Key::Unsupported).into(),
         DeviceError::StaleReminder => t(Key::ReminderStale).into(),
         DeviceError::InvalidReply(_) => t(Key::ReminderInvalidReply).into(),
-        DeviceError::Hid(m) => m.clone(),
+        DeviceError::Hid(m) | DeviceError::Unverified(m) => m.clone(),
         DeviceError::Refused(r) => refusal_text(r),
     }
 }
@@ -279,7 +341,146 @@ fn effect_lines(effects: &[Effect]) -> String {
         .join("\n")
 }
 
+/// A trusted live read of the current mode: its settings, and the settings the monitor reports
+/// unavailable right now (their decoded values may be decoder defaults, not the monitor's).
+#[derive(Debug, Clone, PartialEq)]
+struct LiveCapture {
+    profile: ModeProfile,
+    /// JSON pointers to those settings' whole fields in `profile.data` (value and flags,
+    /// [`ModelId::profile_field_pointer`]). In the capture they are marked disabled, which a
+    /// mode switch reads as "not observed" and never applies.
+    unavailable: Vec<String>,
+    /// Pointers of the mode-scoped settings ([`ModelId::mode_scoped_settings`]) the monitor
+    /// reports available: what `Synced` compares. The other settings are global (a mode switch
+    /// never applies them), so a difference there says nothing about the mode's copy.
+    compared: Vec<String>,
+}
+
+impl LiveCapture {
+    /// The live settings as a saved copy: unavailable settings keep `previous`'s fields (value
+    /// and flags, when it has them), so a decoder default never replaces a real value; with no
+    /// previous copy they stay marked unobserved. Everything else is live.
+    fn merged_with(&self, previous: Option<&ModeProfile>) -> ModeProfile {
+        let mut out = self.profile.clone();
+        let Some(previous) = previous else { return out };
+        for ptr in &self.unavailable {
+            if let (Some(old), Some(slot)) = (previous.data.pointer(ptr), out.data.pointer_mut(ptr)) {
+                *slot = old.clone();
+            }
+        }
+        out
+    }
+
+    /// Whether `saved` holds the live values of the mode's own settings that are available.
+    fn matches(&self, saved: &ModeProfile) -> bool {
+        saved.model == self.profile.model
+            && saved.mode == self.profile.mode
+            && self.compared.iter().all(|ptr| saved.data.pointer(ptr).is_some_and(|v| self.profile.data.pointer(ptr) == Some(v)))
+    }
+}
+
+/// The current mode's settings in `r`, if this read can be trusted as that mode's live SDR
+/// state: HDR off by both the transport's check and the status report (they are read apart and
+/// can disagree), and a mode byte the model recognizes (an unknown byte decodes as Eco).
+fn live_capture(r: &DeviceRead, snap: &Snapshot) -> Option<LiveCapture> {
+    if r.hdr || !matches!(r.model.hdr_from_status(&r.status), Ok(false)) {
+        return None;
+    }
+    let mode = r.model.recognized_mode(&r.values)?;
+    let profile = r.model.capture_profile(&r.values, &r.status).ok()?;
+    if profile.mode != mode {
+        return None;
+    }
+    let unavailable = snap
+        .settings
+        .iter()
+        .filter(|v| !v.available)
+        .filter_map(|v| r.model.profile_field_pointer(v.id))
+        .collect();
+    let scoped = r.model.mode_scoped_settings();
+    let compared = snap
+        .settings
+        .iter()
+        .filter(|v| v.available && scoped.contains(&v.id))
+        .filter_map(|v| r.model.profile_value_pointer(v.id))
+        .collect();
+    Some(LiveCapture { profile, unavailable, compared })
+}
+
+/// Restored profiles could not be saved (storage refused them); nothing changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersistFailed;
+
+/// An imported or restored copy of the mode on screen, which the store did not save, offered to
+/// apply ("Apply now?", [`Store::apply_offer`]). It is bound to the monitor and mode it was made
+/// for: applied later to another monitor or after the mode changed, it is refused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApplyOffer {
+    profile: ModeProfile,
+    target: DeviceTarget,
+    mode: &'static str,
+}
+
+impl ApplyOffer {
+    /// The picture mode it applies.
+    pub fn mode(&self) -> &'static str {
+        self.mode
+    }
+}
+
+/// What an import or restore did. Copies of modes not on screen are saved (`saved` of them).
+/// The copy of the mode on screen is not: that mode's saved copy follows the device, so the new
+/// copy only counts once applied. It is offered as `current`; declined, it is dropped and the
+/// monitor's settings stay that mode's saved copy. `skipped` names the mode on screen when
+/// MonControl can't switch to it at all (so nothing could apply its copy): it is neither saved
+/// nor offered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedCopies {
+    pub saved: usize,
+    pub current: Option<ApplyOffer>,
+    pub skipped: Option<&'static str>,
+}
+
+/// The monitor handed from the busy call that just ended to the waiting switch.
+#[derive(Default)]
+struct Turn {
+    given: Cell<bool>,
+    waker: RefCell<Option<Waker>>,
+}
+
+impl Turn {
+    fn give(&self) {
+        self.given.set(true);
+        if let Some(w) = self.waker.borrow_mut().take() {
+            w.wake();
+        }
+    }
+}
+
+/// Resolves once the turn is given. (The switch tasks are detached and run to completion; a
+/// task dropped while waiting, at app exit, takes the monitor with it.)
+struct WaitTurn(Rc<Turn>);
+
+impl Future for WaitTurn {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<()> {
+        if self.0.given.get() {
+            return Poll::Ready(());
+        }
+        *self.0.waker.borrow_mut() = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+/// What a mode switch applies: the mode's saved copy, or an offer from an import or restore.
+#[derive(Debug, Clone)]
+enum SwitchRequest {
+    Saved(&'static str),
+    Offer(ApplyOffer),
+}
+
 impl Store {
+    // ---- readsimpl Store {
     // ---- reads -------------------------------------------------------------------------
 
     pub fn read(&self) -> Option<DeviceRead> {
@@ -321,6 +522,11 @@ impl Store {
     pub fn prefs(&self) -> Prefs {
         self.prefs.get()
     }
+    /// Whether the app keeps running in the tray after its window closes (the user's choice, else
+    /// the platform default).
+    pub fn keep_running(&self) -> bool {
+        self.prefs.with(|p| p.keep_running).unwrap_or_else(|| crate::prefs::keep_running_default(os()))
+    }
     pub fn panel_reminders_enabled(&self) -> bool {
         self.prefs.with(|p| p.panel_reminders)
     }
@@ -348,6 +554,16 @@ impl Store {
     }
     pub fn profile(&self, model: ModelId, mode: &str) -> Option<StoredProfile> {
         self.profiles.with(|p| p.iter().find(|((m, k), _)| *m == model && *k == mode).map(|(_, v)| v.clone()))
+    }
+    /// Sync status of picture mode `mode`'s saved copy on the connected model (reactive).
+    /// Without a monitor there is no model to look the copy up for, so this is `NotSaved`.
+    pub fn mode_sync(&self, mode: &str) -> ModeSync {
+        let Some(model) = self.model() else { return ModeSync::NotSaved };
+        let Some(saved) = self.profile(model, mode) else { return ModeSync::NotSaved };
+        // Only the current mode has live settings to compare with; `live` is that mode's, and
+        // only the settings the monitor reports available are compared.
+        let synced = self.live.with(|live| live.as_ref().is_some_and(|l| l.matches(&saved.profile)));
+        if synced { ModeSync::Synced } else { ModeSync::Saved }
     }
     pub fn usage(&self) -> Option<Usage> {
         let key = self.info()?.key;
@@ -381,17 +597,22 @@ impl Store {
 
     /// Why switching to picture mode `mode` is not possible now, if it is not.
     pub fn mode_block(&self, mode: &str) -> Option<String> {
-        let model = self.model()?;
+        self.model()?;
         if !self.snapshot.with(|s| s.as_ref().is_some_and(|s| s.available_modes.contains(&mode))) {
             return Some(t(Key::ModeDisabled).into());
+        }
+        // The planner refuses these targets whether HDR is on or not (`allowed_while_hdr`;
+        // issue #10), so say so instead of offering a switch that always fails.
+        if self.model().is_some_and(|m| m.mode_blocked_while_hdr(mode)) {
+            return Some(t(Key::ModeSwitchUnsupported).into());
         }
         // Every write is refused while HDR is on (the protocol's HDR rule), so this covers the
         // modes `mode_blocked_while_hdr` names too.
         if self.hdr() {
             return Some(t(Key::BlockedInHdr).into());
         }
-        if self.profile(model, mode).is_none() {
-            return Some(t(Key::NeedsImport).into());
+        if self.mode_sync(mode) == ModeSync::NotSaved {
+            return Some(t(Key::ModeNotSavedHint).into());
         }
         None
     }
@@ -739,14 +960,14 @@ impl Store {
     fn handle_daemon_event(&self, ev: DaemonEvent) {
         match ev {
             DaemonEvent::DeviceUpdated(read) => {
-                // Only update the displayed monitor if nothing is displayed yet OR the update
-                // belongs to the exact currently displayed monitor path.
+                // Only an invalidation: events can arrive after newer reads, so their payload is
+                // never shown or backed up. The displayed monitor (path and serial), or any when
+                // none is displayed, is read again; other monitors' events are ignored.
                 let matches_displayed = self
                     .read
-                    .with_untracked(|cur| cur.as_ref().is_none_or(|c| c.path == read.path));
+                    .with_untracked(|cur| cur.as_ref().is_none_or(|c| c.path == read.path && c.serial == read.serial));
                 if matches_displayed {
-                    self.loaded.set(true);
-                    self.accept(read.into());
+                    self.refresh();
                 }
             }
             DaemonEvent::ReminderDue(pending) => {
@@ -799,7 +1020,13 @@ impl Store {
                     });
                 });
             }
-            DaemonEvent::ReminderCleared { id, .. } => {
+            DaemonEvent::ReminderCleared { id, reason } => {
+                let displayed_path = self.read.with_untracked(|r| r.as_ref().map(|r| r.path.clone()));
+                let gone = reason == ReminderClearReason::Disconnected
+                    && self.pending_reminder_by_id(id).is_some_and(|p| Some(&p.device_path) == displayed_path.as_ref());
+                if gone {
+                    self.lose_target();
+                }
                 self.clear_reminder_ui(id);
             }
         }
@@ -810,9 +1037,15 @@ impl Store {
     fn accept(&self, r: DeviceRead) {
         match r.model.snapshot(&r.values, &r.status) {
             Ok(snap) => {
-                if let Ok(p) = r.model.capture_profile(&r.values, &r.status) {
-                    self.remember_profile(p, Source::FromMonitor);
+                // Auto-backup: the current mode's saved copy follows the device.
+                let live = live_capture(&r, &snap);
+                if let Some(l) = &live
+                    && backend().backs_up_profiles()
+                {
+                    self.back_up_live(l);
                 }
+                self.live.set(live);
+                self.established.replace(true);
                 self.snapshot.set(Some(snap));
                 self.read.set(Some(r));
                 self.read_revision.with(|rev| {
@@ -825,27 +1058,114 @@ impl Store {
         }
     }
 
-    /// A profile read from the device replaces only another one read from the device:
-    /// an imported profile of that mode stays until the user imports again.
-    fn remember_profile(&self, p: ModeProfile, source: Source) {
-        let key = (p.model, p.mode);
-        let keep_import = source == Source::FromMonitor
-            && self.profiles.with_untracked(|m| m.get(&key).is_some_and(|s| s.source == Source::Imported));
-        if keep_import {
+    /// Auto-backup of a live read: `p` (the device's current mode, as just read) replaces that
+    /// mode's saved copy whatever its source, imported or restored ones included, because the
+    /// device is the truth for the mode on screen. Copies of other modes are untouched. Only
+    /// memory and app storage change here: nothing is sent to the monitor.
+    ///
+    /// The new map is published only once storage took it, so a copy that failed to save never
+    /// shows as `Synced`; the published map stays what storage holds, and the next read retries.
+    ///
+    /// The copy is the whole capture (an export carries a full snapshot), though a mode switch
+    /// applies only its mode-scoped settings and `Synced` compares only those.
+    fn back_up_live(&self, live: &LiveCapture) {
+        let key = (live.profile.model, live.profile.mode);
+        let previous = self.profiles.with_untracked(|m| m.get(&key).cloned());
+        let p = live.merged_with(previous.as_ref().map(|s| &s.profile));
+        if previous.as_ref().is_some_and(|s| s.profile == p && s.source == Source::FromMonitor) {
+            self.backup_save_failed.replace(false);
             return;
         }
-        if self.profiles.with_untracked(|m| m.get(&key).is_some_and(|s| s.profile == p && s.source == source)) {
-            return;
+        let mut candidate = self.profiles.with_untracked(Clone::clone);
+        candidate.insert(key, StoredProfile { profile: p, source: Source::FromMonitor });
+        if save_quiet(PROFILES_KEY, &serialize_profiles(&candidate)) {
+            self.profiles.set(candidate);
+            self.backup_save_failed.replace(false);
+        } else if !self.backup_save_failed.replace(true) {
+            ui::toast(Tone::Danger, t(Key::SaveFailed));
         }
-        self.profiles.update(|m| {
-            m.insert(key, StoredProfile { profile: p, source });
-        });
-        self.persist_profiles();
     }
 
-    fn persist_profiles(&self) {
-        let list = self.profiles.with_untracked(serialize_profiles);
-        save(PROFILES_KEY, &list);
+    /// The connected model and the recognized mode on screen, while established.
+    fn current_key(&self) -> Option<(ModelId, &'static str)> {
+        if !self.established.with(|e| *e) {
+            return None;
+        }
+        self.read.with_untracked(|r| r.as_ref().and_then(|r| r.model.recognized_mode(&r.values).map(|m| (r.model, m))))
+    }
+
+    /// Save `copies` as imported in one write (nothing is published unless storage took it),
+    /// except the copy of the mode on screen, which becomes an offer or is skipped
+    /// ([`SavedCopies`]). With no established monitor, every copy is just saved.
+    fn save_copies(&self, copies: Vec<ModeProfile>) -> Result<SavedCopies, PersistFailed> {
+        let on_screen = self.current_key().zip(self.current_target());
+        let mut out = SavedCopies { saved: 0, current: None, skipped: None };
+        let mut candidate = self.profiles.with_untracked(Clone::clone);
+        for p in copies {
+            if let Some(((model, mode), target)) = &on_screen
+                && (p.model, p.mode) == (*model, *mode)
+            {
+                if model.mode_blocked_while_hdr(mode) {
+                    out.skipped = Some(mode);
+                } else {
+                    out.current = Some(ApplyOffer { profile: p, target: target.clone(), mode });
+                }
+                continue;
+            }
+            candidate.insert((p.model, p.mode), StoredProfile { profile: p, source: Source::Imported });
+            out.saved += 1;
+        }
+        if out.saved > 0 {
+            if !try_save(PROFILES_KEY, &serialize_profiles(&candidate)) {
+                return Err(PersistFailed);
+            }
+            self.profiles.set(candidate);
+        }
+        Ok(out)
+    }
+
+    /// The displayed monitor is gone, ambiguous, or in a state no read has confirmed: nothing is
+    /// on screen any more for offers, and there are no live settings to compare with. Saved
+    /// copies stay; the next successful read establishes the monitor again.
+    fn lose_target(&self) {
+        self.established.replace(false);
+        self.live.set(None);
+    }
+
+    /// What a failed device call says about the displayed monitor.
+    fn note_error(&self, e: &DeviceError) {
+        match e {
+            DeviceError::NotFound | DeviceError::MultipleDevices(_) | DeviceError::Unverified(_) => self.lose_target(),
+            // The monitor is in HDR now: its settings can't be compared until it is SDR again.
+            DeviceError::Refused(Refusal::HdrActive) => self.live.set(None),
+            _ => {}
+        }
+    }
+
+    /// The one end of every call that set `busy` (reads, writes, a switch's steps, Panel
+    /// Protect). A waiting switch gets the monitor next, without it going idle in between, so a
+    /// stream of refreshes can't starve it; otherwise the monitor is free and a refresh asked
+    /// for meanwhile runs.
+    fn end_busy(&self) {
+        if let Some(turn) = self.turn_waiters.with(|w| w.pop_front()) {
+            turn.give();
+            return;
+        }
+        self.busy.set(false);
+        if self.pending_refresh.replace(false) {
+            self.refresh();
+        }
+    }
+
+    /// Wait until the monitor is free, then hold it (`busy`). Waiters are served in order.
+    async fn take_turn(self) {
+        if !self.busy.get_untracked() {
+            self.busy.set(true);
+            return;
+        }
+        let turn = Rc::new(Turn::default());
+        self.turn_waiters.with(|w| w.push_back(turn.clone()));
+        WaitTurn(turn).await;
     }
 
     pub fn refresh(&self) {
@@ -858,7 +1178,6 @@ impl Store {
         Owner::detached().run(move || {
             spawn(async move {
                 let result = blocking(|| backend().read()).await;
-                this.busy.set(false);
                 this.loaded.set(true);
                 match result {
                     Ok(Ok(r)) => this.accept(r),
@@ -867,13 +1186,12 @@ impl Store {
                             this.read.set(None);
                             this.snapshot.set(None);
                         }
+                        this.note_error(&e);
                         this.error.set(Some(e));
                     }
                     Err(e) => this.error.set(Some(DeviceError::Hid(e.to_string()))),
                 }
-                if this.pending_refresh.replace(false) {
-                    this.refresh();
-                }
+                this.end_busy();
             });
         });
     }
@@ -892,7 +1210,14 @@ impl Store {
     }
 
     fn finish_write(&self, result: Result<Result<WriteOutcome, DeviceError>, String>) -> Option<Vec<Effect>> {
-        self.busy.set(false);
+        let needs = self.settle(result);
+        self.end_busy();
+        needs
+    }
+
+    /// Take in a write call's outcome (read-back, error toast); the effects it needs confirmed,
+    /// if that is why it stopped. Leaves `busy` to the caller.
+    fn settle(&self, result: Result<Result<WriteOutcome, DeviceError>, String>) -> Option<Vec<Effect>> {
         self.writing.set(None);
         let mut needs = None;
         match result {
@@ -902,11 +1227,11 @@ impl Store {
                 ui::toast(Tone::Danger, tf(Key::Mismatch, &[("n", &offsets.len().to_string())]));
             }
             Ok(Err(DeviceError::Refused(Refusal::NeedsConfirmation { effects, .. }))) => needs = Some(effects),
-            Ok(Err(e)) => ui::toast(Tone::Danger, error_text(&e)),
+            Ok(Err(e)) => {
+                self.note_error(&e);
+                ui::toast(Tone::Danger, error_text(&e));
+            }
             Err(e) => ui::toast(Tone::Danger, e),
-        }
-        if self.pending_refresh.replace(false) {
-            self.refresh();
         }
         needs
     }
@@ -917,152 +1242,261 @@ impl Store {
         if !self.begin_write() {
             return;
         }
-        let target = self.current_target();
-        self.writing.set(Some(id));
         let this = *self;
         // Detached from the triggering view so a concurrent DeviceUpdated or page switch
         // never cancels an in-flight write or open confirmation dialog.
         Owner::detached().run(move || {
             spawn(async move {
-                let t1 = target.clone();
-                let first = blocking(move || backend().set(t1.as_ref(), id, value, false))
-                    .await
-                    .map_err(|e| e.to_string());
-                let Some(mut reviewed_effects) = this.finish_write(first) else {
-                    return;
-                };
+                this.write_after_begin(id, value).await;
+            });
+        });
+    }
 
-                loop {
-                    let rev_before_prompt = this.read_revision.with(|r| *r);
-                    let lang = i18n::current();
-                    let answer = ui::ask(ui::Confirm {
-                        title: tf(Key::ConfirmSetTitle, &[("label", &setting_label(id, lang))]),
-                        body: effect_lines(&reviewed_effects),
-                        confirm: ("apply", t(Key::Apply).into()),
-                        destructive: false,
-                        cancel: ("cancel", t(Key::Cancel).into()),
-                    })
-                    .await;
-                    if answer.as_deref() != Some("apply") || !this.begin_write() {
-                        this.refresh();
+    /// Several settings, one after another (a color's changed channels): each is planned,
+    /// confirmed if it has side effects, sent and verified on its own, exactly as `set_setting`.
+    /// Each waits for the monitor rather than giving up when it is busy: the daemon reports
+    /// every write (`DeviceUpdated`), and the read that starts makes the monitor busy right as
+    /// the next channel is due. Stops at the first that does not complete (writes off, refused,
+    /// canceled or failed).
+    pub fn set_settings(&self, writes: Vec<(&'static str, i32)>) {
+        self.run_settings(writes, None);
+    }
+
+    /// Commit a color (an RGB triple `ids`) chosen from `from`, the color the user started from:
+    /// only the channels that differ between the two are written, decided now, so a read that
+    /// lands before the writes run can't add a channel the user didn't touch. A newer commit for
+    /// the same control drops this one's channels not yet sent; the newest color wins.
+    pub fn set_color(&self, ids: [&'static str; 3], from: [i32; 3], to: [i32; 3]) {
+        let writes: Vec<(&'static str, i32)> = (0..3).filter(|&i| from[i] != to[i]).map(|i| (ids[i], to[i])).collect();
+        if writes.is_empty() {
+            return;
+        }
+        let seq = self.color_commit_seq.with(|n| {
+            *n += 1;
+            *n
+        });
+        self.color_commits.with(|m| m.insert(ids[0], seq));
+        self.run_settings(writes, Some((ids[0], seq)));
+    }
+
+    /// `set_settings`, optionally as commit `seq` of color control `key` (dropped once a newer
+    /// commit of that control exists).
+    fn run_settings(&self, writes: Vec<(&'static str, i32)>, commit: Option<(&'static str, u64)>) {
+        let this = *self;
+        Owner::detached().run(move || {
+            spawn(async move {
+                let superseded = || commit.is_some_and(|(key, seq)| this.color_commits.with(|m| m.get(key) != Some(&seq)));
+                for (id, value) in writes {
+                    if superseded() {
                         return;
                     }
-                    this.writing.set(Some(id));
-
-                    // Re-check unconfirmed effects if the displayed device state changed while the
-                    // confirmation dialog was open so unreviewed side effects are never applied.
-                    if this.read_revision.with(|r| *r) != rev_before_prompt {
-                        let t_recheck = target.clone();
-                        let recheck =
-                            blocking(move || backend().set(t_recheck.as_ref(), id, value, false))
-                                .await
-                                .map_err(|e| e.to_string());
-                        let Some(new_effects) = this.finish_write(recheck) else {
-                            return;
-                        };
-                        if new_effects != reviewed_effects {
-                            reviewed_effects = new_effects;
-                            continue;
-                        }
-                        if !this.begin_write() {
-                            this.refresh();
-                            return;
-                        }
-                        this.writing.set(Some(id));
+                    this.take_turn().await;
+                    if superseded() {
+                        this.end_busy();
+                        return;
                     }
-
-                    let t2 = target.clone();
-                    let second = blocking(move || backend().set(t2.as_ref(), id, value, true))
-                        .await
-                        .map_err(|e| e.to_string());
-                    this.finish_write(second);
-                    return;
+                    if let Some(reason) = untracked(|| this.write_block()) {
+                        ui::toast(Tone::Danger, reason);
+                        this.end_busy();
+                        return;
+                    }
+                    if !this.write_after_begin(id, value).await {
+                        return;
+                    }
                 }
             });
         });
+    }
+
+    /// The body of one write after `begin_write` succeeded; true when it completed.
+    async fn write_after_begin(self, id: &'static str, value: i32) -> bool {
+        let target = self.current_target();
+        self.writing.set(Some(id));
+        let this = self;
+        let t1 = target.clone();
+        let first = blocking(move || backend().set(t1.as_ref(), id, value, false)).await.map_err(|e| e.to_string());
+        let ok = matches!(first, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
+        let Some(mut reviewed_effects) = this.finish_write(first) else {
+            return ok;
+        };
+
+        loop {
+            let rev_before_prompt = this.read_revision.with(|r| *r);
+            let lang = i18n::current();
+            let answer = ui::ask(ui::Confirm {
+                title: tf(Key::ConfirmSetTitle, &[("label", &setting_label(id, lang))]),
+                body: effect_lines(&reviewed_effects),
+                confirm: ("apply", t(Key::Apply).into()),
+                destructive: false,
+                cancel: ("cancel", t(Key::Cancel).into()),
+            })
+            .await;
+            if answer.as_deref() != Some("apply") || !this.begin_write() {
+                this.refresh();
+                return false;
+            }
+            this.writing.set(Some(id));
+
+            // Re-check unconfirmed effects if the displayed device state changed while the
+            // confirmation dialog was open so unreviewed side effects are never applied.
+            if this.read_revision.with(|r| *r) != rev_before_prompt {
+                let t_recheck = target.clone();
+                let recheck = blocking(move || backend().set(t_recheck.as_ref(), id, value, false)).await.map_err(|e| e.to_string());
+                let ok = matches!(recheck, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
+                let Some(new_effects) = this.finish_write(recheck) else {
+                    return ok;
+                };
+                if new_effects != reviewed_effects {
+                    reviewed_effects = new_effects;
+                    continue;
+                }
+                if !this.begin_write() {
+                    this.refresh();
+                    return false;
+                }
+                this.writing.set(Some(id));
+            }
+
+            let t2 = target.clone();
+            let second = blocking(move || backend().set(t2.as_ref(), id, value, true)).await.map_err(|e| e.to_string());
+            let ok = matches!(second, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
+            this.finish_write(second);
+            return ok;
+        }
     }
 
     /// Switch picture mode, restoring its stored profile. Always confirmed, pinning the
     /// displayed monitor identity and re-prompting if side effects changed concurrently.
     pub fn switch_mode(&self, mode: &'static str) {
         let Some(model) = self.model() else { return };
-        let Some(stored_profile) = self.profile(model, mode) else {
-            ui::toast(Tone::Info, t(Key::NeedsImport));
-            return;
-        };
-        if !self.begin_write() {
+        // Switching applies the mode's saved copy; a mode with none ("Not saved") can't be
+        // switched to (no mode-only write exists).
+        if self.profile(model, mode).is_none() {
+            ui::toast(Tone::Info, t(Key::ModeNotSavedHint));
             return;
         }
-        let target = self.current_target();
-        self.writing.set(Some("mode"));
+        self.start_switch(SwitchRequest::Saved(mode));
+    }
+
+    /// Apply an import's or restore's copy of the mode on screen ("Apply now?" answered yes):
+    /// the same confirmed `plan_switch_mode` flow as [`Store::switch_mode`], refused (nothing
+    /// sent) unless the same monitor still shows the same mode in SDR.
+    pub fn apply_offer(&self, offer: ApplyOffer) {
+        self.start_switch(SwitchRequest::Offer(offer));
+    }
+
+    /// One switch at a time: it owns the flow from here to its end. Another request meanwhile is
+    /// refused with a toast.
+    fn start_switch(&self, req: SwitchRequest) {
+        if self.switching.replace(true) {
+            ui::toast(Tone::Info, t(Key::AlreadySwitching));
+            return;
+        }
         let this = *self;
-        let profile = stored_profile.profile;
         Owner::detached().run(move || {
             spawn(async move {
-                let p1 = profile.clone();
-                let t1 = target.clone();
-                let first = blocking(move || backend().switch_mode(t1.as_ref(), &p1, false))
-                    .await
-                    .map_err(|e| e.to_string());
-                let Some(mut reviewed_effects) = this.finish_write(first) else {
-                    return;
-                };
-
-                loop {
-                    let rev_before_prompt = this.read_revision.with(|r| *r);
-                    let lang = i18n::current();
-                    let answer = ui::ask(ui::Confirm {
-                        title: tf(
-                            Key::ConfirmModeTitle,
-                            &[
-                                ("mode", &i18n::mode_label(mode, lang)),
-                                ("n", &reviewed_effects.len().to_string()),
-                            ],
-                        ),
-                        body: effect_lines(&reviewed_effects),
-                        confirm: ("apply", t(Key::Apply).into()),
-                        destructive: false,
-                        cancel: ("cancel", t(Key::Cancel).into()),
-                    })
-                    .await;
-                    if answer.as_deref() != Some("apply") || !this.begin_write() {
-                        this.refresh();
-                        return;
-                    }
-                    this.writing.set(Some("mode"));
-
-                    if this.read_revision.with(|r| *r) != rev_before_prompt {
-                        let p_recheck = profile.clone();
-                        let t_recheck = target.clone();
-                        let recheck = blocking(move || {
-                            backend().switch_mode(t_recheck.as_ref(), &p_recheck, false)
-                        })
-                        .await
-                        .map_err(|e| e.to_string());
-                        let Some(new_effects) = this.finish_write(recheck) else {
-                            return;
-                        };
-                        if new_effects != reviewed_effects {
-                            reviewed_effects = new_effects;
-                            continue;
-                        }
-                        if !this.begin_write() {
-                            this.refresh();
-                            return;
-                        }
-                        this.writing.set(Some("mode"));
-                    }
-
-                    let p2 = profile.clone();
-                    let t2 = target.clone();
-                    let second = blocking(move || backend().switch_mode(t2.as_ref(), &p2, true))
-                        .await
-                        .map_err(|e| e.to_string());
-                    this.finish_write(second);
-                    return;
-                }
+                this.run_switch(req).await;
+                this.switching.replace(false);
             });
         });
+    }
+
+    /// The profile and pinned monitor a switch request applies now, or `None` (with a toast)
+    /// when it can't: writes are off (HDR, cleaning, no monitor), the saved copy is gone, or an
+    /// offer no longer matches the monitor and mode it was made for.
+    fn switch_preconditions(&self, req: &SwitchRequest) -> Option<(ModeProfile, Option<DeviceTarget>)> {
+        if let Some(reason) = untracked(|| self.write_block()) {
+            ui::toast(Tone::Danger, reason);
+            return None;
+        }
+        match req {
+            SwitchRequest::Saved(mode) => {
+                let model = untracked(|| self.model())?;
+                let Some(saved) = untracked(|| self.profile(model, mode)) else {
+                    ui::toast(Tone::Info, t(Key::ModeNotSavedHint));
+                    return None;
+                };
+                Some((saved.profile, self.current_target()))
+            }
+            SwitchRequest::Offer(o) => {
+                let same = self.current_target().as_ref() == Some(&o.target)
+                    && self.current_key() == Some((o.profile.model, o.mode))
+                    && self.live.with_untracked(|l| l.is_some());
+                if !same {
+                    ui::toast(Tone::Danger, t(Key::OfferStale));
+                    return None;
+                }
+                Some((o.profile.clone(), Some(o.target.clone())))
+            }
+        }
+    }
+
+    /// A switch: plan, confirm, send. It waits for the monitor whenever it is busy (when asked
+    /// and after the confirmation) instead of giving up, then checks again what it applies and
+    /// to which monitor; changed effects are asked again. Every step ends through `end_busy`.
+    async fn run_switch(self, req: SwitchRequest) {
+        self.take_turn().await;
+        let Some((mut profile, mut target)) = self.switch_preconditions(&req) else {
+            self.end_busy();
+            return;
+        };
+        let mode = profile.mode;
+        self.writing.set(Some("mode"));
+        let (p1, t1) = (profile.clone(), target.clone());
+        let first = blocking(move || backend().switch_mode(t1.as_ref(), &p1, false)).await.map_err(|e| e.to_string());
+        let reviewed = self.settle(first);
+        self.end_busy();
+        let Some(mut reviewed_effects) = reviewed else { return };
+
+        loop {
+            let rev_before_prompt = self.read_revision.with(|r| *r);
+            let lang = i18n::current();
+            let answer = ui::ask(ui::Confirm {
+                title: tf(
+                    Key::ConfirmModeTitle,
+                    &[("mode", &i18n::mode_label(mode, lang)), ("n", &reviewed_effects.len().to_string())],
+                ),
+                body: effect_lines(&reviewed_effects),
+                confirm: ("apply", t(Key::Apply).into()),
+                destructive: false,
+                cancel: ("cancel", t(Key::Cancel).into()),
+            })
+            .await;
+            if answer.as_deref() != Some("apply") {
+                self.refresh();
+                return;
+            }
+            // Wait for any call in flight (a focus refresh, say), then check again.
+            self.take_turn().await;
+            let Some((now_profile, now_target)) = self.switch_preconditions(&req) else {
+                self.end_busy();
+                return;
+            };
+            self.writing.set(Some("mode"));
+            let changed = self.read_revision.with(|r| *r) != rev_before_prompt || now_profile != profile || now_target != target;
+            (profile, target) = (now_profile, now_target);
+            if changed {
+                // The device or the copy changed while the dialog was open: plan again so
+                // effects the user hasn't reviewed are never sent.
+                let (pr, tr) = (profile.clone(), target.clone());
+                let recheck = blocking(move || backend().switch_mode(tr.as_ref(), &pr, false)).await.map_err(|e| e.to_string());
+                let Some(new_effects) = self.settle(recheck) else {
+                    self.end_busy();
+                    return;
+                };
+                if new_effects != reviewed_effects {
+                    reviewed_effects = new_effects;
+                    self.end_busy();
+                    continue;
+                }
+                self.writing.set(Some("mode"));
+            }
+            let (p2, t2) = (profile.clone(), target.clone());
+            let second = blocking(move || backend().switch_mode(t2.as_ref(), &p2, true)).await.map_err(|e| e.to_string());
+            self.settle(second);
+            self.end_busy();
+            return;
+        }
     }
 
     /// Ask, then start the short Panel Protect maintenance on the pinned displayed monitor.
@@ -1083,7 +1517,6 @@ impl Store {
                     return;
                 }
                 let result = blocking(move || backend().panel_protect(target.as_ref())).await;
-                this.busy.set(false);
                 match result {
                     Ok(Ok(())) => {
                         let now = unix_ms() as u64;
@@ -1091,9 +1524,13 @@ impl Store {
                         this.cleaning_until.set(Some(now + CLEANING_MS));
                         ui::toast(Tone::Success, t(Key::CleanStarted));
                     }
-                    Ok(Err(e)) => ui::toast(Tone::Danger, error_text(&e)),
+                    Ok(Err(e)) => {
+                        this.note_error(&e);
+                        ui::toast(Tone::Danger, error_text(&e));
+                    }
                     Err(e) => ui::toast(Tone::Danger, e.to_string()),
                 }
+                this.end_busy();
             });
         });
     }
@@ -1106,33 +1543,17 @@ impl Store {
 
     // ---- profiles ----------------------------------------------------------------------
 
-    /// Save chosen imported profiles; returns how many.
-    pub fn save_imported(&self, chosen: Vec<ImportedProfile>) -> usize {
-        let n = chosen.len();
-        for i in chosen {
-            self.remember_profile(i.profile, Source::Imported);
-        }
-        n
+    /// Save chosen imported profiles in one write (none if storage refuses them). The copy of
+    /// the mode on screen is not saved but returned as an offer, or skipped ([`SavedCopies`]).
+    pub fn save_imported(&self, chosen: Vec<ImportedProfile>) -> Result<SavedCopies, PersistFailed> {
+        self.save_copies(chosen.into_iter().map(|i| i.profile).collect())
     }
 
     /// Insert restored profiles as [`Source::Imported`] after persisting once; leaves the store
-    /// unchanged if persistence fails.
-    pub fn restore_profiles(&self, profiles: Vec<ModeProfile>) -> Result<usize, ()> {
-        let n = profiles.len();
-        if n == 0 {
-            return Ok(0);
-        }
-        let mut candidate = self.profiles.with_untracked(Clone::clone);
-        for p in profiles {
-            let key = (p.model, p.mode);
-            candidate.insert(key, StoredProfile { profile: p, source: Source::Imported });
-        }
-        let list = serialize_profiles(&candidate);
-        if !try_save(PROFILES_KEY, &list) {
-            return Err(());
-        }
-        self.profiles.set(candidate);
-        Ok(n)
+    /// unchanged if persistence fails. Like [`Store::save_imported`], the copy of the mode on
+    /// screen is offered or skipped instead of saved.
+    pub fn restore_profiles(&self, profiles: Vec<ModeProfile>) -> Result<SavedCopies, PersistFailed> {
+        self.save_copies(profiles)
     }
 
     // ---- usage -------------------------------------------------------------------------
@@ -1162,7 +1583,7 @@ impl Store {
                 *t += 1;
                 *t
             });
-            if n % 5 == 0 {
+            if n.is_multiple_of(5) {
                 save(USAGE_KEY, &self.usage.get_untracked());
             }
         }
