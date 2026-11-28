@@ -217,7 +217,6 @@ keys! {
     ReasonTurnOn => "打开“{parent}”后可更改。", "Turn on {parent} to change this.";
     ReasonSetTo => "将“{parent}”设为“{value}”后可更改。", "Set {parent} to {value} to change this.";
     ReasonHdrMonitor => "HDR 开启时不可用。", "Not available while HDR is on.";
-    ReasonEotfBoost => "DisplayHDR 为 EOTF Boost 时不可用。", "Not available while DisplayHDR is EOTF Boost.";
     ChangeOnMonitor => "请在显示器上更改。", "Change this on the monitor.";
     PipHdr => "HDR 开启时不能使用画中画 / 分屏。", "PIP/PBP isn't available while HDR is on.";
     UsbUpstream => "Type B 上行接口", "USB upstream (Type B)";

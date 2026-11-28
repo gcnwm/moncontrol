@@ -65,12 +65,17 @@ for (const shot of matrix) {
     await app.waitFor("id:pixel_shift");
     await app.wait(400);
     await capture(app, `.nsh/out/${name}/dashboard-revisit.png`);
-    // A slider's number opened for typing (Escape closes it; nothing is written).
+    // A slider's number opened for typing (Escape closes it; nothing is written). Skipped when
+    // Brightness is disabled (the HDR demo state).
     await app.press("id:nav-modes");
-    await app.press(shot.locale === "zh-CN" ? "label:/^亮度，\\d+，编辑$/" : "label:/^Brightness, \\d+, edit$/");
-    await app.wait(400);
-    await capture(app, `.nsh/out/${name}/value-entry.png`);
-    await app.keyboard.press("escape");
+    try {
+      await app.press(shot.locale === "zh-CN" ? "label:/^亮度，\\d+，编辑$/" : "label:/^Brightness, \\d+, edit$/");
+      await app.wait(400);
+      await capture(app, `.nsh/out/${name}/value-entry.png`);
+      await app.keyboard.press("escape");
+    } catch (e) {
+      console.log(`value-entry: skipped (${String(e).slice(0, 60)})`);
+    }
     // The component gallery (debug builds) and the tray panel at its real width, at its end.
     await app.press("id:nav-gallery");
     await app.waitFor("text:IconButton");

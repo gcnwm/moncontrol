@@ -65,7 +65,7 @@ pub const GROUPS: &[Group] = &[
     // monitor shows only SLMB, second under Gaming Features, and Adaptive-Sync clears both.
     g(Gaming, None, &["kvm_upstream", "mprt"], None),
     g(Gaming, Some(Key::GroupOptixScope), &["optix_scope", "optix_scope_ratio"], None),
-    g(Gaming, None, &["sdr_brightness_mode", "corner_uniformity", "display_hdr"], None),
+    g(Gaming, None, &["sdr_brightness_mode", "corner_uniformity", "display_hdr", "hdr_brightness"], None),
     g(Gaming, None, &["dsc", "adaptive_sync"], None),
     g(
         Gaming,
@@ -110,7 +110,6 @@ pub const GROUPS: &[Group] = &[
         None,
     ),
     g(Modes, Some(Key::SixAxis), &["six_axis_r", "six_axis_g", "six_axis_b", "six_axis_c", "six_axis_m", "six_axis_y"], None),
-    g(Modes, None, &["hdr_brightness"], None),
     // ---- Input Source ----
     g(Input, None, &["input_source", "type_c_pd_charge"], Some(Key::FooterInput)),
     g(Input, None, &["auto_scan"], None),
@@ -168,10 +167,18 @@ pub fn drawn_elsewhere(id: &str) -> bool {
     id == "mode" || id.starts_with("alarm_clock_min_") || id.starts_with("alarm_clock_sec_")
 }
 
-/// Settings that only mean something while HDR is on: shown only then (the OSD's Brightness
-/// controls HDR brightness in HDR; in SDR the monitor reports it unavailable).
-pub fn hdr_only(id: &str) -> bool {
-    id == "hdr_brightness"
+/// HDR disclosures: a setting whose children exist only while HDR is on, as on the OSD (HDR
+/// Brightness under DisplayHDR). The children follow their parent in its card.
+pub const HDR_DISCLOSURES: &[(&str, &[&str])] = &[("display_hdr", &["hdr_brightness"])];
+
+/// The children of HDR disclosure `id`, if it is one.
+pub fn hdr_disclosure_children(id: &str) -> Option<&'static [&'static str]> {
+    HDR_DISCLOSURES.iter().find(|(p, _)| *p == id).map(|(_, c)| *c)
+}
+
+/// The setting whose HDR disclosure holds `id`, if any.
+pub fn hdr_disclosure_parent(id: &str) -> Option<&'static str> {
+    HDR_DISCLOSURES.iter().find(|(_, c)| c.contains(&id)).map(|(p, _)| *p)
 }
 
 /// Rows one level in outside a disclosure: a detection's reducing level under its switch, Optix
@@ -334,6 +341,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hdr_disclosures_hold_catalogued_children_in_their_parents_card() {
+        for m in MODELS {
+            let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
+            for (parent, children) in HDR_DISCLOSURES {
+                assert!(has(parent));
+                let card = GROUPS.iter().find(|g| g.ids.contains(parent)).expect("placed");
+                for child in *children {
+                    assert!(has(child), "{child}");
+                    assert!(card.ids.contains(child), "{child} shares {parent}'s card");
+                    assert_eq!(hdr_disclosure_parent(child), Some(*parent));
+                }
+            }
+        }
+        assert_eq!(category_of("hdr_brightness"), Some(Category::Gaming));
     }
 
     #[test]

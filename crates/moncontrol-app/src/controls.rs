@@ -67,9 +67,6 @@ pub fn availability(id: &str) -> Availability {
         return Availability::Disabled(None);
     }
     if !v.available || !v.writable {
-        if id == "hdr_brightness" && s.hdr() && s.value("display_hdr") == Some(2) {
-            return Availability::Disabled(Some(t(Key::ReasonEotfBoost).to_string()));
-        }
         let reason = gate_reason(id)
             .or_else(|| i18n::unavailable_reason(id, i18n::current()).map(str::to_string))
             .unwrap_or_else(|| t(Key::NotAvailable).to_string());
@@ -360,6 +357,14 @@ pub fn switch_disclosure(id: &'static str, children: Vec<ui::FormItem>) -> Optio
     let row = setting_row(id, 0, None, true)?;
     let s = store();
     Some(ui::switch_disclosure(row, move || s.value(id) == Some(1), children).into_element())
+}
+
+/// A setting's row whose `children` exist only while HDR is on (as on the OSD); the row itself
+/// is always there (greyed in SDR). `None` when the model has no such setting.
+pub fn hdr_disclosure(id: &'static str, children: Vec<ui::FormItem>) -> Option<AnyElement> {
+    let row = setting_row(id, 0, None, true)?;
+    let s = store();
+    Some(ui::switch_disclosure(row, move || s.hdr(), children).into_element())
 }
 
 /// A group the user expands and collapses, its state kept in the preferences under `id`

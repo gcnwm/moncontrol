@@ -34,6 +34,8 @@ pub const PREFS_KEY: &str = "prefs_v1";
 const USAGE_KEY: &str = "usage_v1";
 const PROFILES_KEY: &str = "mode_profiles_v1";
 const REMINDER_NOTIF_PREFIX: &str = "panel-reminder:";
+/// How long after a read-back mismatch the store reads the monitor again.
+const MISMATCH_REREAD_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// How long the controls stay locked after Panel Protect starts.
 pub const CLEANING_MS: u64 = 10 * 60 * 1000;
@@ -1435,6 +1437,11 @@ impl Store {
                     self.accept(read);
                 });
                 self.toast_failure(row, text);
+                // The verification failed, so the read-back may have caught the panel mid-change: look again.
+                let this = *self;
+                Owner::detached().run(move || {
+                    set_timeout(MISMATCH_REREAD_DELAY, move || this.refresh());
+                });
             }
             Ok(Err(DeviceError::Refused(Refusal::NeedsConfirmation {
                 effects,

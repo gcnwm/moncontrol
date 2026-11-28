@@ -27,8 +27,8 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | Overview / 概览 | MSI OLED Care | Panel: usage, Clean screen (time since, last date), protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
 | *Monitor / 显示器* (section title) | | |
 | AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, X/Y), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器"), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
-| Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr, dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
-| Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure, and HDR brightness while HDR is on); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
+| Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr (+ hdr_brightness, only while HDR is on), dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
+| Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
 | Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
 | PIP/PBP / 画中画 / 分屏 | PIP/PBP (whole menu ★) | pip (+ size, ratio, position, X/Y), pbp (read-only) |
 | General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
@@ -42,8 +42,9 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 - HDR and SDR grey out what the monitor does: with HDR on, the ★ settings and the picture settings
   GI's HDR path never sends (brightness, contrast, color temperature, low blue light, saturation,
   six-axis, gamma: `ModelId::refused_in_hdr`) say "Not available while HDR is on." and HDR
-  brightness appears, writable (not with DisplayHDR on EOTF Boost); every other write works. In SDR
-  only DisplayHDR is off for HDR's sake. The sRGB / Adobe RGB / Display P3 / Black-White tabs stay
+  brightness appears under DisplayHDR on the Gaming page, writable (also with DisplayHDR on EOTF
+  Boost, as on the OSD); every other write works. In SDR only DisplayHDR is off for HDR's sake
+  and HDR brightness is absent. The sRGB / Adobe RGB / Display P3 / Black-White tabs stay
   disabled in HDR. No banner says writes are off (protocol invariant 3).
 - Names follow the OSD; "MSI OLED Care" drops the brand. "Gaming Features" keeps the OSD's word
   "Features" (normally a wrapper word to avoid) so the label matches the monitor.
@@ -209,10 +210,11 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 | Loading (first read) | Skeleton rows |
 | Not connected | Empty state + Retry |
 | Held by Gaming Intelligence | Error line at the bottom of the panel |
-| HDR on | No banner; writes work except `ModelId::refused_in_hdr` rows (★ items and the picture settings GI's HDR path never sends), which are disabled with "Not available while HDR is on."; HDR brightness is writable (disabled with "Not available while DisplayHDR is EOTF Boost." then); the four modes stay disabled; the PIP/PBP page explains the whole menu is off |
+| HDR on | No banner; writes work except `ModelId::refused_in_hdr` rows (★ items and the picture settings GI's HDR path never sends), which are disabled with "Not available while HDR is on."; HDR brightness appears under DisplayHDR on the Gaming page and is writable (also under EOTF Boost); the four modes stay disabled; the PIP/PBP page explains the whole menu is off |
 | Child of a switch disclosure (`osd::DISCLOSURES`: AI Crosshair's settings, Static Screen Detection's, each detection's level, Auto DIM's) | **Hidden** while the switch is off (the region closes), shown one level in while it is on: never greyed |
 | Protocol parent gate closed (`ModelId::parent_gates`, `available == false`) on a row outside a disclosure | Row stays visible and disabled; description becomes "Turn on {parent} to change this." |
 | Setting the current picture mode leaves out (`osd::hidden_in_mode`: FPS → Saturation; Black-White → Saturation, six-axis; sRGB / Adobe RGB / Display P3 → Contrast, Low Blue Light, Saturation, six-axis; AI Light Sensor on → Contrast, Color Temperature (+ RGB), Low Blue Light) | **Hidden** on the Modes page only; elsewhere the usual availability (greyed with the reason) |
+| Child of an HDR disclosure (`osd::HDR_DISCLOSURES`: HDR Brightness under DisplayHDR) | **Hidden** while HDR is off (the region closes), shown one level in while HDR is on; the parent row stays, greyed in SDR |
 | Ungated child of an off switch outside a disclosure (scope ratio, …) | Stays usable, as on the OSD |
 | Custom-only field (custom RGB, X/Y) | Appears when its selector is Custom (glide + fade) |
 | Read-only (catalog `Blocked`) | Muted value; "Change this on the monitor." + the catalog's risk note |
@@ -304,7 +306,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | Component | Wraps | Notes |
 |---|---|---|
 | `value_entry::value_readout(value, min, max, name, edit_label, disabled, busy, busy_label, on_open)` | `Button`, core `Input` | The slider's number as an editable button (see "Value entry"); `on_open` captures the edit's aim and returns its commit; `value_entry::entry_value` holds a typed number to the range. |
-| `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting. |
+| `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting; `controls::hdr_disclosure(id, rows)` opens with HDR instead (DisplayHDR's HDR Brightness). |
 | `disclosure::disclosure(title, open, on_toggle, content)` | `Collapsible` (`reveal`) | A user-toggled header styled as a group title (`group_title`'s type and inset, no fill at rest, faint hover wash, focus ring; button role, `expanded` state, Space / Return) with a small chevron at the end of the title row, as macOS's disclosure groups. `controls::disclosure(id, title, default_open, content)` keeps the choice in `prefs.collapsed_groups` / `expanded_groups`, so a group may start collapsed. |
 | `color_field::color_field(rgb, labels, disabled, on_commit)` | `Popover`, `ColorPicker` (`ColorArea`, `ColorSlider`, `ColorField`, `ColorSwatch`), `Button` | A swatch button with the hex value; the popover is a draft: Done, a press outside or the swatch commit it once, Escape drops it; R / G / B typed as numbers. `controls::color_setting(ids, name)` writes only the changed channels in R, G, B order through `Store::set_settings` (each planned, confirmed and verified alone), deferring while another write runs. |
 | `tab_strip::tab_strip(items, selected, label, on_press)` | `Tab`s (outside `Tabs`) in a named tab-list row, in a horizontal `Scroll` | One sliding selection block (`View::follow`) on `selected`, the device's value, moving only once the device reports it; a press (click, Space, Return) calls `on_press`. **Arrow keys, Home and End are disabled on purpose:** NSH 0.7.2's `Tabs` activates the tab the arrows reach, and a press here is a confirmed monitor write, so each enabled tab is its own Tab stop. Scrolls sideways when the tabs do not fit, with an alpha-mask fade at each edge that hides more (not drawn on Windows); per-tab disabled, status dot and hint (tooltip + accessibility description). |
@@ -386,7 +388,7 @@ Design review:
 
 2026-11-28 corrections from the operator: SLMB is the catalog's `mprt` (moved to Gaming Features,
 labelled SLMB); mode 8 (`hdr`) is labelled sRGB after a read-only check; HDR brightness only
-shows with HDR, so in SDR only DisplayHDR is off for HDR's sake.
+shows with HDR (under DisplayHDR on Gaming Features), so in SDR only DisplayHDR is off for HDR's sake.
 
 ### 2026-11-17 — first native-look pass (old layout)
 

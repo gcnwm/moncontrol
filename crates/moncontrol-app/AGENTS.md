@@ -63,7 +63,9 @@ installer with `set_installer`.
   instead. Writes work in HDR except the items `ModelId::refused_in_hdr` names (the OSD's
   HDR-disabled items and the picture settings GI's HDR path never sends, plus the custom RGB when the status
   disables it), greyed with "Not
-  available while HDR is on."; there is no HDR banner.
+  available while HDR is on."; there is no HDR banner. HDR Brightness sits under DisplayHDR on
+  the Gaming page (`osd::HDR_DISCLOSURES`), present only while HDR is on and writable under EOTF Boost too.
+  After a read-back mismatch the store reads the monitor again once, 1.5 s later.
 - Mode tabs switch on click (arrow keys do nothing on purpose; the switch dialog is the one
   confirmation).
 
