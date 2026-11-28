@@ -1,7 +1,9 @@
 //! `AlertDialog`: the platform's native confirm / multi-choice alert (focus, keyboard and
 //! dismissal are the system's). Returns the chosen action id, `None` when dismissed.
 
-use nsh_base::{alert_dialog, AlertDialogAnswer};
+use super::motion::{self as m, D2, SLOW};
+use super::tokens::{self, S2, S4, S6};
+use nsh_base::{alert_dialog, dialog, theme, AlertDialogAnswer};
 use nsh_core::element::DialogCloser;
 use nsh_core::prelude::*;
 
@@ -59,4 +61,49 @@ pub fn show_choices(c: ChoiceDialog) -> (AlertDialogAnswer, Option<DialogCloser>
     let answer = d.show();
     let closer = answer.closer();
     (answer, closer)
+}
+
+/// A modal form or choice dialog in the window (a short decision with more than an alert holds):
+/// its title, body and actions on the popup surface; it rises 10pt from 0.97 while it fades in
+/// (`SLOW`); Escape and the backdrop call `on_cancel`. Present it by putting it in the view.
+pub fn form_dialog(
+    key: String,
+    title: impl Fn() -> SharedString + Copy + 'static,
+    width: f32,
+    body: impl IntoElement,
+    actions: impl IntoElement,
+    on_cancel: impl Fn() + 'static,
+) -> impl IntoElement {
+    let enter = motion().entering(
+        MotionSpec::new(KeyframeTiming::new(m::ms(SLOW)).easing(Easing::EaseOut))
+            .values(MotionChannel::Opacity, [0.0, 1.0])
+            .values(MotionChannel::TranslateY, [if m::reduced() { 0.0 } else { D2 + 2.0 }, 0.0])
+            .values(MotionChannel::Scale, [if m::reduced() { 1.0 } else { 0.97 }, 1.0]),
+    );
+    let scrim = motion().entering(MotionSpec::new(KeyframeTiming::new(m::ms(SLOW)).easing(Easing::EaseOut)).values(MotionChannel::Opacity, [0.0, 1.0]));
+    // The dialog has no layout of its own: a scrim over the whole window, the panel centred on it.
+    dialog().key(key).on_cancel(on_cancel).label(Prop::bind(title)).child(
+        view()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .justify_center()
+            .p(px(S6))
+            .child(view().absolute().inset_0().bg(tokens::scrim).bind_motion(&scrim).accessibility_elements_hidden(true))
+            .child(
+                view()
+                    .w(px(width))
+                    .p(px(S6))
+                    .gap(px(S4))
+                    .rounded(tokens::radius_lg)
+                    .border(tokens::separator_width())
+                    .border_color(move || theme().border)
+                    .bg(move || theme().popover)
+                    .shadow_lg()
+                    .bind_motion(&enter)
+                    .child(text(title).text_size(tokens::subtitle_size()).font_weight(FontWeight::MEDIUM).role(AccessibilityRole::Header))
+                    .child(body)
+                    .child(view().flex_row().justify_end().gap(px(S2)).child(actions)),
+            ),
+    )
 }

@@ -71,6 +71,8 @@ pub enum DeviceError {
     StaleReminder,
     InvalidReply(String),
     Hid(String),
+    /// A write was sent but its stable read-back failed: the monitor's state is unknown.
+    Unverified(String),
     Refused(Refusal),
 }
 
@@ -85,6 +87,7 @@ impl From<DaemonError> for DeviceError {
             DaemonError::StaleReminder { .. } => DeviceError::StaleReminder,
             DaemonError::InvalidReply { message } => DeviceError::InvalidReply(message),
             DaemonError::Refused(r) => DeviceError::Refused(r),
+            e @ DaemonError::PostWriteRead { .. } => DeviceError::Unverified(e.to_string()),
             other => DeviceError::Hid(other.to_string()),
         }
     }
@@ -112,6 +115,12 @@ pub trait DeviceBackend: Send + Sync + 'static {
         confirm: bool,
     ) -> Result<WriteOutcome, DeviceError>;
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError>;
+    /// Whether this backend's reads are a real monitor whose current mode the store may back up
+    /// into the saved profiles (auto-backup). The debug demo monitor is not: its captured state
+    /// must never replace the user's saved copies.
+    fn backs_up_profiles(&self) -> bool {
+        true
+    }
     /// Whether this app instance exclusively owns the local daemon IPC endpoint.
     ///
     /// Reminder polling requires IPC ownership so a secondary instance cannot compete on
@@ -360,6 +369,118 @@ pub fn backend() -> Arc<dyn DeviceBackend> {
         return b.clone();
     }
     let mut slot = BACKEND.write().expect("backend lock");
-    slot.get_or_insert_with(|| Arc::new(DaemonBackend::new()))
-        .clone()
+    slot.get_or_insert_with(|| {
+        #[cfg(debug_assertions)]
+        if let Some(demo) = demo::DemoBackend::from_env() {
+            return Arc::new(demo);
+        }
+        Arc::new(DaemonBackend::new())
+    })
+    .clone()
+}
+
+/// Debug builds only: a monitor in memory for screenshots and design review without the
+/// hardware, started from a captured state given at run time —
+/// `MONCONTROL_DEMO_SNAPSHOT=<dir>/x24-presence-all-restored` reads `<…>-values.txt` and
+/// `<…>-status.txt` (the `RX=` lines of `research/snapshots/`); `MONCONTROL_DEMO_HDR=1` shows it
+/// with HDR on. Writes are planned by the protocol exactly as on the device and their expected
+/// values become the new state. Release builds never read these variables.
+#[cfg(debug_assertions)]
+mod demo {
+    use super::*;
+    use moncontrol_protocol::plan::Context;
+
+    pub struct DemoBackend {
+        state: Mutex<(Vec<u8>, Vec<u8>)>,
+        hdr: bool,
+    }
+
+    fn report(path: &str) -> Option<Vec<u8>> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let rx = text.lines().rfind(|l| l.starts_with("RX="))?;
+        let bytes: Vec<u8> = rx[3..].split('-').filter_map(|h| u8::from_str_radix(h, 16).ok()).collect();
+        (bytes.len() == 257).then(|| bytes[1..].to_vec())
+    }
+
+    impl DemoBackend {
+        pub fn from_env() -> Option<Self> {
+            let base = std::env::var("MONCONTROL_DEMO_SNAPSHOT").ok()?;
+            let values = report(&format!("{base}-values.txt"))?;
+            let status = report(&format!("{base}-status.txt"))?;
+            let hdr = std::env::var("MONCONTROL_DEMO_HDR").is_ok_and(|v| v == "1");
+            log::warn!("demo monitor from {base} (hdr: {hdr}); no hardware is used");
+            Some(Self { state: Mutex::new((values, status)), hdr })
+        }
+
+        fn snapshot(&self) -> DeviceRead {
+            let (values, status) = self.state.lock().expect("demo state").clone();
+            DeviceRead {
+                path: "demo".into(),
+                serial: Some("DEMO".into()),
+                model: ModelId::Mpg322urQdOledX24,
+                values,
+                status,
+                hdr: self.hdr,
+                product: Some("MPG 322U X24".into()),
+            }
+        }
+
+        fn ctx(&self) -> Context {
+            Context { hdr_active: Some(self.hdr) }
+        }
+
+        fn apply(&self, plan: moncontrol_protocol::Plan) -> WriteOutcome {
+            if plan.wire_changes.is_empty() {
+                return WriteOutcome::NoChange(self.snapshot());
+            }
+            self.state.lock().expect("demo state").0 = plan.expected_values.clone();
+            WriteOutcome::Applied(self.snapshot())
+        }
+    }
+
+    impl DeviceBackend for DemoBackend {
+        fn read(&self) -> Result<DeviceRead, DeviceError> {
+            Ok(self.snapshot())
+        }
+        fn set(&self, _: Option<&DeviceTarget>, id: &str, value: i32, confirm: bool) -> Result<WriteOutcome, DeviceError> {
+            let (v, s) = self.state.lock().expect("demo state").clone();
+            Ok(self.apply(ModelId::Mpg322urQdOledX24.plan_set(&v, &s, self.ctx(), id, value, confirm)?))
+        }
+        fn switch_mode(&self, _: Option<&DeviceTarget>, profile: &ModeProfile, confirm: bool) -> Result<WriteOutcome, DeviceError> {
+            let (v, s) = self.state.lock().expect("demo state").clone();
+            Ok(self.apply(ModelId::Mpg322urQdOledX24.plan_switch_mode(&v, &s, self.ctx(), profile, confirm)?))
+        }
+        fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn backs_up_profiles(&self) -> bool {
+            // A captured fixture, not the user's monitor: it may share the app's real storage.
+            false
+        }
+        fn set_reminders_enabled(&self, _: bool) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn reply_reminder(&self, _: u64, _: &str, _: ReminderEvent, _: ReminderReply) -> Result<bool, DeviceError> {
+            Ok(true)
+        }
+        fn dismiss_reminder(&self, _: u64) -> Result<(), DeviceError> {
+            Ok(())
+        }
+        fn next_event(&self) -> Option<DaemonEvent> {
+            // Nothing arrives from a demo monitor: the event pump ends.
+            None
+        }
+        fn shutdown(&self) {}
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_demo_monitor_is_never_backed_up() {
+            let demo = DemoBackend { state: Mutex::new((Vec::new(), Vec::new())), hdr: false };
+            assert!(!demo.backs_up_profiles());
+        }
+    }
 }

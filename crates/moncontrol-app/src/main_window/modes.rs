@@ -1,16 +1,20 @@
-//! Modes & import: every picture mode with its stored profile, switching, importing a
-//! Gaming Intelligence export, and backing up / restoring MonControl profiles (preview, choose,
-//! save; never written to the monitor without asking).
+//! Modes (the OSD's "Modes" menu): the picture modes as tabs (switching to one applies its saved
+//! copy through the confirmed switch), the current mode's picture settings as that mode shows
+//! them, and in the title bar the profiles' commands: back up, import a Gaming Intelligence
+//! export, restore a MonControl backup (preview, choose, save; never written to the monitor
+//! without asking).
 
-use super::title;
+use super::category::{card_ids, group_view, status_banners, Hide};
 use crate::i18n::{self, mode_label, t, tf, Key};
-use crate::store::{store, Source, Store, StoredProfile};
+use crate::osd::{self, Category};
+use crate::store::{store, ApplyOffer, ModeSync, SavedCopies, Source, Store, StoredProfile};
 use crate::ui::{self, BadgeVariant, IconName, Size, Variant};
 use moncontrol_protocol::profiles::{
     export_profile_backup, import_gi_export, import_profile_backup, BackupError, ImportError,
     ImportedProfile, ModeProfile,
 };
-use nsh_base::{dialog, theme};
+use moncontrol_protocol::model::ModelId;
+use nsh_base::theme;
 use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 
@@ -152,10 +156,10 @@ fn import_gi_text(text: &str, epoch: u64, pending: Signal<Option<(u64, Pending)>
     match import_gi_export(text) {
         Ok(items) => {
             let s = store();
-            if let (Some(first), Some(model)) = (items.first(), s.model()) {
-                if first.profile.model != model {
-                    ui::toast(ui::Tone::Danger, tf(Key::ImportOtherModel, &[("name", first.profile.model.info().name)]));
-                }
+            if let (Some(first), Some(model)) = (items.first(), s.model())
+                && first.profile.model != model
+            {
+                ui::toast(ui::Tone::Danger, tf(Key::ImportOtherModel, &[("name", first.profile.model.info().name)]));
             }
             pending.set(Some((epoch, Pending::ImportGi(items))));
         }
@@ -345,70 +349,78 @@ fn build_rows(state: &Pending, s: Store, chosen: Signal<Vec<bool>>) -> Vec<AnyEl
     }
 }
 
-fn preview(pending: Signal<Option<(u64, Pending)>>, page_owner: Owner) -> impl IntoElement {
+fn preview(pending: Signal<Option<(u64, Pending)>>, page_owner: Owner, opener: Stored<Option<ElementRef>>) -> impl IntoElement {
     dynamic(move || {
-        let Some((epoch, state)) = pending.get() else {
-            return None;
-        };
+        let (epoch, state) = pending.get()?;
         Some(untracked(|| {
             let chosen = signal(vec![true; state.len()]);
             let confirmed = stored(false);
             let title_key = state.title_key();
             let confirm_key = state.confirm_key();
             let rows = build_rows(&state, store(), chosen);
-            let close = move || pending.set(None);
+            let close = move || {
+                pending.set(None);
+                opener.with(|o| if let Some(r) = o { r.focus() });
+            };
             let confirm_state = state.clone();
-            dialog()
-                .key(format!("preview-{epoch}"))
-                .on_cancel(close)
-                .label(Prop::bind(move || SharedString::from(t(title_key))))
-                .child(
-                    view()
-                        .w(px(520.0))
-                        .p(px(ui::tokens::S6))
-                        .gap(px(ui::tokens::S4))
-                        .rounded(move || ui::tokens::radius_lg())
-                        .bg(move || theme().popover)
-                        .child(text(move || t(title_key)).text_base().font_weight(FontWeight::MEDIUM))
-                        .child(scroll().max_h(px(360.0)).child(view().gap(px(ui::tokens::S1)).children(rows)))
-                        .child(
-                            view()
-                                .flex_row()
-                                .justify_end()
-                                .gap(px(ui::tokens::S2))
-                                .child(ui::btn(|| SharedString::from(t(Key::Cancel)), Variant::Ghost, Size::Md, close))
-                                .child(ui::btn_with(
-                                    move || SharedString::from(t(confirm_key)),
-                                    Variant::Primary,
-                                    Size::Md,
-                                    None,
-                                    Prop::bind(move || chosen.with(|c| !c.iter().any(|&on| on))),
-                                    move || {
-                                        if confirmed.replace(true) {
-                                            return;
-                                        }
-                                        confirm(pending, confirm_state.clone(), chosen, page_owner);
-                                    },
-                                )),
-                        ),
-                )
+            ui::dialog::form_dialog(
+                format!("preview-{epoch}"),
+                move || t(title_key).into(),
+                ui::tokens::DIALOG_W,
+                scroll().max_h(px(ui::tokens::DIALOG_LIST_MAX_H)).child(view().gap(px(ui::tokens::S1)).children(rows)),
+                view()
+                    .flex_row()
+                    .gap(px(ui::tokens::S2))
+                    .child(ui::btn(|| SharedString::from(t(Key::Cancel)), Variant::Secondary, Size::Md, close))
+                    .child(ui::btn_with(
+                        move || SharedString::from(t(confirm_key)),
+                        Variant::Primary,
+                        Size::Md,
+                        None,
+                        Prop::bind(move || chosen.with(|c| !c.iter().any(|&on| on))),
+                        move || {
+                            if confirmed.replace(true) {
+                                return;
+                            }
+                            confirm(pending, confirm_state.clone(), chosen, page_owner);
+                        },
+                    )),
+                close,
+            )
         }))
     })
 }
 
-fn ask_apply_now(s: Store, mode: &'static str, page_owner: Owner) {
+/// What an import or restore did: the count it saved, the mode on screen it skipped (MonControl
+/// can't switch to it), and the offer for the mode on screen ("Apply now?").
+fn report_saved(s: Store, out: SavedCopies, done: Key, page_owner: Owner) {
+    if out.saved > 0 {
+        ui::toast(ui::Tone::Success, tf(done, &[("n", &out.saved.to_string())]));
+    }
+    if let Some(mode) = out.skipped {
+        ui::toast(ui::Tone::Info, tf(Key::CopySkippedUnsupported, &[("mode", &mode_label(mode, i18n::current()))]));
+    }
+    if let Some(offer) = out.current {
+        ask_apply_now(s, offer, page_owner);
+    }
+}
+
+/// Offer the imported / restored copy of the mode on screen, which the store did not save
+/// (`SavedCopies::current`): applied, it reaches the monitor through the confirmed switch;
+/// declined, it is dropped.
+fn ask_apply_now(s: Store, offer: ApplyOffer, page_owner: Owner) {
     page_owner.run(|| {
         spawn(async move {
             let answer = ui::ask(ui::Confirm {
-                title: tf(Key::ApplyNowTitle, &[("mode", &mode_label(mode, i18n::current()))]),
-                body: String::new(),
+                title: tf(Key::ApplyNowTitle, &[("mode", &mode_label(offer.mode(), i18n::current()))]),
+                body: t(Key::ApplyNowBody).into(),
                 confirm: ("apply", t(Key::Apply).into()),
                 destructive: false,
                 cancel: ("cancel", t(Key::Cancel).into()),
             })
             .await;
             if answer.as_deref() == Some("apply") {
-                s.switch_mode(mode);
+                s.apply_offer(offer);
             }
         });
     });
@@ -473,18 +485,13 @@ fn confirm(
 ) {
     let s = store();
     let flags = chosen.get_untracked();
-    let current = s.mode();
-    let model = s.model();
     pending.set(None);
 
     match state {
         Pending::ImportGi(items) => {
             let picked: Vec<ImportedProfile> = items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(i, _)| i).collect();
-            let includes_current = picked.iter().any(|i| Some(i.profile.model) == model && Some(i.profile.mode) == current);
-            let n = s.save_imported(picked);
-            ui::toast(ui::Tone::Success, tf(Key::ImportDone, &[("n", &n.to_string())]));
-            if let (true, Some(mode)) = (includes_current, current) {
-                ask_apply_now(s, mode, page_owner);
+            if let Ok(out) = s.save_imported(picked) {
+                report_saved(s, out, Key::ImportDone, page_owner);
             }
         }
         Pending::Backup(items) => {
@@ -519,101 +526,164 @@ fn confirm(
         }
         Pending::Restore(items) => {
             let picked: Vec<ModeProfile> = items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(p, _)| p).collect();
-            let includes_current = picked.iter().any(|p| Some(p.model) == model && Some(p.mode) == current);
-            if let Ok(n) = s.restore_profiles(picked) {
-                ui::toast(ui::Tone::Success, tf(Key::RestoreDone, &[("n", &n.to_string())]));
-                if let (true, Some(mode)) = (includes_current, current) {
-                    ask_apply_now(s, mode, page_owner);
-                }
+            if let Ok(out) = s.restore_profiles(picked) {
+                report_saved(s, out, Key::RestoreDone, page_owner);
             }
         }
     }
 }
 
-pub fn page() -> impl IntoElement {
+/// The title-bar commands of the Modes page: Back up profiles… and a "⋯" menu with Import Gaming
+/// Intelligence profiles… and Restore profiles…, and the previews they open (in-window dialogs,
+/// over the page). The Backup button gets the focus back when its preview closes; the menu gives
+/// it back to its own trigger as it closes.
+pub fn title_actions() -> AnyElement {
     let s = store();
     let page_owner = Owner::current();
     let pending = signal(None::<(u64, Pending)>);
     let request_id = stored(0_u64);
+    let backup_ref = element_ref();
+    let opener = stored(None::<ElementRef>);
     view()
-        .gap(px(ui::tokens::S4))
+        .flex_row()
+        .items_center()
+        .gap(px(ui::tokens::S2))
         .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(ui::tokens::S2))
-                .child(title(Key::ModesImport))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(ui::tokens::S2))
-                        .child(ui::btn_with(
-                            || SharedString::from(t(Key::ImportGi)),
-                            Variant::Secondary,
-                            Size::Sm,
-                            Some(IconName::Import),
-                            false,
-                            move || pick_gi_file(pending, request_id),
-                        ))
-                        .child(ui::btn_with(
-                            || SharedString::from(t(Key::BackupProfiles)),
-                            Variant::Secondary,
-                            Size::Sm,
-                            None,
-                            Prop::bind(move || s.model().is_none_or(|m| s.stored_profiles_for_model(m).is_empty())),
-                            move || open_backup(pending, request_id),
-                        ))
-                        .child(ui::btn(
-                            || SharedString::from(t(Key::RestoreProfiles)),
-                            Variant::Secondary,
-                            Size::Sm,
-                            move || pick_backup_file(pending, request_id),
-                        )),
-                ),
+            ui::btn_with(
+                || SharedString::from(t(Key::BackupProfiles)),
+                Variant::Secondary,
+                Size::Sm,
+                None,
+                Prop::bind(move || s.model().is_none_or(|m| s.stored_profiles_for_model(m).is_empty())),
+                move || {
+                    opener.replace(Some(backup_ref));
+                    open_backup(pending, request_id)
+                },
+            )
+            .element_ref(&backup_ref),
         )
-        .child(ui::surface().p(px(ui::tokens::S2)).child(dynamic(move || {
+        .child(ui::more_menu(
+            || t(Key::MoreProfileActions).into(),
+            vec![
+                ui::MenuEntry::Action {
+                    label: ui::txt(|| t(Key::ImportGi).into()),
+                    destructive: false,
+                    on_select: Box::new(move || {
+                        opener.replace(None);
+                        pick_gi_file(pending, request_id)
+                    }),
+                },
+                ui::MenuEntry::Action {
+                    label: ui::txt(|| t(Key::RestoreProfiles).into()),
+                    destructive: false,
+                    on_select: Box::new(move || {
+                        opener.replace(None);
+                        pick_backup_file(pending, request_id)
+                    }),
+                },
+            ],
+        ))
+        .child(preview(pending, page_owner, opener))
+        .into_element()
+}
+
+/// The page: the picture modes as tabs (the selection is the monitor's mode; pressing another
+/// switches to it through the confirmed switch), then the current mode's settings, leaving out
+/// what that mode (or AI Light Sensor) leaves out of the OSD's menu, with six-axis color in a
+/// disclosure that starts collapsed.
+pub fn page() -> impl IntoElement {
+    let s = store();
+    view()
+        .gap(px(ui::tokens::S6))
+        .child(status_banners(Category::Modes))
+        .child(dynamic(move || {
             let model = s.model();
             untracked(|| {
                 let Some(model) = model else {
-                    return ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, None).into_element();
+                    return ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, None).key("none").into_element();
                 };
-                view()
-                    .children(model.picture_modes().iter().map(move |&m| {
-                        let source = move || s.profile(model, m).map(|p| p.source);
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(ui::tokens::S3))
-                            .min_h(px(ui::tokens::ROW + 4.0))
-                            .px(px(ui::tokens::S2))
-                            .test_id(m)
-                            .child(text(move || mode_label(m, i18n::current())).text_sm().w(px(140.0)))
-                            .child(when(move || s.mode() == Some(m), || ui::badge(|| t(Key::CurrentMode).into(), BadgeVariant::Success)))
-                            .child(view().flex_1())
-                            .child(
-                                text(move || match source() {
-                                    Some(Source::Imported) => t(Key::Imported),
-                                    Some(Source::FromMonitor) => t(Key::FromMonitor),
-                                    None => t(Key::NoProfile),
-                                })
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground),
-                            )
-                            .child(ui::btn(
-                                || SharedString::from(t(Key::Switch)),
-                                Variant::Outline,
-                                Size::Sm,
-                                move || s.switch_mode(m),
-                            ).disabled(Prop::bind(move || s.mode() == Some(m) || s.mode_block(m).is_some() || s.write_block().is_some())))
-                    }))
-                    .into_element()
+                // What the current mode leaves out (hidden, not greyed: this page only).
+                let hide: Hide = std::rc::Rc::new(move |id: &str| {
+                    let sensor = s.value("ai_light_sensor") == Some(1);
+                    s.mode().is_some_and(|m| osd::hidden_in_mode(m, sensor)(id))
+                });
+                ui::form_page(
+                    std::iter::once(mode_strip(model)).chain(osd::groups(Category::Modes).filter_map(move |g| {
+                        if g.title == Some(Key::SixAxis) { six_axis(model, g, hide.clone()) } else { group_view(model, g, Some(hide.clone())) }
+                    })),
+                )
+                .key("modes")
+                .into_element()
             })
-        })))
-        .child(preview(pending, page_owner))
+        }))
+}
+
+/// The 11 picture modes. A mode MonControl can't switch to now is disabled with the reason as
+/// its hint; a mode with no saved copy carries a dot; the others' hint is their sync state.
+fn mode_strip(model: ModelId) -> AnyElement {
+    let s = store();
+    let items = model
+        .picture_modes()
+        .iter()
+        .map(|&m| {
+            let current = move || s.mode() == Some(m);
+            let block = move || if current() { None } else { s.mode_block(m).or_else(|| s.write_block()) };
+            ui::TabItem::new(m, m, move || mode_label(m, i18n::current()).into())
+                .disabled(move || block().is_some())
+                .dot(move || s.mode_sync(m) == ModeSync::NotSaved)
+                .hint(move || Some(block().unwrap_or_else(|| t(s.mode_sync(m).label()).to_string()).into()))
+        })
+        .collect();
+    view()
+        .gap(px(ui::tokens::S1))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(ui::tokens::S2))
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(ui::tab_strip(
+                        items,
+                        move || s.mode(),
+                        || t(Key::GroupModeList).into(),
+                        move |m| {
+                            if s.mode() != Some(m) {
+                                s.switch_mode(m)
+                            }
+                        },
+                    )),
+                )
+                .child(when(move || s.writing() == Some("mode"), ui::spinner)),
+        )
+        .child(ui::group_footer(|| t(Key::FooterProfiles).into()))
+        .test_id("mode-strip")
+        .into_element()
+}
+
+/// Six-axis color in a disclosure the user opens (collapsed at first), absent while the mode
+/// leaves all of it out.
+fn six_axis(model: ModelId, g: &'static osd::Group, hide: Hide) -> Option<AnyElement> {
+    let ids = card_ids(model, g);
+    if ids.is_empty() {
+        return None;
+    }
+    let shown = {
+        let ids = ids.clone();
+        let hide = hide.clone();
+        move || !ids.iter().all(|id| hide(id))
+    };
+    Some(
+        when(shown, move || {
+            let ids = ids.clone();
+            view().test_id("six-axis").child(crate::controls::disclosure(
+                "six_axis",
+                || t(Key::SixAxis).into(),
+                false,
+                ui::form_card(ids.into_iter().filter_map(crate::controls::page_row)),
+            ))
+        })
+        .into_element(),
+    )
 }
 
 #[cfg(test)]

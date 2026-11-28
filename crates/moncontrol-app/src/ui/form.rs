@@ -1,0 +1,80 @@
+//! `FormGroup`: the grouped form of the settings pages, as macOS System Settings and Windows
+//! Settings draw it: an optional group title, one card whose rows are divided by an inset
+//! hairline (drawn once, by each row after the first), and an optional footer note under it.
+//! Title and footer sit on the rows' content spine (`S3` inside the card).
+
+use super::tokens::{self, S1, S2, S3};
+use nsh_base::theme;
+use nsh_core::prelude::*;
+
+/// Reactive interface text.
+pub type TextFn = Box<dyn Fn() -> SharedString>;
+
+/// Wrap a text closure.
+pub fn txt(f: impl Fn() -> SharedString + 'static) -> TextFn {
+    Box::new(f)
+}
+
+/// A group title line (a screen-reader header).
+pub fn group_title(title: impl Fn() -> SharedString + 'static) -> Text {
+    text(title)
+        .px(px(S3))
+        .text_size(tokens::body_size())
+        .font_weight(FontWeight::MEDIUM)
+        .role(AccessibilityRole::Header)
+}
+
+/// A footer note under a card: a short explanation for the whole group.
+pub fn group_footer(note: impl Fn() -> SharedString + 'static) -> Text {
+    text(note).px(px(S3)).text_size(tokens::caption_size()).text_color(move || theme().muted_foreground)
+}
+
+/// One item of a card: a row the card divides from the one before, or content that comes and
+/// goes (a field shown only for "Custom") and so draws its own divider with [`divided`].
+pub enum FormItem {
+    Row(AnyElement),
+    Revealed(AnyElement),
+}
+
+impl From<AnyElement> for FormItem {
+    fn from(e: AnyElement) -> Self {
+        FormItem::Row(e)
+    }
+}
+
+/// A row with the card's divider above it (for content a card shows only at times).
+pub fn divided(row: impl IntoElement) -> View {
+    view().border_t(tokens::separator_width()).border_color(move || theme().border).child(row)
+}
+
+/// The card holding a group's rows.
+pub fn form_card<T: Into<FormItem>>(rows: impl IntoIterator<Item = T>) -> View {
+    view()
+        .px(px(S3))
+        .rounded(tokens::radius_lg)
+        .border(tokens::separator_width())
+        .border_color(tokens::card_stroke)
+        .bg(tokens::card_fill)
+        .children(rows.into_iter().enumerate().map(|(i, row)| match row.into() {
+            FormItem::Row(row) if i > 0 => divided(row).into_element(),
+            FormItem::Row(row) | FormItem::Revealed(row) => row,
+        }))
+}
+
+/// A whole group: title (optional), card, footer (optional).
+pub fn form_group<T: Into<FormItem>>(title: Option<TextFn>, rows: impl IntoIterator<Item = T>, footer: Option<TextFn>) -> View {
+    view()
+        .gap(px(S2))
+        .child(title.map(group_title))
+        .child(
+            view()
+                .gap(px(S1))
+                .child(form_card(rows))
+                .child(footer.map(group_footer)),
+        )
+}
+
+/// A page of groups, spaced as separate sections.
+pub fn form_page(groups: impl IntoIterator<Item = AnyElement>) -> View {
+    view().gap(px(tokens::S6)).children(groups)
+}

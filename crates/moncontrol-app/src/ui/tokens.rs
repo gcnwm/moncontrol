@@ -1,10 +1,12 @@
-//! Size, spacing and radius tokens, and accessors for the app's custom theme colors. Every
-//! raw color is in `theme.json`; a missing token falls back to `foreground` so it looks wrong
-//! in review instead of panicking.
+//! Size, spacing, type and radius tokens, and accessors for the app's theme colors. Every raw
+//! color is in `theme.json`; the per-platform choice of a token (DESIGN.md, "Platform tokens")
+//! is made here, so pages never branch on the OS. A missing token falls back to `foreground`
+//! so it looks wrong in review instead of panicking.
 
 use nsh_base::theme;
-use nsh_core::prelude::*;
+use nsh_core::element::StyleRefinement;
 use nsh_core::platform::Os;
+use nsh_core::prelude::*;
 
 /// Control heights.
 pub const H_XS: f32 = 20.0;
@@ -16,6 +18,7 @@ pub const ROW: f32 = 36.0;
 pub const ICON_SM: f32 = 14.0;
 pub const ICON: f32 = 16.0;
 /// Spacing scale.
+pub const S0: f32 = 2.0;
 pub const S1: f32 = 4.0;
 pub const S2: f32 = 8.0;
 pub const S3: f32 = 12.0;
@@ -28,6 +31,44 @@ pub const INDENT: f32 = 16.0;
 pub const PANEL_W: f32 = 320.0;
 /// Main window sidebar width.
 pub const SIDEBAR_W: f32 = 200.0;
+/// Main window content column, widest.
+pub const CONTENT_MAX_W: f32 = 760.0;
+/// The app's own title bar band (macOS, Windows).
+pub const TITLE_BAR_H: f32 = 40.0;
+/// Trailing control lane of a row, widest.
+pub const CONTROL_LANE_W: f32 = 280.0;
+/// A row's slider and its value readout.
+pub const SLIDER_W: f32 = 168.0;
+pub const VALUE_W: f32 = 32.0;
+/// A select's option row.
+pub const OPTION_H: f32 = 28.0;
+/// Popup surfaces, narrowest.
+pub const POPUP_MIN_W: f32 = 160.0;
+/// Dialog widths: a list to choose from, a short form.
+pub const DIALOG_W: f32 = 520.0;
+pub const DIALOG_SM_W: f32 = 380.0;
+/// A dialog's scrolling list, tallest.
+pub const DIALOG_LIST_MAX_H: f32 = 360.0;
+/// Backdrop blur of floating surfaces over content.
+pub const BLUR: f32 = 24.0;
+/// The focus ring's width.
+pub const RING_W: f32 = 2.0;
+/// A toast hugs its content up to this width.
+pub const TOAST_MAX_W: f32 = 420.0;
+/// The color popover's content width and its saturation / brightness area's height.
+pub const COLOR_POPOVER_W: f32 = 232.0;
+pub const COLOR_AREA_H: f32 = 144.0;
+/// A color slider's track and the thumbs of the color area and sliders.
+pub const COLOR_TRACK_H: f32 = 12.0;
+pub const COLOR_THUMB: f32 = 16.0;
+/// A typed color channel's field.
+pub const CHANNEL_W: f32 = 56.0;
+/// A status dot (a tab's "not saved").
+pub const DOT: f32 = 6.0;
+/// A tab of a tab strip, narrowest (so short names still read as tabs).
+pub const TAB_MIN_W: f32 = 64.0;
+/// The fade over a scrolling row's edge that hides more of it.
+pub const FADE_W: f32 = 24.0;
 
 /// Control / row radius (Fluent uses the tighter tier).
 pub fn radius() -> Points {
@@ -39,9 +80,76 @@ pub fn radius_lg() -> Points {
     if os() == Os::Windows { px(8.0) } else { px(theme().number("radius-lg").unwrap_or(10.0)) }
 }
 
-/// Platform UI font; the backend supplies SF, Segoe UI or the desktop's font.
+/// The radius inside a 2pt inset of a control (segmented selection, inner fills).
+pub fn radius_inset() -> Points {
+    px((radius().0 - S0).max(0.0))
+}
+
+/// Small parts (badges, checkboxes): half the control radius, at least 2.
+pub fn radius_sm() -> Points {
+    px((radius().0 / 2.0).max(2.0).ceil())
+}
+
+// ---- Type scale (the backend supplies SF, Segoe UI or the desktop's font) ----------------
+
+/// Body text and control labels.
 pub fn body_size() -> Points {
     px(if os() == Os::MacOs { 13.0 } else { 14.0 })
+}
+
+/// Captions: descriptions, footers, metadata.
+pub fn caption_size() -> Points {
+    px(if os() == Os::MacOs { 11.0 } else { 12.0 })
+}
+
+/// Group titles and the title bar's page title.
+pub fn subtitle_size() -> Points {
+    px(if os() == Os::MacOs { 15.0 } else { 16.0 })
+}
+
+/// Large figures (the usage total).
+pub fn display_size() -> Points {
+    px(24.0)
+}
+
+// ---- Colors ----------------------------------------------------------------------------
+
+/// The accent of selection and on-states: the platform's default system accent.
+pub fn accent() -> AdaptiveColor {
+    match os() {
+        Os::MacOs => named("accent-mac"),
+        Os::Windows => named("accent-fluent"),
+        _ => theme().primary,
+    }
+}
+
+/// Text and glyphs on an `accent` fill.
+pub fn accent_foreground() -> AdaptiveColor {
+    match os() {
+        Os::MacOs => named("accent-mac-foreground"),
+        Os::Windows => named("accent-fluent-foreground"),
+        _ => theme().primary_foreground,
+    }
+}
+
+/// The keyboard focus ring, drawn outside the control's border: a soft accent halo on macOS,
+/// Fluent's high-contrast outer stroke (its 1pt gap shows the inner contrast) on Windows.
+pub fn focus_ring(s: StyleRefinement) -> StyleRefinement {
+    match os() {
+        Os::MacOs => s.outline(px(3.0)).outline_offset(px(0.0)).outline_color(move || accent().opacity(0.5)),
+        Os::Windows => s.outline(px(RING_W)).outline_offset(px(1.0)).outline_color(|| named("focus-outer")),
+        _ => s.outline(px(RING_W)).outline_offset(px(RING_W)).outline_color(move || theme().ring),
+    }
+}
+
+/// [`focus_ring`] as `focus-visible:` classes, for parts reached only by class (a color picker's
+/// thumbs).
+pub fn focus_ring_class() -> &'static str {
+    match os() {
+        Os::MacOs => "focus-visible:outline-3 focus-visible:outline-offset-0 focus-visible:outline-accent-mac/50",
+        Os::Windows => "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus-outer",
+        _ => "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+    }
 }
 
 /// Material wash: an opaque fallback on Linux, a tint over system materials elsewhere.
@@ -52,6 +160,30 @@ pub fn material_fill() -> AdaptiveColor {
         Os::Windows => t.popover.opacity(0.85),
         _ => t.popover,
     }
+}
+
+/// A grouped card's fill and stroke (a Fluent layer card over Mica on Windows).
+pub fn card_fill() -> AdaptiveColor {
+    if os() == Os::Windows { named("card-fluent") } else { theme().card }
+}
+
+pub fn card_stroke() -> AdaptiveColor {
+    if os() == Os::Windows { named("card-stroke-fluent") } else { theme().border }
+}
+
+/// The main window's content pane: the window surface on macOS, a translucent layer over
+/// Mica on Windows, the opaque background elsewhere.
+pub fn content_fill() -> AdaptiveColor {
+    match os() {
+        Os::MacOs => theme().background,
+        Os::Windows => named("layer-fluent"),
+        _ => theme().background,
+    }
+}
+
+/// The window's own fill behind sidebar and content: clear where a system material shows.
+pub fn window_fill() -> AdaptiveColor {
+    theme().background.opacity(if matches!(os(), Os::MacOs | Os::Windows) { 0.0 } else { 1.0 })
 }
 
 pub fn control_thumb() -> AdaptiveColor {
@@ -102,6 +234,24 @@ pub fn inverse() -> AdaptiveColor {
 pub fn inverse_foreground() -> AdaptiveColor {
     named("inverse-foreground")
 }
+/// Behind a modal dialog: dims the window so the decision on top reads first.
+pub fn scrim() -> AdaptiveColor {
+    named("scrim")
+}
 pub fn skeleton() -> AdaptiveColor {
     named("skeleton")
+}
+
+/// Platform switch metrics: (track width, track height, thumb).
+pub fn switch_metrics() -> (f32, f32, f32) {
+    match os() {
+        Os::MacOs => (36.0, 20.0, 16.0),
+        Os::Windows => (40.0, 20.0, 12.0),
+        _ => (42.0, 24.0, 20.0),
+    }
+}
+
+/// Whether the switch draws Fluent's outlined off track and growing thumb.
+pub fn fluent_controls() -> bool {
+    os() == Os::Windows
 }

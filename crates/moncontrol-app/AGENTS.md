@@ -27,8 +27,16 @@ From `crates/moncontrol-app/`:
 ```sh
 nsh check
 nsh run
-nsh test --target macos   # light/dark screenshots into .nsh/out/
+nsh test --target macos   # screenshot matrix into .nsh/out/<config>/ (create the folders first)
 ```
+
+Without the monitor, debug builds can run against a captured state, with no hardware involved:
+`MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-presence-all-restored` (add
+`MONCONTROL_DEMO_HDR=1` for HDR on), for `nsh run` and `nsh test --target macos`. Release builds
+ignore these variables.
+
+The main window mirrors the monitor's OSD menus: `src/osd.rs` places every catalogued setting, and
+its tests fail when a catalog id has no place.
 
 From the workspace root:
 

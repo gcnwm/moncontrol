@@ -4,10 +4,13 @@
 
 use super::motion::{self, BASE};
 use super::tokens;
-use nsh_base::{slider, theme, SliderValue};
+use nsh_base::{slider, SliderValue};
 use nsh_core::prelude::*;
 
 const THUMB: f32 = 16.0;
+/// Fluent's thumb: a 20pt ring around a 12pt accent dot (a 4pt border of the control fill).
+const THUMB_FLUENT: f32 = 20.0;
+const THUMB_FLUENT_RING: f32 = 4.0;
 const TRACK: f32 = 4.0;
 
 fn single(v: &SliderValue) -> f64 {
@@ -46,18 +49,15 @@ pub fn value_slider(
         .disabled_style(|s| s.opacity(0.5))
         .track_style(|s| s.h(px(20.0)).w_full().justify_center())
         .indicator_style(|s| s.h(px(TRACK)).rounded_full().bg(tokens::switch_off))
-        .range_style(|s| s.rounded_full().bg(move || theme().primary))
+        .range_style(|s| s.rounded_full().bg(tokens::accent))
         // Part states are reachable only by class.
         .thumb_class("hover:scale-110 active:scale-95 disabled:scale-100 motion-reduce:hover:scale-100 motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring")
         .thumb_style(|s| {
-            s.size(px(THUMB))
-                .rounded_full()
-                .bg(tokens::control_thumb)
-                .border(tokens::separator_width())
-                .border_color(tokens::control_border)
-                .shadow_sm()
-                .transition_transform()
-                .duration(move || motion::ms(BASE))
-                .ease_in_out()
+            let s = if tokens::fluent_controls() {
+                s.size(px(THUMB_FLUENT)).bg(tokens::accent).border(px(THUMB_FLUENT_RING)).border_color(tokens::selected_control)
+            } else {
+                s.size(px(THUMB)).bg(tokens::control_thumb).border(tokens::separator_width()).border_color(tokens::control_border)
+            };
+            s.rounded_full().shadow_sm().transition_transform().duration(move || motion::ms(BASE)).ease_in_out()
         })
 }

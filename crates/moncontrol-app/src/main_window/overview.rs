@@ -1,174 +1,118 @@
-//! Overview: usage and panel-care quick settings.
+//! Overview: what the monitor needs now (reminders, HDR, cleaning), its use and cleaning with
+//! Panel Protect, and the OSD's MSI OLED Care menu (D1: OLED Care has no page of its own): Pixel
+//! Shift, Static Screen Detection, the element detections and Auto DIM, each switch showing its
+//! settings only while it is on.
 
-use super::{card_title, title};
-use crate::controls::setting_row;
-use crate::i18n::{self, t, Key};
-use crate::store::{reminder_banner_text, store};
-use crate::ui::{self, BannerVariant, IconName, Size, Variant};
+use super::category::{clean_row, groups_view_where, reminder_banner, reminders_row, status_banners};
+use crate::controls::page_row;
+use crate::i18n::{t, Key};
+use crate::osd::Category;
+use crate::store::store;
+use moncontrol_protocol::model::ModelId;
+use crate::ui::{self, IconName, Size, Variant};
 use crate::usage::format_duration;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-const CARE_IDS: &[&str] = &[
-    "pixel_shift",
-    "static_screen_detection",
-    "multi_logo_detection",
-    "taskbar_detection",
-    "boundary_detection",
-    "v_split_detection",
-    "multi_icon_detection",
-    "auto_dim",
-];
-
 pub fn page() -> impl IntoElement {
+    let s = store();
     view()
-        .gap(px(ui::tokens::S4))
-        .child(title(Key::Overview))
+        .gap(px(ui::tokens::S6))
         .child(reminder_banner())
-        .child(usage_card())
-        .child(reminders_card())
-        .child(care_card())
-}
-
-fn reminder_banner() -> impl IntoElement {
-    let s = store();
-    when(
-        move || !s.pending_reminders().is_empty(),
-        move || {
-            ui::motion::glide();
-            dynamic(move || {
-                let reminders = s.pending_reminders();
-                untracked(move || {
-                    view()
-                        .test_id("pending-reminder-banner")
-                        .gap(px(ui::tokens::S2))
-                        .children(reminders.into_iter().map(move |pending| {
-                            let id = pending.id;
-                            let p_for_text = pending.clone();
-                            ui::banner(
-                                BannerVariant::Warning,
-                                move || reminder_banner_text(&p_for_text, i18n::current()).into(),
-                                Some(
-                                    ui::btn_with(
-                                        || SharedString::from(t(Key::ReviewReminder)),
-                                        Variant::Secondary,
-                                        Size::Sm,
-                                        None,
-                                        false,
-                                        move || s.open_reminder_dialog(id),
-                                    )
-                                    .into_element(),
-                                ),
-                            )
-                            .test_id(&format!("pending-reminder-banner-{id}"))
-                        }))
-                        .into_element()
-                })
+        .child(status_banners(Category::OledCare))
+        .child(dynamic(move || {
+            let model = s.model();
+            // Distinct keys: the care groups must not reuse the empty state's views (and its
+            // entrance).
+            untracked(move || match model {
+                Some(model) => view()
+                    .gap(px(ui::tokens::S6))
+                    .child(panel_group(model))
+                    // The OSD's MSI OLED Care menu, minus its Panel Protect card (in the panel
+                    // group above).
+                    .child(groups_view_where(model, Category::OledCare, |g| g.title != Some(Key::GroupPanelProtect), None))
+                    .key("care")
+                    .into_element(),
+                None => view().gap(px(ui::tokens::S6)).child(usage_only()).child(not_connected()).key("none").into_element(),
             })
-        },
+        }))
+}
+
+fn not_connected() -> View {
+    let s = store();
+    ui::empty(
+        IconName::Monitor,
+        || t(Key::NotFound).into(),
+        None,
+        Some(ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.refresh()).into_element()),
     )
 }
 
-fn reminders_card() -> impl IntoElement {
-    let s = store();
-    when(
-        move || s.info().is_none_or(|i| i.panel_protect),
-        move || {
-            ui::surface().child(
-                ui::row(
-                    0,
-                    Some(IconName::Shield),
-                    || t(Key::PanelProtectReminders).into(),
-                    Some(Box::new(move || {
-                        let key = if s.panel_reminders_enabled() {
-                            Key::PanelProtectRemindersOnHint
-                        } else {
-                            Key::PanelProtectRemindersOffHint
-                        };
-                        t(key).into()
-                    })),
-                    ui::toggle_switch(
-                        Prop::bind(move || s.panel_reminders_enabled()),
-                        || t(Key::PanelProtectReminders).into(),
-                        false,
-                        move |on| s.set_panel_reminders(on),
-                    ),
-                )
-                .test_id("panel-protect-reminders"),
-            )
-        },
-    )
+fn civil_date(ms: u64) -> String {
+    let days = ms / 86_400_000;
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y}-{m:02}-{d:02}")
 }
 
-fn usage_card() -> impl IntoElement {
+/// The total use in large figures.
+fn total_row() -> AnyElement {
     let s = store();
-    let fmt_date = |ms: u64| {
-        let days = ms / 86_400_000;
-        // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-        let z = days as i64 + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z - era * 146_097;
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = yoe + era * 400 + i64::from(m <= 2);
-        format!("{y}-{m:02}-{d:02}")
-    };
-    ui::surface()
-        .child(view().flex_row().items_center().child(card_title(Key::TotalUse)).child(view().flex_1()).child(when(
-            move || s.info().is_some_and(|i| i.panel_protect),
-            move || {
-                ui::btn_with(
-                    || SharedString::from(t(Key::CleanScreen)),
-                    Variant::Secondary,
-                    Size::Sm,
-                    Some(IconName::MonitorClean),
-                    Prop::bind(move || s.write_block().is_some()),
-                    move || s.start_cleaning(),
-                )
-            },
-        )))
-        .child(
-            view()
-                .flex_row()
-                .items_end()
-                .gap(px(ui::tokens::S2))
-                .child(text(move || s.usage().map(|u| format_duration(u.total_seconds)).unwrap_or_else(|| "—".into())).text_2xl().font_weight(FontWeight::MEDIUM).tabular_nums())
-                .child(text(move || t(Key::RecordedByApp)).text_xs().pb(px(4.0)).text_color(move || theme().muted_foreground)),
-        )
-        .child(
-            view()
-                .flex_row()
-                .gap(px(ui::tokens::S6))
-                .child(stat(Key::SinceClean, move || s.usage().map(|u| format_duration(u.since_clean_seconds)).unwrap_or_else(|| "—".into())))
-                .child(stat(Key::LastClean, move || {
-                    s.usage().and_then(|u| u.last_clean_unix_ms).map_or_else(|| t(Key::NoRecord).to_string(), fmt_date)
-                })),
-        )
-}
-
-fn stat(key: Key, value: impl Fn() -> String + 'static) -> impl IntoElement {
     view()
-        .gap(px(2.0))
-        .child(text(move || t(key)).text_xs().text_color(move || theme().muted_foreground))
-        .child(text(value).text_sm().tabular_nums())
+        .gap(px(ui::tokens::S0))
+        .py(px(ui::tokens::S3))
+        .child(text(move || t(Key::TotalUse)).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground))
+        .child(
+            text(move || s.usage().map(|u| format_duration(u.total_seconds)).unwrap_or_else(|| "—".into()))
+                .text_size(ui::tokens::display_size())
+                .font_weight(FontWeight::MEDIUM)
+                .tabular_nums(),
+        )
+        .child(text(move || t(Key::RecordedByApp)).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground))
+        .into_element()
 }
 
-fn care_card() -> impl IntoElement {
+fn last_clean_row() -> AnyElement {
     let s = store();
-    ui::surface().child(card_title(Key::PanelCare)).child(dynamic(move || {
-        let model = s.model();
-        untracked(|| {
-            view()
-                .children(model.into_iter().flat_map(|m| {
-                    CARE_IDS
-                        .iter()
-                        .filter_map(move |id| m.catalog().iter().find(|x| x.id == *id && x.group == "oled_care"))
-                        .filter_map(|x| setting_row(x.id, 0, None, true))
-                }))
-                .into_element()
-        })
-    }))
+    ui::row(
+        0,
+        None,
+        || t(Key::LastClean).into(),
+        None,
+        value_text(move || s.usage().and_then(|u| u.last_clean_unix_ms).map_or_else(|| t(Key::NoRecord).to_string(), civil_date)),
+    )
+    .into_element()
+}
+
+/// The panel: use, cleaning (time since, the command, the last date) and Panel Protect's
+/// notice and reminders, where the model has Panel Protect.
+fn panel_group(model: ModelId) -> View {
+    let protect = model.info().panel_protect;
+    let mut rows = vec![ui::FormItem::Row(total_row())];
+    if protect {
+        rows.push(ui::FormItem::Row(clean_row()));
+    }
+    rows.push(ui::FormItem::Row(last_clean_row()));
+    rows.extend(page_row("protect_notice"));
+    if protect {
+        rows.push(ui::FormItem::Row(reminders_row()));
+    }
+    ui::form_group(Some(ui::txt(|| t(Key::GroupPanel).into())), rows, None)
+}
+
+/// Use alone, while no monitor is connected (the app's own record).
+fn usage_only() -> View {
+    ui::form_group(Some(ui::txt(|| t(Key::GroupPanel).into())), [total_row(), last_clean_row()], None)
+}
+
+fn value_text(f: impl Fn() -> String + 'static) -> Text {
+    text(f).text_size(ui::tokens::body_size()).tabular_nums().text_color(move || theme().muted_foreground)
 }

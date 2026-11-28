@@ -8,9 +8,11 @@ use nsh_core::desktop::{Display, WindowKind, WindowPosition};
 use nsh_core::element::desktop::{displays, open_window, quit, set_tray, tray, window, MenuItem, TrayClickEvent};
 use nsh_core::prelude::*;
 
-/// Panel height for `n` quick controls.
+/// Panel height for `n` quick controls: header, rows of `ROW` + gap, and room for one banner
+/// line (reminder, cleaning, error or HDR). Fixed before the popup opens, because on Windows it
+/// opens above the taskbar and must not grow past its anchor afterwards.
 pub fn panel_height(n: usize) -> f32 {
-    (116.0 + 52.0 * n as f32).clamp(200.0, 560.0)
+    (124.0 + 44.0 * n as f32).clamp(200.0, 560.0)
 }
 
 /// Centered on the icon, on the side of its display with more room, kept inside the
@@ -101,7 +103,7 @@ mod tests {
     #[test]
     fn height_tracks_controls() {
         assert_eq!(panel_height(0), 200.0);
-        assert_eq!(panel_height(5), 376.0);
+        assert_eq!(panel_height(5), 344.0);
         assert_eq!(panel_height(20), 560.0);
     }
 }

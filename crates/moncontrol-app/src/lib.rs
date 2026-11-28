@@ -6,6 +6,7 @@ pub mod device;
 pub mod i18n;
 pub mod main_window;
 pub mod notifications;
+pub mod osd;
 pub mod panel;
 pub mod prefs;
 pub mod store;
@@ -14,8 +15,8 @@ pub mod ui;
 pub mod usage;
 
 use nsh_base::theme;
-use nsh_core::desktop::QuitMode;
-use nsh_core::element::desktop::{current_window, on_reopen, open_window, set_quit_mode, window};
+use nsh_core::desktop::{MenuRole, QuitMode};
+use nsh_core::element::desktop::{current_window, on_reopen, open_window, set_application_menu, set_quit_mode, window, MenuItem};
 use nsh_core::prelude::*;
 
 #[native_module("moncontrol/native")]
@@ -47,21 +48,58 @@ pub fn show_main_window() {
     }
 }
 
-/// The app root. Starts tray-only, except on the first launch (when no preferences are stored
-/// yet): then it opens the main window once so the user sees the app exists. Closing the main
-/// window keeps the app running in the tray (`QuitMode::Explicit`).
+/// The app root. Starts tray-only after the first launch (when preferences are stored), unless
+/// the window is the app: when the user turned "Keep running after the window closes" off, or on
+/// a Linux desktop by default, where there may be no tray (`prefs::launch_policy`). Then the main
+/// window opens at launch and closing it quits.
 #[component]
 pub fn App() -> impl IntoElement {
     let first_launch = nsh_core::storage::Storage::get_item(store::PREFS_KEY).is_none();
-    set_quit_mode(QuitMode::Explicit);
     store::start();
+    let s = store::store();
+    let policy = prefs::launch_policy(first_launch, s.keep_running());
+    effect(move || {
+        let quit_on_close = !s.keep_running();
+        set_quit_mode(if quit_on_close { QuitMode::LastWindowClosed } else { QuitMode::Explicit });
+    });
     tray::install();
+    app_menu();
     on_reopen(show_main_window);
     if first_launch {
-        store::store().update_prefs(|_| {});
+        s.update_prefs(|_| {});
+    }
+    if policy.show_window {
         show_main_window();
     }
     view()
+}
+
+/// The application menu (macOS's menu bar; elsewhere only its shortcuts): About, Preferences…
+/// (mod+,), Hide, Quit, and the Window menu. It follows the language.
+fn app_menu() {
+    effect(|| {
+        let prefs_label = i18n::t(i18n::Key::PreferencesMenu).to_string();
+        set_application_menu(vec![
+            MenuItem::submenu(
+                "MonControl",
+                [
+                    MenuItem::role(MenuRole::About).label(i18n::t(i18n::Key::AboutApp)),
+                    MenuItem::separator(),
+                    MenuItem::new(prefs_label).shortcut("mod+,").on_select(|| {
+                        main_window::go(main_window::Page::Preferences);
+                        show_main_window();
+                    }),
+                    MenuItem::separator(),
+                    MenuItem::role(MenuRole::Hide),
+                    MenuItem::role(MenuRole::HideOthers),
+                    MenuItem::role(MenuRole::ShowAll),
+                    MenuItem::separator(),
+                    MenuItem::role(MenuRole::Quit),
+                ],
+            ),
+            MenuItem::submenu("Window", [MenuItem::role(MenuRole::Minimize), MenuItem::role(MenuRole::Zoom), MenuItem::role(MenuRole::Close)]),
+        ]);
+    });
 }
 
 /// The tray panel alone at its size (tests and the component gallery).
