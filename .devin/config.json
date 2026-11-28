@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Exec(cargo test)", "Exec(cargo check)", "Exec(cargo clippy)", "Exec(cargo build)", "Exec(cargo fmt)",
+      "Exec(nsh check)", "Exec(nsh test)",
+      "Exec(git status)", "Exec(git diff)", "Exec(git log)", "Exec(git show)", "Exec(git switch)", "Exec(git pull)",
+      "Exec(gh issue view)", "Exec(gh issue list)", "Exec(gh pr view)", "Exec(gh pr checks)", "Exec(gh api)"
+    ],
+    "deny": [
+      "Exec(nsh run)",
+      "Exec(git push origin main)", "Exec(git push --force origin main)",
+      "Exec(git reset --hard)", "Exec(git stash)", "Exec(git checkout --)"
+    ]
+  }
+}

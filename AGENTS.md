@@ -107,3 +107,31 @@ Never hand-edit golden expectations; regenerate via the oracle if behavior inten
   the protocol catalog decides domains, writability and interlocks.
 - Follow-up work is tracked as GitHub issues (`gh issue list`); hardware-dependent issues need a
   capture or a device test before code.
+
+## Working on issues (agents)
+
+Open work is tracked as GitHub issues. In Devin, `/fix-issue <n>` (`.devin/skills/fix-issue/`) runs this whole workflow. Its subagents are `planner` (Gemini 4 Carbon), `implementer` (GPT-6.1 Sol XHigh) and `reviewer` (Claude Opus 5.5 High), defined in `.devin/agents/`; each runs in its own context.
+
+Labels:
+- `ready`: can be built offline with fakes or the demo backend.
+- `needs-hardware`: the operator must test it on the monitor before merge.
+- `needs-capture`: new GI capture or device evidence is needed before any code is written.
+- `needs-platform`: needs a Windows or Linux host, or an upstream NSH change.
+- `deferred`: postponed by the operator.
+
+1. **Pick and branch.** Pick one issue (`gh issue list --label ready`). Branch from the latest `main` as `feat/<n>-<slug>` or `fix/<n>-<slug>`. One issue per branch and per PR; the PR body says `Closes #<n>`.
+2. **Hard rules.**
+   - Never write to the real monitor.
+   - Never run `nsh run`: it shares the installed app's storage. Use headless tests and `nsh test` with the demo backend (`MONCONTROL_DEMO_*`).
+   - Keep all safety invariants.
+   - Never hand-edit golden expectations.
+   - Never push to `main` directly.
+3. **Verify before opening the PR.**
+   - `cargo test --workspace --no-fail-fast`
+   - `cargo clippy --workspace --all-targets -- -D warnings`
+   - `(cd crates/moncontrol-app && nsh check)`
+   - For UI changes, also run `nsh test --target macos` and look at the screenshots in `.nsh/out/`: light and dark, en-US and zh-CN, 960 and 760.
+4. **Get a review.** A read-only Opus 5.5 review (`.devin/agents/reviewer.md`) judges the diff. Fix only these: a safety-invariant break; a write the user didn't request or confirm, or one sent to the wrong monitor or mode; an out-of-domain value; plausible loss of a saved profile in normal use; a normal-use regression; a test that doesn't prove what it claims. Note anything else in the PR, or file it as a new issue.
+5. **Handle the PR bot.** Triage Devin Review findings the same way. Reply on every thread with the fix commit or the reason it was skipped.
+6. **Hardware.** If the issue is `needs-hardware`, the PR body gets a `## Hardware test` checklist. For each step, give the exact commands (dry run, `--apply`, `show`, restore) and the expected result. Don't merge until the operator confirms it on the monitor.
+7. **Merge.** Use `gh pr merge --rebase` once checks and the bot review are clean, and the hardware test too when one is needed. Head branches are deleted automatically.
