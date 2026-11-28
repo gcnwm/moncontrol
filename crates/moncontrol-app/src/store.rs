@@ -34,8 +34,40 @@ pub const PREFS_KEY: &str = "prefs_v1";
 const USAGE_KEY: &str = "usage_v1";
 const PROFILES_KEY: &str = "mode_profiles_v1";
 const REMINDER_NOTIF_PREFIX: &str = "panel-reminder:";
-/// How long after a read-back mismatch the store reads the monitor again.
-const MISMATCH_REREAD_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Delays between the reads of a recovery (reads at about 1, 3, 7 and 15 s after its trigger).
+const RECOVERY_BACKOFF: [std::time::Duration; 4] = [
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(4),
+    std::time::Duration::from_secs(8),
+];
+/// A failed read this soon after a write or switch settled starts a recovery.
+const RECENT_WRITE_MS: u64 = 15_000;
+
+/// What a recovery resolves when it ends.
+#[derive(Clone, Debug, PartialEq)]
+enum RecoveryOwner {
+    /// A setting write whose outcome is deferred: the asked value stays on the row meanwhile.
+    Row { id: &'static str, ticket: u64, value: i32, text: String },
+    /// A mode switch.
+    Mode,
+}
+
+/// The one bounded schedule of reads after a write or switch left the monitor unreadable (it
+/// re-enumerates on USB) or its read-back unverified. It reads only; it never writes.
+#[derive(Clone, Debug, PartialEq)]
+struct Recovery {
+    generation: u64,
+    attempt: usize,
+    /// The values on screen are from the last good read, not the current device.
+    stale: bool,
+    owner: Option<RecoveryOwner>,
+}
+
+/// Errors a monitor that is re-enumerating produces.
+fn reconnect_class(e: &DeviceError) -> bool {
+    matches!(e, DeviceError::NotFound | DeviceError::Unverified(_) | DeviceError::Hid(_) | DeviceError::Timeout)
+}
 
 /// How long the controls stay locked after Panel Protect starts.
 pub const CLEANING_MS: u64 = 10 * 60 * 1000;
@@ -134,6 +166,10 @@ pub struct Store {
     reminder_toggle_gen: Stored<u64>,
     read_revision: Stored<u64>,
     pending_refresh: Stored<bool>,
+    recovery: Signal<Option<Recovery>>,
+    recovery_seq: Stored<u64>,
+    /// When the last write or switch outcome settled.
+    last_settled_ms: Stored<Option<u64>>,
     /// A stable read succeeded since the last minute tick.
     ok_this_minute: Stored<bool>,
     ticks: Stored<u32>,
@@ -190,6 +226,9 @@ impl Store {
             reminder_toggle_gen: stored(0),
             read_revision: stored(0),
             pending_refresh: stored(false),
+            recovery: signal(None),
+            recovery_seq: stored(0),
+            last_settled_ms: stored(None),
             ok_this_minute: stored(false),
             ticks: stored(0),
         }
@@ -693,7 +732,15 @@ impl Store {
         if self.cleaning() {
             return Some(tf(Key::Cleaning, &[("n", &self.cleaning_minutes_left().unwrap_or(0).to_string())]));
         }
+        if self.recovery.with(|r| r.as_ref().is_some_and(|r| r.stale)) {
+            return Some(t(Key::Reconnecting).into());
+        }
         None
+    }
+
+    /// A mode switch's outcome is deferred until the monitor is readable again.
+    pub fn reconnecting_mode(&self) -> bool {
+        self.recovery.with(|r| matches!(r.as_ref().and_then(|r| r.owner.as_ref()), Some(RecoveryOwner::Mode)))
     }
 
     /// Why switching to picture mode `mode` is not possible now, if it is not.
@@ -1158,6 +1205,120 @@ impl Store {
         }
     }
 
+    /// A good read that is not a mismatch's: take it in and end any recovery.
+    fn accept_good(&self, r: DeviceRead) {
+        self.accept(r);
+        if let Some(rec) = self.recovery.with_untracked(Clone::clone) {
+            self.recovery.set(None);
+            self.resolve_owner(rec.owner, None);
+        }
+    }
+
+    /// A recovery ended: the owner row shows the device's value (and says so when it isn't the
+    /// asked one), or fails when `gave_up` carries the error text.
+    fn resolve_owner(&self, owner: Option<RecoveryOwner>, gave_up: Option<&str>) {
+        let Some(RecoveryOwner::Row { id, ticket, value, text }) = owner else { return };
+        if !self.owns(id, ticket) {
+            return;
+        }
+        if gave_up.is_some() || self.value(id) != Some(value) {
+            self.fail_row(id, ticket, text.clone());
+            self.toast_failure(Some((id, ticket)), text);
+        } else {
+            self.unexpect(id, ticket);
+        }
+    }
+
+    /// Start the recovery schedule, or fold the trigger into the one running: it turns stale for
+    /// an error-class trigger and takes the owner only if it has none. Never a second timer.
+    fn start_recovery(&self, stale: bool, owner: Option<RecoveryOwner>) {
+        if self.recovery.with_untracked(|r| r.is_some()) {
+            self.recovery.update(|r| {
+                if let Some(r) = r {
+                    r.stale |= stale;
+                    if r.owner.is_none() {
+                        r.owner = owner;
+                    }
+                }
+            });
+            return;
+        }
+        let generation = self.recovery_seq.with(|n| {
+            *n += 1;
+            *n
+        });
+        self.recovery.set(Some(Recovery { generation, attempt: 0, stale, owner }));
+        self.schedule_recovery(generation, 0);
+    }
+
+    fn schedule_recovery(&self, generation: u64, attempt: usize) {
+        let this = *self;
+        Owner::detached().run(move || {
+            set_timeout(RECOVERY_BACKOFF[attempt], move || this.recovery_attempt(generation));
+        });
+    }
+
+    fn recovering(&self, generation: u64) -> Option<usize> {
+        self.recovery.with_untracked(|r| r.as_ref().filter(|r| r.generation == generation).map(|r| r.attempt))
+    }
+
+    /// One read of the recovery: nothing else is ever sent.
+    fn recovery_attempt(&self, generation: u64) {
+        if self.recovering(generation).is_none() {
+            return;
+        }
+        let this = *self;
+        Owner::detached().run(move || {
+            spawn(async move {
+                this.take_turn().await;
+                let Some(attempt) = this.recovering(generation) else {
+                    this.end_busy();
+                    return;
+                };
+                let result = blocking(|| backend().read()).await;
+                this.loaded.set(true);
+                let error = match result {
+                    Ok(Ok(r)) => {
+                        this.accept_good(r);
+                        None
+                    }
+                    Ok(Err(e)) => Some(e),
+                    Err(e) => Some(DeviceError::Hid(e.to_string())),
+                };
+                if let (Some(e), Some(_)) = (error, this.recovering(generation)) {
+                    if attempt + 1 < RECOVERY_BACKOFF.len() {
+                        this.recovery.update(|r| {
+                            if let Some(r) = r {
+                                r.attempt = attempt + 1;
+                            }
+                        });
+                        this.schedule_recovery(generation, attempt + 1);
+                    } else {
+                        this.give_up_recovery(e);
+                    }
+                }
+                this.end_busy();
+            });
+        });
+    }
+
+    /// The last attempt failed: the owner fails, and the error shows as a normal read's does.
+    fn give_up_recovery(&self, e: DeviceError) {
+        let owner = self.recovery.with_untracked(|r| r.as_ref().and_then(|r| r.owner.clone()));
+        self.recovery.set(None);
+        let text = error_text(&e);
+        match owner {
+            Some(RecoveryOwner::Mode) => ui::toast(Tone::Danger, text.clone()),
+            owner => self.resolve_owner(owner, Some(&text)),
+        }
+        if e == DeviceError::NotFound {
+            self.read.set(None);
+            self.snapshot.set(None);
+        }
+        self.note_error(&e);
+        self.error.set(Some(e));
+    }
+
     /// Auto-backup of a live read: `p` (the device's current mode, as just read) replaces that
     /// mode's saved copy whatever its source, imported or restored ones included, because the
     /// device is the truth for the mode on screen. Copies of other modes are untouched. Only
@@ -1280,7 +1441,12 @@ impl Store {
                 let result = blocking(|| backend().read()).await;
                 this.loaded.set(true);
                 match result {
-                    Ok(Ok(r)) => this.accept(r),
+                    Ok(Ok(r)) => this.accept_good(r),
+                    Ok(Err(e)) if this.recovery.with_untracked(|r| r.is_some()) => this.note_error(&e),
+                    Ok(Err(e)) if reconnect_class(&e) && this.settled_recently() => {
+                        this.note_error(&e);
+                        this.start_recovery(true, None);
+                    }
                     Ok(Err(e)) => {
                         if e == DeviceError::NotFound {
                             this.read.set(None);
@@ -1294,6 +1460,11 @@ impl Store {
                 this.end_busy();
             });
         });
+    }
+
+    fn settled_recently(&self) -> bool {
+        let now = unix_ms() as u64;
+        self.last_settled_ms.with(|t| t.is_some_and(|t| now.saturating_sub(t) < RECENT_WRITE_MS))
     }
 
     /// Hold the monitor for a write now, or tell the user it is busy (Panel Protect doesn't wait).
@@ -1390,6 +1561,16 @@ impl Store {
         }
     }
 
+    /// The end of a write flow: `unexpect`, except for a row whose outcome a recovery still defers.
+    fn release(&self, id: &'static str, ticket: u64) {
+        let deferred = self.recovery.with_untracked(|r| {
+            r.as_ref().is_some_and(|r| matches!(&r.owner, Some(RecoveryOwner::Row { id: i, ticket: t, .. }) if *i == id && *t == ticket))
+        });
+        if !deferred {
+            self.unexpect(id, ticket);
+        }
+    }
+
     /// The write flow `ticket` of `id` failed with `text`: the row says so in the same update
     /// that takes the asked value back.
     fn fail_row(&self, id: &'static str, ticket: u64, text: String) {
@@ -1416,7 +1597,9 @@ impl Store {
         row: Option<(&'static str, u64)>,
         pinned: Option<&'static str>,
     ) -> Option<Review> {
+        let was_switch = self.writing.get_untracked() == Some("mode");
         self.writing.set(None);
+        self.last_settled_ms.replace(Some(unix_ms() as u64));
         let mut needs = None;
         let failed = |text: String| {
             if let Some((id, ticket)) = row {
@@ -1428,7 +1611,7 @@ impl Store {
                 if let Some((id, ticket)) = row {
                     self.unexpect(id, ticket);
                 }
-                self.accept(r);
+                self.accept_good(r);
             }),
             Ok(Ok(WriteOutcome::Mismatch { read, offsets })) => {
                 let text = tf(Key::Mismatch, &[("n", &offsets.len().to_string())]);
@@ -1438,10 +1621,7 @@ impl Store {
                 });
                 self.toast_failure(row, text);
                 // The verification failed, so the read-back may have caught the panel mid-change: look again.
-                let this = *self;
-                Owner::detached().run(move || {
-                    set_timeout(MISMATCH_REREAD_DELAY, move || this.refresh());
-                });
+                self.start_recovery(false, None);
             }
             Ok(Err(DeviceError::Refused(Refusal::NeedsConfirmation {
                 effects,
@@ -1458,6 +1638,16 @@ impl Store {
                 }
             }
             Ok(Err(DeviceError::Refused(Refusal::ModeChanged { .. }))) => self.mode_changed(failed),
+            Ok(Err(e)) if reconnect_class(&e) => {
+                self.note_error(&e);
+                let owner = match row {
+                    Some((id, ticket)) => self.optimistic.with_untracked(|m| m.get(id).copied()).filter(|_| self.owns(id, ticket)).map(|value| {
+                        RecoveryOwner::Row { id, ticket, value, text: tf(Key::RowWriteFailed, &[("reason", &error_text(&e))]) }
+                    }),
+                    None => was_switch.then_some(RecoveryOwner::Mode),
+                };
+                self.start_recovery(true, owner);
+            }
             Ok(Err(e)) => {
                 self.note_error(&e);
                 let text = error_text(&e);
@@ -1526,7 +1716,7 @@ impl Store {
                 if this.begin_write().await {
                     this.write_after_begin(id, value, ticket, aim).await;
                 }
-                this.unexpect(id, ticket);
+                this.release(id, ticket);
                 this.end_flow();
             });
         });
@@ -1598,7 +1788,7 @@ impl Store {
                     }
                 }
                 for &(id, _, ticket, _) in &writes {
-                    this.unexpect(id, ticket);
+                    this.release(id, ticket);
                 }
                 this.end_flow();
             });
