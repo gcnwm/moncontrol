@@ -16,3 +16,7 @@ Thumbs.db
 
 # NSH generated files
 .nsh/
+
+# Devin personal overrides
+.devin/config.local.json
+.devin/mcp_config.local.json
