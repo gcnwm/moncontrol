@@ -7,6 +7,7 @@
 //! disabled with the reason; a setting the monitor greys out in HDR says so; a catalog-blocked
 //! setting is a read-only value.
 
+use crate::device::DeviceTarget;
 use crate::i18n::{self, option_label, setting_label, t, tf, Key, Lang};
 use crate::osd;
 use crate::store::store;
@@ -164,6 +165,32 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
         untracked(|| draft.set(None));
     });
     let offset = ui_offset(id);
+    let shown = move || draft.get().unwrap_or_else(|| committed.get()) + offset;
+    let readout = if ui::value_entry::editable(min, max) {
+        ui::value_readout(
+            shown,
+            min + offset,
+            max + offset,
+            move || SharedString::from(label(id)),
+            move || SharedString::from(tf(Key::EditValue, &[("name", &label(id)), ("value", &shown().to_string())])),
+            disabled(id),
+            move || s.row_writing(id),
+            communicating,
+            move || {
+                let opened = edit_aim(id);
+                move |shown: i32| {
+                    if edit_aim(id) != opened {
+                        ui::toast(ui::Tone::Info, t(Key::WriteTargetChanged));
+                        return;
+                    }
+                    s.set_setting(id, shown - offset);
+                    draft.set(None);
+                }
+            },
+        )
+    } else {
+        ui::value_entry::static_readout(shown, move || s.row_writing(id), communicating)
+    };
     view()
         .flex_row()
         .items_center()
@@ -182,24 +209,16 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
                 draft.set(None);
             },
         ))
-        .child(ui::value_readout(
-            move || draft.get().unwrap_or_else(|| committed.get()) + offset,
-            min + offset,
-            max + offset,
-            move || SharedString::from(label(id)),
-            move || {
-                let shown = (draft.get().unwrap_or_else(|| committed.get()) + offset).to_string();
-                SharedString::from(tf(Key::EditValue, &[("name", &label(id)), ("value", &shown)]))
-            },
-            disabled(id),
-            move || s.row_writing(id),
-            communicating,
-            move |shown| {
-                s.set_setting(id, shown - offset);
-                draft.set(None);
-            },
-        ))
+        .child(readout)
         .into_element()
+}
+
+/// What a typed value of `id` is aimed at: the displayed monitor and, for a mode-scoped setting,
+/// the picture mode on screen. A field opened on one aim never writes to another.
+fn edit_aim(id: &str) -> Option<(DeviceTarget, Option<&'static str>)> {
+    let r = untracked(|| store().read())?;
+    let mode = if r.model.mode_scoped_settings().contains(&id) { r.model.recognized_mode(&r.values) } else { None };
+    Some((r.target(), mode))
 }
 
 /// The names of the crosshair's eight icons (`crosshair_icon` 0…7), after the OSD's pictures.

@@ -3925,6 +3925,110 @@ fn value_entry_same_or_empty_value_writes_nothing() -> Result<(), String> {
     Ok(())
 }
 
+fn refresh_device(app: &mut Headless, backend: &FakeBackend) -> Result<(), String> {
+    backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
+    app.idle(Duration::from_millis(400))?;
+    Ok(())
+}
+
+#[test]
+fn value_entry_drops_a_draft_when_the_mode_changes() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    type_entry(&mut app, "60")?;
+    let before = backend.write_count();
+    backend.set_raw_value_byte(71, 0x35);
+    backend.set_raw_value_byte(72, 0x30 + 42);
+    refresh_device(&mut app, &backend)?;
+    assert_eq!(app.screen().count(BRIGHTNESS_FIELD)?, 1, "the field survives the refresh: {}", shot(&app));
+    app.press_key("enter")?;
+    field_gone(&mut app)?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(backend.write_count(), before, "a draft typed in another mode is not sent");
+    assert_eq!(device_value(&backend, "brightness"), 42);
+    assert_eq!(backend.snapshot().values[71], 0x35);
+    assert!(app.shows("The monitor or its picture mode changed, so that change wasn't sent."), "{}", shot(&app));
+    Ok(())
+}
+
+#[test]
+fn value_entry_untouched_text_never_overwrites_a_fresh_value() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    let before = backend.write_count();
+    backend.set_raw_value_byte(72, 0x30 + 42);
+    refresh_device(&mut app, &backend)?;
+    app.wait_for("label:Brightness, 42, edit")?;
+    assert_eq!(app.screen().count(BRIGHTNESS_FIELD)?, 1, "{}", shot(&app));
+    app.press_key("enter")?;
+    field_gone(&mut app)?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(backend.write_count(), before, "no write");
+    assert_eq!(device_value(&backend, "brightness"), 42);
+    Ok(())
+}
+
+#[test]
+fn value_entry_typed_value_is_written_after_a_refresh_in_the_same_mode() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    let before = backend.write_count();
+    backend.set_raw_value_byte(72, 0x30 + 42);
+    refresh_device(&mut app, &backend)?;
+    app.wait_for("label:Brightness, 42, edit")?;
+    type_entry(&mut app, "55")?;
+    app.press_key("enter")?;
+    field_gone(&mut app)?;
+    app.wait_until("the write", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(backend.write_count(), before + 1, "exactly one write");
+    assert_eq!(device_value(&backend, "brightness"), 55);
+    Ok(())
+}
+
+#[test]
+fn value_entry_clamps_a_number_longer_than_the_range() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    let before = backend.write_count();
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    type_entry(&mut app, "999999")?;
+    app.press_key("enter")?;
+    field_gone(&mut app)?;
+    app.wait_until("the write", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(backend.write_count(), before + 1, "one write");
+    assert_eq!(device_value(&backend, "brightness"), 100);
+    Ok(())
+}
+
+#[test]
+fn value_entry_only_on_sliders_of_more_than_ten_steps() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    let sharp = device_value(&backend, "sharpness");
+    let before = backend.write_count();
+    assert_eq!(app.screen().count(&format!("label:Sharpness, {sharp}, edit"))?, 0, "no editable readout: {}", shot(&app));
+    assert_eq!(app.screen().count("id:sharpness >> role:button")?, 0, "{}", shot(&app));
+    let number = format!("id:sharpness >> text:{sharp}");
+    assert_eq!(app.screen().count(&number)?, 1, "the plain number is shown: {}", shot(&app));
+    assert!(app.screen().press_target(&number)?.is_none(), "the number is not focusable");
+    let _ = app.press(&number);
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(app.screen().count("role:textbox[Sharpness]")?, 0, "{}", shot(&app));
+    assert_eq!(backend.write_count(), before);
+
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    app.press_key("escape")?;
+    field_gone(&mut app)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before, "no write");
+    Ok(())
+}
+
 #[test]
 fn value_entry_is_closed_on_a_disabled_row() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();

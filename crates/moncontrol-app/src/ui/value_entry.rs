@@ -12,14 +12,25 @@ use nsh_base::{button, theme};
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+/// The most characters the field takes: only a stop to absurd input, never the range's width,
+/// so a longer number reaches [`entry_value`] whole and is clamped there.
+const MAX_CHARS: u32 = 6;
+
+/// Whether a slider of `min..=max` gets a typed value entry: only a continuous one, of more than
+/// 10 steps. A level-style slider (Sharpness 0–5, a 1–7 level) keeps [`static_readout`].
+pub fn editable(min: i32, max: i32) -> bool {
+    max - min > 10
+}
+
 /// What a typed entry commits (shown units): `None` writes nothing (empty, not an integer, or the
-/// current value).
-pub fn entry_value(text: &str, min: i32, max: i32, current: i32) -> Option<i32> {
+/// value the field opened with).
+pub fn entry_value(text: &str, min: i32, max: i32, initial: i32) -> Option<i32> {
     let v: i32 = text.trim().parse().ok()?;
     let v = v.clamp(min, max);
-    (v != current).then_some(v)
+    (v != initial).then_some(v)
 }
 
 /// `text` as far as a number goes: digits, and a leading minus where the range has negatives.
@@ -27,17 +38,51 @@ fn filtered(text: &str, signed: bool) -> String {
     text.chars().enumerate().filter(|&(i, c)| c.is_ascii_digit() || (signed && i == 0 && c == '-')).map(|(_, c)| c).collect()
 }
 
-/// The most characters a number of `min..=max` takes.
-fn widest(min: i32, max: i32) -> u32 {
-    min.to_string().chars().count().max(max.to_string().chars().count()) as u32
+/// A plain value readout of fixed width, for a slider that is not [`editable`]: the number, and
+/// while `busy` (after the delay) a spinner, end-aligned in the same box, fading in as the number
+/// fades out. Not a button and not focusable.
+pub fn static_readout(
+    value: impl Fn() -> i32 + 'static,
+    busy: impl Fn() -> bool + Copy + 'static,
+    busy_label: impl Fn() -> SharedString + Copy + 'static,
+) -> View {
+    let spin = fade(busy, 1.0, 0.0);
+    let number = fade(busy, 0.0, 1.0);
+    // The same inset as the editable readout's button, so plain and editable numbers align.
+    view()
+        .w(px(VALUE_W))
+        .px(px(S1))
+        .child(
+            text(move || value().to_string())
+                .w_full()
+                .text_size(tokens::caption_size())
+                .tabular_nums()
+                .text_right()
+                .text_color(move || theme().muted_foreground)
+                .bind_opacity(&number),
+        )
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .pr(px(S1))
+                .pointer_events(PointerEvents::None)
+                .bind_opacity(&spin)
+                .child(spinner_when(busy, busy_label)),
+        )
 }
 
 /// A value readout of fixed width and line height: the number, and while `busy` (after the delay)
 /// a spinner, end-aligned in the same box, fading in as the number fades out. The number is a
-/// button that opens a field in the same box. `value`, `min` and `max` are in shown units;
-/// `on_commit` hears a typed value that differs from `value`, held to the range.
+/// button that opens a field in the same box. `value`, `min` and `max` are in shown units.
+/// Opening the field calls `on_open`, which captures what the edit is aimed at and returns its
+/// commit: that hears a typed value, held to the range, only when it differs from the value the
+/// field opened with (a value read meanwhile does not count as the user's).
 #[allow(clippy::too_many_arguments)]
-pub fn value_readout(
+pub fn value_readout<C: FnOnce(i32) + 'static>(
     value: impl Fn() -> i32 + Copy + 'static,
     min: i32,
     max: i32,
@@ -46,7 +91,7 @@ pub fn value_readout(
     disabled: impl Fn() -> bool + Copy + 'static,
     busy: impl Fn() -> bool + Copy + 'static,
     busy_label: impl Fn() -> SharedString + Copy + 'static,
-    on_commit: impl Fn(i32) + 'static,
+    on_open: impl Fn() -> C + 'static,
 ) -> View {
     let spin = fade(busy, 1.0, 0.0);
     let number = fade(busy, 0.0, 1.0);
@@ -55,13 +100,22 @@ pub fn value_readout(
     let entry = signal(String::new());
     let correction = stored(None::<Spawned<()>>);
     let signed = min < 0;
+    // The open edit's starting value and commit, both taken when the field opened.
+    let initial = Rc::new(Cell::new(0));
+    let commit_to = Rc::new(RefCell::new(None::<C>));
 
-    let open = move || {
-        if disabled() || editing.get_untracked() {
-            return;
+    let open = {
+        let (initial, commit_to) = (initial.clone(), commit_to.clone());
+        move || {
+            if disabled() || editing.get_untracked() {
+                return;
+            }
+            let start = untracked(value);
+            initial.set(start);
+            commit_to.replace(Some(on_open()));
+            entry.set(start.to_string());
+            editing.set(true);
         }
-        entry.set(value().to_string());
-        editing.set(true);
     };
     let end = Rc::new(move |commit: bool, refocus: bool| {
         if !editing.get_untracked() {
@@ -71,7 +125,11 @@ pub fn value_readout(
         if refocus {
             readout.focus();
         }
-        if commit && let Some(v) = entry_value(&entry.get_untracked(), min, max, untracked(value)) {
+        let on_commit = commit_to.take();
+        if commit
+            && let Some(on_commit) = on_commit
+            && let Some(v) = entry_value(&entry.get_untracked(), min, max, initial.get())
+        {
             on_commit(v);
         }
     });
@@ -156,7 +214,7 @@ pub fn value_readout(
         .select_text_on_focus(true)
         .keyboard_type(KeyboardType::Number)
         .auto_correct(false)
-        .max_length(widest(min, max))
+        .max_length(MAX_CHARS)
         .role(AccessibilityRole::Textbox)
         .label(name)
         .submit_behavior(SubmitBehavior::Submit)
@@ -196,7 +254,22 @@ mod tests {
         assert_eq!(filtered("-6", false), "6");
         assert_eq!(filtered("-6", true), "-6");
         assert_eq!(filtered("6-", true), "6");
-        assert_eq!(widest(0, 255), 3);
-        assert_eq!(widest(-10, 5), 3);
+    }
+
+    #[test]
+    fn only_sliders_of_more_than_ten_steps_are_editable() {
+        assert!(editable(0, 100));
+        assert!(editable(0, 255));
+        assert!(editable(-5, 6));
+        assert!(!editable(0, 10));
+        assert!(!editable(0, 5));
+        assert!(!editable(1, 7));
+    }
+
+    #[test]
+    fn a_longer_entry_than_the_range_is_clamped_whole() {
+        assert_eq!(entry_value("15", 0, 5, 2), Some(5));
+        assert_eq!(entry_value("999999", 0, 100, 70), Some(100));
+        assert_eq!(entry_value("999999", 0, 5, 5), None);
     }
 }

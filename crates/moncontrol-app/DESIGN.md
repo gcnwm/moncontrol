@@ -174,7 +174,12 @@ Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − th
 
 ### Value entry
 
-A slider's number can be typed (`value_entry::value_readout`). The field shows the number in the row's
+A continuous slider's number can be typed (`value_entry::value_readout`). **Rule:** only a slider
+whose range spans more than 10 steps (`max - min > 10`, `value_entry::editable`) gets it: Brightness,
+Contrast, Saturation, Volume, six-axis, R / G / B channels, AI Brightness level, HDR Brightness,
+every X / Y position (OSD items, crosshair, PIP), the timer's minutes and seconds. A level-style slider (Sharpness 0–5, OSD Transparency 0–5,
+the Reducing Levels) keeps a plain number (`value_entry::static_readout`): not a button, not
+focusable; its slider's arrow keys reach every level in a few steps. The field shows the number in the row's
 display units (value + `ui_offset`), selected so typing replaces it; only digits (and a leading
 minus where the range has negatives) are taken. Enter or leaving the field commits; Escape
 cancels. The write is the slider's own (`Store::set_setting`), so the optimistic value, spinner,
@@ -185,8 +190,14 @@ NSH's own `NumberInput` (and the app's `number_field`) do on Enter / blur, and W
 coerces out-of-range values to Minimum / Maximum; a slider dragged past its end stops at the end,
 so the typed value behaves like the slider; the clamped value is shown and written at once, so
 the result is visible; an error state would need a hint line that the 32pt field and the tray's
-fixed-height rows have no room for. Empty or non-integer text = cancel; equal to the current
-value = no write; never an out-of-domain value.
+fixed-height rows have no room for. The whole entry is clamped: the field caps input only at 6
+characters, never at the range's width. Empty or non-integer text = cancel; equal to the value
+the field opened with = no write, even if a refresh changed the value meanwhile; never an
+out-of-domain value.
+
+**Aim.** Opening the field captures the displayed monitor (path, serial) and, for a mode-scoped
+setting, the picture mode. If either changed by the commit, nothing is written and the
+"monitor or its picture mode changed" toast says so.
 
 ## States
 
@@ -289,7 +300,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 
 | Component | Wraps | Notes |
 |---|---|---|
-| `value_entry::value_readout(value, min, max, name, edit_label, disabled, busy, busy_label, on_commit)` | `Button`, core `Input` | The slider's number as an editable button (see "Value entry"); `value_entry::entry_value` holds a typed number to the range. |
+| `value_entry::value_readout(value, min, max, name, edit_label, disabled, busy, busy_label, on_open)` | `Button`, core `Input` | The slider's number as an editable button (see "Value entry"); `on_open` captures the edit's aim and returns its commit; `value_entry::entry_value` holds a typed number to the range. |
 | `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting. |
 | `disclosure::disclosure(title, open, on_toggle, content)` | `Collapsible` (`reveal`) | A user-toggled header styled as a group title (`group_title`'s type and inset, no fill at rest, faint hover wash, focus ring; button role, `expanded` state, Space / Return) with a small chevron at the end of the title row, as macOS's disclosure groups. `controls::disclosure(id, title, default_open, content)` keeps the choice in `prefs.collapsed_groups` / `expanded_groups`, so a group may start collapsed. |
 | `color_field::color_field(rgb, labels, disabled, on_commit)` | `Popover`, `ColorPicker` (`ColorArea`, `ColorSlider`, `ColorField`, `ColorSwatch`), `Button` | A swatch button with the hex value; the popover is a draft: Done, a press outside or the swatch commit it once, Escape drops it; R / G / B typed as numbers. `controls::color_setting(ids, name)` writes only the changed channels in R, G, B order through `Store::set_settings` (each planned, confirmed and verified alone), deferring while another write runs. |
