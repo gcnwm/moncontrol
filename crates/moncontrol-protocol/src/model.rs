@@ -92,6 +92,14 @@ impl ModelId {
         }
     }
 
+    /// The settings each picture mode keeps for itself: what a mode switch applies from a stored
+    /// profile (everything else is global and keeps the device's value).
+    pub fn mode_scoped_settings(self) -> &'static [&'static str] {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::MODE_SCOPED,
+        }
+    }
+
     /// Protected payload offsets and field names that high-level writes may not alter.
     pub fn protected_offsets(self) -> &'static [(usize, &'static str)] {
         match self {
@@ -103,6 +111,22 @@ impl ModelId {
     pub fn mode_blocked_while_hdr(self, mode: &str) -> bool {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr()),
+        }
+    }
+
+    /// Settings the monitor greys out while HDR is on, beyond the protocol's own HDR refusal
+    /// (for explaining why a control is unavailable; never used to permit a write).
+    pub fn disabled_in_hdr(self, id: &str) -> bool {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::disabled_in_hdr(id),
+        }
+    }
+
+    /// The parent predicates (`(parent id, required value)`) that must all hold for setting
+    /// `id` to be active; empty when it has none.
+    pub fn parent_gates(self, id: &str) -> &'static [(&'static str, i32)] {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::parent_gates(id),
         }
     }
 
@@ -172,6 +196,32 @@ impl ModelId {
     pub fn verify(self, plan: &Plan, after_values: &[u8]) -> Vec<usize> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::plan::verify(plan, after_values),
+        }
+    }
+
+    /// The picture-mode key `values` reports, or `None` when the mode byte is not one the model
+    /// knows. [`ModelId::snapshot`] and [`ModelId::capture_profile`] fall back to a default mode
+    /// for such a byte (as the vendor app does), so check this before trusting their mode.
+    pub fn recognized_mode(self, values: &[u8]) -> Option<&'static str> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
+        }
+    }
+
+    /// Where catalogued setting `id` keeps its value inside this model's [`ModeProfile::data`],
+    /// as a JSON pointer (`serde_json::Value::pointer`). Lets model-independent code carry one
+    /// setting's value between profiles without knowing the data layout.
+    pub fn profile_value_pointer(self, id: &str) -> Option<String> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::profiles::value_pointer(id),
+        }
+    }
+
+    /// Like [`ModelId::profile_value_pointer`], for the setting's whole field in the profile data
+    /// (its value with any flags, e.g. whether it was observed when captured).
+    pub fn profile_field_pointer(self, id: &str) -> Option<String> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::profiles::field_pointer(id),
         }
     }
 

@@ -92,6 +92,27 @@ pub fn to_data(p: &Profile) -> Value {
     json!({ "cmds": cmds, "nums": nums })
 }
 
+/// Where catalogued setting `id` keeps its value in [`to_data`]'s JSON, as a JSON pointer:
+/// `/cmds/<path>/0` (a command's value; its `enabled` / `visible` flags follow it) or
+/// `/nums/<path>`. `None` for an id outside the catalog.
+pub fn value_pointer(id: &str) -> Option<String> {
+    use super::settings::{Target, SETTINGS, TARGETS};
+    let i = SETTINGS.iter().position(|s| s.id == id)?;
+    let escape = |p: &str| p.replace('~', "~0").replace('/', "~1");
+    Some(match TARGETS[i] {
+        Target::Cmd(c) => format!("/cmds/{}/0", escape(Profile::path(c))),
+        Target::Num(n) => format!("/nums/{}", escape(super::fields::NUM_FIELDS[n.0 as usize].path)),
+    })
+}
+
+/// Like [`value_pointer`], for the whole field: `/cmds/<path>` (value with its `enabled` and
+/// `visible` flags; `enabled = false` in a captured profile means the value was not observed)
+/// or `/nums/<path>`.
+pub fn field_pointer(id: &str) -> Option<String> {
+    let ptr = value_pointer(id)?;
+    Some(ptr.strip_suffix("/0").map(str::to_owned).unwrap_or(ptr))
+}
+
 /// Inverse of [`to_data`]. Unknown paths are ignored; absent paths keep the app defaults.
 pub fn from_data(mode: Mode, v: &Value) -> Result<Profile, ImportError> {
     let obj = v.as_object().ok_or_else(|| ImportError::BadField("data".into()))?;

@@ -205,9 +205,11 @@ pub fn plan_set(
     Ok(finish(s.id, value, values, payload, fx, wire_changes))
 }
 
+/// Domain check of the mode-scoped settings a switch applies (the others keep the device's
+/// values, which are not the switch's to judge).
 fn check_domains(availability: &Profile, values: &Profile) -> Result<(), Refusal> {
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
-        if s.risk == Risk::Blocked || !field_wire_enabled(t, availability) {
+        if s.risk == Risk::Blocked || !settings::MODE_SCOPED.contains(&s.id) || !field_wire_enabled(t, availability) {
             continue;
         }
         let v = read_setting(t, values);
@@ -240,14 +242,38 @@ fn preserve_inactive_children(cur: &Profile, p: &mut Profile) {
     }
 }
 
+/// A switch leaves every global setting the interlocks don't change exactly as the device has it,
+/// byte for byte: re-encoding a decoded value can differ from the raw byte (a 60 s timer, 0x6c,
+/// decodes clamped to 59 and would go out as 0x6b), so those bytes are copied from `values`.
+fn keep_raw_globals(values: &Payload, cur: &Profile, p: &Profile, payload: &mut Payload) {
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        if settings::MODE_SCOPED.contains(&s.id) {
+            continue;
+        }
+        let unchanged = read_setting(t, cur) == read_setting(t, p) && field_wire_enabled(t, cur) == field_wire_enabled(t, p);
+        if unchanged {
+            for i in settings::wire_span(t) {
+                if payload[i] != 0xFF {
+                    payload[i] = values[i];
+                }
+            }
+        }
+    }
+}
+
 /// Plan a picture-mode switch that also restores the stored profile of the target mode.
 ///
-/// Only catalogued, non-blocked setting *values* are taken from `target`; availability
-/// (`enabled`) stays as the device reports it, so fields the device currently disables are
-/// still sent as 0xFF, exactly like [`plan_set`] refuses them. Parent-gated children whose
-/// parent predicate is inactive in the resulting profile keep the device's current value so
-/// mode switches never mutate inactive children. Every other field keeps the device's current
-/// value. Besides those settings' bytes, only [`MODE_OFFSET`] may change.
+/// The result starts from the device's current state. From `target` it takes only the values of
+/// the mode-scoped settings ([`settings::MODE_SCOPED`], the picture settings each mode keeps;
+/// operator rule 2026-11-28) plus the mode byte: global settings (crosshair, OLED care,
+/// Adaptive-Sync, audio, ...) keep the device's values whatever the stored profile holds.
+/// Availability (`enabled`) stays as the device reports it, so fields the device currently
+/// disables are still sent as 0xFF, exactly like [`plan_set`] refuses them; a field the stored
+/// copy holds as disabled (unobserved) keeps the device's value. Global settings the interlocks
+/// leave alone keep the device's raw bytes. The interlocks then
+/// run as the application runs them on a mode change; their genuine side effects are listed as
+/// effects. Parent-gated children whose parent predicate is inactive in the result keep the
+/// device's value. Besides those bytes, only [`MODE_OFFSET`] may change.
 /// Always requires `confirm_side_effects`, since a mode switch changes other settings.
 pub fn plan_switch_mode(
     values: &Payload,
@@ -267,11 +293,16 @@ pub fn plan_switch_mode(
     p.mode = target.mode;
     p.set_value(CUR_MODE, target.mode.index());
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
-        if s.risk == Risk::Blocked {
+        if s.risk == Risk::Blocked || !settings::MODE_SCOPED.contains(&s.id) {
             continue;
         }
         match t {
-            Target::Cmd(c) => p.set_value(c, target.value(c)),
+            // A field the stored copy holds as disabled was not observed when it was captured
+            // (its decoded value can be a default, e.g. Brightness 80 under AI Brightness while
+            // the monitor keeps 70): it keeps the device's value. Gaming Intelligence exports
+            // mark exactly the fields their own mode disables this way.
+            Target::Cmd(c) if target.enabled(c) => p.set_value(c, target.value(c)),
+            Target::Cmd(_) => {}
             Target::Num(n) => p.set_num(n, target.num(n)),
         }
     }
@@ -282,9 +313,20 @@ pub fn plan_switch_mode(
     if !codec::status_item_enabled(status[26]) {
         p.set_enabled(IMAGE_DISPLAY_HDR, false);
     }
+    // A mode-scoped field the result disables is sent as 0xFF (not applied): keep the device's
+    // value for it, so the effects list only what is actually sent.
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        if settings::MODE_SCOPED.contains(&s.id) && !field_wire_enabled(t, &p) {
+            match t {
+                Target::Cmd(c) => p.set_value(c, cur.value(c)),
+                Target::Num(n) => p.set_num(n, cur.num(n)),
+            }
+        }
+    }
     check_domains(&p, &p)?;
     preserve_inactive_children(&cur, &mut p);
-    let payload = codec::build_values(&p)?;
+    let mut payload = codec::build_values(&p)?;
+    keep_raw_globals(values, &cur, &p, &mut payload);
     refuse_two_step(&p, values, status)?;
     let wire_changes = review(values, &payload, true)?;
 
