@@ -108,6 +108,8 @@ struct FakeBackend {
     event_queue: Mutex<EventQueue>,
     event_cv: Condvar,
     hdr: AtomicBool,
+    /// The SDR reports `set_hdr_reports(true)` replaced.
+    sdr_saved: Mutex<Option<(Vec<u8>, Vec<u8>)>>,
     /// Auto-backup tests: a gate the next reads wait in, an error reads return, and whether the
     /// store may back this monitor's reads up (false like the debug demo monitor).
     read_gate: Mutex<Option<Arc<Gate>>>,
@@ -153,6 +155,7 @@ impl FakeBackend {
             }),
             event_cv: Condvar::new(),
             hdr: AtomicBool::new(false),
+            sdr_saved: Mutex::new(None),
             read_gate: Mutex::new(None),
             read_error: Mutex::new(None),
             backs_up: AtomicBool::new(true),
@@ -166,6 +169,22 @@ impl FakeBackend {
     }
     fn set_hdr(&self, on: bool) {
         self.hdr.store(on, Ordering::SeqCst);
+    }
+    /// HDR as the monitor reports it: the captured HDR-on reports (an SDR status with HDR true
+    /// would disagree, and every write would refuse as HDR-unknown); off restores the SDR ones.
+    fn set_hdr_reports(&self, on: bool) {
+        let mut saved = self.sdr_saved.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        if on {
+            let hdr = (report("x24-hdr-on-values.txt"), report("x24-hdr-on-status.txt"));
+            saved.get_or_insert_with(|| std::mem::replace(&mut *state, hdr));
+        } else if let Some(sdr) = saved.take() {
+            *state = sdr;
+        }
+        self.hdr.store(on, Ordering::SeqCst);
+    }
+    fn ctx(&self) -> Context {
+        Context { hdr_active: Some(self.hdr.load(Ordering::SeqCst)) }
     }
     fn write_count(&self) -> usize {
         self.writes.load(Ordering::SeqCst)
@@ -282,7 +301,7 @@ impl DeviceBackend for FakeBackend {
         }
         let (v, s) = self.state.lock().unwrap().clone();
         let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
-        let plan = MODEL.plan_set_with(&v, &s, SDR, id, value, confirmation)?;
+        let plan = MODEL.plan_set_with(&v, &s, self.ctx(), id, value, confirmation)?;
         Ok(self.apply(plan))
     }
     fn switch_mode(
@@ -294,7 +313,7 @@ impl DeviceBackend for FakeBackend {
         self.write_targets.lock().unwrap().push(target.cloned());
         let (v, s) = self.state.lock().unwrap().clone();
         let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
-        let plan = MODEL.plan_switch_mode_with(&v, &s, SDR, profile, confirmation)?;
+        let plan = MODEL.plan_switch_mode_with(&v, &s, self.ctx(), profile, confirmation)?;
         Ok(self.apply(plan))
     }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError> {
@@ -2232,9 +2251,9 @@ fn timer_durations_dialog_writes_only_on_save() -> Result<(), String> {
     Ok(())
 }
 
-/// What is greyed follows the monitor: with HDR on, the OSD's ★ settings say the monitor turned
-/// them off and HDR brightness appears; in SDR only DisplayHDR is off for HDR's sake. (Every write
-/// is still refused while HDR is on — the protocol's HDR rule — which the page banner says.)
+/// What is greyed follows the monitor: with HDR on, the settings the planners refuse in HDR say
+/// so and HDR brightness appears, writable; the rest stay writable. In SDR only DisplayHDR is off
+/// for HDR's sake.
 #[test]
 fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
@@ -2252,16 +2271,17 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "HDR brightness is hidden in SDR: {}", shot(&app));
     drop(app);
 
-    // HDR: the ★ rows say so; the others are off by the app's HDR rule without a row reason.
-    backend.set_hdr(true);
-    let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
+    // HDR: the ★ rows say so; the rest stay writable and no banner says writes are off.
+    backend.set_hdr_reports(true);
+    let storage = en_storage(Some(serde_json::json!([imported_seed("fps", 55)])));
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
     app.press("id:nav-gaming")?;
     app.wait_for(&format!("id:optix_scope >> text:{hdr_reason}"))?;
     app.wait_for(&format!("id:sdr_brightness_mode >> text:{hdr_reason}"))?;
     assert_eq!(app.screen().count(&format!("id:adaptive_sync >> text:{hdr_reason}"))?, 0);
     assert_eq!(app.screen().count(&format!("text:{sdr_reason}"))?, 0, "DisplayHDR is no longer off for HDR's sake");
-    assert!(app.screen().accessibility_state("label:Adaptive-Sync")?.disabled, "writes stay refused in HDR");
+    assert!(!app.screen().accessibility_state("label:Adaptive-Sync")?.disabled, "writes work in HDR");
+    assert_eq!(app.screen().count("text:HDR is on, so MonControl won't change monitor settings for safety.")?, 0);
     app.press("id:nav-ai")?;
     for id in ["ai_vision", "ai_brightness", "ai_light_sensor"] {
         app.wait_for(&format!("id:{id} >> text:{hdr_reason}"))?;
@@ -2272,7 +2292,43 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     app.wait_for(&format!("id:pip >> text:{hdr_reason}"))?;
     app.press("id:nav-modes")?;
     app.wait_for("id:hdr_brightness")?;
-    backend.set_hdr(false);
+    for id in ["brightness", "contrast", "gamma"] {
+        app.wait_for(&format!("id:{id} >> text:{hdr_reason}"))?;
+    }
+    let hdr_brightness = device_value(&backend, "hdr_brightness");
+    let readout = format!("label:HDR Brightness, {hdr_brightness}, edit");
+    app.wait_for(&readout)?;
+    assert!(!app.screen().accessibility_state(&readout)?.disabled, "HDR brightness is writable in HDR: {}", shot(&app));
+    for mode in ["hdr", "adobe_rgb", "display_p3", "black_white"] {
+        let tab = format!("id:tab-{mode}");
+        assert!(app.screen().accessibility_state(&tab)?.disabled, "{mode} is disabled in HDR: {}", shot(&app));
+    }
+    assert!(!app.screen().accessibility_state("id:tab-fps")?.disabled, "a normal mode is not disabled for HDR");
+    drop(app);
+    backend.set_hdr_reports(false);
+    Ok(())
+}
+
+#[test]
+fn writes_work_while_hdr_is_on_and_back_nothing_up() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    backend.set_hdr_reports(true);
+    let storage = en_storage(None);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    app.press("id:nav-general")?;
+    app.wait_for("id:power_led >> role:switch")?;
+    let old = device_value(&backend, "power_led");
+    let before = backend.write_count();
+    app.press("id:power_led >> role:switch")?;
+    app.wait_until("the write is sent", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    assert_eq!(device_value(&backend, "power_led"), 1 - old, "the monitor took the write");
+    assert_eq!(backend.written_offsets().last().map(Vec::as_slice), Some([131].as_slice()));
+    app.wait_until("the switch shows the new value", Duration::from_secs(3), |sc| {
+        sc.accessibility_state("id:power_led >> role:switch").ok().and_then(|a| a.checked) == checked_of(old == 0)
+    })?;
+    assert!(stored_profiles(&storage).is_empty(), "an HDR read backs nothing up: {:?}", stored_profiles(&storage));
+    drop(app);
+    backend.set_hdr_reports(false);
     Ok(())
 }
 
@@ -2546,6 +2602,22 @@ fn the_four_modes_moncontrol_cant_switch_to_say_so_and_are_never_offered() -> Re
 }
 
 #[test]
+fn in_hdr_the_four_modes_say_hdr_is_the_reason() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    backend.set_hdr_reports(true);
+    let mut app = start_probe(en_storage(None));
+    let hdr_reason = "Not available while HDR is on.";
+    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("hdr").as_deref() == Some(hdr_reason))?;
+    for mode in ["hdr", "adobe_rgb", "display_p3", "black_white"] {
+        assert_eq!(block_of(mode).as_deref(), Some(hdr_reason), "{mode}");
+    }
+    assert_ne!(block_of("fps").as_deref(), Some(hdr_reason), "a normal mode is not blocked by HDR");
+    drop(app);
+    backend.set_hdr_reports(false);
+    Ok(())
+}
+
+#[test]
 fn hdr_reads_back_up_nothing_even_when_only_the_status_says_hdr() -> Result<(), String> {
     use moncontrol_app::store::ModeSync;
     let (_guard, backend) = acquire_backend();
@@ -2558,7 +2630,7 @@ fn hdr_reads_back_up_nothing_even_when_only_the_status_says_hdr() -> Result<(), 
     // and even with Brightness changed nothing is backed up.
     let sdr_status = backend.state.lock().unwrap().1.clone();
     let hdr_status = report("x24-hdr-on-status.txt");
-    assert_eq!(MODEL.hdr_from_status(&hdr_status), Ok(true), "the fixture reports HDR");
+    assert_eq!(MODEL.hdr_from_status(&hdr_status), Ok(Some(true)), "the fixture reports HDR");
     let changed = values_with_brightness(&backend, 42);
     backend.state.lock().unwrap().0 = changed;
     backend.state.lock().unwrap().1 = hdr_status;
@@ -2714,6 +2786,35 @@ fn apply_offers_through_both_real_dialogs() -> Result<(), String> {
     assert_eq!(backend.written_offsets(), vec![vec![72]], "only Brightness");
     assert_eq!(backend.snapshot().values[72], 0x30 + 33, "the device holds it");
     assert_eq!(stored_copy(&storage, "user").map(|u| u["source"].clone()), Some("monitor".into()), "the read-back is the copy");
+    Ok(())
+}
+
+#[test]
+fn an_offer_of_the_mode_on_screen_applies_in_hdr_without_a_backup() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    backend.set_hdr_reports(true);
+    let storage = en_storage(None);
+    let mut app = start_probe(storage.clone());
+    let hdr_reason = "Not available while HDR is on.";
+    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("hdr").as_deref() == Some(hdr_reason))?;
+    let mode = MODEL.recognized_mode(&backend.snapshot().values).ok_or("the HDR fixture's mode")?;
+
+    let mut copy = live_capture(&backend);
+    let sharpness = &mut copy.data["cmds"]["Image.Sharpness"][0];
+    *sharpness = serde_json::json!(sharpness.as_i64().unwrap() ^ 1);
+    *MODE_SYNC_COPIES.lock().unwrap() = vec![copy];
+    app.press("id:probe-restore")?;
+    assert_eq!(last_copies(), Some(Ok((0, Some(mode), None))));
+
+    app.answer_dialogs_myself();
+    app.press("id:probe-apply")?;
+    app.wait_until("the confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    app.wait_until("the switch reached the monitor", Duration::from_secs(3), |_| backend.write_count() == 1)?;
+    assert_eq!(app.screen().count(&format!("text:{OFFER_STALE}"))?, 0);
+    assert!(stored_profiles(&storage).is_empty(), "HDR reads never back up");
+    drop(app);
+    backend.set_hdr_reports(false);
     Ok(())
 }
 

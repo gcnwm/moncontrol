@@ -558,10 +558,12 @@ fn run_plan_tx<M: CliMonitor>(
     m.transaction(|tx| {
         let model = tx.model();
         let (v, s) = tx.read_stable()?;
-        let hdr = tx.read_hdr()?;
-        let ctx = Context {
-            hdr_active: Some(hdr),
+        let hdr_active = match tx.read_hdr() {
+            Ok(h) => Some(h),
+            Err(HidError::BadResponse { what: "HDR", .. }) => None,
+            Err(e) => return Err(e),
         };
+        let ctx = Context { hdr_active };
         let planned = plan_fn(model, &v, &s, ctx);
         Ok(finish_plan_on_tx(tx, planned, &v, apply, preview, json_mode))
     })

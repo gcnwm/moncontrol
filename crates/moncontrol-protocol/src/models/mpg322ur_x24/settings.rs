@@ -191,7 +191,7 @@ pub fn find(id: &str) -> Option<(&'static SettingInfo, Target)> {
 /// Settings the monitor itself greys out while HDR is on (marked in its OSD): AI Vision, AI
 /// Brightness, AI Light Sensor, Optix Scope, SDR Brightness, and the whole PIP/PBP menu, with
 /// the children reached only through them. Evidence: the operator's description of the FW
-/// `.015` OSD (2026-11-27). Display metadata only: every write is refused while HDR is on.
+/// `.015` OSD (2026-11-27/28). Refused while HDR is on (see [`refused_in_hdr`]).
 pub fn disabled_in_hdr(id: &str) -> bool {
     matches!(
         id,
@@ -210,6 +210,28 @@ pub fn disabled_in_hdr(id: &str) -> bool {
             | "pip_y"
             | "pbp"
     )
+}
+
+/// Settings no write may touch while HDR is on: the OSD's HDR-disabled items plus the picture
+/// settings GI's HDR path always sends as 0xFF (`codec::hdr_disables`) and the status report
+/// disables in every HDR fixture (x24-hdr-on), so no HDR write of them is evidenced.
+pub fn refused_in_hdr(id: &str) -> bool {
+    disabled_in_hdr(id)
+        || matches!(
+            id,
+            "brightness"
+                | "contrast"
+                | "color_temperature"
+                | "low_blue_light"
+                | "saturation"
+                | "six_axis_r"
+                | "six_axis_g"
+                | "six_axis_b"
+                | "six_axis_c"
+                | "six_axis_m"
+                | "six_axis_y"
+                | "gamma"
+        )
 }
 
 /// The settings each picture mode keeps for itself: a mode switch applies these from the stored

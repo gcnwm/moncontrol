@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Current local IPC wire protocol version.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -477,6 +477,7 @@ mod serde_plan {
             change,
             payload: Vec::new(),
             expected_values: Vec::new(),
+            verify_mirrored: Vec::new(),
             effects,
             wire_changes,
         })
@@ -513,7 +514,9 @@ mod serde_refusal {
         Blocked { id: String, reason: String },
         OutOfDomain { id: String, value: i32 },
         NotAvailable { id: String },
-        HdrActive,
+        HdrUnknown,
+        NotAvailableInHdr { id: String },
+        ModeNotAvailableInHdr { mode: String },
         NeedsConfirmation {
             id: String,
             effects: Vec<WireEffect>,
@@ -560,7 +563,18 @@ mod serde_refusal {
                 })?;
                 Ok(Refusal::NotAvailable { id })
             }
-            WireRefusal::HdrActive => Ok(Refusal::HdrActive),
+            WireRefusal::HdrUnknown => Ok(Refusal::HdrUnknown),
+            WireRefusal::NotAvailableInHdr { id } => {
+                let id = lookup_setting_id(&id, false).ok_or_else(|| {
+                    de::Error::custom(format!("unknown not_available_in_hdr setting {id:?}"))
+                })?;
+                Ok(Refusal::NotAvailableInHdr { id })
+            }
+            WireRefusal::ModeNotAvailableInHdr { mode } => {
+                let mode = lookup_mode(&mode)
+                    .ok_or_else(|| de::Error::custom(format!("unknown picture mode {mode:?}")))?;
+                Ok(Refusal::ModeNotAvailableInHdr { mode })
+            }
             WireRefusal::NeedsConfirmation { id, effects, change, from_mode, fingerprint } => {
                 let id = lookup_setting_id(&id, true).ok_or_else(|| {
                     de::Error::custom(format!("unknown needs_confirmation setting {id:?}"))
@@ -693,7 +707,9 @@ mod tests {
             Refusal::NotAvailable {
                 id: "hdr_brightness",
             },
-            Refusal::HdrActive,
+            Refusal::HdrUnknown,
+            Refusal::NotAvailableInHdr { id: "ai_vision" },
+            Refusal::ModeNotAvailableInHdr { mode: mode_key },
             Refusal::NeedsConfirmation {
                 id: "mprt",
                 effects: vec![Effect {
@@ -781,6 +797,7 @@ mod tests {
             change: Change::Setting { id: "brightness", from: 70, to: 69 },
             payload: vec![0xAA; 256],
             expected_values: vec![0xBB; 256],
+            verify_mirrored: Vec::new(),
             effects: vec![Effect {
                 id: "contrast",
                 from: 70,

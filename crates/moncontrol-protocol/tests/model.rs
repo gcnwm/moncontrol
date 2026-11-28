@@ -227,7 +227,7 @@ mod reviewed_plans {
         ));
         assert!(matches!(
             MPG322UR_X24.plan_set_with(&v, &s, Context { hdr_active: Some(true) }, "mprt", 1, Confirmation::None),
-            Err(Refusal::HdrActive)
+            Err(Refusal::HdrUnknown)
         ));
     }
 

@@ -55,6 +55,7 @@ struct FakeDevice {
     status: Vec<u8>,
     hdr: bool,
     fail_hdr: bool,
+    unknown_hdr: bool,
     mismatch_offsets: Vec<usize>,
     fail_post_write_read: bool,
     poll_queue: VecDeque<Vec<u8>>,
@@ -125,6 +126,7 @@ impl FakeTransport {
                 status,
                 hdr: false,
                 fail_hdr: false,
+                unknown_hdr: false,
                 mismatch_offsets: Vec::new(),
                 fail_post_write_read: false,
                 poll_queue: VecDeque::new(),
@@ -152,6 +154,11 @@ impl FakeTransport {
     fn set_fail_hdr(&self, path: &str, fail: bool) {
         let mut st = self.state.lock().unwrap();
         st.devices.get_mut(path).unwrap().fail_hdr = fail;
+    }
+
+    fn set_unknown_hdr(&self, path: &str, unknown: bool) {
+        let mut st = self.state.lock().unwrap();
+        st.devices.get_mut(path).unwrap().unknown_hdr = unknown;
     }
 
     fn push_poll(&self, path: &str, frame: Vec<u8>) {
@@ -244,7 +251,7 @@ impl HardwareTransport for FakeTransport {
         plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], bool) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
     {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(PlanTxError::DeadlineExceeded);
@@ -270,7 +277,8 @@ impl HardwareTransport for FakeTransport {
             status: dev.status.clone(),
             hdr: dev.hdr,
         };
-        let plan = plan_fn(model, &pre_read.values, &pre_read.status, pre_read.hdr)
+        let hdr = (!dev.unknown_hdr).then_some(pre_read.hdr);
+        let plan = plan_fn(model, &pre_read.values, &pre_read.status, hdr)
             .map_err(PlanTxError::Refused)?;
 
         if plan.wire_changes.is_empty() {
@@ -950,7 +958,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
         let mut raw = UnixStream::connect(sock_path).expect("raw connect");
         raw.write_all(
-            br#"{"protocol_version":2,"request":{"op":"panel_protect_manual","path":null}}"#,
+            br#"{"protocol_version":3,"request":{"op":"panel_protect_manual","path":null}}"#,
         )
         .unwrap();
         raw.write_all(b"\n").unwrap();
@@ -1014,7 +1022,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
 
     let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
     let mut raw = UnixStream::connect(sock_path).expect("raw connect");
-    raw.write_all(br#"{"protocol_version":2,"request":{"op":"ping"}}"#)
+    raw.write_all(br#"{"protocol_version":3,"request":{"op":"ping"}}"#)
         .unwrap();
     raw.flush().unwrap();
     raw.shutdown(Shutdown::Write).unwrap();
@@ -1966,6 +1974,20 @@ fn ipc_bare_confirm_on_an_apply_is_refused_without_touching_the_device() {
     match client.request(plan_set_request(true, None, true)) {
         Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::UnreviewedConfirm))) => {}
         other => panic!("expected UnreviewedConfirm, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+    host.shutdown();
+}
+
+#[test]
+fn ipc_unknown_hdr_refuses_a_write_without_touching_the_device() {
+    let transport = FakeTransport::single_x24();
+    transport.set_unknown_hdr(X24_PATH, true);
+    let (tmp, host) = ipc_daemon("unknownhdr", &transport);
+    let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
+    match client.request(plan_set_request(false, None, true)) {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::HdrUnknown))) => {}
+        other => panic!("expected HdrUnknown, got {other:?}"),
     }
     assert_eq!(transport.apply_calls(), 0);
     host.shutdown();

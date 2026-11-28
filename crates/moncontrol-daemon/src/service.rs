@@ -663,9 +663,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                         model.plan_set_with(
                             values,
                             status,
-                            Context {
-                                hdr_active: Some(hdr),
-                            },
+                            Context { hdr_active: hdr },
                             &id,
                             value,
                             confirmation,
@@ -691,9 +689,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                         model.plan_switch_mode_with(
                             values,
                             status,
-                            Context {
-                                hdr_active: Some(hdr),
-                            },
+                            Context { hdr_active: hdr },
                             &profile,
                             confirmation,
                         )
@@ -712,7 +708,7 @@ impl<T: HardwareTransport> WorkerState<T> {
         plan_fn: F,
     ) -> Result<Response, DaemonError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], bool) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
     {
         let selected = self.select_device(path, expected_serial)?;
         match self.transport.execute_plan_tx(
@@ -1125,7 +1121,7 @@ mod tests {
             _plan_fn: F,
         ) -> Result<PlanTxOutcome, PlanTxError>
         where
-            F: FnOnce(ModelId, &[u8], &[u8], bool) -> Result<Plan, Refusal>,
+            F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
         {
             self.plan_calls.fetch_add(1, Ordering::SeqCst);
             Err(PlanTxError::Hid(HidError::Unsupported))

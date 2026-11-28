@@ -4,8 +4,8 @@
 //! main window's pages; every write goes through `Store::set_setting`.
 //!
 //! Availability follows DESIGN.md, "States": a protocol parent gate keeps the row visible and
-//! disabled with the reason; a setting the monitor greys out in HDR says so; a catalog-blocked
-//! setting is a read-only value.
+//! disabled with the reason; a setting the planners refuse while HDR is on says so (the rest
+//! stay writable in HDR); a catalog-blocked setting is a read-only value.
 
 use crate::device::DeviceTarget;
 use crate::i18n::{self, option_label, setting_label, t, tf, Key, Lang};
@@ -21,7 +21,7 @@ use nsh_core::prelude::*;
 pub enum Availability {
     Writable,
     /// Disabled; `Some` reason when it belongs on the row (a gate, HDR on the monitor, the mode).
-    /// App-wide reasons (not connected, HDR, cleaning) are told once, by a banner.
+    /// App-wide reasons (not connected, cleaning) are told once, by a banner.
     Disabled(Option<String>),
     /// Never written by MonControl (catalog `Blocked`).
     ReadOnly,
@@ -57,14 +57,19 @@ pub fn availability(id: &str) -> Availability {
     if v.risk == Risk::Blocked {
         return Availability::ReadOnly;
     }
-    if s.hdr() {
-        let mine = s.model().is_some_and(|m| m.disabled_in_hdr(id));
-        return Availability::Disabled(mine.then(|| t(Key::ReasonHdrMonitor).to_string()));
+    if s.hdr() && s.model().is_some_and(|m| m.refused_in_hdr(id)) {
+        return Availability::Disabled(Some(t(Key::ReasonHdrMonitor).to_string()));
+    }
+    if s.hdr() && matches!(id, "color_r" | "color_g" | "color_b") && !v.available {
+        return Availability::Disabled(Some(t(Key::ReasonHdrMonitor).to_string()));
     }
     if s.write_block().is_some() {
         return Availability::Disabled(None);
     }
     if !v.available || !v.writable {
+        if id == "hdr_brightness" && s.hdr() && s.value("display_hdr") == Some(2) {
+            return Availability::Disabled(Some(t(Key::ReasonEotfBoost).to_string()));
+        }
         let reason = gate_reason(id)
             .or_else(|| i18n::unavailable_reason(id, i18n::current()).map(str::to_string))
             .unwrap_or_else(|| t(Key::NotAvailable).to_string());

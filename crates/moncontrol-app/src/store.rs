@@ -332,7 +332,9 @@ pub fn error_text(e: &DeviceError) -> String {
 
 pub fn refusal_text(r: &Refusal) -> String {
     match r {
-        Refusal::HdrActive => t(Key::HdrActive).into(),
+        Refusal::HdrUnknown => t(Key::HdrUnknown).into(),
+        Refusal::NotAvailableInHdr { id } => tf(Key::SettingNotAvailableInHdr, &[("label", &setting_label(id, i18n::current()))]),
+        Refusal::ModeNotAvailableInHdr { .. } => t(Key::ReasonHdrMonitor).into(),
         Refusal::NotAvailable { id } => tf(Key::SettingNotAvailable, &[("label", &setting_label(id, i18n::current()))]),
         Refusal::ModeUnavailable { .. } => t(Key::ModeUnavailable).into(),
         Refusal::WrongModel { .. } => t(Key::WrongModel).into(),
@@ -419,7 +421,7 @@ impl LiveCapture {
 /// state: HDR off by both the transport's check and the status report (they are read apart and
 /// can disagree), and a mode byte the model recognizes (an unknown byte decodes as Eco).
 fn live_capture(r: &DeviceRead, snap: &Snapshot) -> Option<LiveCapture> {
-    if r.hdr || !matches!(r.model.hdr_from_status(&r.status), Ok(false)) {
+    if r.hdr || !matches!(r.model.hdr_from_status(&r.status), Ok(Some(false))) {
         return None;
     }
     let mode = r.model.recognized_mode(&r.values)?;
@@ -686,9 +688,6 @@ impl Store {
         if self.read.with(|r| r.is_none()) {
             return Some(t(Key::NotConnected).into());
         }
-        if self.hdr() {
-            return Some(t(Key::HdrActive).into());
-        }
         if self.cleaning() {
             return Some(tf(Key::Cleaning, &[("n", &self.cleaning_minutes_left().unwrap_or(0).to_string())]));
         }
@@ -697,19 +696,18 @@ impl Store {
 
     /// Why switching to picture mode `mode` is not possible now, if it is not.
     pub fn mode_block(&self, mode: &str) -> Option<String> {
-        self.model()?;
+        let blocked = self.model()?.mode_blocked_while_hdr(mode);
+        // The monitor drops these modes in HDR too, so HDR is the reason to show.
+        if self.hdr() && blocked {
+            return Some(t(Key::ReasonHdrMonitor).into());
+        }
         if !self.snapshot.with(|s| s.as_ref().is_some_and(|s| s.available_modes.contains(&mode))) {
             return Some(t(Key::ModeDisabled).into());
         }
         // The planner refuses these targets whether HDR is on or not (`allowed_while_hdr`;
         // issue #10), so say so instead of offering a switch that always fails.
-        if self.model().is_some_and(|m| m.mode_blocked_while_hdr(mode)) {
+        if blocked {
             return Some(t(Key::ModeSwitchUnsupported).into());
-        }
-        // Every write is refused while HDR is on (the protocol's HDR rule), so this covers the
-        // modes `mode_blocked_while_hdr` names too.
-        if self.hdr() {
-            return Some(t(Key::BlockedInHdr).into());
         }
         if self.mode_sync(mode) == ModeSync::NotSaved {
             return Some(t(Key::ModeNotSavedHint).into());
@@ -1237,7 +1235,7 @@ impl Store {
         match e {
             DeviceError::NotFound | DeviceError::MultipleDevices(_) | DeviceError::Unverified(_) => self.lose_target(),
             // The monitor is in HDR now: its settings can't be compared until it is SDR again.
-            DeviceError::Refused(Refusal::HdrActive) => self.live.set(None),
+            DeviceError::Refused(Refusal::HdrUnknown) => self.live.set(None),
             _ => {}
         }
     }
@@ -1673,7 +1671,7 @@ impl Store {
 
     /// Apply an import's or restore's copy of the mode on screen ("Apply now?" answered yes):
     /// the same confirmed `plan_switch_mode` flow as [`Store::switch_mode`], refused (nothing
-    /// sent) unless the same monitor still shows the same mode in SDR.
+    /// sent) unless the same monitor still shows the same mode, with the HDR reports agreeing.
     pub fn apply_offer(&self, offer: ApplyOffer) {
         self.start_switch(SwitchRequest::Offer(offer));
     }
@@ -1695,7 +1693,7 @@ impl Store {
     }
 
     /// The profile and pinned monitor a switch request applies now, or `None` (with a toast)
-    /// when it can't: writes are off (HDR, cleaning, no monitor), the saved copy is gone, or an
+    /// when it can't: writes are off (cleaning, no monitor), the saved copy is gone, or an
     /// offer no longer matches the monitor and mode it was made for.
     fn switch_preconditions(&self, req: &SwitchRequest) -> Option<(ModeProfile, Option<DeviceTarget>)> {
         if let Some(reason) = untracked(|| self.write_block()) {
@@ -1718,7 +1716,7 @@ impl Store {
             SwitchRequest::Offer(o) => {
                 let same = self.current_target().as_ref() == Some(&o.target)
                     && self.current_key() == Some((o.profile.model, o.mode))
-                    && self.live.with_untracked(|l| l.is_some());
+                    && self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.hdr_from_status(&r.status) == Ok(Some(r.hdr))));
                 if !same {
                     ui::toast(Tone::Danger, t(Key::OfferStale));
                     return None;

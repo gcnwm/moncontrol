@@ -39,9 +39,12 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
   `research/docs/GI_PARITY.md`). The OSD's SLMB is the catalog's `mprt` (offset 34, Gaming
   Intelligence's "MPRT"); the monitor has no separate MPRT. The protocol's `hdr` picture mode is the
   OSD's sRGB (read back as mode 8 on sRGB, 2026-11-28); its key stays `hdr`.
-- HDR and SDR grey out what the monitor does: with HDR on, the ★ settings say "Not available while
-  HDR is on." and HDR brightness appears; in SDR only DisplayHDR is off for HDR's sake. Every write
-  is still refused while HDR is on (protocol invariant 3), which the page banner says.
+- HDR and SDR grey out what the monitor does: with HDR on, the ★ settings and the picture settings
+  GI's HDR path never sends (brightness, contrast, color temperature, low blue light, saturation,
+  six-axis, gamma: `ModelId::refused_in_hdr`) say "Not available while HDR is on." and HDR
+  brightness appears, writable (not with DisplayHDR on EOTF Boost); every other write works. In SDR
+  only DisplayHDR is off for HDR's sake. The sRGB / Adobe RGB / Display P3 / Black-White tabs stay
+  disabled in HDR. No banner says writes are off (protocol invariant 3).
 - Names follow the OSD; "MSI OLED Care" drops the brand. "Gaming Features" keeps the OSD's word
   "Features" (normally a wrapper word to avoid) so the label matches the monitor.
 - The OSD decides category, order, names, which children it hides with their switch and which it
@@ -140,7 +143,7 @@ Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − th
 ```
 ┌────────────────┬───────────────────────────────────────────────┐
 │ ● ● ●          │ Gaming Features                      [— ▢ ✕] │  40pt title bar band
-│ 322UR X24      │  ⚠ HDR is on. MonControl doesn't change …     │
+│ 322UR X24      │                                               │
 │ ◉ Overview     │  Optix Scope                                  │  group title (sm, medium, header)
 │ Monitor        │  ┌─────────────────────────────────────────┐  │
 │ ▣ AI Navigator │  │ Optix Scope                     [●   ]  │  │  form group (radius-lg, card, hairline)
@@ -206,7 +209,7 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 | Loading (first read) | Skeleton rows |
 | Not connected | Empty state + Retry |
 | Held by Gaming Intelligence | Error line at the bottom of the panel |
-| HDR on | Warning banner ("MonControl doesn't change monitor settings while HDR is on"); every write control disabled; ★ rows add "Not available while HDR is on."; the PIP/PBP page explains the whole menu is off |
+| HDR on | No banner; writes work except `ModelId::refused_in_hdr` rows (★ items and the picture settings GI's HDR path never sends), which are disabled with "Not available while HDR is on."; HDR brightness is writable (disabled with "Not available while DisplayHDR is EOTF Boost." then); the four modes stay disabled; the PIP/PBP page explains the whole menu is off |
 | Child of a switch disclosure (`osd::DISCLOSURES`: AI Crosshair's settings, Static Screen Detection's, each detection's level, Auto DIM's) | **Hidden** while the switch is off (the region closes), shown one level in while it is on: never greyed |
 | Protocol parent gate closed (`ModelId::parent_gates`, `available == false`) on a row outside a disclosure | Row stays visible and disabled; description becomes "Turn on {parent} to change this." |
 | Setting the current picture mode leaves out (`osd::hidden_in_mode`: FPS → Saturation; Black-White → Saturation, six-axis; sRGB / Adobe RGB / Display P3 → Contrast, Low Blue Light, Saturation, six-axis; AI Light Sensor on → Contrast, Color Temperature (+ RGB), Low Blue Light) | **Hidden** on the Modes page only; elsewhere the usual availability (greyed with the reason) |
@@ -368,8 +371,8 @@ Design review:
    the panel need now?" first.
 2. **Actions:** every switch or select writes through the same planner and confirmation path.
    Read-only items say where to change them.
-3. **Hierarchy:** one accent (selection and on-states); banners only for HDR, cleaning and
-   reminders.
+3. **Hierarchy:** one accent (selection and on-states); banners only for PIP/PBP in HDR, cleaning
+   and reminders.
 4. **Restraint:** "Modes & import" became part of Modes (round 2: profiles' commands moved to the
    title bar); Overview holds OLED Care's controls (round 2, D1) instead of a read-only summary;
    the only user-collapsed group is six-axis color (rarely changed); other children follow their

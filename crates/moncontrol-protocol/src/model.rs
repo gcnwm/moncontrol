@@ -114,11 +114,18 @@ impl ModelId {
         }
     }
 
-    /// Settings the monitor greys out while HDR is on, beyond the protocol's own HDR refusal
-    /// (for explaining why a control is unavailable; never used to permit a write).
+    /// Settings the monitor's OSD greys out while HDR is on; the planners refuse them in HDR.
     pub fn disabled_in_hdr(self, id: &str) -> bool {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::disabled_in_hdr(id),
+        }
+    }
+
+    /// Settings the planners refuse while HDR is on ([`Self::disabled_in_hdr`] plus the picture
+    /// settings Gaming Intelligence's HDR path never sends).
+    pub fn refused_in_hdr(self, id: &str) -> bool {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::refused_in_hdr(id),
         }
     }
 
@@ -149,7 +156,7 @@ impl ModelId {
         Ok(())
     }
 
-    pub fn hdr_from_status(self, status: &[u8]) -> Result<bool, CodecError> {
+    pub fn hdr_from_status(self, status: &[u8]) -> Result<Option<bool>, CodecError> {
         match self {
             ModelId::Mpg322urQdOledX24 => Ok(mpg322ur_x24::plan::hdr_from_status(mpg322ur_x24_report(status)?)),
         }
