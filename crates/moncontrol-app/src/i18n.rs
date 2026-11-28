@@ -208,6 +208,7 @@ keys! {
     FooterInput => "MonControl 不会切换输入源或 USB-C 供电：两者都可能中断画面信号或笔记本的供电。", "MonControl doesn't switch inputs or USB-C power: either can drop the video signal or a laptop's power.";
     FooterReducing => "降低效果取决于“亮度”或“DisplayHDR”设置。", "Reducing effect depends on Brightness or DisplayHDR.";
     FooterProfiles => "切换模式时会把该模式已保存的画面设置应用到显示器，其他设置保持不变。", "Switching a mode applies its saved picture settings to the monitor; other settings stay as they are.";
+    EditValue => "{name}，{value}，编辑", "{name}, {value}, edit";
     ReasonTurnOn => "打开“{parent}”后可更改。", "Turn on {parent} to change this.";
     ReasonSetTo => "将“{parent}”设为“{value}”后可更改。", "Set {parent} to {value} to change this.";
     ReasonHdrMonitor => "HDR 开启时不可用。", "Not available while HDR is on.";

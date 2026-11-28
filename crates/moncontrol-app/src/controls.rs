@@ -183,9 +183,21 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
             },
         ))
         .child(ui::value_readout(
-            move || (draft.get().unwrap_or_else(|| committed.get()) + offset).to_string(),
+            move || draft.get().unwrap_or_else(|| committed.get()) + offset,
+            min + offset,
+            max + offset,
+            move || SharedString::from(label(id)),
+            move || {
+                let shown = (draft.get().unwrap_or_else(|| committed.get()) + offset).to_string();
+                SharedString::from(tf(Key::EditValue, &[("name", &label(id)), ("value", &shown)]))
+            },
+            disabled(id),
             move || s.row_writing(id),
             communicating,
+            move |shown| {
+                s.set_setting(id, shown - offset);
+                draft.set(None);
+            },
         ))
         .into_element()
 }

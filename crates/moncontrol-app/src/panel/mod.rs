@@ -18,6 +18,7 @@ pub fn tray_panel() -> impl IntoElement {
             w.close();
         }
     });
+    let state = computed(move || (s.loaded(), s.model().is_some()));
     let enter = motion().entering(ui::motion::rise_in(ui::motion::D1, ui::motion::SLOW));
     ui::material::floating()
         .flex_1()
@@ -31,8 +32,7 @@ pub fn tray_panel() -> impl IntoElement {
                 .child(header::header())
                 .child(ui::separator())
                 .child(dynamic(move || {
-                    let loaded = s.loaded();
-                    let connected = s.read().is_some();
+                    let (loaded, connected) = state.get();
                     untracked(|| {
                         if !loaded {
                             loading().into_element()

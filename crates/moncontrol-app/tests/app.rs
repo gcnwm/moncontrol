@@ -2831,6 +2831,7 @@ fn a_refresh_during_the_switch_confirmation_never_drops_the_apply() -> Result<()
 
     // The read ends: the switch goes next, checks its effects again (unchanged) and sends once.
     gate.release();
+    app.idle(Duration::from_millis(500))?;
     app.wait_until("applied", Duration::from_secs(3), |_| stored_brightness(&storage, "user") == Some(33))?;
     assert_eq!(backend.write_count(), 1);
     assert_eq!(app.screen().dialogs().len(), 1, "unchanged effects are not asked again");
@@ -3804,5 +3805,278 @@ fn phase3_only_the_newest_edit_of_a_setting_is_sent() -> Result<(), String> {
     app.idle(Duration::from_millis(400))?;
     assert_eq!(device_value(&backend, "crosshair_r"), 30);
     assert_eq!(backend.write_count(), writes + 2, "red once (the newer value) and blue: {:?}", backend.written_offsets());
+    Ok(())
+}
+
+// ---- Typed value entry on slider readouts ------------------------------------------------
+
+const BRIGHTNESS_READOUT: &str = "label:Brightness, 70, edit";
+const BRIGHTNESS_FIELD: &str = "role:textbox[Brightness]";
+
+fn modes_page() -> Result<Headless, String> {
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness")?;
+    app.wait_for(BRIGHTNESS_READOUT)?;
+    Ok(app)
+}
+
+fn brightness_offsets(value: i32) -> Result<Vec<usize>, String> {
+    let fresh = FakeBackend::new().snapshot();
+    let plan = MODEL.plan_set(&fresh.values, &fresh.status, SDR, "brightness", value, false).map_err(|e| format!("{e:?}"))?;
+    Ok(plan.wire_changes.iter().map(|c| c.offset).collect())
+}
+
+fn open_field(app: &mut Headless, readout: &str) -> Result<(), String> {
+    app.press(readout)?;
+    app.idle(Duration::from_millis(300))?;
+    app.wait_for(BRIGHTNESS_FIELD)
+}
+
+fn type_entry(app: &mut Headless, text: &str) -> Result<(), String> {
+    app.clear(BRIGHTNESS_FIELD)?;
+    if !text.is_empty() {
+        app.type_text(BRIGHTNESS_FIELD, text)?;
+    }
+    Ok(())
+}
+
+fn field_gone(app: &mut Headless) -> Result<(), String> {
+    app.wait_for_gone(BRIGHTNESS_FIELD, Duration::from_secs(3))
+}
+
+/// Focus is on the readout when Return opens its field again.
+fn focus_is_on_readout(app: &mut Headless) -> Result<(), String> {
+    app.press_key("enter")?;
+    app.wait_for(BRIGHTNESS_FIELD)
+}
+
+#[test]
+fn value_entry_enter_writes_the_typed_value_once() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    let before = backend.write_count();
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    type_entry(&mut app, "60")?;
+    app.press_key("enter")?;
+    field_gone(&mut app)?;
+    app.wait_until("the write", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before + 1, "exactly one write");
+    assert_eq!(backend.written_offsets().last().cloned().unwrap_or_default(), brightness_offsets(60)?);
+    app.wait_for("label:Brightness, 60, edit")?;
+    Ok(())
+}
+
+#[test]
+fn value_entry_escape_cancels_and_returns_focus() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    let before = backend.write_count();
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    type_entry(&mut app, "60")?;
+    app.press_key("escape")?;
+    field_gone(&mut app)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before, "Escape writes nothing");
+    app.wait_for(BRIGHTNESS_READOUT)?;
+    focus_is_on_readout(&mut app)?;
+    app.press_key("escape")?;
+    field_gone(&mut app)?;
+    Ok(())
+}
+
+#[test]
+fn value_entry_clamps_to_the_range() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    let before = backend.write_count();
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    type_entry(&mut app, "150")?;
+    app.submit(BRIGHTNESS_FIELD)?;
+    field_gone(&mut app)?;
+    app.wait_until("the write", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before + 1, "one write, of the end of the range");
+    assert_eq!(backend.written_offsets().last().cloned().unwrap_or_default(), brightness_offsets(100)?);
+    app.wait_for("label:Brightness, 100, edit")?;
+    Ok(())
+}
+
+#[test]
+fn value_entry_same_or_empty_value_writes_nothing() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    let before = backend.write_count();
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    type_entry(&mut app, "70")?;
+    app.press_key("enter")?;
+    field_gone(&mut app)?;
+    focus_is_on_readout(&mut app)?;
+    type_entry(&mut app, "")?;
+    app.press_key("enter")?;
+    field_gone(&mut app)?;
+    focus_is_on_readout(&mut app)?;
+    app.press_key("escape")?;
+    field_gone(&mut app)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before, "the current value and an empty field write nothing");
+    app.wait_for(BRIGHTNESS_READOUT)?;
+    Ok(())
+}
+
+#[test]
+fn value_entry_is_closed_on_a_disabled_row() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    backend.set_hdr(true);
+    let mut app = modes_page()?;
+    let before = backend.write_count();
+    assert!(app.screen().accessibility_state(BRIGHTNESS_READOUT)?.disabled, "HDR greys the readout");
+    let _ = app.press(BRIGHTNESS_READOUT);
+    app.idle(Duration::from_millis(200))?;
+    let _ = app.press_key("enter");
+    app.idle(Duration::from_millis(200))?;
+    assert_eq!(app.screen().count(BRIGHTNESS_FIELD)?, 0, "{}", shot(&app));
+    assert_eq!(backend.write_count(), before);
+    drop(app);
+    backend.set_hdr(false);
+    Ok(())
+}
+
+#[test]
+fn value_entry_return_and_space_open_the_field_in_the_panel() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    for key in ["enter", "space"] {
+        let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+        panel.wait_for(BRIGHTNESS_READOUT)?;
+        let before = backend.write_count();
+        // Clean → Open → Quit → Mode → brightness thumb → its readout.
+        for _ in 0..6 {
+            panel.press_key("tab")?;
+        }
+        panel.press_key(key)?;
+        panel.wait_for(BRIGHTNESS_FIELD)?;
+
+        let readout = panel.screen().layout(BRIGHTNESS_READOUT)?.ok_or("no readout")?;
+        let field = panel.screen().layout(BRIGHTNESS_FIELD)?.ok_or("no field")?;
+        assert_eq!(field.bounds, readout.bounds, "the field takes the readout's box");
+        assert_eq!(field.bounds.size.width, px(moncontrol_app::ui::tokens::VALUE_W));
+        assert!(!field.clipped, "it fits the panel");
+
+        panel.press_key("escape")?;
+        field_gone(&mut panel)?;
+        panel.idle(Duration::from_millis(300))?;
+        assert!(panel.shows("Brightness"), "Escape did not close the panel: {}", shot(&panel));
+        assert_eq!(backend.write_count(), before, "no write");
+        focus_is_on_readout(&mut panel)?;
+        panel.press_key("escape")?;
+        field_gone(&mut panel)?;
+    }
+    Ok(())
+}
+
+/// Typing 60 in the brightness readout of `app` and pressing Enter writes once and leaves the
+/// readout where it was, focused: Return reopens its field, Escape closes it without a write.
+fn entry_write_keeps_the_readout(app: &mut Headless, backend: &FakeBackend) -> Result<(), String> {
+    let before = backend.write_count();
+    let id = app.screen().press_target(BRIGHTNESS_READOUT)?.ok_or("no readout")?;
+    app.press_key("enter")?;
+    app.wait_for(BRIGHTNESS_FIELD)?;
+    type_entry(app, "60")?;
+    app.press_key("enter")?;
+    field_gone(app)?;
+    app.wait_until("the write", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    app.idle(Duration::from_millis(300))?;
+    app.wait_for("label:Brightness, 60, edit")?;
+    let after = app.screen().press_target("label:Brightness, 60, edit")?.ok_or("no readout after the write")?;
+    assert_eq!(after, id, "the write leaves the readout's node in place");
+    focus_is_on_readout(app)?;
+    app.press_key("escape")?;
+    field_gone(app)?;
+    app.idle(Duration::from_millis(200))?;
+    assert_eq!(backend.write_count(), before + 1, "exactly one write");
+    Ok(())
+}
+
+#[test]
+fn value_entry_keeps_focus_across_its_write_on_the_modes_page() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    app.press(BRIGHTNESS_READOUT)?;
+    app.wait_for(BRIGHTNESS_FIELD)?;
+    app.press_key("escape")?;
+    field_gone(&mut app)?;
+    entry_write_keeps_the_readout(&mut app, &backend)
+}
+
+#[test]
+fn value_entry_keeps_focus_across_its_write_in_the_panel() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.wait_for(BRIGHTNESS_READOUT)?;
+    for _ in 0..6 {
+        panel.press_key("tab")?;
+    }
+    entry_write_keeps_the_readout(&mut panel, &backend)
+}
+
+#[test]
+fn slider_keeps_focus_across_its_write() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.wait_for(BRIGHTNESS_READOUT)?;
+    let before = backend.write_count();
+    // Clean → Open → Quit → Mode → the brightness thumb.
+    for _ in 0..5 {
+        panel.press_key("tab")?;
+    }
+    for step in 1..=2 {
+        panel.press_key("right")?;
+        panel.wait_until("the step is written", Duration::from_secs(3), |_| backend.write_count() == before + step)?;
+        panel.idle(Duration::from_millis(300))?;
+    }
+    assert_eq!(backend.write_count(), before + 2, "both steps were written: the thumb kept the focus");
+    let offsets = backend.written_offsets();
+    assert_eq!(offsets[offsets.len() - 2], brightness_offsets(71)?);
+    assert_eq!(offsets[offsets.len() - 1], brightness_offsets(72)?);
+    panel.wait_for("label:Brightness, 72, edit")?;
+    Ok(())
+}
+
+#[test]
+fn switch_keeps_focus_across_its_write() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.wait_for(BRIGHTNESS_READOUT)?;
+    let before = backend.write_count();
+    let checked = |panel: &Headless| panel.screen().accessibility_state("label:Low Blue Light").ok().and_then(|a| a.checked);
+    let start = checked(&panel);
+    // … → brightness thumb → its readout → SDR Brightness → the Low Blue Light switch.
+    for _ in 0..8 {
+        panel.press_key("tab")?;
+    }
+    for step in 1..=2 {
+        panel.press_key("space")?;
+        panel.wait_until("the switch is written", Duration::from_secs(3), |_| backend.write_count() == before + step)?;
+        panel.idle(Duration::from_millis(300))?;
+    }
+    assert_eq!(backend.write_count(), before + 2, "both presses were written: the switch kept the focus");
+    assert_eq!(checked(&panel), start, "toggled twice");
+    Ok(())
+}
+
+#[test]
+fn value_entry_tab_commits_once() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_page()?;
+    let before = backend.write_count();
+    open_field(&mut app, BRIGHTNESS_READOUT)?;
+    type_entry(&mut app, "65")?;
+    app.press_key("tab")?;
+    field_gone(&mut app)?;
+    app.wait_until("the write", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before + 1, "exactly one write");
+    assert_eq!(backend.written_offsets().last().cloned().unwrap_or_default(), brightness_offsets(65)?);
     Ok(())
 }

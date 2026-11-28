@@ -42,6 +42,33 @@ fn mode_name(key: &str) -> SharedString {
     i18n::mode_label(key, i18n::current()).into()
 }
 
+/// A slider with its editable value readout on local state.
+fn editable_slider(name: &'static str, disabled: bool) -> impl IntoElement {
+    let value = signal(40);
+    let draft = signal(None::<i32>);
+    let committed = computed(move || value.get());
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(ui::tokens::S2))
+        .w(px(ui::tokens::SLIDER_W))
+        .child(ui::value_slider(committed, draft, 0, 100, label(name), disabled, move |v| {
+            value.set(v);
+            draft.set(None);
+        }))
+        .child(ui::value_readout(
+            move || draft.get().unwrap_or_else(|| value.get()),
+            0,
+            100,
+            label(name),
+            move || SharedString::from(format!("{name}, {}, edit", value.get())),
+            move || disabled,
+            || false,
+            label("Communicating"),
+            move |v| value.set(v),
+        ))
+}
+
 /// Disclosures, the color field and the tab strip, on local state (nothing here writes the monitor).
 fn disclosures_colors_tabs() -> impl IntoElement {
     let detect = signal(true);
@@ -200,7 +227,9 @@ pub fn page() -> impl IntoElement {
                     false,
                     move |v| pick.set(v),
                 ))
-                .child(view().w(px(240.0)).child(ui::value_slider(level, draft, 0, 100, label("Brightness"), false, |_| {}))),
+                .child(view().w(px(240.0)).child(ui::value_slider(level, draft, 0, 100, label("Brightness"), false, |_| {})))
+                .child(editable_slider("Brightness", false))
+                .child(editable_slider("Brightness (disabled)", true)),
         ))
         .child(group(
             "Badge · Banner · Spinner · Skeleton",

@@ -593,11 +593,12 @@ pub fn title_actions() -> AnyElement {
 /// disclosure that starts collapsed.
 pub fn page() -> impl IntoElement {
     let s = store();
+    let model = computed(move || s.model());
     view()
         .gap(px(ui::tokens::S6))
         .child(status_banners(Category::Modes))
         .child(dynamic(move || {
-            let model = s.model();
+            let model = model.get();
             untracked(|| {
                 let Some(model) = model else {
                     return ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, None).key("none").into_element();

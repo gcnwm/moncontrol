@@ -194,6 +194,30 @@ pub fn control_border() -> AdaptiveColor {
     named("control-border")
 }
 
+/// A text field's fill and stroke while focused (Fluent's TextBox).
+pub fn field_fluent() -> AdaptiveColor {
+    named("field-fluent")
+}
+
+pub fn field_stroke_fluent() -> AdaptiveColor {
+    named("field-stroke-fluent")
+}
+
+/// The platform text field's look while it has the focus: a bordered fill with the focus ring
+/// (macOS, Linux), or Fluent's TextBox with an accent bottom edge and no ring (Windows).
+pub fn text_field<E: Styled + Interactive>(el: E) -> E {
+    match os() {
+        Os::Windows => el
+            .bg(field_fluent)
+            .border(px(1.0))
+            .border_color(field_stroke_fluent)
+            .border_b(px(2.0))
+            .border_b_color(accent),
+        Os::MacOs => el.bg(move || theme().background).border(separator_width()).border_color(control_border).focus(focus_ring),
+        _ => el.bg(move || theme().background).border(separator_width()).border_color(move || theme().input).focus(focus_ring),
+    }
+}
+
 pub fn selected_control() -> AdaptiveColor {
     named("selected-control")
 }

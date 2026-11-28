@@ -36,9 +36,11 @@ fn move_quick(id: &str, delta: isize) {
 
 fn chosen_list() -> impl IntoElement {
     let s = store();
+    let chosen = computed(move || s.prefs().quick_controls);
+    let current = computed(move || s.model());
     dynamic(move || {
-        let ids = s.prefs().quick_controls;
-        let model = s.model();
+        let ids = chosen.get();
+        let model = current.get();
         untracked(|| {
             let n = ids.len();
             view()
@@ -64,8 +66,9 @@ fn chosen_list() -> impl IntoElement {
 /// Every writable setting as a switch, under its OSD page's name.
 fn all_settings() -> impl IntoElement {
     let s = store();
+    let current = computed(move || s.model());
     dynamic(move || {
-        let model = s.model();
+        let model = current.get();
         untracked(|| {
             let Some(model) = model else { return view().into_element() };
             view()

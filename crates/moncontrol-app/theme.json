@@ -60,6 +60,8 @@
       "layer-fluent": "rgb(255 255 255 / 50%)",
       "card-fluent": "rgb(255 255 255 / 70%)",
       "card-stroke-fluent": "rgb(0 0 0 / 6%)",
+      "field-fluent": "rgb(255 255 255)",
+      "field-stroke-fluent": "rgb(0 0 0 / 6%)",
       "focus-outer": "rgb(0 0 0 / 89%)",
       "focus-inner": "rgb(255 255 255 / 70%)",
       "scrim": "rgb(0 0 0 / 20%)"
@@ -119,6 +121,8 @@
       "layer-fluent": "rgb(58 58 58 / 30%)",
       "card-fluent": "rgb(255 255 255 / 5%)",
       "card-stroke-fluent": "rgb(0 0 0 / 10%)",
+      "field-fluent": "rgb(30 30 30 / 70%)",
+      "field-stroke-fluent": "rgb(255 255 255 / 7%)",
       "focus-outer": "rgb(255 255 255)",
       "focus-inner": "rgb(0 0 0 / 70%)",
       "scrim": "rgb(0 0 0 / 45%)"
