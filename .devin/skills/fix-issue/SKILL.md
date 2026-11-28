@@ -40,7 +40,7 @@ You orchestrate one issue, #$ARGUMENTS, end to end. Keep your own context small.
    - Give its new comments to the **reviewer** for verdicts.
    - Send the "fix" verdicts to the **implementer**, re-run the checks, commit and push.
    - Reply on every bot thread with the fix commit or the skip reason.
-   - Do at most two bot rounds. If new "fix" findings remain after that, hand over to the operator instead of merging.
+   - Apply and push bot fixes at most twice. After the second fix push, still wait for the Devin Review check on the current head and triage its comments. If any verdict is "fix", hand over to the operator instead of fixing again or merging.
 8. **Merge or hand over.**
    - **No hardware test needed:** merge only if `requires_hardware` is false, the latest bot review of the current head has no unresolved "fix" verdicts, and the checks pass. Merge that exact head with `gh pr merge --rebase --match-head-commit <sha>`.
    - **Hardware test needed:** don't merge. Give the operator the PR link and the hardware test checklist, then stop. The operator merges after testing, or tells you to.
