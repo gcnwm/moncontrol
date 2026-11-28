@@ -47,7 +47,7 @@ on macOS), so it changes the user's saved page, groups and profiles; prefer head
 ## CLI install (`src/cli_install.rs`)
 
 A managed `moncontrol` copy or link that differs from the bundled CLI reports `UpdateAvailable`
-(Preferences shows Update, which runs the normal install): after an app upgrade the IPC protocol
+(Preferences shows Update, which runs the normal install, and Uninstall): after an app upgrade the IPC protocol
 version of a stale copy no longer matches the daemon's, so it would be rejected. Tests swap the
 installer with `set_installer`.
 
