@@ -520,7 +520,9 @@ impl From<Gone> for WriteEnd {
 /// What a mode switch applies: the mode's saved copy, or an offer from an import or restore.
 #[derive(Debug, Clone)]
 enum SwitchRequest {
-    Saved(&'static str),
+    /// A saved copy's mode, and the monitor shown when the user asked: the switch is refused if
+    /// another monitor is displayed by the time it runs or is confirmed.
+    Saved(&'static str, Option<DeviceTarget>),
     Offer(ApplyOffer),
 }
 
@@ -1600,7 +1602,7 @@ impl Store {
             ui::toast(Tone::Info, t(Key::ModeNotSavedHint));
             return;
         }
-        self.start_switch(SwitchRequest::Saved(mode));
+        self.start_switch(SwitchRequest::Saved(mode, self.current_target()));
     }
 
     /// Apply an import's or restore's copy of the mode on screen ("Apply now?" answered yes):
@@ -1635,13 +1637,17 @@ impl Store {
             return None;
         }
         match req {
-            SwitchRequest::Saved(mode) => {
+            SwitchRequest::Saved(mode, asked_on) => {
+                if self.current_target() != *asked_on {
+                    ui::toast(Tone::Danger, t(Key::WriteTargetChanged));
+                    return None;
+                }
                 let model = untracked(|| self.model())?;
                 let Some(saved) = untracked(|| self.profile(model, mode)) else {
                     ui::toast(Tone::Info, t(Key::ModeNotSavedHint));
                     return None;
                 };
-                Some((saved.profile, self.current_target()))
+                Some((saved.profile, asked_on.clone()))
             }
             SwitchRequest::Offer(o) => {
                 let same = self.current_target().as_ref() == Some(&o.target)

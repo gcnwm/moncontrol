@@ -370,9 +370,16 @@ pub fn backend() -> Arc<dyn DeviceBackend> {
     }
     let mut slot = BACKEND.write().expect("backend lock");
     slot.get_or_insert_with(|| {
+        // A configured demo that fails to load must never fall back to the real monitor.
         #[cfg(debug_assertions)]
-        if let Some(demo) = demo::DemoBackend::from_env() {
-            return Arc::new(demo);
+        if let Some(base) = std::env::var_os("MONCONTROL_DEMO_SNAPSHOT") {
+            match demo::DemoBackend::from_env() {
+                Some(demo) => return Arc::new(demo),
+                None => panic!(
+                    "MONCONTROL_DEMO_SNAPSHOT={} is set but its -values.txt / -status.txt could not be read; refusing to fall back to the real monitor",
+                    base.to_string_lossy()
+                ),
+            }
         }
         Arc::new(DaemonBackend::new())
     })
