@@ -65,7 +65,7 @@ fn editable_slider(name: &'static str, disabled: bool) -> impl IntoElement {
             move || disabled,
             || false,
             label("Communicating"),
-            move |v| value.set(v),
+            move || move |v| value.set(v),
         ))
 }
 
