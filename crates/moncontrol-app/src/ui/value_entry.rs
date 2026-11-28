@@ -29,8 +29,8 @@ pub fn editable(min: i32, max: i32) -> bool {
 /// value the field opened with).
 pub fn entry_value(text: &str, min: i32, max: i32, initial: i32) -> Option<i32> {
     let v: i32 = text.trim().parse().ok()?;
-    let v = v.clamp(min, max);
-    (v != initial).then_some(v)
+    // Compared before clamping: 101 typed over an opening 100 is an edit (written as 100).
+    (v != initial).then_some(v.clamp(min, max))
 }
 
 /// `text` as far as a number goes: digits, and a leading minus where the range has negatives.
@@ -189,14 +189,16 @@ pub fn value_readout<C: FnOnce(i32) + 'static>(
 
     view().w(px(VALUE_W)).h(px(H_XS)).child(shown_readout).child(when(move || editing.get(), move || {
         let typed = move |typed: &str| {
-            let kept = filtered(typed, signed);
-            if kept == typed || kept != entry.get_untracked() {
-                entry.set(kept);
+            if filtered(typed, signed) == typed {
+                entry.set(typed.to_owned());
                 return;
             }
+            // Anything but a plain integer (a pasted "65.0", a letter) is refused whole: its digits
+            // are never joined into another number. The field goes back to what it held.
+            let before = entry.get_untracked();
             entry.set(typed.to_owned());
             let field = entry;
-            correction.replace(Some(spawn(async move { field.set(kept) })));
+            correction.replace(Some(spawn(async move { field.set(before) })));
         };
         tokens::text_field(
             input()
@@ -241,7 +243,8 @@ mod tests {
         assert_eq!(entry_value("150", 0, 100, 70), Some(100));
         assert_eq!(entry_value("-5", 0, 100, 70), Some(0));
         assert_eq!(entry_value("70", 0, 100, 70), None);
-        assert_eq!(entry_value("150", 0, 100, 100), None);
+        assert_eq!(entry_value("150", 0, 100, 100), Some(100), "an edit, though it clamps to the opening value");
+        assert_eq!(entry_value("100", 0, 100, 100), None);
         assert_eq!(entry_value("", 0, 100, 70), None);
         assert_eq!(entry_value("6x", 0, 100, 70), None);
         assert_eq!(entry_value("99999999999", 0, 100, 70), None);
@@ -270,6 +273,6 @@ mod tests {
     fn a_longer_entry_than_the_range_is_clamped_whole() {
         assert_eq!(entry_value("15", 0, 5, 2), Some(5));
         assert_eq!(entry_value("999999", 0, 100, 70), Some(100));
-        assert_eq!(entry_value("999999", 0, 5, 5), None);
+        assert_eq!(entry_value("999999", 0, 5, 5), Some(5), "an edit: typed differs from the opening value");
     }
 }
