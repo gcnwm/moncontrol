@@ -229,15 +229,32 @@ fn cli_tool_card() -> impl IntoElement {
                             None,
                             move || tf(Key::CliStatusUpdateAvailable, &[("target", &target_str)]).into(),
                             None,
-                            ui::btn_with(
-                                || SharedString::from(t(Key::CliUpdate)),
-                                Variant::Secondary,
-                                Size::Sm,
-                                None,
-                                Prop::bind(move || busy.get()),
-                                do_install,
-                            )
-                            .test_id("cli-update"),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(ui::tokens::S2))
+                                .child(
+                                    ui::btn_with(
+                                        || SharedString::from(t(Key::CliUpdate)),
+                                        Variant::Secondary,
+                                        Size::Sm,
+                                        None,
+                                        Prop::bind(move || busy.get()),
+                                        do_install,
+                                    )
+                                    .test_id("cli-update"),
+                                )
+                                .child(
+                                    ui::btn_with(
+                                        || SharedString::from(t(Key::CliUninstall)),
+                                        Variant::Secondary,
+                                        Size::Sm,
+                                        None,
+                                        Prop::bind(move || busy.get()),
+                                        do_uninstall,
+                                    )
+                                    .test_id("cli-uninstall"),
+                                ),
                         ))
                         .child(when(
                             move || !on_path,

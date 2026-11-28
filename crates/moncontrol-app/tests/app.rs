@@ -135,6 +135,10 @@ struct FakeBackend {
     read_failures: AtomicUsize,
     /// The next `set` / `switch_mode` applies its plan, then fails with `Unverified`.
     unverified_once: AtomicBool,
+    /// The next confirmed `switch_mode` fails with this before planning anything.
+    switch_error_once: Mutex<Option<DeviceError>>,
+    /// The next confirmed `switch_mode` applies its plan, then fails with `Timeout`.
+    switch_timeout_after_apply_once: AtomicBool,
 }
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
@@ -178,6 +182,8 @@ impl FakeBackend {
             transient_status_once: AtomicBool::new(false),
             read_failures: AtomicUsize::new(0),
             unverified_once: AtomicBool::new(false),
+            switch_error_once: Mutex::new(None),
+            switch_timeout_after_apply_once: AtomicBool::new(false),
         }
     }
     fn set_hdr(&self, on: bool) {
@@ -352,10 +358,19 @@ impl DeviceBackend for FakeBackend {
         reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError> {
         self.write_targets.lock().unwrap().push(target.cloned());
+        if reviewed.is_some()
+            && let Some(e) = self.switch_error_once.lock().unwrap().take()
+        {
+            return Err(e);
+        }
         let (v, s) = self.state.lock().unwrap().clone();
         let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
         let plan = MODEL.plan_switch_mode_with(&v, &s, self.ctx(), profile, confirmation)?;
-        self.apply_checked(plan)
+        let outcome = self.apply_checked(plan)?;
+        if reviewed.is_some() && self.switch_timeout_after_apply_once.swap(false, Ordering::SeqCst) {
+            return Err(DeviceError::Timeout);
+        }
+        Ok(outcome)
     }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError> {
         let gate = self.protect_gate.lock().unwrap().clone();
@@ -522,11 +537,12 @@ impl NotifierBackend for FakeNotifier {
 struct FakeInstaller {
     status: Mutex<CliInstallStatus>,
     installs: AtomicUsize,
+    uninstalls: AtomicUsize,
 }
 
 impl FakeInstaller {
     fn new(status: CliInstallStatus) -> Self {
-        Self { status: Mutex::new(status), installs: AtomicUsize::new(0) }
+        Self { status: Mutex::new(status), installs: AtomicUsize::new(0), uninstalls: AtomicUsize::new(0) }
     }
 }
 
@@ -543,6 +559,11 @@ impl CliInstaller for FakeInstaller {
         Ok(status.clone())
     }
     fn uninstall(&self) -> Result<(), CliInstallError> {
+        self.uninstalls.fetch_add(1, Ordering::SeqCst);
+        let mut status = self.status.lock().unwrap();
+        if let CliInstallStatus::Installed { source, target, .. } | CliInstallStatus::UpdateAvailable { source, target, .. } = status.clone() {
+            *status = CliInstallStatus::NotInstalled { source: Some(source), target };
+        }
         Ok(())
     }
 }
@@ -3621,8 +3642,20 @@ fn a_stale_cli_copy_shows_update() -> Result<(), String> {
     let (mut app, installer) = start_preferences_with_cli(stale_cli())?;
     app.wait_for("id:cli-update >> text:Update")?;
     app.wait_for("text:The moncontrol command at /fake/bin/moncontrol is out of date and won't work with this version of MonControl.")?;
-    assert_eq!(app.screen().count("id:cli-uninstall")?, 0);
+    app.wait_for("id:cli-uninstall")?;
     assert_eq!(installer.installs.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn uninstall_removes_the_stale_cli_copy() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let (mut app, installer) = start_preferences_with_cli(stale_cli())?;
+    app.press("id:cli-uninstall")?;
+    app.wait_for("id:cli-install")?;
+    assert_eq!(installer.uninstalls.load(Ordering::SeqCst), 1);
+    assert_eq!(installer.installs.load(Ordering::SeqCst), 0);
+    app.wait_for("text:Uninstalled moncontrol CLI")?;
     Ok(())
 }
 
@@ -3836,6 +3869,55 @@ fn phase2_mode_tab_press_switches_after_the_confirmation() -> Result<(), String>
     app.wait_until("the switch asked", Duration::from_secs(3), |s| s.dialogs().len() == dialogs + 1)?;
     wait_selected(&mut app, "rts")?;
     assert_eq!(backend.write_count(), before + 1, "one confirmed switch");
+    backend.set_raw_value_byte(71, 0x30 + 1);
+    Ok(())
+}
+
+/// Modes page with RTS saved (User's own copy not offered), on User, ready to press `id:tab-rts`.
+fn modes_with_rts_saved() -> Result<Headless, String> {
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    app.press("id:nav-modes")?;
+    wait_selected(&mut app, "user")?;
+    app.on_pick_paths(vec![research().join("backup/current_config.txt")])?;
+    profile_menu(&mut app, "Import Gaming Intelligence profiles…")?;
+    app.wait_for("text:Choose modes to import")?;
+    app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
+    app.press("role:button[Apply]")?;
+    wait_hint(&mut app, "rts", "Saved")?;
+    app.on_dialog(|_| DialogAnswer::Press("Apply".to_owned()));
+    Ok(app)
+}
+
+const SWITCH_TIMEOUT_TOAST: &str = "text:Couldn't switch to RTS. The monitor did not respond";
+
+#[test]
+fn a_switch_that_times_out_before_sending_says_so_after_recovery() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_with_rts_saved()?;
+    let before = backend.write_count();
+    *backend.switch_error_once.lock().unwrap() = Some(DeviceError::Timeout);
+    app.press("id:tab-rts")?;
+    app.wait_until("the switch is reported as failed", Duration::from_secs(4), |s| s.count(SWITCH_TIMEOUT_TOAST).unwrap_or(0) > 0)?;
+    wait_selected(&mut app, "user")?;
+    assert!(!app.shows(COMMUNICATING), "{}", shot(&app));
+    assert_eq!(backend.write_count(), before);
+    backend.set_raw_value_byte(71, 0x30 + 1);
+    Ok(())
+}
+
+#[test]
+fn a_switch_whose_read_back_times_out_but_reached_the_mode_is_a_success() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = modes_with_rts_saved()?;
+    let before = backend.write_count();
+    backend.switch_timeout_after_apply_once.store(true, Ordering::SeqCst);
+    app.press("id:tab-rts")?;
+    wait_selected(&mut app, "rts")?;
+    app.idle(Duration::from_millis(1500))?;
+    assert_eq!(app.screen().count(SWITCH_TIMEOUT_TOAST)?, 0, "{}", shot(&app));
+    assert!(!app.shows("Couldn't switch"), "{}", shot(&app));
+    assert_eq!(backend.write_count(), before + 1);
     backend.set_raw_value_byte(71, 0x30 + 1);
     Ok(())
 }

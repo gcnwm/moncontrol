@@ -1361,6 +1361,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn windows_stale_managed_copy_can_be_uninstalled() {
+        let dir = TestDir::new("win-stale-uninstall");
+        let local_app_data = dir.0.join("LocalAppData");
+        let bin_dir = local_app_data.join("MonControl").join("bin");
+        let target = bin_dir.join("moncontrol.exe");
+        let src_v1 = dir.0.join("v1.exe");
+        let src_v2 = dir.0.join("v2.exe");
+        std::fs::write(&src_v1, b"MZ-moncontrol-cli-v1").unwrap();
+        std::fs::write(&src_v2, b"MZ-moncontrol-cli-v2-updated").unwrap();
+        let store = MockWindowsPathStore::new(Some((r"C:\Windows\System32", RegPathType::Sz)));
+        install_windows_with_store(Some(src_v1), &local_app_data, &store).expect("install v1");
+        let path = store.entry.borrow().clone().unwrap().0;
+        assert!(is_dir_on_windows_path(&bin_dir.to_string_lossy(), Some(&path)));
+        assert!(matches!(
+            status_windows(Some(src_v2.clone()), &local_app_data, Some(&path)),
+            CliInstallStatus::UpdateAvailable { .. }
+        ));
+
+        uninstall_windows_with_store(&local_app_data, &store).expect("uninstall stale copy");
+        assert!(!target.exists());
+        assert!(!windows_meta_path(&local_app_data).exists());
+        let path = store.entry.borrow().clone().unwrap().0;
+        assert!(!is_dir_on_windows_path(&bin_dir.to_string_lossy(), Some(&path)));
+        assert!(path.contains(r"C:\Windows\System32"));
+        assert!(matches!(
+            status_windows(Some(src_v2), &local_app_data, Some(&path)),
+            CliInstallStatus::NotInstalled { .. }
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_stale_managed_link_can_be_uninstalled() {
+        let dir = TestDir::new("unix-stale-uninstall");
+        let home = dir.0.join("home");
+        let target = home.join(".local/bin/moncontrol");
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.0.join(name).join("moncontrol");
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let old_bundle = write("old", b"cli-v1");
+        let new_bundle = write("new", b"cli-v2-updated");
+        install_unix(Some(old_bundle), &home, None).expect("install old");
+        assert!(matches!(
+            status_unix(Some(new_bundle.clone()), &home, None),
+            CliInstallStatus::UpdateAvailable { .. }
+        ));
+
+        uninstall_unix(&home, Some(&new_bundle)).expect("uninstall stale link");
+        assert!(std::fs::symlink_metadata(&target).is_err());
+        assert!(matches!(
+            status_unix(Some(new_bundle), &home, None),
+            CliInstallStatus::NotInstalled { .. }
+        ));
+    }
+
     #[cfg(unix)]
     #[test]
     fn unix_link_to_an_old_bundle_is_an_update_until_repointed() {

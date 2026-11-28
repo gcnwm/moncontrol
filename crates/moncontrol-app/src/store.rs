@@ -49,8 +49,8 @@ const RECENT_WRITE_MS: u64 = 15_000;
 enum RecoveryOwner {
     /// A setting write whose outcome is deferred: the asked value stays on the row meanwhile.
     Row { id: &'static str, ticket: u64, value: i32, text: String },
-    /// A mode switch.
-    Mode,
+    /// A mode switch to `target` from `from`, applying `profile`; `error` is what the call failed with.
+    Mode { target: &'static str, from: &'static str, profile: ModeProfile, error: DeviceError },
 }
 
 /// The one bounded schedule of reads after a write or switch left the monitor unreadable (it
@@ -382,6 +382,11 @@ pub fn refusal_text(r: &Refusal) -> String {
         Refusal::ModeChanged { .. } => t(Key::ModeChanged).into(),
         other => other.to_string(),
     }
+}
+
+/// The toast of a mode switch that did not happen.
+fn switch_failed_text(target: &str, e: &DeviceError) -> String {
+    tf(Key::SwitchFailed, &[("mode", &i18n::mode_label(target, i18n::current())), ("reason", &error_text(e))])
 }
 
 /// The dialog body of a review: the requested change first, then what else it changes.
@@ -740,7 +745,7 @@ impl Store {
 
     /// A mode switch's outcome is deferred until the monitor is readable again.
     pub fn reconnecting_mode(&self) -> bool {
-        self.recovery.with(|r| matches!(r.as_ref().and_then(|r| r.owner.as_ref()), Some(RecoveryOwner::Mode)))
+        self.recovery.with(|r| matches!(r.as_ref().and_then(|r| r.owner.as_ref()), Some(RecoveryOwner::Mode { .. })))
     }
 
     /// Why switching to picture mode `mode` is not possible now, if it is not.
@@ -1217,7 +1222,19 @@ impl Store {
     /// A recovery ended: the owner row shows the device's value (and says so when it isn't the
     /// asked one), or fails when `gave_up` carries the error text.
     fn resolve_owner(&self, owner: Option<RecoveryOwner>, gave_up: Option<&str>) {
-        let Some(RecoveryOwner::Row { id, ticket, value, text }) = owner else { return };
+        let (id, ticket, value, text) = match owner {
+            Some(RecoveryOwner::Row { id, ticket, value, text }) => (id, ticket, value, text),
+            Some(RecoveryOwner::Mode { target, from, profile, error }) => {
+                let reached = gave_up.is_none()
+                    && self.mode() == Some(target)
+                    && (target != from || self.live.with_untracked(|l| l.as_ref().is_some_and(|l| l.matches(&profile))));
+                if !reached {
+                    ui::toast(Tone::Danger, switch_failed_text(target, &error));
+                }
+                return;
+            }
+            None => return,
+        };
         if !self.owns(id, ticket) {
             return;
         }
@@ -1307,10 +1324,7 @@ impl Store {
         let owner = self.recovery.with_untracked(|r| r.as_ref().and_then(|r| r.owner.clone()));
         self.recovery.set(None);
         let text = error_text(&e);
-        match owner {
-            Some(RecoveryOwner::Mode) => ui::toast(Tone::Danger, text.clone()),
-            owner => self.resolve_owner(owner, Some(&text)),
-        }
+        self.resolve_owner(owner, Some(&text));
         if e == DeviceError::NotFound {
             self.read.set(None);
             self.snapshot.set(None);
@@ -1499,7 +1513,7 @@ impl Store {
         row: Option<(&'static str, u64)>,
         pinned: Option<&'static str>,
     ) -> Option<Review> {
-        let needs = self.settle(result, row, pinned);
+        let needs = self.settle(result, row, pinned, None);
         self.end_busy();
         needs
     }
@@ -1596,8 +1610,8 @@ impl Store {
         result: Result<Result<WriteOutcome, DeviceError>, String>,
         row: Option<(&'static str, u64)>,
         pinned: Option<&'static str>,
+        switch: Option<&ModeProfile>,
     ) -> Option<Review> {
-        let was_switch = self.writing.get_untracked() == Some("mode");
         self.writing.set(None);
         self.last_settled_ms.replace(Some(unix_ms() as u64));
         let mut needs = None;
@@ -1644,19 +1658,31 @@ impl Store {
                     Some((id, ticket)) => self.optimistic.with_untracked(|m| m.get(id).copied()).filter(|_| self.owns(id, ticket)).map(|value| {
                         RecoveryOwner::Row { id, ticket, value, text: tf(Key::RowWriteFailed, &[("reason", &error_text(&e))]) }
                     }),
-                    None => was_switch.then_some(RecoveryOwner::Mode),
+                    None => switch.map(|p| RecoveryOwner::Mode {
+                        target: p.mode,
+                        from: pinned.unwrap_or(p.mode),
+                        profile: p.clone(),
+                        error: e.clone(),
+                    }),
                 };
                 self.start_recovery(true, owner);
             }
             Ok(Err(e)) => {
                 self.note_error(&e);
-                let text = error_text(&e);
-                failed(tf(Key::RowWriteFailed, &[("reason", &text)]));
+                let text = match switch {
+                    Some(p) => switch_failed_text(p.mode, &e),
+                    None => error_text(&e),
+                };
+                failed(tf(Key::RowWriteFailed, &[("reason", &error_text(&e))]));
                 self.toast_failure(row, text);
             }
             Err(e) => {
                 failed(tf(Key::RowWriteFailed, &[("reason", &e)]));
-                self.toast_failure(row, e);
+                let text = match switch {
+                    Some(p) => switch_failed_text(p.mode, &DeviceError::Hid(e)),
+                    None => e,
+                };
+                self.toast_failure(row, text);
             }
         }
         needs
@@ -1937,7 +1963,7 @@ impl Store {
         self.writing.set(Some("mode"));
         let (p1, t1) = (profile.clone(), target.clone());
         let first = blocking(move || backend().switch_mode(t1.as_ref(), &p1, None)).await.map_err(|e| e.to_string());
-        let reviewed = self.settle(first, None, Some(from_mode));
+        let reviewed = self.settle(first, None, Some(from_mode), Some(&profile));
         self.end_busy();
         let Some(mut review) = reviewed else { return };
 
@@ -1971,7 +1997,7 @@ impl Store {
             let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(from_mode) };
             let (p2, t2) = (profile.clone(), target.clone());
             let second = blocking(move || backend().switch_mode(t2.as_ref(), &p2, Some(&reviewed))).await.map_err(|e| e.to_string());
-            let again = self.settle(second, None, Some(from_mode));
+            let again = self.settle(second, None, Some(from_mode), Some(&profile));
             self.end_busy();
             match again {
                 Some(new_review) => review = new_review,

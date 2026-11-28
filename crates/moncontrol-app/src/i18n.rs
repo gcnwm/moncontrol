@@ -63,6 +63,7 @@ keys! {
     Mismatch => "已发送，但读回有 {n} 处与预期不同", "Sent, but {n} values read back differently";
     Reconnecting => "正在重新连接显示器…", "Reconnecting to the monitor…";
     Communicating => "正在与显示器通信", "Talking to the monitor…";
+    SwitchFailed => "无法切换到{mode}。{reason}", "Couldn't switch to {mode}. {reason}";
     RowWriteFailed => "未能更改。{reason}", "Couldn't change this. {reason}";
     WriteTargetChanged => "显示器或其画面模式已变化，所以未发送该更改。", "The monitor or its picture mode changed, so that change wasn't sent.";
     ModeChanged => "显示器的画面模式已改变，未发送任何设置。", "The monitor's picture mode changed, so nothing was sent.";
