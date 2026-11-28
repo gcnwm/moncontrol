@@ -23,9 +23,6 @@ pub enum Target {
 
 const ON_OFF: Domain = Domain::Bool;
 const PCT: Domain = Domain::Range { min: 0, max: 100 };
-/// Saturation slider: device default 50, app presets use 0..70; full range unverified,
-/// so limit to what the app's own presets write.
-const SLIDER_0_70: Domain = Domain::Range { min: 0, max: 70 };
 /// Six-axis color sliders: device default 50, MSI's `FPS` preset writes `six_axis_g = 90`
 /// (verified live on macOS 2026-11-14); limit to 0..90 observed in app presets.
 const SIX_AXIS_SLIDER: Domain = Domain::Range { min: 0, max: 90 };
@@ -60,7 +57,9 @@ table! {
     s!("color_g", "Custom Color G", "image", C(IMAGE_COLOR_G), PCT, Safe, EndpointsObserved, 0, "Only effective with Color Temperature = Custom."),
     s!("color_b", "Custom Color B", "image", C(IMAGE_COLOR_B), PCT, Safe, EndpointsObserved, 0, "Only effective with Color Temperature = Custom."),
     s!("low_blue_light", "Low Blue Light", "image", C(PERFESSIONAL_EYE_CARE), ON_OFF, Safe, AllValuesObserved, 0, ""),
-    s!("saturation", "Saturation", "image", C(IMAGE_SATURATION), SLIDER_0_70, Safe, UiDomain, 0, "Range limited to values the app's presets use."),
+    // 0..=100: the OSD offers 0-100, and Saturation 100 set on the OSD reads back as 100 at
+    // offset 81 (operator, User mode, HDR off, 2026-11-28). GI's own slider stops at 70.
+    s!("saturation", "Saturation", "image", C(IMAGE_SATURATION), PCT, Safe, UiDomain, 0, ""),
     s!("six_axis_r", "Six-axis Red", "image", C(IMAGE_SIX_AXIS_COLOR_R), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
     s!("six_axis_g", "Six-axis Green", "image", C(IMAGE_SIX_AXIS_COLOR_G), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
     s!("six_axis_b", "Six-axis Blue", "image", C(IMAGE_SIX_AXIS_COLOR_B), SIX_AXIS_SLIDER, Safe, UiDomain, 0, ""),
