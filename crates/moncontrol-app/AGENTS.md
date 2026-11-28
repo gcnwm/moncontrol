@@ -37,8 +37,36 @@ Without the monitor, debug builds can run against a captured state, with no hard
 `MONCONTROL_DEMO_FAIL_WRITES=1` makes its writes and mode switches fail (after that latency), state
 unchanged: both are for seeing the write feedback. Release builds ignore these variables.
 
-The main window mirrors the monitor's OSD menus: `src/osd.rs` places every catalogued setting, and
-its tests fail when a catalog id has no place.
+Write-feedback screenshots: `MONCONTROL_DEMO_LATENCY_MS=3000 [MONCONTROL_DEMO_FAIL_WRITES=1] nsh test
+--target macos --filter write-feedback` (pictures in `.nsh/out/write-feedback-<ok|failed>-<scheme>/`).
+`nsh run` shares storage with an installed MonControl (`~/Library/Application Support/dev.zois.moncontrol/`
+on macOS), so it changes the user's saved page, groups and profiles; prefer headless tests and
+`nsh test`.
+
+## Layout (main window)
+
+- The sidebar mirrors the monitor's OSD: Overview (usage, Panel Protect, all OLED Care settings),
+  then AI Navigator, Gaming Features, Modes, Input Source, PIP/PBP, General; Preferences (and the
+  debug Components gallery) sit on the bottom bar. `src/osd.rs` places every catalogued setting
+  (`GROUPS`, `DISCLOSURES`, `hidden_in_mode`), and its tests fail when a catalog id has no place.
+- Pages are built from `src/ui/` pieces (`form_group`, `switch_disclosure`, `disclosure`,
+  `color_field`, `tab_strip`, `number_field`, `menu`); `controls.rs` binds them to the store.
+- Unavailable settings are greyed with a reason; on the Modes page the per-mode ones are hidden
+  instead. HDR greys the OSD's HDR-disabled items with "Not available while HDR is on."
+- Mode tabs switch on click (arrow keys do nothing on purpose; the switch dialog is the one
+  confirmation).
+
+## Store rules (`src/store.rs`)
+
+- Writes go through `set_setting` / `set_settings` / `set_color` / `switch_mode` / `apply_offer`
+  only; each plans, asks when there are effects, sends with `confirm`, and verifies.
+- The control shows the asked value at once (`shown_value`); a failed write returns the device
+  value and puts the error on the row (the tray panel also gets a toast).
+- A write asked during a read waits its turn; it is dropped if the displayed monitor or, for
+  mode-scoped settings, the picture mode changed, and only the newest edit of a setting is sent.
+- Auto-backup: each trusted SDR read saves the current mode's copy (`mode_sync` → Synced / Saved /
+  Not saved). Imported or restored copies of the mode on screen are offered as an `ApplyOffer`,
+  never stored silently. The demo backend never saves profiles.
 
 From the workspace root:
 
