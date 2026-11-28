@@ -25,10 +25,13 @@ fn icon_for(id: &str) -> IconName {
 
 pub fn quick_controls() -> impl IntoElement {
     let s = store();
-    // Remade when the chosen ids or the connected model change; nothing else is tracked.
+    // Remade when the chosen ids or the connected model change; nothing else is tracked (a read-back
+    // leaves the controls, and the focus on them, alone).
+    let chosen = computed(move || s.prefs().quick_controls);
+    let model = computed(move || s.model());
     dynamic(move || {
-        let ids = s.prefs().quick_controls;
-        let Some(model) = s.model() else { return view().into_element() };
+        let ids = chosen.get();
+        let Some(model) = model.get() else { return view().into_element() };
         untracked(|| {
             view()
                 .gap(px(crate::ui::tokens::S0))

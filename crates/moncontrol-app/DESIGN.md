@@ -77,6 +77,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | Accent (`accent-mac`, `accent-fluent`, `primary`) | `#007AFF` / `#0A84FF` | `#005FB8` / `#60CDFF` | theme `primary` |
 | Focus ring | 3pt accent halo outside the border | 2pt `focus-outer` + 1pt `focus-inner` (Fluent double stroke) | 2pt `ring` |
 | Switch (track, thumb) | 54 × 24, 32 × 20 capsule, inset 2 (travel 18); filled off track `switch-off-mac`, thumb with two soft shadows | 40 × 20, 12 round (14 hover, 17 × 14 pressed), inset 4 (travel 20); outlined off track `switch-stroke-fluent`, off knob `switch-thumb-off-fluent` | 42 × 24, 20 |
+| Text field (value entry) | background, hairline `control-border`, 3pt accent halo while focused | `field-fluent`, 1pt `field-stroke-fluent`, 2pt accent bottom edge, no ring | background, `input` border, 2pt `ring` |
 | Slider thumb | 16 white knob, hairline, shadow | 20 ring around a 12 accent dot | 16 white knob |
 | Main window | transparent, `Backdrop::Window`, hidden 40pt title bar | Mica (`Backdrop::Window`), hidden title bar, system caption buttons | system title bar, opaque |
 | Sidebar | NSVisualEffectView `Sidebar`, follows window activation | Mica shows through | opaque `sidebar` |
@@ -159,7 +160,10 @@ Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − th
 - **Form group:** title → card `S2`; card → footer `S1`; group → group `S6`. Rows: min height
   `ROW`, `S3` horizontal / `S1` vertical padding; separators drawn once by the card, inset by `S3`.
 - **Row lanes:** icon slot · label + description (`flex-1`, `min-w-0`, two lines) · control lane
-  (≤ 280; sliders `SLIDER_W`, value readout `VALUE_W`, tabular, end-aligned). The write spinner takes
+  (≤ 280; sliders `SLIDER_W`, value readout `VALUE_W`, tabular, end-aligned). The value readout is
+  an editable button: a click, Return or Space opens a field of the same box (`VALUE_W` × `H_XS`);
+  Enter or blur commit, Escape cancels; focus returns to the readout after Enter and Escape,
+  including after the write that Enter asks for. The write spinner takes
   no lane: on a slider it stacks with the number in the value readout, elsewhere it is an overlay
   just before the control (`ui::busy_overlay`, `S2` gap, vertically centered), so a write never
   moves the control or the label.
@@ -167,6 +171,22 @@ Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − th
   segmented (falls back to a select when it does not fit); other Enum → select; Range / Position /
   Color → slider + value. Crosshair icon → `icon_choice`; timer slot durations → `number_field`.
 - Indentation (`INDENT`) only for a real level: a detection's reducing level under it.
+
+### Value entry
+
+A slider's number can be typed (`value_entry::value_readout`). The field shows the number in the row's
+display units (value + `ui_offset`), selected so typing replaces it; only digits (and a leading
+minus where the range has negatives) are taken. Enter or leaving the field commits; Escape
+cancels. The write is the slider's own (`Store::set_setting`), so the optimistic value, spinner,
+error row and verify are unchanged. A disabled row's readout cannot be pressed or focused.
+
+**Validation: clamp.** A typed number outside the range is held to the nearest end. It is what
+NSH's own `NumberInput` (and the app's `number_field`) do on Enter / blur, and WinUI's NumberBox
+coerces out-of-range values to Minimum / Maximum; a slider dragged past its end stops at the end,
+so the typed value behaves like the slider; the clamped value is shown and written at once, so
+the result is visible; an error state would need a hint line that the 32pt field and the tray's
+fixed-height rows have no room for. Empty or non-integer text = cancel; equal to the current
+value = no write; never an out-of-domain value.
 
 ## States
 
@@ -199,6 +219,12 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
 
 - Tray panel Tab order: Clean → Open app → Quit → Mode → each control. Escape closes the panel.
 - Slider: arrows ±1, PageUp / PageDown ±10.
+- Value readout: focusable in Tab order after its slider; Return / Space opens the field; Enter
+  commits, Tab commits and moves on, Escape cancels (focus back to the readout after Enter and
+  Escape, also after a write). Accessible name "Brightness, 70, edit"; the field is named with
+  the setting.
+- A control keeps focus across its own write (pages rebuild only when the connected model,
+  connection or loading state changes).
 - Main window: arrow keys move through the sidebar; `mod+1` … `mod+9` open its pages in order;
   the macOS app menu has About, Settings… (⌘,), Hide, Hide Others, Show All and Quit.
 - Dialogs return focus to the control that opened them.
@@ -231,6 +257,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | All | Segmented / icon choice | One selection block slides, `BASE` ease-in-out | Instant |
 | All | Select / menu opens | Grows from the trigger sliding 8pt, `SLOW`; closes `BASE` | Fade, `INSTANT` |
 | All | Dragging a slider | None (value changes many times a second) | Same |
+| All | Slider value readout → field | Readout: hover wash `INSTANT`, press 0.97 `FAST` soft settle. Field appears in place at once (no fade: the number keeps its place, a fade would flicker it); leaves at once, the asked value then follows the Writing line | Same, no press scale |
 | All | Write → done | The control shows the asked value at once. Slider: after 150 ms the readout's number fades out and the spinner fades in (`FAST`), both back when the read-back lands. Others: an overlay spinner before the control fades in after 150 ms, `FAST`, and out `FAST` (a write shorter than 150 ms shows no spinner). Nothing shifts | Spinner static, no fades |
 | All | Write failed | The value returns with `BASE` ease-in-out (slider thumb, segmented block, switch via `slow`; select, icon choice and the readout number have no motion and change at once); the row's error line expands (`LayoutAnimation` `BASE`) and fades in `FAST`; the danger toast as below | Jumps back, error appears at once |
 | All | Gated row enables / disables | Opacity and color transition, `FAST` | Instant |
@@ -262,6 +289,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 
 | Component | Wraps | Notes |
 |---|---|---|
+| `value_entry::value_readout(value, min, max, name, edit_label, disabled, busy, busy_label, on_commit)` | `Button`, core `Input` | The slider's number as an editable button (see "Value entry"); `value_entry::entry_value` holds a typed number to the range. |
 | `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting. |
 | `disclosure::disclosure(title, open, on_toggle, content)` | `Collapsible` (`reveal`) | A user-toggled header styled as a group title (`group_title`'s type and inset, no fill at rest, faint hover wash, focus ring; button role, `expanded` state, Space / Return) with a small chevron at the end of the title row, as macOS's disclosure groups. `controls::disclosure(id, title, default_open, content)` keeps the choice in `prefs.collapsed_groups` / `expanded_groups`, so a group may start collapsed. |
 | `color_field::color_field(rgb, labels, disabled, on_commit)` | `Popover`, `ColorPicker` (`ColorArea`, `ColorSlider`, `ColorField`, `ColorSwatch`), `Button` | A swatch button with the hex value; the popover is a draft: Done, a press outside or the swatch commit it once, Escape drops it; R / G / B typed as numbers. `controls::color_setting(ids, name)` writes only the changed channels in R, G, B order through `Store::set_settings` (each planned, confirmed and verified alone), deferring while another write runs. |

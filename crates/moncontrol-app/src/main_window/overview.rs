@@ -16,12 +16,13 @@ use nsh_core::prelude::*;
 
 pub fn page() -> impl IntoElement {
     let s = store();
+    let model = computed(move || s.model());
     view()
         .gap(px(ui::tokens::S6))
         .child(reminder_banner())
         .child(status_banners(Category::OledCare))
         .child(dynamic(move || {
-            let model = s.model();
+            let model = model.get();
             // Distinct keys: the care groups must not reuse the empty state's views (and its
             // entrance).
             untracked(move || match model {

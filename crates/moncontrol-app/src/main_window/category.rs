@@ -14,12 +14,13 @@ use nsh_core::prelude::*;
 
 pub fn page(c: Category) -> impl IntoElement {
     let s = store();
+    let model = computed(move || s.model());
     view()
         .gap(px(ui::tokens::S6))
         .child((c == Category::OledCare).then(reminder_banner))
         .child(status_banners(c))
         .child(dynamic(move || {
-        let model = s.model();
+        let model = model.get();
         untracked(|| match model {
             Some(model) => groups_view(model, c).key("groups").into_element(),
             None => ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, Some(retry())).key("none").into_element(),

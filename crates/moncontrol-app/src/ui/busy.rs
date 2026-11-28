@@ -4,13 +4,12 @@
 
 use super::layout::spinner_when;
 use super::motion::{self, FAST, SPINNER_DELAY};
-use super::tokens::{self, ICON_SM, S2, VALUE_W};
-use nsh_base::theme;
+use super::tokens::{ICON_SM, S2};
 use nsh_core::prelude::*;
 
 /// An opacity that goes to `busy_value` once `busy` holds (after the delay) and back to
 /// `idle_value` when it ends.
-fn fade(busy: impl Fn() -> bool + 'static, busy_value: f32, idle_value: f32) -> AnimatedValue {
+pub(super) fn fade(busy: impl Fn() -> bool + 'static, busy_value: f32, idle_value: f32) -> AnimatedValue {
     let shown = animated_value(idle_value);
     effect(move || {
         let on = busy();
@@ -45,37 +44,4 @@ pub fn busy_overlay(busy: impl Fn() -> bool + Copy + 'static, label: impl Fn() -
 pub fn spinner_slot(busy: impl Fn() -> bool + Copy + 'static, label: impl Fn() -> SharedString + Copy + 'static) -> View {
     let shown = fade(busy, 1.0, 0.0);
     view().flex_shrink_0().w(px(ICON_SM)).bind_opacity(&shown).child(spinner_when(busy, label))
-}
-
-/// A value readout of fixed width and line height: the number, and while `busy` (after the delay)
-/// a spinner, end-aligned in the same box, fading in as the number fades out.
-pub fn value_readout(
-    value: impl Fn() -> String + 'static,
-    busy: impl Fn() -> bool + Copy + 'static,
-    label: impl Fn() -> SharedString + Copy + 'static,
-) -> View {
-    let spin = fade(busy, 1.0, 0.0);
-    let number = fade(busy, 0.0, 1.0);
-    view()
-        .w(px(VALUE_W))
-        .child(
-            text(value)
-                .w_full()
-                .text_size(tokens::caption_size())
-                .tabular_nums()
-                .text_right()
-                .text_color(move || theme().muted_foreground)
-                .bind_opacity(&number),
-        )
-        .child(
-            view()
-                .absolute()
-                .inset_0()
-                .flex_row()
-                .items_center()
-                .justify_end()
-                .pointer_events(PointerEvents::None)
-                .bind_opacity(&spin)
-                .child(spinner_when(busy, label)),
-        )
 }
