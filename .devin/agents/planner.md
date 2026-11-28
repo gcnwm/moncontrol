@@ -1,7 +1,7 @@
 ---
 name: planner
 description: Plans one GitHub issue for moncontrol. Read-only; returns a concrete implementation plan, test list and hardware-test checklist.
-model: gemini-4-carbon-medium
+model: gemini-4-neon-xhigh
 allowed-tools:
   - read
   - grep

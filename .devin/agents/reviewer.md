@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Reviews the uncommitted diff (or a PR's review comments) for moncontrol and decides which findings are worth fixing. Read-only.
-model: claude-opus-5-5-high
+model: claude-fable-5-2-high
 allowed-tools:
   - read
   - grep
