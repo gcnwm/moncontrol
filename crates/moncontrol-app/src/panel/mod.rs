@@ -51,7 +51,7 @@ pub fn tray_panel() -> impl IntoElement {
                 }))
                 .child(footer()),
         )
-        .child(ui::toast_host())
+        .child(ui::toast_host(ui::ToastHost::Panel))
 }
 
 fn current_window_handle() -> Option<nsh_core::element::desktop::WindowRef> {

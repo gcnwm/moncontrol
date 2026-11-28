@@ -18,6 +18,25 @@ pub fn row(
     description: Option<Box<dyn Fn() -> SharedString>>,
     trailing: impl IntoElement,
 ) -> View {
+    row_with_error(level, leading, label, description, None, trailing)
+}
+
+/// [`row`] with an optional error line: while it returns `Some`, the row's description line
+/// shows it in the danger color (role Alert) instead of the description; it expands the row
+/// (`BASE`) and fades in (`FAST`).
+pub fn row_with_error(
+    level: u8,
+    leading: Option<IconName>,
+    label: impl Fn() -> SharedString + 'static,
+    description: Option<Box<dyn Fn() -> SharedString>>,
+    error: Option<Box<dyn Fn() -> Option<SharedString>>>,
+    trailing: impl IntoElement,
+) -> View {
+    let error: Option<std::rc::Rc<dyn Fn() -> Option<SharedString>>> = error.map(Into::into);
+    let has_error = {
+        let error = error.clone();
+        move || error.as_ref().is_some_and(|e| e().is_some())
+    };
     view()
         .flex_row()
         .items_center()
@@ -36,9 +55,20 @@ pub fn row(
                     // An empty description takes no line.
                     let d = std::rc::Rc::new(d);
                     let shown = d.clone();
-                    when(move || !shown().is_empty(), move || {
+                    when(move || !has_error() && !shown().is_empty(), move || {
                         let d = d.clone();
                         text(move || d()).text_size(tokens::caption_size()).text_color(move || theme().muted_foreground)
+                    })
+                }))
+                .child(error.map(|e| {
+                    let shown = e.clone();
+                    when(move || shown().is_some(), move || {
+                        motion::glide();
+                        let enter = motion().entering(motion::fade_in(FAST));
+                        let e = e.clone();
+                        view().role(AccessibilityRole::Alert).bind_motion(&enter).child(
+                            text(move || e().unwrap_or_default()).text_size(tokens::caption_size()).text_color(tokens::danger),
+                        )
                     })
                 })),
         )
@@ -121,20 +151,44 @@ pub fn skeleton(width: f32, height: f32) -> View {
         .accessibility_elements_hidden(true)
 }
 
+fn spin(turn: &AnimatedValue) {
+    turn.keyframes([Keyframe::new(0.0), Keyframe::new(360.0)], KeyframeTiming::new(800.0).easing(Easing::Linear).infinite());
+}
+
 /// A small spinner: a ring with one bright arc, rotating; static under reduced motion.
 pub fn spinner() -> View {
     let turn = animated_value(0.0);
     if !motion::reduced() {
-        turn.keyframes([Keyframe::new(0.0), Keyframe::new(360.0)], KeyframeTiming::new(800.0).easing(Easing::Linear).infinite());
+        spin(&turn);
     }
+    ring(&turn).role(AccessibilityRole::Progressbar)
+}
+
+/// A spinner slot that turns only while `active` (a hidden spinner costs no frames) and is named
+/// `label` for screen readers while it does. The ring stops turning where it is when `active`
+/// ends, so it can fade out.
+pub fn spinner_when(active: impl Fn() -> bool + Copy + 'static, label: impl Fn() -> SharedString + Copy + 'static) -> View {
+    let turn = animated_value(0.0);
+    effect(move || {
+        if active() && !motion::reduced() {
+            spin(&turn);
+        } else {
+            turn.stop();
+        }
+    });
+    view().size(px(ICON_SM)).child(ring(&turn).accessibility_elements_hidden(true)).child(when(active, move || {
+        view().absolute().inset_0().role(AccessibilityRole::Progressbar).label(label)
+    }))
+}
+
+fn ring(turn: &AnimatedValue) -> View {
     view()
         .size(px(ICON_SM))
         .rounded_full()
         .border_2()
         .border_color(move || theme().muted)
         .border_t_color(move || theme().muted_foreground)
-        .bind_rotate(&turn)
-        .role(AccessibilityRole::Progressbar)
+        .bind_rotate(turn)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

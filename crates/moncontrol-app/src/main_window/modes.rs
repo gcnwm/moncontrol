@@ -653,7 +653,7 @@ fn mode_strip(model: ModelId) -> AnyElement {
                         },
                     )),
                 )
-                .child(when(move || s.writing() == Some("mode"), ui::spinner)),
+                .child(ui::spinner_slot(move || s.writing() == Some("mode"), crate::controls::communicating)),
         )
         .child(ui::group_footer(|| t(Key::FooterProfiles).into()))
         .test_id("mode-strip")

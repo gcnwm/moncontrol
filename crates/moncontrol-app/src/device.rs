@@ -379,12 +379,29 @@ pub fn backend() -> Arc<dyn DeviceBackend> {
     .clone()
 }
 
+/// What the debug demo monitor adds to its write path (`MONCONTROL_DEMO_LATENCY_MS`,
+/// `MONCONTROL_DEMO_FAIL_WRITES`), for the component gallery to say; `None` otherwise and in
+/// release builds.
+pub fn demo_write_feedback() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        demo::DemoBackend::write_feedback()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
 /// Debug builds only: a monitor in memory for screenshots and design review without the
 /// hardware, started from a captured state given at run time —
 /// `MONCONTROL_DEMO_SNAPSHOT=<dir>/x24-presence-all-restored` reads `<…>-values.txt` and
 /// `<…>-status.txt` (the `RX=` lines of `research/snapshots/`); `MONCONTROL_DEMO_HDR=1` shows it
 /// with HDR on. Writes are planned by the protocol exactly as on the device and their expected
-/// values become the new state. Release builds never read these variables.
+/// values become the new state. `MONCONTROL_DEMO_LATENCY_MS=<n>` makes every read, write and mode
+/// switch take n ms (to see the write feedback); `MONCONTROL_DEMO_FAIL_WRITES=1` makes every
+/// write and mode switch fail after that latency, state unchanged. Release builds never read
+/// these variables.
 #[cfg(debug_assertions)]
 mod demo {
     use super::*;
@@ -393,6 +410,8 @@ mod demo {
     pub struct DemoBackend {
         state: Mutex<(Vec<u8>, Vec<u8>)>,
         hdr: bool,
+        latency: std::time::Duration,
+        fail_writes: bool,
     }
 
     fn report(path: &str) -> Option<Vec<u8>> {
@@ -408,8 +427,36 @@ mod demo {
             let values = report(&format!("{base}-values.txt"))?;
             let status = report(&format!("{base}-status.txt"))?;
             let hdr = std::env::var("MONCONTROL_DEMO_HDR").is_ok_and(|v| v == "1");
-            log::warn!("demo monitor from {base} (hdr: {hdr}); no hardware is used");
-            Some(Self { state: Mutex::new((values, status)), hdr })
+            let latency_ms = std::env::var("MONCONTROL_DEMO_LATENCY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            let fail_writes = std::env::var("MONCONTROL_DEMO_FAIL_WRITES").is_ok_and(|v| v == "1");
+            log::warn!("demo monitor from {base} (hdr: {hdr}, latency: {latency_ms} ms, fail writes: {fail_writes}); no hardware is used");
+            Some(Self { state: Mutex::new((values, status)), hdr, latency: std::time::Duration::from_millis(latency_ms), fail_writes })
+        }
+
+        pub fn write_feedback() -> Option<String> {
+            let demo = Self::from_env()?;
+            let mut notes = Vec::new();
+            if !demo.latency.is_zero() {
+                notes.push(format!("calls take {} ms", demo.latency.as_millis()));
+            }
+            if demo.fail_writes {
+                notes.push("writes fail".to_string());
+            }
+            (!notes.is_empty()).then(|| format!("Demo monitor: {}", notes.join(", ")))
+        }
+
+        fn wait(&self) {
+            if !self.latency.is_zero() {
+                std::thread::sleep(self.latency);
+            }
+        }
+
+        fn write_gate(&self) -> Result<(), DeviceError> {
+            self.wait();
+            if self.fail_writes {
+                return Err(DeviceError::Hid("demo: write failed (MONCONTROL_DEMO_FAIL_WRITES)".into()));
+            }
+            Ok(())
         }
 
         fn snapshot(&self) -> DeviceRead {
@@ -440,13 +487,16 @@ mod demo {
 
     impl DeviceBackend for DemoBackend {
         fn read(&self) -> Result<DeviceRead, DeviceError> {
+            self.wait();
             Ok(self.snapshot())
         }
         fn set(&self, _: Option<&DeviceTarget>, id: &str, value: i32, confirm: bool) -> Result<WriteOutcome, DeviceError> {
+            self.write_gate()?;
             let (v, s) = self.state.lock().expect("demo state").clone();
             Ok(self.apply(ModelId::Mpg322urQdOledX24.plan_set(&v, &s, self.ctx(), id, value, confirm)?))
         }
         fn switch_mode(&self, _: Option<&DeviceTarget>, profile: &ModeProfile, confirm: bool) -> Result<WriteOutcome, DeviceError> {
+            self.write_gate()?;
             let (v, s) = self.state.lock().expect("demo state").clone();
             Ok(self.apply(ModelId::Mpg322urQdOledX24.plan_switch_mode(&v, &s, self.ctx(), profile, confirm)?))
         }
@@ -479,7 +529,7 @@ mod demo {
 
         #[test]
         fn the_demo_monitor_is_never_backed_up() {
-            let demo = DemoBackend { state: Mutex::new((Vec::new(), Vec::new())), hdr: false };
+            let demo = DemoBackend { state: Mutex::new((Vec::new(), Vec::new())), hdr: false, latency: Default::default(), fail_writes: false };
             assert!(!demo.backs_up_profiles());
         }
     }

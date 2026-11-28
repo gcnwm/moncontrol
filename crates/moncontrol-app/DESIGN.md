@@ -76,7 +76,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | Control / container radius | 6 / 10 | 4 / 8 | 6 / 10 |
 | Accent (`accent-mac`, `accent-fluent`, `primary`) | `#007AFF` / `#0A84FF` | `#005FB8` / `#60CDFF` | theme `primary` |
 | Focus ring | 3pt accent halo outside the border | 2pt `focus-outer` + 1pt `focus-inner` (Fluent double stroke) | 2pt `ring` |
-| Switch (track, thumb) | 36 × 20, 16 | 40 × 20, 12, outlined off track; off thumb takes the secondary text color | 42 × 24, 20 |
+| Switch (track, thumb) | 54 × 24, 32 × 20 capsule, inset 2 (travel 18); filled off track `switch-off-mac`, thumb with two soft shadows | 40 × 20, 12 round (14 hover, 17 × 14 pressed), inset 4 (travel 20); outlined off track `switch-stroke-fluent`, off knob `switch-thumb-off-fluent` | 42 × 24, 20 |
 | Slider thumb | 16 white knob, hairline, shadow | 20 ring around a 12 accent dot | 16 white knob |
 | Main window | transparent, `Backdrop::Window`, hidden 40pt title bar | Mica (`Backdrop::Window`), hidden title bar, system caption buttons | system title bar, opaque |
 | Sidebar | NSVisualEffectView `Sidebar`, follows window activation | Mica shows through | opaque `sidebar` |
@@ -94,12 +94,45 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 - `control-thumb` stays white in both appearances; `control-border`, `selected-control` and
   `switch-off` separate control parts from the window background.
 
-### NSSwitch spike (NSH 0.5.1)
+### Switch
 
-A native `NSSwitch` can be registered as a native component, but `toggle_switch` returns
-`nsh_base::SwitchElement`, whose root owns accessibility, focus and keyboard activation; embedding a
-native switch would create two focus owners, and no registered-component availability query lets
-headless tests select the drawn fallback. Every platform keeps the drawn, semantic switch.
+NSH 0.7.2 registers its native `nsh/switch` only on iOS and Android, so desktop keeps the drawn
+switch (`ui::toggle_switch` on `nsh_base::Switch`, which owns accessibility, focus and keyboard
+activation; a native `NSSwitch` embedded in it would be a second focus owner), retuned to each
+platform's metrics below. `ui::toggle_switch_with` takes `slow`: while true the thumb and track move
+in `BASE` (a write that failed, the value returning), else in the platform's own duration.
+
+### Switch metrics (2026-11-28)
+
+Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − thumb − 2 × inset):
+
+| | Track | Thumb | Inset | Travel | Colors |
+|---|---|---|---|---|---|
+| macOS | 54 × 24, full radius | 32 × 20 capsule (radius 10) | 2 | 18 | off `switch-off-mac` (light black 9.8%, dark white 9.8%); on `accent-mac`; thumb `control-thumb` with shadows (0, 3) blur 12 and (0, 1) blur 2, each 10% black |
+| Windows | 40 × 20, radius 10 | 12 round; 14 × 14 on hover; 17 × 14 pressed | 4 | 20 | off: 1pt stroke `switch-stroke-fluent`, fill `switch-off-fluent`, knob `switch-thumb-off-fluent`; on: fill and stroke `accent-fluent`, knob `accent-fluent-foreground`; color changes in `CONTROL_FASTER` 83 ms, the knob slides in `FAST` |
+| Linux | 42 × 24 | 20 | 2 | 20 | off `switch-off`; on `primary` (unchanged) |
+
+- **macOS** — measured on this host, macOS 27.2.1 (build 26B8132); the task asked for macOS 26, and
+  this is the same Liquid Glass control generation, not witnessed on 26. Method: a layer-tree dump of
+  AppKit's `NSSwitch` (`.regular`) in an offscreen window: frame 54 × 24 for every `controlSize`;
+  track layer radius 12, off fill black 9.8% (light) / white 9.8% (dark); thumb layers 32 × 20,
+  radius 10, at x 2 (off) / 20 (on), white, shadows (0, 3) blur 12 10% black and (0, 1) blur 2 10%
+  black. The window couldn't become key, and AppKit draws the inactive on-state without the accent
+  (an extra 4.7% layer), so the on fill is `controlAccentColor` (measured `#007AFF` light; dark
+  `#0A84FF` kept from the existing tokens). On / off motion was not measured (the switch is a
+  SwiftUI-hosted control; its animation isn't readable from a non-key offscreen window): kept `FAST`
+  ease-in-out.
+- **Windows** — microsoft-ui-xaml `main`,
+  [`ToggleSwitch_themeresources.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/main/controls/dev/CommonStyles/ToggleSwitch_themeresources.xaml)
+  (OuterBorder 40 × 20, knob 12 / hover 14 / pressed 17 × 14, `KnobTranslateTransform` X = 20, brush
+  keys ToggleSwitchFillOff = ControlAltFillColorSecondary, StrokeOff = ControlStrongStrokeColorDefault,
+  KnobFillOff = TextFillColorSecondary, FillOn = AccentFillColorDefault, KnobFillOn =
+  TextOnAccentFillColorPrimary; color and size changes over ControlFasterAnimationDuration) and
+  [`Common_themeresources_any.xaml`](https://github.com/microsoft/microsoft-ui-xaml/blob/main/controls/dev/CommonStyles/Common_themeresources_any.xaml)
+  (the color values; ControlFasterAnimationDuration 0.083 s, ControlFastOutSlowInKeySpline 0, 0, 0, 1).
+  The knob slides in `FAST` (Fluent uses RepositionThemeAnimation, system timing, not in XAML). NSH's
+  switch changes a part's size at once (a width does not transition), so the knob's grow on hover and
+  press jumps rather than animating. A part has one transition duration, so the knob's own color change runs at `FAST` with its slide; only the track recolors in 83 ms. Not seen on a Windows host.
 
 ## Layout
 
@@ -125,8 +158,11 @@ headless tests select the drawn fallback. Every platform keeps the drawn, semant
   clear of the caption buttons. They cross-fade with the page title.
 - **Form group:** title → card `S2`; card → footer `S1`; group → group `S6`. Rows: min height
   `ROW`, `S3` horizontal / `S1` vertical padding; separators drawn once by the card, inset by `S3`.
-- **Row lanes:** icon slot · label + description (`flex-1`, `min-w-0`, two lines) · spinner slot ·
-  control lane (≤ 280; sliders `SLIDER_W`, value `VALUE_W`, tabular, end-aligned).
+- **Row lanes:** icon slot · label + description (`flex-1`, `min-w-0`, two lines) · control lane
+  (≤ 280; sliders `SLIDER_W`, value readout `VALUE_W`, tabular, end-aligned). The write spinner takes
+  no lane: on a slider it stacks with the number in the value readout, elsewhere it is an overlay
+  just before the control (`ui::busy_overlay`, `S2` gap, vertically centered), so a write never
+  moves the control or the label.
 - **Control by domain** (`controls::control`): Bool → switch; Enum ≤ 3 short options →
   segmented (falls back to a select when it does not fit); other Enum → select; Range / Position /
   Color → slider + value. Crosshair icon → `icon_choice`; timer slot durations → `number_field`.
@@ -147,8 +183,10 @@ headless tests select the drawn fallback. Every platform keeps the drawn, semant
 | Custom-only field (custom RGB, X/Y) | Appears when its selector is Custom (glide + fade) |
 | Read-only (catalog `Blocked`) | Muted value; "Change this on the monitor." + the catalog's risk note |
 | Cleaning | Writes disabled, countdown line, "Screen is back" button |
-| Writing | Spinner at the row's end |
-| Verification mismatch | Danger toast |
+| Writing | The control shows the value just asked for (`Store::shown_value`; device truth stays in `value` for gates and availability) and a spinner appears after 150 ms: in the slider's value readout (the number fades out, the spinner in) or as an overlay before the control. No layout shift, neighbours stay usable. Ends when the verified read-back arrives (same update) |
+| Write failed (error, refused, mismatch) | The value returns (`BASE`), the row's description line becomes the error in danger color (role Alert; "Couldn't change this. {reason}", or the mismatch text), and the danger toast shows only in the tray panel (its fixed-height rows have no room for the line); the main window does not repeat the row's error as a toast. The row error clears when the row's next write starts. A user cancel and the app-wide write block leave no row error |
+| Busy | "Talking to the monitor…" toast only for a second action while a write (or a mode switch) is in flight; the action is dropped. A write requested during a background read (refresh, update re-read, tick) waits for its turn silently, showing the asked value and spinner |
+| Verification mismatch | The row error; the danger toast only in the tray panel |
 | Capability not supported by the model | The control is hidden |
 | Panel Protect reminder due | Banners on Overview & tray ("Review reminder") + session-scoped OS notification opening the native decision dialog (explicit `Run Panel Protect`, optional `Later`, explicit `Cancel`; native `Dismiss` bound to Escape with zero HID writes) |
 | Optional CLI install (Preferences) | Install status, target path, `PATH` tip, conflict banner, Install / Uninstall |
@@ -189,16 +227,16 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | Screen | Change | Motion | Reduced motion |
 |---|---|---|---|
 | All | Button / icon button hover, press | Wash `INSTANT` ease-out; press scales to 0.97 (icon 0.95), `FAST` soft settle | Wash kept, no scale |
-| All | Switch | Thumb slides, track recolors, `FAST` | Instant |
+| All | Switch | macOS and Linux: thumb slides, track recolors, `FAST` ease-in-out. Windows: track and knob colors `CONTROL_FASTER` 83 ms ease-out, knob slides `FAST`; knob grows 12 → 14 hover, 17 × 14 pressed (at once). A value returning after a failed write uses `BASE` | Instant |
 | All | Segmented / icon choice | One selection block slides, `BASE` ease-in-out | Instant |
 | All | Select / menu opens | Grows from the trigger sliding 8pt, `SLOW`; closes `BASE` | Fade, `INSTANT` |
 | All | Dragging a slider | None (value changes many times a second) | Same |
-| All | Write → done | Row-end spinner fades in after 150 ms, `FAST`; fades out | Spinner static |
-| All | Write failed, thumb returns | Thumb moves back, `BASE` ease-in-out | Jumps back |
+| All | Write → done | The control shows the asked value at once. Slider: after 150 ms the readout's number fades out and the spinner fades in (`FAST`), both back when the read-back lands. Others: an overlay spinner before the control fades in after 150 ms, `FAST`, and out `FAST` (a write shorter than 150 ms shows no spinner). Nothing shifts | Spinner static, no fades |
+| All | Write failed | The value returns with `BASE` ease-in-out (slider thumb, segmented block, switch via `slow`; select, icon choice and the readout number have no motion and change at once); the row's error line expands (`LayoutAnimation` `BASE`) and fades in `FAST`; the danger toast as below | Jumps back, error appears at once |
 | All | Gated row enables / disables | Opacity and color transition, `FAST` | Instant |
 | All | Custom-only field appears / leaves | `LayoutAnimation` `BASE` + fade in `FAST` | Instant |
 | All | Banner (HDR, error, cleaning, reminder) appears | `LayoutAnimation` expands, fades in `FAST` | Appears at once |
-| All | Toast | Rises 8pt and fades in, `SLOW`; leaves `BASE`. Hugs its text (≤ `TOAST_MAX_W` 420), centered at the bottom of the content pane (the main window) | Fade, `INSTANT` |
+| All | Toast ("Talking to the monitor…" only for a second action during a write) | Rises 8pt and fades in, `SLOW`; leaves `BASE`. Hugs its text (≤ `TOAST_MAX_W` 420), centered at the bottom of the content pane (the main window) | Fade, `INSTANT` |
 | All | Switch disclosure: children appear / leave with their switch | `Collapsible` reveal: the clipped height springs open and shut (response `BASE`, critically damped); what follows moves with it; content leaves once closed | Instant |
 | All | Disclosure opened / closed by the user | Same reveal; the chevron turns right → down, `BASE` ease-in-out; the header (a group title, no fill at rest) washes faintly on hover, `INSTANT` | Instant |
 | All | Tab strip selection moves (once the device reports the new value) | One selection block slides to the tab (`View::follow`, `BASE` ease-in-out); the row scrolls the selected tab into view, animated | Instant; scroll jumps |
@@ -210,7 +248,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | Main | Page changes (siblings) | Content cross-fades, `FAST`; title in the bar swaps by fading, `FAST` | Instant |
 | Main | Timer duration labels change | New label fades in rising 4pt, `BASE` | Replaced in place |
 | Main | Edit durations dialog | Rises 10pt from 0.97 while the scrim fades, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
-| Main | Mode switching (tab pressed) | The switch's native confirmation; a spinner at the strip's end while it writes; the selection block slides to the new mode once the monitor reports it, `BASE` ease-in-out | Spinner static; block jumps |
+| Main | Mode switching (tab pressed) | The switch's native confirmation; an overlay spinner before the strip fades in after 150 ms, `FAST`; the selection block slides to the new mode once the monitor reports it, `BASE` ease-in-out | Spinner static; block jumps |
 | Main | Modes page: a mode's hidden settings leave / return as the mode changes | Rows come and go with the read (no motion: they change with the whole page's data) | Same |
 | Overview / AI Navigator | Switch disclosure children appear / leave | `Collapsible` reveal (see All) | Instant |
 | Main | Import / backup / restore preview list | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |

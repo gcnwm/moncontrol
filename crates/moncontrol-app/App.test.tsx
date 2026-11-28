@@ -1,8 +1,9 @@
 // Screenshots of the running app on a real desktop, for the design review (DESIGN.md):
 //   nsh test --target macos
 // Pictures land in .nsh/out/<platform>-<locale>-<scheme>-<width>/<page>.png. Storage starts empty,
-// so this is a first launch: the main window shows itself. The run only navigates and scrolls;
-// it never presses a setting or maintenance control.
+// so this is a first launch: the main window shows itself. The page matrix only navigates and
+// scrolls; it never presses a setting or maintenance control. The write-feedback test (below) does
+// press settings, on the in-memory demo monitor only, and runs only with MONCONTROL_DEMO_LATENCY_MS.
 //
 // A screenshot that cannot be taken fails the test: a missing picture is not a pass. Platforms
 // whose window materials this host cannot draw are skipped with the reason, never faked.
@@ -98,7 +99,62 @@ for (const shot of matrix) {
     expect(app.texts().length).toBeGreaterThan(0);
   }, 240000);
 }
-
-// Windows' Mica, Acrylic and caption buttons need a Windows host: this file only runs them there.
 test.skip("pages windows (needs a Windows host: Mica, Acrylic and caption buttons are drawn by Windows)", () => {});
 test.skip("pages linux (needs a Linux desktop: GTK chrome and a tray-less session)", () => {});
+
+// Write feedback (DESIGN.md, "States"): presses a switch (General) and a slider (Modes) on the demo
+// monitor and captures mid-write, after the write, and after a failure. The test runtime cannot read
+// the environment, so the app says what it runs against: the debug component gallery shows
+// "Demo monitor: calls take N ms[, writes fail]" only when MONCONTROL_DEMO_SNAPSHOT is set with
+// MONCONTROL_DEMO_LATENCY_MS and/or MONCONTROL_DEMO_FAIL_WRITES. Without that line the test presses
+// nothing and ends at once (real hardware is never written).
+//   MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-presence-all-restored \
+//   MONCONTROL_DEMO_LATENCY_MS=3000 [MONCONTROL_DEMO_FAIL_WRITES=1] nsh test --target macos --filter write-feedback
+// Pictures land in .nsh/out/write-feedback-<ok|failed>-<scheme>/ (create the folders first).
+for (const scheme of ["light", "dark"] as const) {
+  const run = hostPlatform() === "macos" ? test : test.skip;
+  run(`write-feedback ${scheme} (needs the demo monitor with latency; ends at once without it)`, async () => {
+    const app = await open(".", { platform: "macos", colorScheme: scheme, locale: "en-US", width: 960, height: 680 });
+    await app.setViewport(960, 680);
+    await app.waitFor("id:nav-dashboard");
+    await app.press("id:nav-gallery");
+    await app.waitFor("text:IconButton");
+    if (!app.shows("id:demo-write-feedback")) {
+      console.log("write-feedback: not a demo monitor with latency (set MONCONTROL_DEMO_SNAPSHOT and MONCONTROL_DEMO_LATENCY_MS); nothing pressed");
+      return;
+    }
+    const note = app.texts().find((t) => t.startsWith("Demo monitor:")) ?? "";
+    const latency = Number(/(\d+) ms/.exec(note)?.[1] ?? 0);
+    const name = `write-feedback-${note.includes("writes fail") ? "failed" : "ok"}-${scheme}`;
+    const shoot = (file: string) => capture(app, `.nsh/out/${name}/${file}.png`);
+    const settle = latency + 600;
+    // The switch: General's LED.
+    await app.press("id:nav-general");
+    await app.waitFor("id:power_led >> role:switch");
+    await app.hover("id:page-scroll");
+    await app.wait(400);
+    await shoot("switch-0-idle");
+    await app.press("id:power_led >> role:switch");
+    await app.wait(400);
+    await shoot("switch-1-writing-400ms");
+    await app.wait(settle);
+    await shoot("switch-2-after");
+    await app.wait(1500);
+    await shoot("switch-3-after-1500ms");
+    // The slider: Modes' brightness.
+    await app.press("id:nav-modes");
+    await app.waitFor("id:brightness >> role:adjustable");
+    await app.hover("id:page-scroll");
+    await app.wait(400);
+    await shoot("slider-0-idle");
+    await app.press("id:brightness >> role:adjustable", { position: { x: 40, y: 8 } });
+    await app.wait(400);
+    await shoot("slider-1-writing-400ms");
+    await app.wait(settle);
+    await shoot("slider-2-after");
+    await app.wait(1500);
+    await shoot("slider-3-after-1500ms");
+  }, 240000);
+}
+
+// Windows' Mica, Acrylic and caption buttons need a Windows host: this file only runs them there.

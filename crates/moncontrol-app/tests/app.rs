@@ -122,6 +122,8 @@ struct FakeBackend {
     emit_updates: AtomicBool,
     /// A gate the next `set` waits in.
     set_gate: Mutex<Option<Arc<Gate>>>,
+    /// Every `read` and `set` in order ("read", "set", "set-confirmed").
+    calls: Mutex<Vec<&'static str>>,
 }
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
@@ -159,6 +161,7 @@ impl FakeBackend {
             identity: Mutex::new(("/fake/x24-0".into(), Some("SN001".into()))),
             emit_updates: AtomicBool::new(false),
             set_gate: Mutex::new(None),
+            calls: Mutex::new(Vec::new()),
         }
     }
     fn set_hdr(&self, on: bool) {
@@ -251,6 +254,7 @@ impl FakeBackend {
 
 impl DeviceBackend for FakeBackend {
     fn read(&self) -> Result<DeviceRead, DeviceError> {
+        self.calls.lock().unwrap().push("read");
         let gate = self.read_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.wait_inside();
@@ -268,6 +272,7 @@ impl DeviceBackend for FakeBackend {
         confirm: bool,
     ) -> Result<WriteOutcome, DeviceError> {
         self.write_targets.lock().unwrap().push(target.cloned());
+        self.calls.lock().unwrap().push(if confirm { "set-confirmed" } else { "set" });
         if let Some(e) = self.set_error_once.lock().unwrap().take() {
             return Err(e);
         }
@@ -1208,8 +1213,9 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
     assert_eq!(backend.write_count(), writes_before + 1);
 
     // Calling store.set_setting("multi_icon_level", 1) while multi_icon_detection == 0 performs zero device writes.
+    // (Its refusal lands on the row, which is hidden here; the main window adds no toast for it.)
     app.press("id:probe-set-multi-icon-level-1")?;
-    app.wait_for("text:“Multi Icon: Reducing Level” is not available right now")?;
+    app.idle(Duration::from_millis(300))?;
     assert_eq!(backend.write_count(), writes_before + 1);
     assert_eq!(backend.written_offsets(), vec![vec![178]]);
 
@@ -2315,6 +2321,7 @@ fn ModeSyncProbe() -> impl nsh_core::prelude::IntoElement {
         .child(probe("probe-refresh", Box::new(move || s.refresh())))
         .child(probe("probe-switch-eco", Box::new(move || s.switch_mode("eco"))))
         .child(probe("probe-clean", Box::new(move || s.start_cleaning())))
+        .child(probe("probe-set-red-200", Box::new(move || s.set_setting("crosshair_r", 200))))
         .child(probe("probe-set-brightness", Box::new(move || s.set_setting("brightness", 50))))
         .child(probe(
             // Two commits of the crosshair color field: from white to (10, 100, 200), then, from
@@ -3155,7 +3162,7 @@ fn Phase1Harness() -> impl nsh_core::prelude::IntoElement {
             || moncontrol_app::controls::color_setting(["crosshair_r", "crosshair_g", "crosshair_b"], || "Crosshair color".into()),
         ))
         .child(moncontrol_app::controls::disclosure("phase1_group", || "Persisted group".into(), false, text("Inside the group").test_id("phase1-inside")))
-        .child(moncontrol_app::ui::toast_host())
+        .child(moncontrol_app::ui::toast_host(moncontrol_app::ui::ToastHost::Main))
 }
 
 /// A switch disclosure's rows leave while its switch is off and come back when it is on; a user
@@ -3499,5 +3506,303 @@ fn phase2_mode_tab_press_switches_after_the_confirmation() -> Result<(), String>
     wait_selected(&mut app, "rts")?;
     assert_eq!(backend.write_count(), before + 1, "one confirmed switch");
     backend.set_raw_value_byte(71, 0x30 + 1);
+    Ok(())
+}
+
+// ---- UI round 2, Phase 3: write feedback (optimistic value, row error, busy rule, no layout shift).
+
+const COMMUNICATING: &str = "Talking to the monitor…";
+
+fn general_page() -> Result<Headless, String> {
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-general")?;
+    app.wait_for("id:power_led >> role:switch")?;
+    app.wait_for("id:hdmi_cec >> role:switch")?;
+    Ok(app)
+}
+
+fn switch_checked(app: &Headless, row: &str) -> Option<nsh_core::Checked> {
+    app.screen().accessibility_state(&format!("id:{row} >> role:switch")).ok().and_then(|a| a.checked)
+}
+
+fn checked_of(on: bool) -> Option<nsh_core::Checked> {
+    Some(if on { nsh_core::Checked::True } else { nsh_core::Checked::False })
+}
+
+/// The monitor's own value of setting `id`.
+fn device_value(backend: &FakeBackend, id: &str) -> i32 {
+    let r = backend.snapshot();
+    MODEL.snapshot(&r.values, &r.status).unwrap().settings.iter().find(|v| v.id == id).unwrap().value
+}
+
+#[test]
+fn phase3_a_switch_shows_the_asked_value_while_its_write_is_in_flight() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = general_page()?;
+    let old = device_value(&backend, "power_led");
+    let want_on = old == 0;
+    assert_eq!(switch_checked(&app, "power_led"), checked_of(!want_on));
+
+    let gate = Arc::new(Gate::new());
+    *backend.set_gate.lock().unwrap() = Some(gate.clone());
+    app.press("id:power_led >> role:switch")?;
+    assert!(gate.wait_until_entered(Duration::from_secs(3)), "the write is under way");
+    app.wait_until("the switch shows the asked value", Duration::from_secs(3), |sc| {
+        sc.accessibility_state("id:power_led >> role:switch").ok().and_then(|a| a.checked) == checked_of(want_on)
+    })?;
+    assert_eq!(device_value(&backend, "power_led"), old, "the device value is still the old one");
+
+    gate.release();
+    app.wait_until("the read-back", Duration::from_secs(3), |_| device_value(&backend, "power_led") == i32::from(want_on))?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(switch_checked(&app, "power_led"), checked_of(want_on));
+    assert_eq!(app.screen().count("id:power_led >> role:progressbar")?, 0);
+    Ok(())
+}
+
+#[test]
+fn phase3_a_failed_write_returns_the_value_and_says_so_on_the_row_only() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = general_page()?;
+    let old = device_value(&backend, "power_led");
+    *backend.set_error_once.lock().unwrap() = Some(DeviceError::Hid("boom".into()));
+    app.press("id:power_led >> role:switch")?;
+    app.wait_for("id:power_led >> text:Couldn't change this. boom")?;
+    assert_eq!(app.screen().count("id:hdmi_cec >> text:Couldn't change this. boom")?, 0, "the error belongs to its row");
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(device_value(&backend, "power_led"), old);
+    assert_eq!(switch_checked(&app, "power_led"), checked_of(old == 1), "the control returned to the device value");
+    assert_eq!(app.screen().count("id:power_led >> role:progressbar")?, 0);
+    // The main window does not repeat the row's error as a toast (the tray panel would show it).
+    assert_eq!(app.screen().count("id:main-toasts >> id:toast")?, 0, "no duplicate toast: {}", shot(&app));
+
+    // The next write of the row clears the error.
+    app.press("id:power_led >> role:switch")?;
+    app.wait_until("the write went through", Duration::from_secs(3), |_| device_value(&backend, "power_led") != old)?;
+    app.wait_for_gone("id:power_led >> text:Couldn't change this. boom", Duration::from_secs(3))?;
+    Ok(())
+}
+
+#[test]
+fn phase3_the_busy_toast_is_only_for_a_second_action_during_a_write() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = general_page()?;
+    let cec = device_value(&backend, "hdmi_cec");
+    let before = backend.write_count();
+    let gate = Arc::new(Gate::new());
+    *backend.set_gate.lock().unwrap() = Some(gate.clone());
+    app.press("id:power_led >> role:switch")?;
+    assert!(gate.wait_until_entered(Duration::from_secs(3)), "the write is under way");
+    app.press("id:hdmi_cec >> role:switch")?;
+    app.wait_for("id:main-toasts >> id:toast")?;
+    assert!(app.shows(COMMUNICATING), "{}", shot(&app));
+    assert_eq!(switch_checked(&app, "hdmi_cec"), checked_of(cec == 1), "the dropped request shows no asked value");
+    gate.release();
+    app.wait_until("the first write", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before + 1, "the second action was never sent");
+    assert_eq!(device_value(&backend, "hdmi_cec"), cec);
+    assert_eq!(switch_checked(&app, "hdmi_cec"), checked_of(cec == 1));
+    Ok(())
+}
+
+#[test]
+fn phase3_a_write_requested_during_a_read_waits_silently_and_is_then_sent() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = general_page()?;
+    let old = device_value(&backend, "power_led");
+    let want_on = old == 0;
+    let before = backend.write_count();
+
+    // A background re-read (the daemon reported a change) is in flight.
+    let gate = Arc::new(Gate::new());
+    *backend.read_gate.lock().unwrap() = Some(gate.clone());
+    backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
+    assert!(gate.wait_until_entered(Duration::from_secs(3)), "a read is in flight");
+    app.press("id:power_led >> role:switch")?;
+    app.idle(Duration::from_millis(400))?;
+    assert!(!app.shows(COMMUNICATING), "{}", shot(&app));
+    assert_eq!(switch_checked(&app, "power_led"), checked_of(want_on), "the asked value shows while it waits");
+    assert_eq!(app.screen().count("id:power_led >> role:progressbar")?, 1, "and the spinner");
+    assert_eq!(backend.write_count(), before, "nothing is sent during the read");
+
+    *backend.read_gate.lock().unwrap() = None;
+    gate.release();
+    app.wait_until("the write was sent and verified", Duration::from_secs(5), |_| device_value(&backend, "power_led") == i32::from(want_on))?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before + 1);
+    assert_eq!(switch_checked(&app, "power_led"), checked_of(want_on));
+    assert!(!app.shows(COMMUNICATING), "{}", shot(&app));
+    Ok(())
+}
+
+#[test]
+fn phase3_a_write_shifts_no_layout_and_leaves_neighbours_usable() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = general_page()?;
+    let metrics = |app: &Headless| -> Result<(f32, f32, f32), String> {
+        let row = app.screen().layout("id:power_led")?.ok_or("no row")?.bounds;
+        let control = app.screen().layout("id:power_led >> role:switch")?.ok_or("no switch")?.bounds;
+        Ok((row.size.height.0, control.origin.x.0, control.size.width.0))
+    };
+    let idle = metrics(&app)?;
+    let old = device_value(&backend, "power_led");
+
+    let gate = Arc::new(Gate::new());
+    *backend.set_gate.lock().unwrap() = Some(gate.clone());
+    app.press("id:power_led >> role:switch")?;
+    assert!(gate.wait_until_entered(Duration::from_secs(3)), "the write is under way");
+    // Past the spinner's 150 ms delay.
+    app.idle(Duration::from_millis(500))?;
+    assert_eq!(app.screen().count("id:power_led >> role:progressbar")?, 1, "the spinner is mounted");
+    let opacity = app.screen().view_style("id:power_led >> role:progressbar")?.ok_or("no spinner style")?.effective_opacity;
+    assert!(opacity > 0.99, "the spinner has faded in: {opacity}");
+    assert_eq!(metrics(&app)?, idle, "no shift while writing");
+    assert!(app.screen().enabled("id:hdmi_cec >> role:switch")?, "a neighbour stays usable");
+    assert!(app.screen().enabled("id:ultra_low_power >> role:switch")?, "a neighbour stays usable");
+
+    gate.release();
+    app.wait_until("the read-back", Duration::from_secs(3), |_| device_value(&backend, "power_led") != old)?;
+    app.idle(Duration::from_millis(500))?;
+    assert_eq!(app.screen().count("id:power_led >> role:progressbar")?, 0);
+    assert_eq!(metrics(&app)?, idle, "no shift after");
+    Ok(())
+}
+
+const TARGET_CHANGED: &str = "The monitor or its picture mode changed, so that change wasn't sent.";
+
+/// A re-read (the daemon reported a change) held in `gate` while the test acts.
+fn hold_a_read(backend: &FakeBackend) -> Result<Arc<Gate>, String> {
+    let gate = Arc::new(Gate::new());
+    *backend.read_gate.lock().unwrap() = Some(gate.clone());
+    backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
+    if gate.wait_until_entered(Duration::from_secs(3)) { Ok(gate) } else { Err("the read never started".into()) }
+}
+
+fn release_read(backend: &FakeBackend, gate: &Gate) {
+    *backend.read_gate.lock().unwrap() = None;
+    gate.release();
+}
+
+#[test]
+fn phase3_a_queued_write_is_not_sent_to_another_monitor() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = general_page()?;
+    let old = device_value(&backend, "power_led");
+    let (writes, targets) = (backend.write_count(), backend.write_targets().len());
+
+    let gate = hold_a_read(&backend)?;
+    app.press("id:power_led >> role:switch")?;
+    app.idle(Duration::from_millis(200))?;
+    *backend.identity.lock().unwrap() = ("/fake/x24-other".into(), Some("SN999".into()));
+    release_read(&backend, &gate);
+    app.wait_for("id:main-toasts >> id:toast")?;
+    app.idle(Duration::from_millis(400))?;
+    assert!(app.shows(TARGET_CHANGED), "{}", shot(&app));
+    assert_eq!(backend.write_count(), writes, "nothing was written");
+    assert_eq!(backend.write_targets().len(), targets, "nothing was dispatched to either monitor");
+    assert_eq!(device_value(&backend, "power_led"), old);
+    assert_eq!(switch_checked(&app, "power_led"), checked_of(old == 1), "the switch shows the device value");
+    Ok(())
+}
+
+#[test]
+fn phase3_a_queued_mode_scoped_write_is_not_sent_in_another_mode() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness")?;
+    let (writes, targets) = (backend.write_count(), backend.write_targets().len());
+    let user = backend.state.lock().unwrap().0[71];
+    let rts = 0x30 + 5;
+    assert_ne!(user, rts);
+
+    // Brightness (mode-scoped) is asked in User while a read is in flight; the read shows RTS.
+    let gate = hold_a_read(&backend)?;
+    let thumb = app.screen().press_target("role:adjustable[Brightness]")?.ok_or("no brightness thumb")?;
+    app.engine().control().dispatch_event(
+        thumb,
+        nsh_core::EventKind::AccessibilityAction,
+        nsh_core::EventPayload::Map(vec![("actionName", nsh_core::PayloadValue::Str("increment".into()))]),
+    );
+    app.idle(Duration::from_millis(200))?;
+    backend.set_raw_value_byte(71, rts);
+    release_read(&backend, &gate);
+    app.wait_for("id:main-toasts >> id:toast")?;
+    app.idle(Duration::from_millis(400))?;
+    assert!(app.shows(TARGET_CHANGED), "{}", shot(&app));
+    assert_eq!(backend.write_count(), writes, "brightness was not sent to RTS");
+    assert_eq!(backend.write_targets().len(), targets);
+
+    // A setting that is not mode-scoped, queued across the same kind of mode change, is sent.
+    app.press("id:nav-general")?;
+    app.wait_for("id:power_led >> role:switch")?;
+    let old = device_value(&backend, "power_led");
+    let gate = hold_a_read(&backend)?;
+    app.press("id:power_led >> role:switch")?;
+    app.idle(Duration::from_millis(200))?;
+    backend.set_raw_value_byte(71, user);
+    release_read(&backend, &gate);
+    app.wait_until("power_led written", Duration::from_secs(5), |_| device_value(&backend, "power_led") != old)?;
+    assert_eq!(backend.write_count(), writes + 1);
+    Ok(())
+}
+
+#[test]
+fn phase3_the_confirmed_send_follows_the_recheck_with_no_read_between() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-gaming")?;
+    app.wait_for("id:mprt >> role:switch")?;
+    // SLMB has a side effect (Adaptive-Sync turns off), so the write asks first.
+    app.answer_dialogs_myself();
+    app.press("id:mprt >> role:switch")?;
+    app.wait_until("the confirmation opened", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+
+    // The device changes behind the app's back (not the reviewed effect); the update is read.
+    backend.set_raw_value_byte(72, 0x30 + 42);
+    backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
+    app.idle(Duration::from_millis(300))?;
+
+    let gate = Arc::new(Gate::new());
+    *backend.set_gate.lock().unwrap() = Some(gate.clone());
+    backend.calls.lock().unwrap().clear();
+    let writes = backend.write_count();
+    app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
+    assert!(gate.wait_until_entered(Duration::from_secs(3)), "the recheck is being sent");
+    // A refresh is asked for while the recheck is in flight.
+    backend.push_event(DaemonEvent::DeviceUpdated(backend.daemon_read()));
+    app.idle(Duration::from_millis(200))?;
+    gate.release();
+    app.wait_until("the confirmed write", Duration::from_secs(5), |_| backend.write_count() > writes)?;
+    app.idle(Duration::from_millis(400))?;
+    let calls = backend.calls.lock().unwrap().clone();
+    assert_eq!(&calls[..2], ["set", "set-confirmed"], "no read between the recheck and the confirmed send: {calls:?}");
+    assert!(calls[2..].contains(&"read"), "the asked refresh runs after: {calls:?}");
+    Ok(())
+}
+
+#[test]
+fn phase3_only_the_newest_edit_of_a_setting_is_sent() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_probe(en_storage(None));
+    app.wait_for("id:probe-refresh")?;
+    app.idle(Duration::from_millis(300))?;
+    let writes = backend.write_count();
+
+    // Red is asked (200) while a read is in flight; a color commit then claims red (30) and blue.
+    let gate = hold_a_read(&backend)?;
+    app.press("id:probe-set-red-200")?;
+    app.press("id:probe-color-second")?;
+    app.idle(Duration::from_millis(200))?;
+    release_read(&backend, &gate);
+    app.wait_until("the color landed", Duration::from_secs(5), |_| {
+        let r = backend.snapshot();
+        let snap = MODEL.snapshot(&r.values, &r.status).unwrap();
+        ["crosshair_r", "crosshair_b"].map(|id| snap.settings.iter().find(|v| v.id == id).unwrap().value) == [30, 40]
+    })?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(device_value(&backend, "crosshair_r"), 30);
+    assert_eq!(backend.write_count(), writes + 2, "red once (the newer value) and blue: {:?}", backend.written_offsets());
     Ok(())
 }

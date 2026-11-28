@@ -242,13 +242,54 @@ pub fn skeleton() -> AdaptiveColor {
     named("skeleton")
 }
 
-/// Platform switch metrics: (track width, track height, thumb).
-pub fn switch_metrics() -> (f32, f32, f32) {
-    match os() {
-        Os::MacOs => (36.0, 20.0, 16.0),
-        Os::Windows => (40.0, 20.0, 12.0),
-        _ => (42.0, 24.0, 20.0),
+/// Platform switch metrics (DESIGN.md, "Switch metrics").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwitchMetrics {
+    pub track_w: f32,
+    pub track_h: f32,
+    pub thumb_w: f32,
+    pub thumb_h: f32,
+    pub inset: f32,
+}
+
+impl SwitchMetrics {
+    /// How far the thumb moves between off and on.
+    pub fn travel(&self) -> f32 {
+        self.track_w - self.thumb_w - 2.0 * self.inset
     }
+}
+
+pub fn switch_metrics() -> SwitchMetrics {
+    let (track_w, track_h, thumb_w, thumb_h, inset) = match os() {
+        Os::MacOs => (54.0, 24.0, 32.0, 20.0, 2.0),
+        Os::Windows => (40.0, 20.0, 12.0, 12.0, 4.0),
+        _ => (42.0, 24.0, 20.0, 20.0, 2.0),
+    };
+    SwitchMetrics { track_w, track_h, thumb_w, thumb_h, inset }
+}
+
+/// The switch's off track fill.
+pub fn switch_off_track() -> AdaptiveColor {
+    match os() {
+        Os::MacOs => named("switch-off-mac"),
+        Os::Windows => named("switch-off-fluent"),
+        _ => named("switch-off"),
+    }
+}
+
+/// Fluent's off track outline.
+pub fn switch_stroke() -> AdaptiveColor {
+    named("switch-stroke-fluent")
+}
+
+/// Fluent's off knob.
+pub fn switch_thumb_off() -> AdaptiveColor {
+    named("switch-thumb-off-fluent")
+}
+
+/// The color of the macOS thumb's two soft shadows (the same in both appearances).
+pub fn switch_thumb_shadow() -> AdaptiveColor {
+    named("switch-thumb-shadow")
 }
 
 /// Whether the switch draws Fluent's outlined off track and growing thumb.
