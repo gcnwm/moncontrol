@@ -539,6 +539,35 @@ pub struct PreSend {
     pub preliminary: Option<Payload>,
 }
 
+/// GI's HDR-path disables (`SyncDataBeforeSendLongCommand`, hdrStatus 1), which GI keeps on its
+/// profile between writes, so they go out as 0xFF.
+pub fn hdr_disables(p: &mut Profile) {
+    for c in [
+        GAMING_AI_VISION,
+        GAMING_AICARE_SENSOR_ADAPTIVE_DIM,
+        GAMING_AIBRIGHTNESS,
+        GAMING_AIBRIGHTNESS_CUSTOM,
+        GAMING_AILIGHT_SENSOR,
+        GAMING_OPTIX_SCOPE,
+        GAMING_OPTIX_SCOPE_RATIO,
+        IMAGE_BRIGHTNESS,
+        IMAGE_CONTRAST,
+        IMAGE_COLOR_TEMPERAUTER,
+        PERFESSIONAL_EYE_CARE,
+        IMAGE_SATURATION,
+        IMAGE_SIX_AXIS_COLOR_R,
+        IMAGE_SIX_AXIS_COLOR_G,
+        IMAGE_SIX_AXIS_COLOR_B,
+        IMAGE_SIX_AXIS_COLOR_C,
+        IMAGE_SIX_AXIS_COLOR_M,
+        IMAGE_SIX_AXIS_COLOR_Y,
+        IMAGE_GAMMA,
+    ] {
+        p.set_enabled(c, false);
+    }
+    p.set_enabled(GAMING_SDRBRIGHTNESS, false);
+}
+
 /// `SyncDataBeforeSendLongCommand(profile, values, status, hdrStatus, out disabled)`.
 ///
 /// Runs after the main payload has been built (the app builds it in `OnLongCMDChanged`),
@@ -562,32 +591,9 @@ pub fn pre_send_sync(p: &mut Profile, values: &Payload, status: &Payload, hdr_st
     }
 
     if hdr_status == 1 {
-        for c in [
-            GAMING_AI_VISION,
-            GAMING_AICARE_SENSOR_ADAPTIVE_DIM,
-            GAMING_AIBRIGHTNESS,
-            GAMING_AIBRIGHTNESS_CUSTOM,
-            GAMING_AILIGHT_SENSOR,
-            GAMING_OPTIX_SCOPE,
-            GAMING_OPTIX_SCOPE_RATIO,
-            IMAGE_BRIGHTNESS,
-            IMAGE_CONTRAST,
-            IMAGE_COLOR_TEMPERAUTER,
-            PERFESSIONAL_EYE_CARE,
-            IMAGE_SATURATION,
-            IMAGE_SIX_AXIS_COLOR_R,
-            IMAGE_SIX_AXIS_COLOR_G,
-            IMAGE_SIX_AXIS_COLOR_B,
-            IMAGE_SIX_AXIS_COLOR_C,
-            IMAGE_SIX_AXIS_COLOR_M,
-            IMAGE_SIX_AXIS_COLOR_Y,
-            IMAGE_GAMMA,
-        ] {
-            p.set_enabled(c, false);
-        }
+        hdr_disables(p);
         p.set_value(PIPPBP_AUDIO_SWITCH, 0);
         p.set_value(PIPPBP_DISPLAY_SWITCH, 0);
-        p.set_enabled(GAMING_SDRBRIGHTNESS, false);
     } else {
         let pbp_or_pip = dev(107) == 1 || dev(92) == 1;
         if p.value(GAMING_AI_VISION) > 0 && p.enabled(GAMING_AI_VISION) && dev(107) == 1 && dev(108) == 2 {

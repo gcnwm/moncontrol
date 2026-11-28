@@ -18,7 +18,12 @@ pub enum Refusal {
     /// The app itself would not write this field now (status report marks it disabled,
     /// or another setting overrides it). Writing it would be silently ignored as 0xFF.
     NotAvailable { id: &'static str },
-    HdrActive,
+    /// HDR is unknown, or the monitor's two HDR reports disagree.
+    HdrUnknown,
+    /// The setting is not writable while HDR is on.
+    NotAvailableInHdr { id: &'static str },
+    /// The picture mode may not be applied while HDR is on.
+    ModeNotAvailableInHdr { mode: &'static str },
     NeedsConfirmation {
         id: &'static str,
         effects: Vec<Effect>,
@@ -51,7 +56,11 @@ impl std::fmt::Display for Refusal {
             Refusal::Blocked { id, reason } => write!(f, "{id} is blocked: {reason}"),
             Refusal::OutOfDomain { id, value } => write!(f, "{value} is outside the allowed values of {id}"),
             Refusal::NotAvailable { id } => write!(f, "{id} is currently unavailable on the monitor"),
-            Refusal::HdrActive => write!(f, "writes are disabled while HDR is active"),
+            Refusal::HdrUnknown => {
+                write!(f, "the HDR state is unknown or the monitor's HDR reports disagree; nothing was planned")
+            }
+            Refusal::NotAvailableInHdr { id } => write!(f, "{id} is not available while HDR is on"),
+            Refusal::ModeNotAvailableInHdr { mode } => write!(f, "picture mode {mode} is not available while HDR is on"),
             Refusal::NeedsConfirmation { id, .. } => write!(f, "{id} changes other settings; confirmation required"),
             Refusal::PlanChanged { id, .. } => write!(
                 f,
@@ -123,6 +132,10 @@ pub struct Plan {
     /// the current values report with every non-0xFF byte of `payload` applied.
     #[serde(skip)]
     pub expected_values: Vec<u8>,
+    /// Offsets verified even though sent as 0xFF, because the device copies another byte onto
+    /// them (HDR Brightness 180 → 72).
+    #[serde(skip)]
+    pub verify_mirrored: Vec<usize>,
     pub effects: Vec<Effect>,
     /// Bytes that differ between the current values report and what is written
     /// (ignoring bytes written as 0xFF = "not applied").

@@ -33,6 +33,7 @@ struct FakeDevice {
     status: Vec<u8>,
     hdr: bool,
     fail_hdr: bool,
+    bad_hdr: bool,
     mismatch_offsets: Vec<usize>,
     fail_apply_timeout: bool,
     fail_apply_post_write_read: bool,
@@ -102,6 +103,7 @@ impl FakeCliBackend {
                 status,
                 hdr: false,
                 fail_hdr: false,
+                bad_hdr: false,
                 mismatch_offsets: Vec::new(),
                 fail_apply_timeout: false,
                 fail_apply_post_write_read: false,
@@ -114,9 +116,22 @@ impl FakeCliBackend {
         st.devices.get_mut(path).unwrap().hdr = hdr;
     }
 
+    fn set_hdr_reports(&self, path: &str) {
+        let mut st = self.state.lock().unwrap();
+        let dev = st.devices.get_mut(path).unwrap();
+        dev.values = load_report("x24-hdr-on-values.txt");
+        dev.status = load_report("x24-hdr-on-status.txt");
+        dev.hdr = true;
+    }
+
     fn set_fail_hdr(&self, path: &str, fail: bool) {
         let mut st = self.state.lock().unwrap();
         st.devices.get_mut(path).unwrap().fail_hdr = fail;
+    }
+
+    fn set_bad_hdr(&self, path: &str, bad: bool) {
+        let mut st = self.state.lock().unwrap();
+        st.devices.get_mut(path).unwrap().bad_hdr = bad;
     }
 
     fn tx_calls(&self) -> usize {
@@ -209,6 +224,9 @@ impl CliMonitor for FakeCliMonitor {
         let dev = st.devices.get(&self.path).ok_or(HidError::NotFound)?;
         if dev.fail_hdr {
             return Err(HidError::Timeout { what: "HDR status" });
+        }
+        if dev.bad_hdr {
+            return Err(HidError::BadResponse { what: "HDR", raw: b"5b00190002\r".to_vec() });
         }
         Ok(dev.hdr)
     }
@@ -679,6 +697,39 @@ fn argument_errors_exit_2_with_zero_backend_calls() {
 }
 
 #[test]
+fn writes_plan_while_hdr_is_on_except_the_hdr_disabled_items() {
+    let backend = FakeCliBackend::single_x24();
+    backend.set_hdr_reports("/fake/x24-0");
+
+    let ok = run(&backend, &["set", "power_led", "0", "--json"]);
+    assert_eq!(ok.code, 0, "{ok:?}");
+    let v = parse_single_json(&ok);
+    assert_eq!(v["result"], "dry_run");
+    assert_eq!(v["plan"]["id"], "power_led");
+
+    let refused = run(&backend, &["set", "ai_vision", "1", "--json"]);
+    assert_eq!(refused.code, 3);
+    assert_eq!(parse_single_json(&refused)["error"]["refusal"]["code"], "not_available_in_hdr");
+
+    backend.set_hdr("/fake/x24-0", false);
+    let disagree = run(&backend, &["set", "power_led", "0", "--json"]);
+    assert_eq!(disagree.code, 3);
+    assert_eq!(parse_single_json(&disagree)["error"]["refusal"]["code"], "hdr_unknown");
+}
+
+#[test]
+fn unknown_hdr_reply_refuses_a_write_without_applying() {
+    let backend = FakeCliBackend::single_x24();
+    backend.set_hdr_reports("/fake/x24-0");
+    backend.set_bad_hdr("/fake/x24-0", true);
+
+    let out = run(&backend, &["set", "power_led", "0", "--apply", "--json"]);
+    assert_eq!(out.code, 3);
+    assert_eq!(parse_single_json(&out)["error"]["refusal"]["code"], "hdr_unknown");
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
 fn negative_values_and_hdr_and_apply_timeout() {
     let backend = FakeCliBackend::single_x24();
     let neg = run(&backend, &["set", "gamma", "-1", "--json"]);
@@ -690,7 +741,7 @@ fn negative_values_and_hdr_and_apply_timeout() {
     backend.set_hdr("/fake/x24-0", true);
     let hdr = run(&backend, &["set", "brightness", "50", "--json"]);
     assert_eq!(hdr.code, 3);
-    assert_eq!(parse_single_json(&hdr)["error"]["refusal"]["code"], "hdr_active");
+    assert_eq!(parse_single_json(&hdr)["error"]["refusal"]["code"], "hdr_unknown");
 
     backend.set_hdr("/fake/x24-0", false);
     backend.set_fail_apply_timeout("/fake/x24-0", true);
@@ -1070,7 +1121,7 @@ mod ipc_routing_tests {
             plan_fn: F,
         ) -> Result<PlanTxOutcome, PlanTxError>
         where
-            F: FnOnce(ModelId, &[u8], &[u8], bool) -> Result<Plan, Refusal>,
+            F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
         {
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 return Err(PlanTxError::DeadlineExceeded);
@@ -1088,7 +1139,11 @@ mod ipc_routing_tests {
             let mon = self.backend.open(path).map_err(PlanTxError::Hid)?;
             mon.transaction(|tx| -> Result<Result<PlanTxOutcome, PlanTxError>, HidError> {
                 let (values, status) = tx.read_stable()?;
-                let hdr = tx.read_hdr()?;
+                let hdr = match tx.read_hdr() {
+                    Ok(h) => Some(h),
+                    Err(HidError::BadResponse { what: "HDR", .. }) => None,
+                    Err(e) => return Err(e),
+                };
                 let plan = match plan_fn(tx.model(), &values, &status, hdr) {
                     Ok(p) => p,
                     Err(r) => return Ok(Err(PlanTxError::Refused(r))),
@@ -1097,7 +1152,7 @@ mod ipc_routing_tests {
                     info: info.clone(),
                     values,
                     status,
-                    hdr,
+                    hdr: hdr == Some(true),
                 };
                 if plan.wire_changes.is_empty() {
                     return Ok(Ok(PlanTxOutcome::NoChange {

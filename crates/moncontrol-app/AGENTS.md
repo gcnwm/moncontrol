@@ -31,8 +31,9 @@ nsh test --target macos   # screenshot matrix into .nsh/out/<config>/ (create th
 ```
 
 Without the monitor, debug builds can run against a captured state, with no hardware involved:
-`MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-presence-all-restored` (add
-`MONCONTROL_DEMO_HDR=1` for HDR on), for `nsh run` and `nsh test --target macos`.
+`MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-presence-all-restored`, for `nsh run` and
+`nsh test --target macos`. For HDR use `MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-hdr-on
+MONCONTROL_DEMO_HDR=1` (an SDR snapshot with HDR=1 disagrees, and every write refuses as HDR-unknown).
 `MONCONTROL_DEMO_LATENCY_MS=<n>` makes the demo monitor's reads, writes and mode switches take n ms;
 `MONCONTROL_DEMO_FAIL_WRITES=1` makes its writes and mode switches fail (after that latency), state
 unchanged: both are for seeing the write feedback. Release builds ignore these variables.
@@ -52,7 +53,10 @@ on macOS), so it changes the user's saved page, groups and profiles; prefer head
 - Pages are built from `src/ui/` pieces (`form_group`, `switch_disclosure`, `disclosure`,
   `color_field`, `tab_strip`, `number_field`, `menu`); `controls.rs` binds them to the store.
 - Unavailable settings are greyed with a reason; on the Modes page the per-mode ones are hidden
-  instead. HDR greys the OSD's HDR-disabled items with "Not available while HDR is on."
+  instead. Writes work in HDR except the items `ModelId::refused_in_hdr` names (the OSD's
+  HDR-disabled items and the picture settings GI's HDR path never sends, plus the custom RGB when the status
+  disables it), greyed with "Not
+  available while HDR is on."; there is no HDR banner.
 - Mode tabs switch on click (arrow keys do nothing on purpose; the switch dialog is the one
   confirmation).
 
@@ -72,7 +76,8 @@ on macOS), so it changes the user's saved page, groups and profiles; prefer head
   mode-scoped settings, the picture mode changed, and only the newest edit of a setting is sent.
 - Auto-backup: each trusted SDR read saves the current mode's copy (`mode_sync` → Synced / Saved /
   Not saved). Imported or restored copies of the mode on screen are offered as an `ApplyOffer`,
-  never stored silently. The demo backend never saves profiles.
+  never stored silently; an offer applies in HDR too when the HDR reports agree (auto-backup stays SDR-only).
+  The demo backend never saves profiles.
 
 From the workspace root:
 

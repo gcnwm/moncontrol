@@ -113,5 +113,4 @@ fn footer() -> impl IntoElement {
             ui::motion::glide();
             ui::banner(BannerVariant::Danger, move || s.error().map(|e| error_text(&e)).unwrap_or_default().into(), None)
         }))
-        .child(when(move || s.hdr(), move || ui::banner(BannerVariant::Warning, || t(Key::HdrBanner).into(), None)))
 }

@@ -147,8 +147,8 @@ enum WriteAck {
 /// Strictly parse a raw short HID report as an HDR response (`5b00190<digits>\r\0*`).
 ///
 /// Performs a single optional leading-`0x01` report ID normalization, requires the exact
-/// `5b00190` prefix, a `b'\r'` terminator, non-empty ASCII digits between prefix and `\r`
-/// (no sign or whitespace), and requires every byte after `\r` to be `0x00`.
+/// `5b00190` prefix, a `b'\r'` terminator, the evidenced digits `000` (off) or `001` (on)
+/// between prefix and `\r`, and requires every byte after `\r` to be `0x00`.
 pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
     let body = raw.strip_prefix(&[0x01]).unwrap_or(raw);
     let bad = || HidError::BadResponse {
@@ -169,11 +169,11 @@ pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
     {
         return Err(bad());
     }
-    let v: u32 = std::str::from_utf8(digits)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(bad)?;
-    Ok(v != 0)
+    match digits {
+        b"000" => Ok(false),
+        b"001" => Ok(true),
+        _ => Err(bad()),
+    }
 }
 
 /// Core apply-and-verify state machine shared by [`Monitor::apply_locked`] and unit tests.
@@ -1075,6 +1075,7 @@ mod tests {
             change: moncontrol_protocol::plan::Change::Setting { id: "brightness", from: 0, to: (to_byte - 0x30) as i32 },
             payload: payload.to_vec(),
             expected_values: expected_values.to_vec(),
+            verify_mirrored: Vec::new(),
             effects: Vec::new(),
             wire_changes: vec![ByteChange {
                 offset: 72,
@@ -1157,6 +1158,11 @@ mod tests {
             b"5b00190000\r\n",
             b"5b00190000\rX",
             b"5b00191000\r",
+            b"5b00190002\r",
+            b"5b0019001\r",
+            b"5b001900001\r",
+            b"5b001901\r",
+            b"5b00190100\r",
         ] {
             assert!(
                 matches!(

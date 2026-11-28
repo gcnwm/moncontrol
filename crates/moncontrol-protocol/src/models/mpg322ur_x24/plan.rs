@@ -4,9 +4,14 @@
 //! It reproduces what Gaming Intelligence would send (`UpdateBehavior` → `SetLongCommand` →
 //! `SyncDataBeforeSendLongCommand`) and then applies an independent safety review on the
 //! bytes that would actually go on the wire. Nothing is sent here.
+//!
+//! HDR must be known and agreed by the dedicated read and the status report ([`Refusal::HdrUnknown`]
+//! otherwise). While HDR is on, writes follow GI's HDR path: the HDR-disabled items are refused
+//! ([`settings::refused_in_hdr`]) and [`codec::hdr_disables`] is applied before the build.
 
 use super::codec::{self, Payload};
-use super::fields::cmd::{CUR_MODE, IMAGE_DISPLAY_HDR};
+use super::fields::cmd::{CUR_MODE, IMAGE_COLOR_TEMPERAUTER, IMAGE_DISPLAY_HDR};
+use super::fields::num::IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE;
 use super::load_state;
 use super::profile::{ModeList, Profile};
 use super::settings::{self, Target, SETTINGS, TARGETS};
@@ -77,7 +82,13 @@ fn parent_active(id: &str, p: &Profile) -> bool {
 }
 
 /// Whether the setting is currently available (wire-enabled and its parent gate, if any, is active).
+///
+/// HDR Brightness additionally needs DisplayHDR enabled and not EOTF Boost (2), as GI's
+/// `DisplayHDR_Behavior` decides on the UI side (research/il/x24-displayhdr-behavior-il.txt).
 pub fn setting_available(id: &str, t: Target, p: &Profile) -> bool {
+    if id == "hdr_brightness" && !(p.enabled(IMAGE_DISPLAY_HDR) && p.value(IMAGE_DISPLAY_HDR) != 2) {
+        return false;
+    }
     field_wire_enabled(t, p) && parent_active(id, p)
 }
 
@@ -128,23 +139,41 @@ fn review(values: &Payload, payload: &Payload, allow_mode_byte: bool) -> Result<
 
 /// The app runs SyncDataBeforeSendLongCommand after building; if it wants a preliminary
 /// "switch conflicting features off" write followed by a 5 s wait, we do not support it.
-fn refuse_two_step(p: &Profile, values: &Payload, status: &Payload) -> Result<(), Refusal> {
+fn refuse_two_step(p: &Profile, values: &Payload, status: &Payload, hdr: bool) -> Result<(), Refusal> {
     let mut q = p.clone();
-    if codec::pre_send_sync(&mut q, values, status, 0)?.preliminary.is_some() {
+    if codec::pre_send_sync(&mut q, values, status, hdr as i32)?.preliminary.is_some() {
         return Err(Refusal::PreliminaryWriteRequired);
     }
     Ok(())
 }
 
-fn hdr_refusal(status: &Payload, ctx: Context) -> Result<(), Refusal> {
-    // The app runs a different, HDR-specific path (pre-send disables most image fields).
-    // Not ported: refuse unless HDR is known to be off.
-    if ctx.hdr_active != Some(false) || hdr_from_status(status) {
-        return Err(Refusal::HdrActive);
+/// Whether HDR is on, when the dedicated HDR read and the status report agree on it; anything
+/// else (unknown or disagreeing) is refused.
+fn hdr_state(status: &Payload, ctx: Context) -> Result<bool, Refusal> {
+    match (ctx.hdr_active, hdr_from_status(status)) {
+        (Some(false), Some(false)) => Ok(false),
+        (Some(true), Some(true)) => Ok(true),
+        _ => Err(Refusal::HdrUnknown),
     }
-    Ok(())
 }
 
+const CUSTOM_RGB: [&str; 3] = ["color_r", "color_g", "color_b"];
+
+/// Color Temperature or its Custom option is disabled by the status report, so the custom RGB
+/// has no effect (and is not GI's to change while HDR is on).
+fn custom_rgb_off(p: &Profile) -> bool {
+    !p.enabled(IMAGE_COLOR_TEMPERAUTER) || !p.flag(IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE)
+}
+
+fn span_of(id: &str) -> std::ops::Range<usize> {
+    settings::wire_span(settings::find(id).expect("catalogued setting").1)
+}
+
+/// Payload offset of HDR Brightness; the device mirrors it onto [`HDR_BRIGHTNESS_MIRROR`].
+const HDR_BRIGHTNESS_OFFSET: usize = 180;
+const HDR_BRIGHTNESS_MIRROR: usize = 72;
+
+#[allow(clippy::too_many_arguments)]
 fn finish(
     id: &'static str,
     value: i32,
@@ -153,10 +182,15 @@ fn finish(
     payload: Payload,
     effects: Vec<Effect>,
     wire_changes: Vec<ByteChange>,
+    hdr: bool,
 ) -> Plan {
     let mut expected_values = *values;
     for ch in &wire_changes {
         expected_values[ch.offset] = ch.to;
+    }
+    let mirrored = hdr && payload[HDR_BRIGHTNESS_OFFSET] != 0xFF;
+    if mirrored {
+        expected_values[HDR_BRIGHTNESS_MIRROR] = payload[HDR_BRIGHTNESS_OFFSET];
     }
     Plan {
         model: MODEL,
@@ -165,6 +199,7 @@ fn finish(
         change,
         payload: payload.to_vec(),
         expected_values: expected_values.to_vec(),
+        verify_mirrored: if mirrored { vec![HDR_BRIGHTNESS_MIRROR] } else { Vec::new() },
         effects,
         wire_changes,
     }
@@ -187,9 +222,11 @@ pub fn plan_set(
     if !s.domain.contains(value) {
         return Err(Refusal::OutOfDomain { id: s.id, value });
     }
-    hdr_refusal(status, ctx)?;
-
+    let hdr = hdr_state(status, ctx)?;
     let (before, _) = load_state(values, status)?;
+    if hdr && (settings::refused_in_hdr(s.id) || (CUSTOM_RGB.contains(&s.id) && custom_rgb_off(&before))) {
+        return Err(Refusal::NotAvailableInHdr { id: s.id });
+    }
     if !setting_available(s.id, target, &before) {
         return Err(Refusal::NotAvailable { id: s.id });
     }
@@ -203,8 +240,11 @@ pub fn plan_set(
         }
         Target::Num(n) => p.set_num(n, value),
     }
+    if hdr {
+        codec::hdr_disables(&mut p);
+    }
     let payload = codec::build_values(&p)?;
-    refuse_two_step(&p, values, status)?;
+    refuse_two_step(&p, values, status, hdr)?;
     let wire_changes = review(values, &payload, false)?;
 
     let fx = effects(values, &before, &p, &wire_changes, s.id);
@@ -212,7 +252,7 @@ pub fn plan_set(
         return Err(Refusal::NeedsConfirmation { id: s.id, effects: fx, change: None, from_mode: None, fingerprint: None });
     }
     let change = Change::Setting { id: s.id, from: read_setting(target, &before), to: value };
-    Ok(finish(s.id, value, change, values, payload, fx, wire_changes))
+    Ok(finish(s.id, value, change, values, payload, fx, wire_changes, hdr))
 }
 
 /// Domain check of the mode-scoped settings a switch applies (the others keep the device's
@@ -284,6 +324,8 @@ fn keep_raw_globals(values: &Payload, cur: &Profile, p: &Profile, payload: &mut 
 /// run as the application runs them on a mode change; their genuine side effects are listed as
 /// effects. Parent-gated children whose parent predicate is inactive in the result keep the
 /// device's value. Besides those bytes, only [`MODE_OFFSET`] may change.
+/// While HDR is on, the four modes GI refuses there are [`Refusal::ModeNotAvailableInHdr`] and the
+/// HDR-path disables apply, so only the still-available picture settings change.
 /// Always requires `confirm_side_effects`, since a mode switch changes other settings.
 pub fn plan_switch_mode(
     values: &Payload,
@@ -292,8 +334,11 @@ pub fn plan_switch_mode(
     target: &Profile,
     confirm_side_effects: bool,
 ) -> Result<Plan, Refusal> {
-    hdr_refusal(status, ctx)?;
+    let hdr = hdr_state(status, ctx)?;
     let (cur, mut modes) = load_state(values, status)?;
+    if hdr && !target.mode.allowed_while_hdr() {
+        return Err(Refusal::ModeNotAvailableInHdr { mode: target.mode.key() });
+    }
     if !modes.get(target.mode) || !target.mode.allowed_while_hdr() {
         return Err(Refusal::ModeUnavailable { mode: target.mode.key() });
     }
@@ -303,7 +348,7 @@ pub fn plan_switch_mode(
     p.mode = target.mode;
     p.set_value(CUR_MODE, target.mode.index());
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
-        if s.risk == Risk::Blocked || !settings::MODE_SCOPED.contains(&s.id) {
+        if s.risk == Risk::Blocked || !settings::MODE_SCOPED.contains(&s.id) || (hdr && CUSTOM_RGB.contains(&s.id)) {
             continue;
         }
         match t {
@@ -323,6 +368,9 @@ pub fn plan_switch_mode(
     if !codec::status_item_enabled(status[26]) {
         p.set_enabled(IMAGE_DISPLAY_HDR, false);
     }
+    if hdr {
+        codec::hdr_disables(&mut p);
+    }
     // A mode-scoped field the result disables is sent as 0xFF (not applied): keep the device's
     // value for it, so the effects list only what is actually sent.
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
@@ -337,7 +385,16 @@ pub fn plan_switch_mode(
     preserve_inactive_children(&cur, &mut p);
     let mut payload = codec::build_values(&p)?;
     keep_raw_globals(values, &cur, &p, &mut payload);
-    refuse_two_step(&p, values, status)?;
+    if hdr {
+        for id in CUSTOM_RGB {
+            for i in span_of(id) {
+                if payload[i] != 0xFF {
+                    payload[i] = values[i];
+                }
+            }
+        }
+    }
+    refuse_two_step(&p, values, status, hdr)?;
     let wire_changes = review(values, &payload, true)?;
 
     let fx = effects(values, &cur, &p, &wire_changes, "mode");
@@ -345,7 +402,7 @@ pub fn plan_switch_mode(
         return Err(Refusal::NeedsConfirmation { id: "mode", effects: fx, change: None, from_mode: None, fingerprint: None });
     }
     let change = Change::Mode { from: cur.mode.key(), to: target.mode.key() };
-    Ok(finish("mode", target.mode.index(), change, values, payload, fx, wire_changes))
+    Ok(finish("mode", target.mode.index(), change, values, payload, fx, wire_changes, hdr))
 }
 
 /// Verify the device's post-write values report against the plan.
@@ -353,7 +410,7 @@ pub fn plan_switch_mode(
 pub fn verify(plan: &Plan, after: &[u8]) -> Vec<usize> {
     (6..codec::VALUES_CR)
         .filter(|&i| !(9..=11).contains(&i))
-        .filter(|&i| plan.payload[i] != 0xFF && !is_reserved(i))
+        .filter(|&i| (plan.payload[i] != 0xFF || plan.verify_mirrored.contains(&i)) && !is_reserved(i))
         .filter(|&i| after.get(i) != plan.expected_values.get(i))
         .collect()
 }
@@ -369,7 +426,8 @@ pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, 
         .zip(TARGETS)
         .map(|(s, &t)| {
             let v = read_setting(t, &p);
-            let available = setting_available(s.id, t, &p);
+            let hdr_blocked = CUSTOM_RGB.contains(&s.id) && custom_rgb_off(&p) && hdr_from_status(status) == Some(true);
+            let available = setting_available(s.id, t, &p) && !hdr_blocked;
             SettingView {
                 id: s.id,
                 label: s.label,
@@ -388,7 +446,14 @@ pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, 
 
 /// Cross-check from the availability report: in every captured HDR-on sample the
 /// DisplayHDR (26) and HDR Brightness (115) items become available, and never otherwise.
-/// Used only as a second opinion next to the dedicated HDR read (CommandType 83).
-pub fn hdr_from_status(status: &Payload) -> bool {
-    codec::status_item_enabled(status[26]) || codec::status_item_enabled(status[115])
+/// Used only as a second opinion next to the dedicated HDR read (CommandType 83). Only the
+/// encodings seen in captures are known; any other byte makes the state `None`.
+pub fn hdr_from_status(status: &Payload) -> Option<bool> {
+    let known = |b: u8| match b {
+        b'0' => Some(false),
+        b'1' => Some(true),
+        _ => None,
+    };
+    let (display_hdr, hdr_brightness) = (known(status[26])?, known(status[115])?);
+    Some(display_hdr || hdr_brightness)
 }

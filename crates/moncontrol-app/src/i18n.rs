@@ -54,9 +54,10 @@ keys! {
     Busy => "显示器正被 MSI Gaming Intelligence 占用，请退出该程序", "MSI Gaming Intelligence is using the monitor. Quit it and try again.";
     Timeout => "显示器没有响应", "The monitor did not respond";
     Unsupported => "此型号不支持该操作", "This model does not support that";
-    HdrActive => "HDR 开启时不能修改设置", "Settings can't be changed while HDR is on";
+    HdrUnknown => "无法确认显示器的 HDR 状态，未做任何更改。", "MonControl couldn't confirm the monitor's HDR state, so it changed nothing.";
     NotAvailable => "该设置在当前模式下不可用", "Not available in the current mode";
     SettingNotAvailable => "“{label}”当前不可用", "“{label}” is not available right now";
+    SettingNotAvailableInHdr => "HDR 开启时“{label}”不可用。", "{label} isn't available while HDR is on.";
     ModeUnavailable => "当前无法切换到该模式", "Can't switch to that mode now";
     WrongModel => "该配置属于其他型号", "That profile is for another model";
     Mismatch => "已发送，但读回有 {n} 处与预期不同", "Sent, but {n} values read back differently";
@@ -70,7 +71,6 @@ keys! {
     Quit => "退出", "Quit";
     SinceCleanTip => "自上次屏幕清洁后的使用时间", "Use since the last screen cleaning";
     NeedsImport => "导入 GI 配置后可用", "Import a GI profile to enable";
-    BlockedInHdr => "HDR 开启时不可用", "Unavailable while HDR is on";
     ModeDisabled => "显示器当前不提供该模式", "The monitor doesn't offer this mode now";
     CleanTitle => "开始屏幕清洁？", "Start screen cleaning?";
     CleanBody => "屏幕会黑屏几分钟，完成后自动恢复。期间请勿关闭显示器电源。", "The screen goes dark for a few minutes and comes back by itself. Keep the monitor powered on.";
@@ -98,7 +98,6 @@ keys! {
     LastClean => "上次清洁", "Last cleaning";
     NoRecord => "尚无记录", "No record yet";
     PanelCare => "护理状态", "Panel care";
-    HdrBanner => "HDR 已开启：为安全起见，MonControl 暂不修改显示器设置。", "HDR is on, so MonControl won't change monitor settings for safety.";
     SixAxis => "六轴颜色", "Six-axis color";
     Imported => "导入", "Imported";
     FromMonitor => "从显示器读取", "Read from monitor";
@@ -215,6 +214,7 @@ keys! {
     ReasonTurnOn => "打开“{parent}”后可更改。", "Turn on {parent} to change this.";
     ReasonSetTo => "将“{parent}”设为“{value}”后可更改。", "Set {parent} to {value} to change this.";
     ReasonHdrMonitor => "HDR 开启时不可用。", "Not available while HDR is on.";
+    ReasonEotfBoost => "DisplayHDR 为 EOTF Boost 时不可用。", "Not available while DisplayHDR is EOTF Boost.";
     ChangeOnMonitor => "请在显示器上更改。", "Change this on the monitor.";
     PipHdr => "HDR 开启时不能使用画中画 / 分屏。", "PIP/PBP isn't available while HDR is on.";
     UsbUpstream => "Type B 上行接口", "USB upstream (Type B)";

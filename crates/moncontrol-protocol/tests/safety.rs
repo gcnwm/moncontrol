@@ -121,13 +121,13 @@ fn blocked_and_invalid_requests_are_refused() {
 }
 
 #[test]
-fn hdr_unknown_or_active_refuses_writes() {
+fn hdr_unknown_or_disagreeing_refuses_writes() {
     let (v, s) = pair("x24-presence-all-restored");
     let unknown = Context { hdr_active: None };
-    assert!(matches!(plan_set(&v, &s, unknown, "brightness", 50, false), Err(Refusal::HdrActive)));
+    assert!(matches!(plan_set(&v, &s, unknown, "brightness", 50, false), Err(Refusal::HdrUnknown)));
     let (hv, hs) = pair("x24-hdr-on");
-    // Even if the caller claims SDR, the availability report says HDR.
-    assert!(matches!(plan_set(&hv, &hs, SDR, "brightness", 50, false), Err(Refusal::HdrActive)));
+    // Even if the caller claims SDR, the availability report says HDR: the reads disagree.
+    assert!(matches!(plan_set(&hv, &hs, SDR, "brightness", 50, false), Err(Refusal::HdrUnknown)));
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
 
     let (hv, hs) = pair("x24-hdr-on");
     let user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
-    assert!(matches!(MPG322UR_X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrActive)));
+    assert!(matches!(MPG322UR_X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrUnknown)));
 }
 
 #[test]

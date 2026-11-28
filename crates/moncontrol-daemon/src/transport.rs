@@ -87,7 +87,7 @@ pub trait HardwareTransport: Send + 'static {
         plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], bool) -> Result<Plan, Refusal>;
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>;
 
     fn panel_protect_short(
         &self,
@@ -378,7 +378,7 @@ impl HardwareTransport for HidTransport {
         plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], bool) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
     {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(PlanTxError::DeadlineExceeded);
@@ -396,7 +396,11 @@ impl HardwareTransport for HidTransport {
                             return Ok(Err(PlanTxError::DeadlineExceeded));
                         }
                         let (values, status) = tx.read_stable()?;
-                        let hdr = tx.read_hdr()?;
+                        let hdr = match tx.read_hdr() {
+                            Ok(h) => Some(h),
+                            Err(HidError::BadResponse { what: "HDR", .. }) => None,
+                            Err(e) => return Err(e),
+                        };
                         let values_vec = values.to_vec();
                         let status_vec = status.to_vec();
 
@@ -409,7 +413,7 @@ impl HardwareTransport for HidTransport {
                             info: tx.info().clone(),
                             values: values_vec,
                             status: status_vec,
-                            hdr,
+                            hdr: hdr == Some(true),
                         };
 
                         if plan.wire_changes.is_empty() {
@@ -451,7 +455,7 @@ impl HardwareTransport for HidTransport {
                             Ok(h) => h,
                             Err(err) => {
                                 log::warn!("post-apply HDR read failed after verified write: {err}");
-                                tx.model().hdr_from_status(&applied.status).unwrap_or(false)
+                                tx.model().hdr_from_status(&applied.status).ok().flatten().unwrap_or(false)
                             }
                         };
 

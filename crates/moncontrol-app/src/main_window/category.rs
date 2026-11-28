@@ -73,17 +73,16 @@ pub fn reminder_banner() -> impl IntoElement {
     )
 }
 
-/// The page-wide states: HDR (the PIP/PBP menu says the whole menu is off) and cleaning. Takes
-/// no room while neither applies.
+/// The page-wide states: HDR on the PIP/PBP page (the whole menu is off) and cleaning. Takes no
+/// room while neither applies.
 pub fn status_banners(c: Category) -> impl IntoElement {
     let s = store();
-    when(move || s.hdr() || s.cleaning(), move || {
+    when(move || (s.hdr() && c == Category::Pip) || s.cleaning(), move || {
         ui::motion::glide();
         view()
             .gap(px(ui::tokens::S2))
-            .child(when(move || s.hdr(), move || {
-                let key = if c == Category::Pip { Key::PipHdr } else { Key::HdrBanner };
-                ui::banner(BannerVariant::Warning, move || t(key).into(), None)
+            .child(when(move || s.hdr() && c == Category::Pip, move || {
+                ui::banner(BannerVariant::Warning, move || t(Key::PipHdr).into(), None)
             }))
             .child(when(move || s.cleaning(), move || {
                 ui::banner(
