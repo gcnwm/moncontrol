@@ -868,7 +868,7 @@ fn mode_switch_never_applies_an_unobserved_value() {
 }
 
 /// A field the switch itself enables is domain-checked after the interlocks: from FPS
-/// (Saturation disabled) to User with a stored Saturation of 71 is refused.
+/// (Saturation disabled) to User with a stored Saturation of 101 is refused.
 #[test]
 fn mode_switch_checks_fields_it_enables() {
     use moncontrol_protocol::model::ModelId;
@@ -880,9 +880,26 @@ fn mode_switch_checks_fields_it_enables() {
     let snap = snapshot(&v, &s).unwrap();
     assert!(!snap.iter().find(|x| x.id == "saturation").unwrap().available, "FPS disables Saturation");
     let mut user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
-    user.data["cmds"]["Image.Saturation"] = json!([71, true, true]);
+    user.data["cmds"]["Image.Saturation"] = json!([101, true, true]);
     assert_eq!(
         MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &user, true).unwrap_err(),
-        Refusal::OutOfDomain { id: "saturation", value: 71 }
+        Refusal::OutOfDomain { id: "saturation", value: 101 }
     );
+}
+
+/// Saturation's domain is the OSD's 0..=100 (operator read-back of 100 at offset 81, 2026-11-28):
+/// 100 plans as a single change of offset 81 that snapshots read back as 100; 101 is refused.
+#[test]
+fn saturation_spans_the_osd_range() {
+    let (v, s) = pair("x24-presence-all-restored");
+    let plan = plan_set(&v, &s, SDR, "saturation", 100, true).expect("100 is in the OSD's range");
+    let offsets: Vec<usize> = plan.wire_changes.iter().map(|c| c.offset).collect();
+    assert_eq!(offsets, vec![81], "only Saturation's byte changes");
+    let echoed: Payload = plan.expected_values.as_slice().try_into().unwrap();
+    let snap = snapshot(&echoed, &s).unwrap();
+    assert_eq!(snap.iter().find(|x| x.id == "saturation").unwrap().value, 100);
+    assert!(matches!(
+        plan_set(&v, &s, SDR, "saturation", 101, true),
+        Err(Refusal::OutOfDomain { id: "saturation", value: 101 })
+    ));
 }
