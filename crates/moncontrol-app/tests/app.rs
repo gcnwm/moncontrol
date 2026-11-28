@@ -127,6 +127,10 @@ struct FakeBackend {
     set_gate: Mutex<Option<Arc<Gate>>>,
     /// Every `read` and `set` in order ("read", "set", "set-confirmed").
     calls: Mutex<Vec<&'static str>>,
+    /// The next applied write reports a read-back mismatch at these offsets; with
+    /// `transient_status_once`, that outcome's read also has DisplayHDR unavailable (status 26).
+    mismatch_once: Mutex<Option<Vec<usize>>>,
+    transient_status_once: AtomicBool,
 }
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
@@ -166,6 +170,8 @@ impl FakeBackend {
             emit_updates: AtomicBool::new(false),
             set_gate: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
+            mismatch_once: Mutex::new(None),
+            transient_status_once: AtomicBool::new(false),
         }
     }
     fn set_hdr(&self, on: bool) {
@@ -174,10 +180,14 @@ impl FakeBackend {
     /// HDR as the monitor reports it: the captured HDR-on reports (an SDR status with HDR true
     /// would disagree, and every write would refuse as HDR-unknown); off restores the SDR ones.
     fn set_hdr_reports(&self, on: bool) {
+        self.set_hdr_fixture(on, "x24-hdr-on");
+    }
+    /// Like `set_hdr_reports`, with the captured HDR state `base` (e.g. `x24-hdr-eotf-boost`).
+    fn set_hdr_fixture(&self, on: bool, base: &str) {
         let mut saved = self.sdr_saved.lock().unwrap();
         let mut state = self.state.lock().unwrap();
         if on {
-            let hdr = (report("x24-hdr-on-values.txt"), report("x24-hdr-on-status.txt"));
+            let hdr = (report(&format!("{base}-values.txt")), report(&format!("{base}-status.txt")));
             saved.get_or_insert_with(|| std::mem::replace(&mut *state, hdr));
         } else if let Some(sdr) = saved.take() {
             *state = sdr;
@@ -231,6 +241,9 @@ impl FakeBackend {
     fn set_raw_value_byte(&self, offset: usize, byte: u8) {
         self.state.lock().unwrap().0[offset] = byte;
     }
+    fn set_raw_status_byte(&self, offset: usize, byte: u8) {
+        self.state.lock().unwrap().1[offset] = byte;
+    }
     fn snapshot(&self) -> DeviceRead {
         let (v, s) = self.state.lock().unwrap().clone();
         let (path, serial) = self.identity.lock().unwrap().clone();
@@ -267,6 +280,13 @@ impl FakeBackend {
         self.state.lock().unwrap().0 = plan.expected_values.clone();
         if self.emit_updates.load(Ordering::SeqCst) {
             self.push_event(DaemonEvent::DeviceUpdated(self.daemon_read()));
+        }
+        if let Some(offsets) = self.mismatch_once.lock().unwrap().take() {
+            let mut read = self.snapshot();
+            if self.transient_status_once.swap(false, Ordering::SeqCst) {
+                read.status[26] = b'0';
+            }
+            return WriteOutcome::Mismatch { read, offsets };
         }
         WriteOutcome::Applied(self.snapshot())
     }
@@ -631,7 +651,7 @@ fn flows() -> Result<(), String> {
     })?;
     assert_eq!(checked(&app, "label:SLMB"), Some(nsh_core::Checked::True));
 
-    // HDR brightness only appears with HDR (this monitor state is SDR).
+    // HDR brightness is on the Gaming page and only with HDR; never on Modes.
     app.press("label:模式")?;
     app.wait_for("id:brightness")?;
     assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "{}", shot(&app));
@@ -2285,7 +2305,7 @@ fn timer_durations_dialog_writes_only_on_save() -> Result<(), String> {
 }
 
 /// What is greyed follows the monitor: with HDR on, the settings the planners refuse in HDR say
-/// so and HDR brightness appears, writable; the rest stay writable. In SDR only DisplayHDR is off
+/// so and HDR brightness appears under DisplayHDR, writable; the rest stay writable. In SDR only DisplayHDR is off
 /// for HDR's sake.
 #[test]
 fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
@@ -2299,9 +2319,10 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     app.press("id:nav-gaming")?;
     app.wait_for(&format!("id:display_hdr >> text:{sdr_reason}"))?;
     assert_eq!(app.screen().count(&format!("text:{hdr_reason}"))?, 0, "{}", shot(&app));
+    assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "HDR brightness is absent in SDR: {}", shot(&app));
     app.press("id:nav-modes")?;
     app.wait_for("id:brightness")?;
-    assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "HDR brightness is hidden in SDR: {}", shot(&app));
+    assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "HDR brightness is not on the Modes page: {}", shot(&app));
     drop(app);
 
     // HDR: the ★ rows say so; the rest stay writable and no banner says writes are off.
@@ -2315,6 +2336,11 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     assert_eq!(app.screen().count(&format!("text:{sdr_reason}"))?, 0, "DisplayHDR is no longer off for HDR's sake");
     assert!(!app.screen().accessibility_state("label:Adaptive-Sync")?.disabled, "writes work in HDR");
     assert_eq!(app.screen().count("text:HDR is on, so MonControl won't change monitor settings for safety.")?, 0);
+    app.wait_for("id:hdr_brightness")?;
+    let hdr_brightness = device_value(&backend, "hdr_brightness");
+    let readout = format!("label:HDR Brightness, {hdr_brightness}, edit");
+    app.wait_for(&readout)?;
+    assert!(!app.screen().accessibility_state(&readout)?.disabled, "HDR brightness is writable in HDR: {}", shot(&app));
     app.press("id:nav-ai")?;
     for id in ["ai_vision", "ai_brightness", "ai_light_sensor"] {
         app.wait_for(&format!("id:{id} >> text:{hdr_reason}"))?;
@@ -2324,14 +2350,10 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     app.wait_for("text:PIP/PBP isn't available while HDR is on.")?;
     app.wait_for(&format!("id:pip >> text:{hdr_reason}"))?;
     app.press("id:nav-modes")?;
-    app.wait_for("id:hdr_brightness")?;
     for id in ["brightness", "contrast", "gamma"] {
         app.wait_for(&format!("id:{id} >> text:{hdr_reason}"))?;
     }
-    let hdr_brightness = device_value(&backend, "hdr_brightness");
-    let readout = format!("label:HDR Brightness, {hdr_brightness}, edit");
-    app.wait_for(&readout)?;
-    assert!(!app.screen().accessibility_state(&readout)?.disabled, "HDR brightness is writable in HDR: {}", shot(&app));
+    assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "HDR brightness is not on the Modes page: {}", shot(&app));
     for mode in ["hdr", "adobe_rgb", "display_p3", "black_white"] {
         let tab = format!("id:tab-{mode}");
         assert!(app.screen().accessibility_state(&tab)?.disabled, "{mode} is disabled in HDR: {}", shot(&app));
@@ -2339,6 +2361,78 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     assert!(!app.screen().accessibility_state("id:tab-fps")?.disabled, "a normal mode is not disabled for HDR");
     drop(app);
     backend.set_hdr_reports(false);
+    Ok(())
+}
+
+fn start_gaming_in_hdr(backend: &FakeBackend, base: &str) -> Result<Headless, String> {
+    backend.set_hdr_fixture(true, base);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-gaming")?;
+    app.wait_for("id:display_hdr")?;
+    Ok(app)
+}
+
+fn pick_peak_1000(app: &mut Headless) -> Result<(), String> {
+    app.press("id:display_hdr >> text:True Black 500")?;
+    app.press("text:Peak 1000 nits")
+}
+
+const MISMATCH_ONE: &str = "Sent, but 1 values read back differently";
+const DISPLAY_HDR_OFF_REASON: &str = "Only available while HDR is on.";
+const PEAK_1000: &str = "id:display_hdr >> text:Peak 1000 nits";
+const DISPLAY_HDR_CONTROL: &str = "label:DisplayHDR";
+
+#[test]
+fn a_mismatch_on_display_hdr_keeps_the_row_enabled_and_shows_the_new_value() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    *backend.mismatch_once.lock().unwrap() = Some(vec![72]);
+    pick_peak_1000(&mut app)?;
+    app.wait_for(&format!("id:display_hdr >> text:{MISMATCH_ONE}"))?;
+    assert_eq!(device_value(&backend, "display_hdr"), 1);
+    assert_eq!(app.screen().count(&format!("id:display_hdr >> text:{DISPLAY_HDR_OFF_REASON}"))?, 0, "{}", shot(&app));
+    assert!(!app.screen().accessibility_state(DISPLAY_HDR_CONTROL)?.disabled, "{}", shot(&app));
+    app.wait_for(PEAK_1000)?;
+    assert_eq!(backend.write_count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_mismatch_reads_the_monitor_again_so_a_transient_status_does_not_leave_the_row_greyed() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    *backend.mismatch_once.lock().unwrap() = Some(vec![72]);
+    backend.transient_status_once.store(true, Ordering::SeqCst);
+    pick_peak_1000(&mut app)?;
+    let greyed = |s: &nsh_testing::Screen| s.accessibility_state(DISPLAY_HDR_CONTROL).map(|a| a.disabled);
+    app.wait_until("the transient read greys the row", Duration::from_secs(3), |s| greyed(s) == Ok(true))?;
+    app.wait_until("the delayed re-read enables the row again", Duration::from_secs(5), |s| greyed(s) == Ok(false))?;
+    assert_eq!(backend.write_count(), 1, "no further writes");
+    Ok(())
+}
+
+#[test]
+fn hdr_brightness_is_writable_on_the_gaming_page_under_eotf_boost() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    backend.set_hdr_fixture(true, "x24-hdr-eotf-boost");
+    backend.set_raw_status_byte(115, b'0');
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-gaming")?;
+    app.wait_for("id:display_hdr")?;
+    assert_eq!(device_value(&backend, "display_hdr"), 2);
+    let readout = format!("label:HDR Brightness, {}, edit", device_value(&backend, "hdr_brightness"));
+    app.wait_for(&readout)?;
+    assert!(!app.screen().accessibility_state(&readout)?.disabled, "{}", shot(&app));
+    let before = backend.write_count();
+    app.press(&readout)?;
+    app.type_text("label:HDR Brightness", "50")?;
+    app.submit("label:HDR Brightness")?;
+    app.wait_until("the write is sent", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    assert_eq!(backend.written_offsets().last().map(Vec::as_slice), Some([180].as_slice()));
+    assert_eq!(device_value(&backend, "hdr_brightness"), 50);
+    let shown = "label:HDR Brightness, 50, edit";
+    app.wait_for(shown)?;
+    assert!(!app.screen().accessibility_state(shown)?.disabled, "{}", shot(&app));
     Ok(())
 }
 

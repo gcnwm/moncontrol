@@ -10,7 +10,7 @@
 //! ([`settings::refused_in_hdr`]) and [`codec::hdr_disables`] is applied before the build.
 
 use super::codec::{self, Payload};
-use super::fields::cmd::{CUR_MODE, IMAGE_COLOR_TEMPERAUTER, IMAGE_DISPLAY_HDR};
+use super::fields::cmd::{CUR_MODE, IMAGE_COLOR_TEMPERAUTER, IMAGE_DISPLAY_HDR, IMAGE_HDRBRIGHTNESS};
 use super::fields::num::IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE;
 use super::load_state;
 use super::profile::{ModeList, Profile};
@@ -83,11 +83,14 @@ fn parent_active(id: &str, p: &Profile) -> bool {
 
 /// Whether the setting is currently available (wire-enabled and its parent gate, if any, is active).
 ///
-/// HDR Brightness additionally needs DisplayHDR enabled and not EOTF Boost (2), as GI's
-/// `DisplayHDR_Behavior` decides on the UI side (research/il/x24-displayhdr-behavior-il.txt).
+/// HDR Brightness additionally needs DisplayHDR enabled, and is available under EOTF Boost (2)
+/// whatever its own status says: the OSD adjusts it there (operator evidence 2026-11-28), though
+/// GI's `DisplayHDR_Behavior` greys it (research/il/x24-displayhdr-behavior-il.txt).
 pub fn setting_available(id: &str, t: Target, p: &Profile) -> bool {
-    if id == "hdr_brightness" && !(p.enabled(IMAGE_DISPLAY_HDR) && p.value(IMAGE_DISPLAY_HDR) != 2) {
-        return false;
+    if id == "hdr_brightness" {
+        return p.enabled(IMAGE_DISPLAY_HDR)
+            && (field_wire_enabled(t, p) || p.value(IMAGE_DISPLAY_HDR) == 2)
+            && parent_active(id, p);
     }
     field_wire_enabled(t, p) && parent_active(id, p)
 }
@@ -169,9 +172,26 @@ fn span_of(id: &str) -> std::ops::Range<usize> {
     settings::wire_span(settings::find(id).expect("catalogued setting").1)
 }
 
-/// Payload offset of HDR Brightness; the device mirrors it onto [`HDR_BRIGHTNESS_MIRROR`].
+/// Payload offset of HDR Brightness; after an HDR Brightness write the device mirrors it onto
+/// [`HDR_BRIGHTNESS_MIRROR`] (not after other writes: device evidence 2026-11-28, a DisplayHDR
+/// write left 72 at 80 with 180 at 100; no evidence under EOTF Boost).
 const HDR_BRIGHTNESS_OFFSET: usize = 180;
 const HDR_BRIGHTNESS_MIRROR: usize = 72;
+
+/// Under EOTF Boost the status can disable HDR Brightness (115) while the OSD still adjusts it and the
+/// device reports it at 180 (operator evidence 2026-11-28): take that value, so the snapshot and a plan's
+/// `from` show the device's. Availability stays as reported; only an HDR Brightness write enables the field.
+fn load(values: &Payload, status: &Payload) -> Result<(Profile, ModeList), CodecError> {
+    let (mut p, modes) = load_state(values, status)?;
+    if !p.enabled(IMAGE_HDRBRIGHTNESS) && p.enabled(IMAGE_DISPLAY_HDR) && p.value(IMAGE_DISPLAY_HDR) == 2 {
+        let v = codec::undef(values[HDR_BRIGHTNESS_OFFSET]);
+        let domain = settings::find("hdr_brightness").expect("catalogued setting").0.domain;
+        if values[HDR_BRIGHTNESS_OFFSET] != 0xFF && domain.contains(v) {
+            p.set_value(IMAGE_HDRBRIGHTNESS, v);
+        }
+    }
+    Ok((p, modes))
+}
 
 #[allow(clippy::too_many_arguments)]
 fn finish(
@@ -182,13 +202,12 @@ fn finish(
     payload: Payload,
     effects: Vec<Effect>,
     wire_changes: Vec<ByteChange>,
-    hdr: bool,
+    mirrored: bool,
 ) -> Plan {
     let mut expected_values = *values;
     for ch in &wire_changes {
         expected_values[ch.offset] = ch.to;
     }
-    let mirrored = hdr && payload[HDR_BRIGHTNESS_OFFSET] != 0xFF;
     if mirrored {
         expected_values[HDR_BRIGHTNESS_MIRROR] = payload[HDR_BRIGHTNESS_OFFSET];
     }
@@ -223,14 +242,14 @@ pub fn plan_set(
         return Err(Refusal::OutOfDomain { id: s.id, value });
     }
     let hdr = hdr_state(status, ctx)?;
-    let (before, _) = load_state(values, status)?;
+    let (before, _) = load(values, status)?;
     if hdr && (settings::refused_in_hdr(s.id) || (CUSTOM_RGB.contains(&s.id) && custom_rgb_off(&before))) {
         return Err(Refusal::NotAvailableInHdr { id: s.id });
     }
     if !setting_available(s.id, target, &before) {
         return Err(Refusal::NotAvailable { id: s.id });
     }
-    let (mut p, mut modes): (Profile, ModeList) = load_state(values, status)?;
+    let (mut p, mut modes): (Profile, ModeList) = load(values, status)?;
 
     // Exactly what a UI handler does before PageCtrlViewModel.LongCommand.
     match target {
@@ -243,16 +262,23 @@ pub fn plan_set(
     if hdr {
         codec::hdr_disables(&mut p);
     }
+    if s.id == "hdr_brightness" && p.value(IMAGE_DISPLAY_HDR) == 2 {
+        p.set_enabled(IMAGE_HDRBRIGHTNESS, true);
+    }
     let payload = codec::build_values(&p)?;
     refuse_two_step(&p, values, status, hdr)?;
     let wire_changes = review(values, &payload, false)?;
+    let mirrored = hdr
+        && s.id == "hdr_brightness"
+        && p.value(IMAGE_DISPLAY_HDR) != 2
+        && payload[HDR_BRIGHTNESS_OFFSET] != 0xFF;
 
     let fx = effects(values, &before, &p, &wire_changes, s.id);
     if (s.risk == Risk::SideEffects || !fx.is_empty()) && !confirm_side_effects {
         return Err(Refusal::NeedsConfirmation { id: s.id, effects: fx, change: None, from_mode: None, fingerprint: None });
     }
     let change = Change::Setting { id: s.id, from: read_setting(target, &before), to: value };
-    Ok(finish(s.id, value, change, values, payload, fx, wire_changes, hdr))
+    Ok(finish(s.id, value, change, values, payload, fx, wire_changes, mirrored))
 }
 
 /// Domain check of the mode-scoped settings a switch applies (the others keep the device's
@@ -402,7 +428,7 @@ pub fn plan_switch_mode(
         return Err(Refusal::NeedsConfirmation { id: "mode", effects: fx, change: None, from_mode: None, fingerprint: None });
     }
     let change = Change::Mode { from: cur.mode.key(), to: target.mode.key() };
-    Ok(finish("mode", target.mode.index(), change, values, payload, fx, wire_changes, hdr))
+    Ok(finish("mode", target.mode.index(), change, values, payload, fx, wire_changes, false))
 }
 
 /// Verify the device's post-write values report against the plan.
@@ -420,7 +446,7 @@ fn is_reserved(i: usize) -> bool {
 }
 
 pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, CodecError> {
-    let (p, _) = load_state(values, status)?;
+    let (p, _) = load(values, status)?;
     Ok(SETTINGS
         .iter()
         .zip(TARGETS)

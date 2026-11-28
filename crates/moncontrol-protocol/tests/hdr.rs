@@ -6,7 +6,7 @@ use moncontrol_protocol::models::mpg322ur_x24::codec::{status_item_enabled, VALU
 use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, verify, MODE_OFFSET, PROTECTED_OFFSETS};
 use moncontrol_protocol::models::mpg322ur_x24::settings::{find, wire_span, SETTINGS};
 use moncontrol_protocol::models::mpg322ur_x24::Payload;
-use moncontrol_protocol::plan::{Context, Refusal};
+use moncontrol_protocol::plan::{Change, Context, Refusal};
 use moncontrol_protocol::profiles::ModeProfile;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -16,6 +16,9 @@ const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
 const HDR: Context = Context { hdr_active: Some(true) };
 const SDR: Context = Context { hdr_active: Some(false) };
 const HDR_FIXTURES: [&str; 5] = ["x24-hdr-on", "x24-hdr-second-on", "x24-hdr-brightness99", "x24-hdr-peak1000", "x24-hdr-eotf-boost"];
+
+const DISPLAY_HDR_OFFSET: usize = 37;
+const EOTF_BOOST: u8 = b'2';
 
 fn research() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
@@ -196,8 +199,12 @@ fn every_hdr_write_is_reviewed_and_bounded() {
                     assert!(plan.wire_changes.iter().all(|c| span_of(st.id).contains(&c.offset)), "{tag}");
                 }
                 assert!(verify(&plan, &plan.expected_values).is_empty(), "{tag}");
-                if plan.payload[180] != 0xFF {
-                    assert_eq!(plan.expected_values[72], plan.payload[180], "{tag}");
+                if st.id == "hdr_brightness" && v[DISPLAY_HDR_OFFSET] != EOTF_BOOST {
+                    assert_eq!(plan.payload[180], plan.expected_values[72], "{tag}");
+                    assert_eq!(plan.verify_mirrored, vec![72], "{tag}");
+                } else {
+                    assert_eq!(plan.expected_values[72], v[72], "{tag}");
+                    assert!(plan.verify_mirrored.is_empty(), "{tag}");
                 }
             }
         }
@@ -282,9 +289,32 @@ fn hdr_mode_switches() {
 }
 
 #[test]
-fn hdr_brightness_follows_display_hdr() {
+fn hdr_brightness_is_writable_under_eotf_boost() {
     let (v, s) = pair("x24-hdr-eotf-boost");
-    assert_eq!(plan_set(&v, &s, HDR, "hdr_brightness", 50, true).unwrap_err(), Refusal::NotAvailable { id: "hdr_brightness" });
+    assert_eq!(v[DISPLAY_HDR_OFFSET], EOTF_BOOST);
+    let plan = plan_set(&v, &s, HDR, "hdr_brightness", 50, true).unwrap();
+    let changes: Vec<(usize, u8, u8)> = plan.wire_changes.iter().map(|c| (c.offset, c.from, c.to)).collect();
+    assert_eq!(changes, vec![(180, v[180], 0x30 + 50)]);
+    assert_eq!(plan.payload[180], 0x30 + 50);
+    for off in hdr_disabled_offsets() {
+        assert_eq!(plan.payload[off], 0xFF, "offset {off}");
+    }
+    assert!(plan.verify_mirrored.is_empty());
+    assert_eq!(plan.expected_values[72], v[72]);
+    assert!(plan.effects.is_empty(), "{:?}", plan.effects);
+
+    let mut enabled = s;
+    enabled[115] = b'1';
+    let gi_path = plan_set(&v, &enabled, HDR, "hdr_brightness", 50, true).unwrap();
+    assert_eq!(plan.payload, gi_path.payload, "the bytes GI's non-EOTF path builds");
+    let mut disabled = s;
+    disabled[115] = b'0';
+    let from_disabled = plan_set(&v, &disabled, HDR, "hdr_brightness", 50, true).unwrap();
+    assert_eq!(from_disabled.payload, gi_path.payload, "even when the status disables the field");
+
+    let snap = MPG322UR_X24.snapshot(&v, &s).unwrap();
+    let view = snap.settings.iter().find(|x| x.id == "hdr_brightness").unwrap();
+    assert!(view.available && view.writable);
     assert!(plan_set(&v, &s, HDR, "display_hdr", 0, true).is_ok());
 
     let (sv, ss) = pair("x24-presence-all-restored");
@@ -292,7 +322,72 @@ fn hdr_brightness_follows_display_hdr() {
 }
 
 #[test]
-fn hdr_brightness_is_mirrored_onto_byte_72_in_every_hdr_fixture() {
+fn hdr_brightness_reads_the_device_value_under_eotf_boost_when_the_status_disables_it() {
+    let (v, mut s) = pair("x24-hdr-eotf-boost");
+    s[115] = b'0';
+    let plan = plan_set(&v, &s, HDR, "hdr_brightness", 50, true).unwrap();
+    let readback: Payload = plan.expected_values.clone().try_into().unwrap();
+    assert!(MPG322UR_X24.verify(&plan, &readback).is_empty());
+
+    let snap = MPG322UR_X24.snapshot(&readback, &s).unwrap();
+    let view = snap.settings.iter().find(|x| x.id == "hdr_brightness").unwrap();
+    assert_eq!(view.value, 50);
+    assert!(view.available && view.writable);
+
+    let next = plan_set(&readback, &s, HDR, "hdr_brightness", 60, true).unwrap();
+    assert_eq!(next.change, Change::Setting { id: "hdr_brightness", from: 50, to: 60 });
+
+    let other = plan_set(&readback, &s, HDR, "power_led", 1 - snap.settings.iter().find(|x| x.id == "power_led").unwrap().value, true).unwrap();
+    assert_eq!(other.payload[180], 0xFF);
+    assert!(
+        !other.effects.iter().any(|e| format!("{e:?}").contains("hdr_brightness")),
+        "{:?}",
+        other.effects
+    );
+}
+
+/// HDR Brightness (180) and the old SDR brightness (72) are independent until an HDR Brightness
+/// write: the device left 72 at 80 with 180 at 100 after a DisplayHDR write (2026-11-28).
+#[test]
+fn only_hdr_brightness_writes_expect_the_72_mirror() {
+    let (mut v, s) = pair("x24-hdr-on");
+    v[DISPLAY_HDR_OFFSET] = b'0';
+    v[72] = 0x30 + 80;
+    v[180] = 0x30 + 100;
+
+    let plan = plan_set(&v, &s, HDR, "display_hdr", 1, true).unwrap();
+    let changes: Vec<(usize, u8, u8)> = plan.wire_changes.iter().map(|c| (c.offset, c.from, c.to)).collect();
+    assert_eq!(changes, vec![(DISPLAY_HDR_OFFSET, b'0', b'1')]);
+    assert_eq!(plan.payload[72], 0xFF);
+    assert!(plan.verify_mirrored.is_empty());
+    let mut readback = v;
+    readback[DISPLAY_HDR_OFFSET] = b'1';
+    assert!(verify(&plan, &readback).is_empty());
+
+    let plan = plan_set(&v, &s, HDR, "hdr_brightness", 99, true).unwrap();
+    assert_eq!(plan.verify_mirrored, vec![72]);
+    assert_eq!(plan.expected_values[72], 0x30 + 99);
+}
+
+#[test]
+fn the_72_mirror_follows_only_hdr_brightness_writes_in_the_capture() {
+    let calls = capture();
+    let is_read = |p: &&Payload| &p[..6] == VALUES_HEADER && p[72] != 0xFF;
+    let mut table = Vec::new();
+    for (call, hdr_brightness) in [(13, true), (50, true), (87, false), (139, false), (615, false)] {
+        let (prev_call, prev) = calls.range(..call).rev().find(|(_, p)| is_read(p)).unwrap();
+        let (next_call, next) = calls.range(call + 1..).find(|(_, p)| is_read(p)).unwrap();
+        table.push((call, prev_call, prev[72], prev[180], next_call, next[72], next[180]));
+        if hdr_brightness {
+            assert_eq!(next[72], next[180], "call {call}: {table:?}");
+        } else {
+            assert_eq!(next[72], prev[72], "call {call}: {table:?}");
+        }
+    }
+}
+
+#[test]
+fn hdr_brightness_and_byte_72_agree_in_the_hdr_fixtures_after_a_brightness_write() {
     for base in HDR_FIXTURES {
         let (v, s) = pair(base);
         if status_item_enabled(s[115]) {

@@ -109,11 +109,6 @@ pub fn groups_view_where(model: ModelId, c: Category, keep: impl Fn(&Group) -> b
 }
 
 pub fn group_view(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<AnyElement> {
-    if g.ids.iter().all(|id| osd::hdr_only(id)) {
-        // HDR-only settings (HDR brightness) appear with HDR, as on the monitor.
-        build_group(model, g, hide.clone())?;
-        return Some(when(move || store().hdr(), move || build_group(model, g, hide.clone())).into_element());
-    }
     build_group(model, g, hide).map(IntoElement::into_element)
 }
 
@@ -124,16 +119,29 @@ pub fn card_ids(model: ModelId, g: &'static Group) -> Vec<&'static str> {
     g.ids
         .iter()
         .copied()
-        .filter(|id| has(id) && !osd::drawn_elsewhere(id) && osd::disclosure_parent(id).is_none_or(|p| !g.ids.contains(&p)))
+        .filter(|id| {
+            let held = |p: &&str| g.ids.contains(p);
+            has(id)
+                && !osd::drawn_elsewhere(id)
+                && osd::disclosure_parent(id).filter(held).is_none()
+                && osd::hdr_disclosure_parent(id).filter(held).is_none()
+        })
         .collect()
 }
 
-/// The items of one card row: a switch disclosure with its children, or the setting's own rows.
+/// The items of one card row: a switch or HDR disclosure with its children, or the setting's own rows.
 fn items_for(model: ModelId, id: &'static str) -> Vec<ui::FormItem> {
-    let Some(children) = osd::disclosure_children(id) else { return rows_for(model, id, None) };
     let has = |id: &str| model.catalog().iter().any(|x| x.id == id);
-    let inner: Vec<ui::FormItem> = children.iter().copied().filter(|c| has(c)).flat_map(|c| rows_for(model, c, Some(1))).collect();
-    crate::controls::switch_disclosure(id, inner).map(ui::FormItem::Row).into_iter().collect()
+    let inner = |children: &'static [&'static str]| -> Vec<ui::FormItem> {
+        children.iter().copied().filter(|c| has(c)).flat_map(|c| rows_for(model, c, Some(1))).collect()
+    };
+    if let Some(children) = osd::disclosure_children(id) {
+        return crate::controls::switch_disclosure(id, inner(children)).map(ui::FormItem::Row).into_iter().collect();
+    }
+    if let Some(children) = osd::hdr_disclosure_children(id) {
+        return crate::controls::hdr_disclosure(id, inner(children)).map(ui::FormItem::Row).into_iter().collect();
+    }
+    rows_for(model, id, None)
 }
 
 fn build_group(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<View> {
