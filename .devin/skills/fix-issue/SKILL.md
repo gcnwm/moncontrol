@@ -21,8 +21,10 @@ You coordinate issue #$ARGUMENTS end to end, in a session on Gemini 4 Neon High.
 
 ## Backend and UI
 
-- **Backend:** `crates/moncontrol-protocol`, `-hid`, `-daemon`, `-cli`; in `crates/moncontrol-app/src`, every file except `main_window/`, `panel/`, `ui/` and `i18n.rs`; their tests; `scripts/` and `packaging/`.
 - **UI:** `crates/moncontrol-app/src/{main_window,panel,ui}/`, `i18n.rs`, `theme.json`, `assets/` and `*.tsx`.
+- **Backend:** every other changed path, including manifests such as `Cargo.toml` and `nsh.json`.
+
+Build the list of changed paths with `git status --porcelain`, which also shows new untracked files. `git diff` alone misses them.
 
 ## 1. Prepare
 
@@ -42,14 +44,14 @@ Run the **planner** with the issue number. Check that the plan has every section
 
 Send the full plan to the **implementer**. Then check its report:
 - Every check was run, and its output is pasted.
-- `git diff --stat` lists only files that are in the plan.
+- `git status --porcelain` lists only files that are in the plan.
 - Each deviation from the plan has a reason. If you can't tell whether a deviation is acceptable, ask the planner.
 
 If one of these fails, send it back with the specific problem.
 
 ## 4. Review and triage
 
-Use the plan's review scope and `git diff --stat`:
+Use the plan's review scope and `git status --porcelain`:
 - **Backend files changed:** run the **reviewer** with the full plan, and tell it to review the uncommitted diff.
 - **UI files changed:** ask the **planner** to review the UI part (its `ui_review` section). The implementer must have taken the screenshot matrix first.
 
