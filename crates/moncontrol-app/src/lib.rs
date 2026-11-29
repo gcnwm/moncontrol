@@ -9,6 +9,7 @@ pub mod notifications;
 pub mod osd;
 pub mod panel;
 pub mod prefs;
+pub mod profile_store;
 pub mod store;
 pub mod tray;
 pub mod ui;

@@ -46,7 +46,7 @@ for (const shot of matrix) {
   const name = `${shot.platform}-${shot.locale}-${shot.scheme}-${shot.width}`;
   const run = hostPlatform() === shot.platform ? test : test.skip;
   run(`pages ${name}`, async () => {
-    const app = await open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height });
+    const app = await open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height, storage: { __moncontrol_ephemeral_profiles: "1" } });
     // The main window opens at its default size; take it to the size under test.
     await app.setViewport(shot.width, shot.height);
     await app.waitFor("id:nav-dashboard");
@@ -128,7 +128,7 @@ test.skip("pages linux (needs a Linux desktop: GTK chrome and a tray-less sessio
 for (const scheme of ["light", "dark"] as const) {
   const run = hostPlatform() === "macos" ? test : test.skip;
   run(`write-feedback ${scheme} (needs the demo monitor with latency; ends at once without it)`, async () => {
-    const app = await open(".", { platform: "macos", colorScheme: scheme, locale: "en-US", width: 960, height: 680 });
+    const app = await open(".", { platform: "macos", colorScheme: scheme, locale: "en-US", width: 960, height: 680, storage: { __moncontrol_ephemeral_profiles: "1" } });
     await app.setViewport(960, 680);
     await app.waitFor("id:nav-dashboard");
     await app.press("id:nav-gallery");

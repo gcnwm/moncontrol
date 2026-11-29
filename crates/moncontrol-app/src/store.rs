@@ -10,6 +10,8 @@ use crate::device::{backend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome
 use crate::i18n::{self, setting_label, t, tf, Key, Lang};
 use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
+use crate::profile_store::{resolve_profile_store, LoadOutcome, NshStorageProfileStore, ProfileStore, ProfileStoreError, LEGACY_PROFILES_KEY};
+pub use crate::profile_store::{Profiles, Source, StoredProfile};
 use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
 use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason};
@@ -28,11 +30,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll, Waker};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub const PREFS_KEY: &str = "prefs_v1";
 const USAGE_KEY: &str = "usage_v1";
-const PROFILES_KEY: &str = "mode_profiles_v1";
+const PROFILES_KEY: &str = LEGACY_PROFILES_KEY;
 const REMINDER_NOTIF_PREFIX: &str = "panel-reminder:";
 /// Delays between the reads of a recovery (reads at about 1, 3, 7 and 15 s after its trigger).
 const RECOVERY_BACKOFF: [std::time::Duration; 4] = [
@@ -71,21 +73,6 @@ fn reconnect_class(e: &DeviceError) -> bool {
 
 /// How long the controls stay locked after Panel Protect starts.
 pub const CLEANING_MS: u64 = 10 * 60 * 1000;
-
-/// Where a stored mode profile came from.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Source {
-    Imported,
-    FromMonitor,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct StoredProfile {
-    pub profile: ModeProfile,
-    pub source: Source,
-}
-
-pub type Profiles = BTreeMap<(ModelId, &'static str), StoredProfile>;
 
 /// How a picture mode's saved copy relates to the monitor ([`Store::mode_sync`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -137,6 +124,9 @@ pub struct Store {
     write_flows: Stored<u32>,
     error: Signal<Option<DeviceError>>,
     profiles: Signal<Profiles>,
+    profile_store: Stored<Arc<dyn ProfileStore>>,
+    /// Legacy copies are retained in NSH until the file writer acknowledges their migration.
+    migration_pending: Signal<bool>,
     /// The current mode's settings as of the latest trusted live read in this session (never
     /// persisted): what [`Store::mode_sync`] compares a saved copy with.
     live: Signal<Option<LiveCapture>>,
@@ -145,7 +135,7 @@ pub struct Store {
     established: Stored<bool>,
     /// The last auto-backup could not be saved; its error was shown once. Every later read
     /// retries; the toast shows again only after a save has succeeded in between.
-    backup_save_failed: Stored<bool>,
+    backup_save_failed: Signal<bool>,
     /// A mode switch owns the switch flow, from its request to its completion (single flight).
     switching: Stored<bool>,
     /// Flows waiting for the monitor (a switch, a color's channel writes), first come first
@@ -180,21 +170,47 @@ impl Store {
         Storage::remove_item("exposure_v1");
         let prefs = load::<Prefs>(PREFS_KEY).unwrap_or_default();
         let initial_reminders = prefs.panel_reminders;
-        // `[{"profile": ModeProfile::to_json, "source": "imported" | "monitor"}]`
-        let profiles = load::<Vec<serde_json::Value>>(PROFILES_KEY)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|v| match ModeProfile::from_json(&v["profile"]) {
-                Ok(p) => {
-                    let source = if v["source"] == "monitor" { Source::FromMonitor } else { Source::Imported };
-                    Some(((p.model, p.mode), StoredProfile { profile: p, source }))
+        let profile_store = resolve_profile_store();
+        let legacy = profile_store.is_legacy_nsh_storage();
+        let mut migration_pending = false;
+        let profiles = match profile_store.load() {
+            Ok(LoadOutcome::Loaded(profiles)) => {
+                if !legacy {
+                    Storage::remove_item(PROFILES_KEY);
                 }
-                Err(e) => {
-                    log::warn!("dropping stored profile: {e}");
-                    None
+                profiles
+            }
+            outcome => {
+                match outcome {
+                    Ok(LoadOutcome::CorruptSetAside { aside, reason }) => {
+                        log::warn!("set corrupt profiles aside at {}: {reason}", aside.display());
+                    }
+                    Err(error) => log::warn!("could not load profiles: {error}"),
+                    _ => {}
                 }
-            })
-            .collect();
+                if !legacy && Storage::get_item(PROFILES_KEY).is_some() {
+                    match NshStorageProfileStore.load() {
+                        Ok(LoadOutcome::Loaded(profiles)) => {
+                            match profile_store.save(&profiles) {
+                                Ok(()) => Storage::remove_item(PROFILES_KEY),
+                                Err(error) => {
+                                    log::warn!("could not migrate profiles: {error}");
+                                    migration_pending = true;
+                                }
+                            }
+                            profiles
+                        }
+                        Err(error) => {
+                            log::warn!("could not read legacy profiles: {error}");
+                            Profiles::new()
+                        }
+                        _ => Profiles::new(),
+                    }
+                } else {
+                    Profiles::new()
+                }
+            }
+        };
         Store {
             read: signal(None),
             snapshot: signal(None),
@@ -208,9 +224,11 @@ impl Store {
             write_flows: stored(0),
             error: signal(None),
             profiles: signal(profiles),
+            profile_store: stored(profile_store),
+            migration_pending: signal(migration_pending),
             live: signal(None),
             established: stored(false),
-            backup_save_failed: stored(false),
+            backup_save_failed: signal(false),
             switching: stored(false),
             turn_waiters: stored(VecDeque::new()),
             color_commits: stored(BTreeMap::new()),
@@ -261,11 +279,8 @@ fn load<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     }
 }
 
-/// Whether storage took `value`. This is NSH's synchronous answer (quota, a refused value). On
-/// the native hosts NSH writes the file afterwards and only logs a later disk error, so `true`
-/// means "accepted into app storage", not "on disk": a disk failure after it is not reported
-/// here, and the app may show a backup as saved (and `Synced`) that a restart won't find.
-/// (Known limit, tracked separately; NSH exposes no acknowledged write.)
+/// Whether NSH accepted preferences or usage (not an acknowledgement of a native disk write).
+/// Profiles must use `Store::persist_profiles`, which waits for the file writer.
 fn save_quiet<T: serde::Serialize>(key: &str, value: &T) -> bool {
     let text = serde_json::to_string(value).expect("serializable state");
     Storage::set_item(key, text).is_ok()
@@ -283,14 +298,11 @@ fn save<T: serde::Serialize>(key: &str, value: &T) {
     let _ = try_save(key, value);
 }
 
-fn serialize_profiles(profiles: &Profiles) -> Vec<serde_json::Value> {
-    profiles
-        .values()
-        .map(|s| {
-            let source = if s.source == Source::FromMonitor { "monitor" } else { "imported" };
-            serde_json::json!({ "profile": s.profile.to_json(), "source": source })
-        })
-        .collect()
+fn profile_save_error_text(error: &ProfileStoreError) -> String {
+    match error {
+        ProfileStoreError::QuotaExceeded => t(Key::SaveFailed).to_string(),
+        ProfileStoreError::Io(error) => tf(Key::ProfileSaveFailed, &[("error", error.as_str())]),
+    }
 }
 
 /// Per-launch tag scoping OS notification IDs to this process session so a surviving
@@ -709,9 +721,17 @@ impl Store {
         let Some(model) = self.model() else { return ModeSync::NotSaved };
         let Some(saved) = self.profile(model, mode) else { return ModeSync::NotSaved };
         // Only the current mode has live settings to compare with; `live` is that mode's, and
-        // only the settings the monitor reports available are compared.
+        // only the settings the monitor reports available are compared. A matching copy must
+        // also have an acknowledged backup, including any pending legacy migration.
         let synced = self.live.with(|live| live.as_ref().is_some_and(|l| l.matches(&saved.profile)));
-        if synced { ModeSync::Synced } else { ModeSync::Saved }
+        if synced
+            && !self.backup_save_failed.get()
+            && !self.migration_pending.get()
+        {
+            ModeSync::Synced
+        } else {
+            ModeSync::Saved
+        }
     }
     pub fn usage(&self) -> Option<Usage> {
         let key = self.info()?.key;
@@ -1333,12 +1353,22 @@ impl Store {
         self.error.set(Some(e));
     }
 
+    /// Acknowledge persistence before publishing copies or deleting their legacy source.
+    fn persist_profiles(&self, profiles: &Profiles) -> Result<(), ProfileStoreError> {
+        self.profile_store.with(|store| store.save(profiles))?;
+        if self.migration_pending.get_untracked() {
+            self.migration_pending.set(false);
+            Storage::remove_item(PROFILES_KEY);
+        }
+        Ok(())
+    }
+
     /// Auto-backup of a live read: `p` (the device's current mode, as just read) replaces that
     /// mode's saved copy whatever its source, imported or restored ones included, because the
     /// device is the truth for the mode on screen. Copies of other modes are untouched. Only
-    /// memory and app storage change here: nothing is sent to the monitor.
+    /// memory and profile storage change here: nothing is sent to the monitor.
     ///
-    /// The new map is published only once storage took it, so a copy that failed to save never
+    /// The new map is published only once storage acknowledged it, so a copy that failed to save never
     /// shows as `Synced`; the published map stays what storage holds, and the next read retries.
     ///
     /// The copy is the whole capture (an export carries a full snapshot), though a mode switch
@@ -1347,17 +1377,26 @@ impl Store {
         let key = (live.profile.model, live.profile.mode);
         let previous = self.profiles.with_untracked(|m| m.get(&key).cloned());
         let p = live.merged_with(previous.as_ref().map(|s| &s.profile));
-        if previous.as_ref().is_some_and(|s| s.profile == p && s.source == Source::FromMonitor) {
-            self.backup_save_failed.replace(false);
+        if previous.as_ref().is_some_and(|s| s.profile == p && s.source == Source::FromMonitor)
+            && !self.migration_pending.get_untracked()
+            && !self.backup_save_failed.get_untracked()
+        {
             return;
         }
         let mut candidate = self.profiles.with_untracked(Clone::clone);
         candidate.insert(key, StoredProfile { profile: p, source: Source::FromMonitor });
-        if save_quiet(PROFILES_KEY, &serialize_profiles(&candidate)) {
-            self.profiles.set(candidate);
-            self.backup_save_failed.replace(false);
-        } else if !self.backup_save_failed.replace(true) {
-            ui::toast(Tone::Danger, t(Key::SaveFailed));
+        match self.persist_profiles(&candidate) {
+            Ok(()) => {
+                self.profiles.set(candidate);
+                self.backup_save_failed.set(false);
+            }
+            Err(error) => {
+                let already_failed = self.backup_save_failed.get_untracked();
+                self.backup_save_failed.set(true);
+                if !already_failed {
+                    ui::toast(Tone::Danger, profile_save_error_text(&error));
+                }
+            }
         }
     }
 
@@ -1391,7 +1430,8 @@ impl Store {
             out.saved += 1;
         }
         if out.saved > 0 {
-            if !try_save(PROFILES_KEY, &serialize_profiles(&candidate)) {
+            if let Err(error) = self.persist_profiles(&candidate) {
+                ui::toast(Tone::Danger, profile_save_error_text(&error));
                 return Err(PersistFailed);
             }
             self.profiles.set(candidate);
