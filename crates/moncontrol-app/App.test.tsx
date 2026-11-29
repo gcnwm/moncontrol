@@ -82,6 +82,9 @@ for (const shot of matrix) {
     await capture(app, `.nsh/out/${name}/gallery.png`);
     await app.scroll("id:page-scroll", 1200);
     await capture(app, `.nsh/out/${name}/gallery-states.png`);
+    await app.hover("id:gallery-position-picker");
+    await app.wait(800);
+    await capture(app, `.nsh/out/${name}/gallery-position-picker.png`);
     // Round-2 parts on the gallery's local state (nothing here writes the monitor): a disclosure
     // opened, the color popover open, the tab strip after a press, and a long toast at its
     // widest. Each is captured once its motion settled (reveals are springs of `BASE`; popups

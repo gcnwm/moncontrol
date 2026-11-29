@@ -104,6 +104,10 @@ fn disclosures_colors_tabs() -> impl IntoElement {
         .collect();
     view()
         .gap(px(ui::tokens::S4))
+        .child(group("PositionPicker", view().gap(px(ui::tokens::S3))
+            .test_id("gallery-position-picker")
+            .child(position_example(false))
+            .child(position_example(true))))
         .child(ui::form_group(
             Some(ui::txt(label("SwitchDisclosure"))),
             [ui::switch_disclosure(switch_row, move || detect.get(), [child("Static Screen: Level"), child("Static Screen: Area")]).test_id("gallery-switch-disclosure").into_element()],
@@ -157,6 +161,40 @@ fn disclosures_colors_tabs() -> impl IntoElement {
                 ))
                 .child(text(move || format!("Selected: {} · presses: {}", mode_name(modes()[mode.get()]), presses.get())).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)),
         ))
+}
+
+/// Independent local drafts: gallery gestures never reach the store or a device.
+fn position_example(disabled: bool) -> View {
+    use ui::position_picker::{position_picker, PositionBounds, PositionLabels, ReticleAppearance};
+    let position = signal([1944, 1080]);
+    let picker = position_picker(
+        PositionBounds { min_x: 0, max_x: 3840, min_y: 0, max_y: 2160 },
+        move || position.get(),
+        ReticleAppearance {
+            icon: Box::new(|| IconName::Crosshair(1)),
+            size: Box::new(|| 1),
+            rgb: Box::new(move || disabled.then_some([0, 0, 0])),
+        },
+        PositionLabels {
+            preview: ui::txt(label(if disabled { "Disabled position preview" } else { "Position preview" })),
+            value_text: Box::new(|[x, y]| format!("X {x}, Y {y}").into()),
+            hint: ui::txt(label("Drag to position; release to apply. Arrows: 1 px; Shift+Arrow / PageUp / PageDown: 100 px. Escape cancels.")),
+            x_name: ui::txt(label("Position X")),
+            y_name: ui::txt(label("Position Y")),
+            x_edit: Box::new(|v| format!("Position X, {v}, edit").into()),
+            y_edit: Box::new(|v| format!("Position Y, {v}, edit").into()),
+        },
+        move || disabled,
+        |_| false,
+        label("Communicating"),
+        move || move |_, to| position.set(to),
+    );
+    view().test_id(if disabled { "gallery-position-disabled" } else { "gallery-position-enabled" })
+        .flex_row().items_center().gap(px(ui::tokens::S3))
+        .child(view().flex_1().min_w(px(0.0)).gap(px(ui::tokens::S2))
+            .child(text(if disabled { "Disabled" } else { "Position" }).text_size(ui::tokens::body_size()))
+            .child(picker.coordinates))
+        .child(picker.preview)
 }
 
 pub fn page() -> impl IntoElement {

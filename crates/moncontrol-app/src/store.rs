@@ -1758,6 +1758,15 @@ impl Store {
         self.run_settings(writes, None);
     }
 
+    /// Commit only the axes edited since opening, X then Y. Ownership stays per setting:
+    /// a later X-only edit must not discard an earlier diagonal edit's pending Y.
+    pub fn set_position(&self, ids: [&'static str; 2], from: [i32; 2], to: [i32; 2]) {
+        let writes = (0..2).filter(|&i| from[i] != to[i]).map(|i| (ids[i], to[i])).collect::<Vec<_>>();
+        if !writes.is_empty() {
+            self.run_settings(writes, None);
+        }
+    }
+
     /// Commit a color (an RGB triple `ids`) chosen from `from`, the color the user started from:
     /// only the channels that differ between the two are written, decided now, so a read that
     /// lands before the writes run can't add a channel the user didn't touch. A newer commit for

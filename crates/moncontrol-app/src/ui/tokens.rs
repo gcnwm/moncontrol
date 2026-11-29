@@ -37,6 +37,12 @@ pub const CONTENT_MAX_W: f32 = 760.0;
 pub const TITLE_BAR_H: f32 = 40.0;
 /// Trailing control lane of a row, widest.
 pub const CONTROL_LANE_W: f32 = 280.0;
+/// Screen-position preview and its four-digit coordinate fields.
+pub const PREVIEW_W: f32 = CONTROL_LANE_W;
+pub const COORD_W: f32 = 52.0;
+pub const RETICLE_SM: f32 = 14.0;
+pub const RETICLE_MD: f32 = 18.0;
+pub const RETICLE_LG: f32 = 22.0;
 /// A row's slider and its value readout.
 pub const SLIDER_W: f32 = 168.0;
 pub const VALUE_W: f32 = 32.0;
@@ -192,6 +198,30 @@ pub fn control_thumb() -> AdaptiveColor {
 
 pub fn control_border() -> AdaptiveColor {
     named("control-border")
+}
+
+pub fn preview_surface() -> AdaptiveColor {
+    named("preview-surface")
+}
+
+pub fn preview_border() -> AdaptiveColor {
+    named("preview-border")
+}
+
+pub fn preview_guide() -> AdaptiveColor {
+    named("preview-guide")
+}
+
+pub fn preview_guide_active() -> AdaptiveColor {
+    named("preview-guide-active")
+}
+
+pub fn preview_reticle() -> AdaptiveColor {
+    named("preview-reticle")
+}
+
+pub fn preview_reticle_halo() -> AdaptiveColor {
+    named("preview-reticle-halo")
 }
 
 /// A text field's fill and stroke while focused (Fluent's TextBox).
