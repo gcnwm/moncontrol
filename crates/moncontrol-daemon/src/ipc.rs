@@ -232,18 +232,20 @@ impl<R: Read> LineReader<R> {
             if shutdown.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 return Ok(ReadFrame::Eof);
             }
-            if let Some(started) = active_start {
-                if started.elapsed() >= read_deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "IPC request read timed out",
-                    ));
-                }
-            } else if shutdown.is_none() {
+            if shutdown.is_none() {
+                // A client's timeout covers the whole response, not a fresh timeout
+                // starting when a slow peer finally sends its first byte.
                 if wait_start.elapsed() >= read_deadline {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         "IPC response read timed out",
+                    ));
+                }
+            } else if let Some(started) = active_start {
+                if started.elapsed() >= read_deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "IPC request read timed out",
                     ));
                 }
             } else if let Some(idle) = idle_deadline
@@ -348,11 +350,18 @@ fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope
         }
     };
 
-    // Answer Ping directly without blocking behind an active HID write.
-    if matches!(envelope.request, Request::Ping) {
+    // UI-only activation and liveness must not wait behind active HID work.
+    // Framing, peer authentication and version checks still precede dispatch.
+    if matches!(envelope.request, Request::Ping | Request::Activate) {
+        let response = if matches!(envelope.request, Request::Activate) {
+            sender.emit_activate();
+            Response::Activated
+        } else {
+            Response::Pong
+        };
         return ResponseEnvelope::Ok {
             protocol_version: PROTOCOL_VERSION,
-            response: Response::Pong,
+            response,
         };
     }
 
@@ -551,6 +560,7 @@ impl Drop for IpcServer {
 
 /// Synchronous local IPC client used by `moncontrol-cli` and tests.
 pub struct IpcClient {
+    timeout: Duration,
     #[cfg(unix)]
     reader: LineReader<std::os::unix::net::UnixStream>,
     #[cfg(unix)]
@@ -569,15 +579,29 @@ impl IpcClient {
 
     /// Connect to an explicit local IPC endpoint.
     pub fn connect(endpoint: &IpcEndpoint) -> Result<Self, IpcConnectError> {
+        Self::connect_with_timeout(endpoint, CLIENT_TIMEOUT)
+    }
+
+    /// Connect with bounded transport reads/writes and response-frame waits.
+    pub fn connect_with_timeout(
+        endpoint: &IpcEndpoint,
+        timeout: Duration,
+    ) -> Result<Self, IpcConnectError> {
+        if timeout.is_zero() {
+            return Err(IpcConnectError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "IPC client timeout must be positive",
+            )));
+        }
         #[cfg(unix)]
         {
             let IpcEndpoint::UnixSocket(path) = endpoint;
-            unix_impl::connect_client(path)
+            unix_impl::connect_client(path, timeout)
         }
         #[cfg(windows)]
         {
             let IpcEndpoint::NamedPipe(name) = endpoint;
-            windows_impl::connect_client(name)
+            windows_impl::connect_client(name, timeout)
         }
     }
 
@@ -606,7 +630,7 @@ impl IpcClient {
 
         let frame = self
             .reader
-            .read_frame(MAX_FRAME_BYTES, None, CLIENT_TIMEOUT, None)
+            .read_frame(MAX_FRAME_BYTES, None, self.timeout, None)
             .map_err(IpcClientError::Io)?;
 
         let raw = match frame {
@@ -1191,7 +1215,7 @@ mod unix_impl {
         })
     }
 
-    pub(super) fn connect_client(path: &Path) -> Result<IpcClient, IpcConnectError> {
+    pub(super) fn connect_client(path: &Path, timeout: Duration) -> Result<IpcClient, IpcConnectError> {
         let uid = current_uid();
         match std::fs::symlink_metadata(path) {
             Ok(meta) => {
@@ -1231,13 +1255,14 @@ mod unix_impl {
         }
 
         stream
-            .set_read_timeout(Some(CLIENT_TIMEOUT))
+            .set_read_timeout(Some(READ_SLICE_TIMEOUT.min(timeout)))
             .map_err(IpcConnectError::Io)?;
         stream
-            .set_write_timeout(Some(CLIENT_TIMEOUT))
+            .set_write_timeout(Some(timeout))
             .map_err(IpcConnectError::Io)?;
         let writer = stream.try_clone().map_err(IpcConnectError::Io)?;
         Ok(IpcClient {
+            timeout,
             reader: LineReader::new(stream),
             writer,
         })
@@ -1940,7 +1965,7 @@ mod windows_impl {
         })
     }
 
-    pub(super) fn connect_client(name: &str) -> Result<IpcClient, IpcConnectError> {
+    pub(super) fn connect_client(name: &str, timeout: Duration) -> Result<IpcClient, IpcConnectError> {
         validate_local_pipe_name(name).map_err(IpcConnectError::Io)?;
         let wide = to_wide(name);
         let flags = FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
@@ -1966,11 +1991,12 @@ mod windows_impl {
                 return Err(IpcConnectError::NotRunning);
             }
             if err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) {
-                if start.elapsed() >= Duration::from_secs(2) {
+                if start.elapsed() >= timeout {
                     return Err(IpcConnectError::Io(err));
                 }
+                let wait_ms = timeout.saturating_sub(start.elapsed()).as_millis().clamp(1, 200) as u32;
                 // SAFETY: `wide` is NUL-terminated.
-                let _ = unsafe { WaitNamedPipeW(wide.as_ptr(), 200) };
+                let _ = unsafe { WaitNamedPipeW(wide.as_ptr(), wait_ms) };
                 continue;
             }
             return Err(IpcConnectError::Io(err));
@@ -1995,14 +2021,15 @@ mod windows_impl {
         let reader = OverlappedPipeReader {
             pipe: Arc::clone(&pipe),
             shutdown: None,
-            read_timeout: CLIENT_TIMEOUT,
+            read_timeout: READ_SLICE_TIMEOUT.min(timeout),
         };
         let writer = OverlappedPipeWriter {
             pipe,
             shutdown: None,
-            write_timeout: CLIENT_TIMEOUT,
+            write_timeout: timeout,
         };
         Ok(IpcClient {
+            timeout,
             reader: LineReader::new(reader),
             writer,
         })

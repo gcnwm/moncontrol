@@ -5,13 +5,76 @@
 
 use moncontrol_daemon::{
     DaemonConfig, DaemonDeviceRead, DaemonError, DaemonEvent, DaemonHandle, DaemonHost,
-    DaemonPlanOutcome, IpcStartError, PlanExecResult,
+    DaemonPlanOutcome, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
+    PlanExecResult, Request, Response,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceClaim {
+    Primary,
+    Secondary { activated: bool },
+    DegradedNoIpc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivateOutcome {
+    Activated,
+    RunningOtherVersion,
+    NotRunning,
+    Failed,
+}
+
+/// Release builds never honor the debug demo environment.
+pub fn is_demo_mode() -> bool {
+    #[cfg(debug_assertions)]
+    { std::env::var_os("MONCONTROL_DEMO_SNAPSHOT").is_some() }
+    #[cfg(not(debug_assertions))]
+    { false }
+}
+
+pub fn try_activate_endpoint(endpoint: &IpcEndpoint) -> ActivateOutcome {
+    activate_endpoint_with_timeout(endpoint, Duration::from_secs(2))
+}
+
+fn activate_endpoint_with_timeout(endpoint: &IpcEndpoint, timeout: Duration) -> ActivateOutcome {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        // SAFETY: Grants the existing app permission to focus its own window; no pointers.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY); }
+    }
+    let mut client = match IpcClient::connect_with_timeout(endpoint, timeout) {
+        Ok(client) => client,
+        Err(IpcConnectError::NotRunning) => return ActivateOutcome::NotRunning,
+        Err(err) => {
+            log::debug!("could not connect to existing app: {err}");
+            return ActivateOutcome::Failed;
+        }
+    };
+    match client.request(Request::Activate) {
+        Ok(Response::Activated) => ActivateOutcome::Activated,
+        Err(IpcClientError::Daemon(
+            DaemonError::VersionMismatch { .. } | DaemonError::InvalidRequest { .. },
+        )) => ActivateOutcome::RunningOtherVersion,
+        other => {
+            log::debug!("existing app activation failed: {other:?}");
+            ActivateOutcome::Failed
+        }
+    }
+}
+
+pub fn try_activate_existing_default() -> bool {
+    matches!(
+        try_activate_endpoint(&moncontrol_daemon::default_endpoint()),
+        ActivateOutcome::Activated | ActivateOutcome::RunningOtherVersion
+    )
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceRead {
@@ -100,6 +163,9 @@ impl From<Refusal> for DeviceError {
 }
 
 pub trait DeviceBackend: Send + Sync + 'static {
+    fn claim_instance(&self) -> InstanceClaim {
+        InstanceClaim::Primary
+    }
     fn read(&self) -> Result<DeviceRead, DeviceError>;
     fn set(
         &self,
@@ -148,8 +214,12 @@ pub trait DeviceBackend: Send + Sync + 'static {
 enum DaemonState {
     Unstarted,
     Running(Arc<DaemonHost>),
+    Secondary { activated: bool },
     Stopped,
 }
+
+type StartHost = dyn Fn(DaemonConfig, mpsc::Sender<DaemonEvent>) -> Result<DaemonHost, IpcStartError>
+    + Send + Sync;
 
 /// Real device backend hosting `moncontrol_daemon::DaemonHost` in-process.
 ///
@@ -158,6 +228,9 @@ enum DaemonState {
 /// owner-private IPC server for `moncontrol` CLI routing.
 pub struct DaemonBackend {
     state: Mutex<DaemonState>,
+    config: DaemonConfig,
+    start_host: Box<StartHost>,
+    start_lock: Mutex<()>,
     event_tx: Mutex<Option<mpsc::Sender<DaemonEvent>>>,
     event_rx: Mutex<mpsc::Receiver<DaemonEvent>>,
 }
@@ -170,67 +243,51 @@ impl Default for DaemonBackend {
 
 impl DaemonBackend {
     pub fn new() -> Self {
+        Self::with_config_and_transport(DaemonConfig::default(), moncontrol_daemon::HidTransport::default)
+    }
+
+    /// Supply a fake transport and isolated endpoint without ever opening real hardware.
+    pub fn with_config_and_transport<F, T>(config: DaemonConfig, make_transport: F) -> Self
+    where
+        F: Fn() -> T + Send + Sync + 'static,
+        T: moncontrol_daemon::HardwareTransport,
+    {
         let (event_tx, event_rx) = mpsc::channel();
         Self {
             state: Mutex::new(DaemonState::Unstarted),
+            config,
+            start_host: Box::new(move |config, sender| {
+                DaemonHost::start(config, make_transport(), move |ev| { let _ = sender.send(ev); })
+            }),
+            start_lock: Mutex::new(()),
             event_tx: Mutex::new(Some(event_tx)),
             event_rx: Mutex::new(event_rx),
         }
     }
 
     fn handle(&self) -> Result<DaemonHandle, DeviceError> {
-        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        match &*guard {
-            DaemonState::Running(host) => return Ok(host.handle()),
-            DaemonState::Stopped => {
-                return Err(DeviceError::Hid("embedded daemon is shut down".into()));
+        self.claim_instance();
+        match &*self.state.lock().unwrap_or_else(|p| p.into_inner()) {
+            DaemonState::Running(host) => Ok(host.handle()),
+            DaemonState::Secondary { .. } => Err(DeviceError::Hid(
+                "another MonControl instance is already running".into(),
+            )),
+            DaemonState::Unstarted | DaemonState::Stopped => {
+                Err(DeviceError::Hid("embedded daemon is shut down".into()))
             }
-            DaemonState::Unstarted => {}
         }
+    }
+}
 
-        let Some(tx) = self
-            .event_tx
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
-        else {
-            *guard = DaemonState::Stopped;
-            return Err(DeviceError::Hid("embedded daemon is shut down".into()));
-        };
-
-        let make_cb = |sender: mpsc::Sender<DaemonEvent>| move |ev: DaemonEvent| {
-            let _ = sender.send(ev);
-        };
-
-        let host = match DaemonHost::start_hid(DaemonConfig::default(), make_cb(tx.clone())) {
-            Ok(host) => host,
-            Err(err) => {
-                match &err {
-                    IpcStartError::AlreadyRunning => {
-                        log::warn!(
-                            "local IPC endpoint already in use ({err}); continuing without IPC server or reminder polling"
-                        );
-                    }
-                    IpcStartError::Io(io_err) => {
-                        log::warn!(
-                            "failed to start local IPC server ({io_err}); continuing without IPC server or reminder polling"
-                        );
-                    }
-                }
-                let fallback = DaemonConfig {
-                    enable_ipc: false,
-                    allow_reminders: false,
-                    ..DaemonConfig::default()
-                };
-                DaemonHost::start_hid(fallback, make_cb(tx))
-                    .map_err(|e| DeviceError::Hid(format!("failed to start embedded daemon: {e}")))?
-            }
-        };
-
-        let host = Arc::new(host);
-        let handle = host.handle();
-        *guard = DaemonState::Running(host);
-        Ok(handle)
+impl DaemonState {
+    fn claim(&self) -> Option<InstanceClaim> {
+        match self {
+            Self::Unstarted => None,
+            Self::Running(host) if host.is_ipc_owner() => Some(InstanceClaim::Primary),
+            Self::Running(_) => Some(InstanceClaim::DegradedNoIpc),
+            Self::Secondary { activated } => Some(InstanceClaim::Secondary { activated: *activated }),
+            Self::Stopped => Some(InstanceClaim::Secondary { activated: false }),
+        }
     }
 }
 
@@ -253,6 +310,67 @@ fn outcome_from_daemon(o: DaemonPlanOutcome) -> Result<WriteOutcome, DeviceError
 }
 
 impl DeviceBackend for DaemonBackend {
+    fn claim_instance(&self) -> InstanceClaim {
+        if let Some(claim) = self.state.lock().unwrap_or_else(|p| p.into_inner()).claim() {
+            return claim;
+        }
+        // Serialize first claims (including lazy handle() calls) and shutdown.
+        let _start = self.start_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(claim) = state.claim() {
+            return claim;
+        }
+        let tx = self.event_tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let Some(tx) = tx else {
+            *state = DaemonState::Stopped;
+            return InstanceClaim::Secondary { activated: false };
+        };
+        let endpoint = self.config.endpoint.clone().unwrap_or_else(moncontrol_daemon::default_endpoint);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut activated = false;
+        loop {
+            match (self.start_host)(self.config.clone(), tx.clone()) {
+                Ok(host) => {
+                    *state = DaemonState::Running(Arc::new(host));
+                    return state.claim().expect("started");
+                }
+                Err(IpcStartError::AlreadyRunning) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() { break; }
+                    match activate_endpoint_with_timeout(&endpoint, remaining.min(Duration::from_secs(2))) {
+                        ActivateOutcome::Activated => { activated = true; break; }
+                        ActivateOutcome::RunningOtherVersion => break,
+                        ActivateOutcome::NotRunning | ActivateOutcome::Failed => {
+                            let remaining = deadline.saturating_duration_since(Instant::now());
+                            if remaining.is_zero() { break; }
+                            std::thread::sleep(Duration::from_millis(25).min(remaining));
+                        }
+                    }
+                }
+                Err(IpcStartError::Io(err)) => {
+                    log::warn!("failed to start local IPC server ({err}); continuing without IPC server or reminder polling");
+                    let fallback = DaemonConfig {
+                        enable_ipc: false,
+                        allow_reminders: false,
+                        ..self.config.clone()
+                    };
+                    match (self.start_host)(fallback, tx.clone()) {
+                        Ok(host) => {
+                            *state = DaemonState::Running(Arc::new(host));
+                            return InstanceClaim::DegradedNoIpc;
+                        }
+                        Err(err) => log::warn!("failed to start embedded daemon: {err}"),
+                    }
+                    // Do not start the store after a total startup failure either.
+                    break;
+                }
+            }
+        }
+        *state = DaemonState::Secondary { activated };
+        self.event_tx.lock().unwrap_or_else(|p| p.into_inner()).take();
+        InstanceClaim::Secondary { activated }
+    }
+
     fn read(&self) -> Result<DeviceRead, DeviceError> {
         let read = self.handle()?.read(None)?;
         Ok(read.into())
@@ -342,12 +460,13 @@ impl DeviceBackend for DaemonBackend {
     }
 
     fn shutdown(&self) {
+        let _start = self.start_lock.lock().unwrap_or_else(|p| p.into_inner());
         let running = {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let prev = std::mem::replace(&mut *guard, DaemonState::Stopped);
             match prev {
                 DaemonState::Running(host) => Some(host),
-                DaemonState::Unstarted | DaemonState::Stopped => None,
+                DaemonState::Unstarted | DaemonState::Secondary { .. } | DaemonState::Stopped => None,
             }
         };
         if let Some(host) = running {

@@ -54,6 +54,10 @@ pub fn show_main_window() {
 /// window opens at launch and closing it quits.
 #[component]
 pub fn App() -> impl IntoElement {
+    if matches!(device::backend().claim_instance(), device::InstanceClaim::Secondary { .. }) {
+        nsh_core::element::desktop::quit();
+        return view();
+    }
     let first_launch = nsh_core::storage::Storage::get_item(store::PREFS_KEY).is_none();
     store::start();
     let s = store::store();
@@ -105,7 +109,7 @@ fn app_menu() {
 /// The tray panel alone at its size (tests and the component gallery).
 #[component]
 pub fn TrayPanelPreview() -> impl IntoElement {
-    store::start();
+    store::start_preview();
     view()
         .flex_1()
         .bg(move || theme().background)
@@ -116,6 +120,6 @@ pub fn TrayPanelPreview() -> impl IntoElement {
 /// The main window without tray or window wiring (tests).
 #[component]
 pub fn MainPreview() -> impl IntoElement {
-    store::start();
+    store::start_preview();
     main_window::shell()
 }

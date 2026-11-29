@@ -19,7 +19,7 @@ pub use ipc::{
     default_endpoint, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
     ENV_IPC_ENDPOINT,
 };
-pub use moncontrol_hid::ReminderReplyOutcome;
+pub use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
 pub use service::{DaemonEvent, PendingReminder, ReminderClearReason};
 pub use transport::{
     AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError,

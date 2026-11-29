@@ -958,7 +958,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
         let mut raw = UnixStream::connect(sock_path).expect("raw connect");
         raw.write_all(
-            br#"{"protocol_version":3,"request":{"op":"panel_protect_manual","path":null}}"#,
+            format!(r#"{{"protocol_version":{PROTOCOL_VERSION},"request":{{"op":"panel_protect_manual","path":null}}}}"#).as_bytes(),
         )
         .unwrap();
         raw.write_all(b"\n").unwrap();
@@ -1022,7 +1022,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
 
     let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
     let mut raw = UnixStream::connect(sock_path).expect("raw connect");
-    raw.write_all(br#"{"protocol_version":3,"request":{"op":"ping"}}"#)
+    raw.write_all(format!(r#"{{"protocol_version":{PROTOCOL_VERSION},"request":{{"op":"ping"}}}}"#).as_bytes())
         .unwrap();
     raw.flush().unwrap();
     raw.shutdown(Shutdown::Write).unwrap();
@@ -1530,6 +1530,90 @@ fn reminder_ttl_expires_with_zero_sends_and_rejects_late_reply() {
     assert!(transport.sent_replies().is_empty());
 
     host.shutdown();
+}
+
+#[test]
+fn ipc_activate_emits_event_without_blocking_behind_hid() {
+    let tmp = TempEndpoint::new("activate");
+    let transport = FakeTransport::single_x24();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    transport.set_on_poll(move |_| {
+        let _ = entered_tx.send(());
+        let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+    });
+    let (event_tx, event_rx) = mpsc::channel();
+    let host = DaemonHost::start(
+        DaemonConfig {
+            endpoint: Some(tmp.endpoint.clone()),
+            poll_interval: Duration::from_secs(60),
+            ..DaemonConfig::default()
+        },
+        transport.clone(),
+        move |event| { let _ = event_tx.send(event); },
+    ).unwrap();
+    host.handle().set_reminders_enabled(true).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(1)).expect("worker is blocked in HID");
+
+    let mut client = IpcClient::connect_with_timeout(&tmp.endpoint, Duration::from_millis(500)).unwrap();
+    let result = client.request(Request::Activate);
+    let event = event_rx.recv_timeout(Duration::from_millis(500));
+    // Release even if the assertions fail, so teardown never waits on the fake.
+    release_tx.send(()).unwrap();
+    assert!(matches!(result, Ok(Response::Activated)), "{result:?}");
+    assert_eq!(event.unwrap(), DaemonEvent::Activate);
+    assert_eq!(transport.apply_calls(), 0);
+    assert!(transport.sent_replies().is_empty());
+    host.shutdown();
+}
+
+#[test]
+fn ipc_activate_version_mismatch_is_rejected() {
+    let tmp = TempEndpoint::new("actver");
+    let transport = FakeTransport::single_x24();
+    let (event_tx, event_rx) = mpsc::channel();
+    let host = DaemonHost::start(
+        DaemonConfig { endpoint: Some(tmp.endpoint.clone()), ..DaemonConfig::default() },
+        transport.clone(),
+        move |event| { let _ = event_tx.send(event); },
+    ).unwrap();
+    let mut client = IpcClient::connect(&tmp.endpoint).unwrap();
+    assert!(matches!(
+        client.request_with_version(PROTOCOL_VERSION - 1, Request::Activate),
+        Err(IpcClientError::Daemon(DaemonError::VersionMismatch { .. }))
+    ));
+    assert!(event_rx.recv_timeout(Duration::from_millis(100)).is_err());
+    assert_eq!(transport.apply_calls(), 0);
+    host.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn ipc_client_custom_timeout_bounds_a_silent_peer() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+    let tmp = TempEndpoint::new("timeout");
+    std::fs::create_dir_all(&tmp.dir).unwrap();
+    let IpcEndpoint::UnixSocket(path) = &tmp.endpoint;
+    let listener = UnixListener::bind(path).unwrap();
+    let (release_tx, release_rx) = mpsc::channel();
+    let peer = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(2));
+    });
+    let mut client = IpcClient::connect_with_timeout(&tmp.endpoint, Duration::from_millis(50)).unwrap();
+    let start = Instant::now();
+    let result = client.request(Request::Activate);
+    let elapsed = start.elapsed();
+    release_tx.send(()).unwrap();
+    peer.join().unwrap();
+    assert!(matches!(result, Err(IpcClientError::Io(ref err)) if err.kind() == std::io::ErrorKind::TimedOut), "{result:?}");
+    assert!(elapsed < Duration::from_secs(1), "client used the default timeout: {elapsed:?}");
 }
 
 #[test]

@@ -1111,6 +1111,7 @@ impl Store {
 
     fn handle_daemon_event(&self, ev: DaemonEvent) {
         match ev {
+            DaemonEvent::Activate => crate::show_main_window(),
             DaemonEvent::DeviceUpdated(read) => {
                 // Only an invalidation: events can arrive after newer reads, so their payload is
                 // never shown or backed up. The displayed monitor (path and serial), or any when
@@ -2114,6 +2115,22 @@ impl Store {
 /// Start the store's background work: first read, daemon event pump, notification press pump,
 /// silent startup permission check for persisted reminder opt-in, minute ticks, and quit cleanup.
 pub fn start() {
+    // A primary app startup may update a stale managed copy, never repoint a Unix symlink.
+    // Keep both the status check and filesystem work off the UI thread, with no toast.
+    if !crate::device::is_demo_mode() {
+        spawn(async {
+            let result = blocking(crate::cli_install::maybe_silent_update_on_startup).await;
+            if let Err(err) = result {
+                log::warn!("managed moncontrol CLI startup check failed: {err:?}");
+            }
+        });
+    }
+    start_preview();
+}
+
+/// Start store flows for isolated previews, without changing the user's CLI installation.
+/// Previews deliberately do not claim the app endpoint or perform app-launch maintenance.
+pub(crate) fn start_preview() {
     let s = store();
     s.apply_language();
     s.refresh();

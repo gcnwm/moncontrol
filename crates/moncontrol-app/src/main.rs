@@ -10,18 +10,37 @@ use nsh_platform_macos as platform;
 use nsh_platform_windows as platform;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-fn main() -> impl std::process::Termination {
+fn main() -> std::process::ExitCode {
     env_logger::init();
-    platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<moncontrol_app::App>()),
+    let demo = moncontrol_app::device::is_demo_mode();
+    if !demo && moncontrol_app::device::try_activate_existing_default() {
+        return std::process::ExitCode::SUCCESS;
+    }
+    // Demo launches bypass ownership, so they must never open the installed app's storage.
+    let app_id = if demo {
+        "dev.zois.moncontrol.demo"
+    } else {
+        "dev.zois.moncontrol"
+    };
+    let code = platform::run_app(
+        platform::AppSource::Rust(platform::Root::of::<moncontrol_app::App>().app_id(app_id)),
         platform::AppOptions {
             title: "MonControl".to_owned(),
+            app_id: app_id.to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
-            app_id: "dev.zois.moncontrol".to_owned(),
+            single_instance: !demo,
             size: (960, 680),
             ..Default::default()
         },
-    )
+    );
+    #[cfg(target_os = "linux")]
+    {
+        std::process::ExitCode::from(u8::from(code))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        code
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]

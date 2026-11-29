@@ -172,6 +172,11 @@ pub fn set_installer(installer: Arc<dyn CliInstaller>) {
     *INSTALLER.write().expect("installer lock") = Some(installer);
 }
 
+/// Remove a test override when its guard is dropped.
+pub fn clear_installer() {
+    *INSTALLER.write().expect("installer lock") = None;
+}
+
 fn installer_override() -> Option<Arc<dyn CliInstaller>> {
     INSTALLER.read().expect("installer lock").clone()
 }
@@ -197,6 +202,45 @@ pub fn uninstall() -> Result<(), CliInstallError> {
     match installer_override() {
         Some(i) => i.uninstall(),
         None => real_uninstall(),
+    }
+}
+
+/// Whether an `UpdateAvailable` install is safe to refresh silently on app startup.
+///
+/// Windows managed installs are copies that become stale after an app upgrade.
+/// Unix symlink installs already follow in-place upgrades; repointing a symlink
+/// silently when another copy runs (e.g. from a mounted DMG, App Translocation, or
+/// a dev build) would break the user's CLI once that temporary path disappears.
+pub fn can_silent_update(status: &CliInstallStatus) -> bool {
+    let CliInstallStatus::UpdateAvailable { target, .. } = status else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        let _ = target;
+        true
+    }
+    #[cfg(unix)]
+    {
+        // Allow managed copies and test fakes with virtual targets, never symlinks.
+        std::fs::symlink_metadata(target)
+            .map(|metadata| !metadata.file_type().is_symlink())
+            .unwrap_or(true)
+    }
+}
+
+/// Refresh a stale managed copy on startup, without installing a new CLI or showing a toast.
+pub fn maybe_silent_update_on_startup() {
+    // A worktree build must never silently mutate the developer's real CLI installation.
+    // Explicit installer overrides let headless tests exercise this same startup path.
+    if cfg!(debug_assertions) && installer_override().is_none() {
+        return;
+    }
+    if can_silent_update(&status()) {
+        match install() {
+            Ok(_) => log::info!("silently updated the managed moncontrol CLI"),
+            Err(err) => log::warn!("could not update the managed moncontrol CLI: {err}"),
+        }
     }
 }
 
