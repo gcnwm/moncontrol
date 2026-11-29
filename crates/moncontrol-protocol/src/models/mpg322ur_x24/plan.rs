@@ -360,6 +360,9 @@ fn keep_raw_globals(values: &Payload, cur: &Profile, p: &Profile, payload: &mut 
 /// device's value. Besides those bytes, only [`MODE_OFFSET`] may change.
 /// While HDR is on, the four modes GI refuses there are [`Refusal::ModeNotAvailableInHdr`] and the
 /// HDR-path disables apply, so only the still-available picture settings change.
+/// In SDR every mode is switchable when the device's availability report allows it.
+/// AI Brightness Level stays byte-for-byte live in the payload, but the device may reset it
+/// when a color-space mode disables AI Brightness; [`verify`] ignores that unchanged byte then.
 /// Always requires `confirm_side_effects`, since a mode switch changes other settings.
 pub fn plan_switch_mode(
     values: &Payload,
@@ -373,7 +376,7 @@ pub fn plan_switch_mode(
     if hdr && !target.mode.allowed_while_hdr() {
         return Err(Refusal::ModeNotAvailableInHdr { mode: target.mode.key() });
     }
-    if !modes.get(target.mode) || !target.mode.allowed_while_hdr() {
+    if !modes.get(target.mode) {
         return Err(Refusal::ModeUnavailable { mode: target.mode.key() });
     }
     check_domains(&cur, target)?;
@@ -442,9 +445,18 @@ pub fn plan_switch_mode(
 /// Verify the device's post-write values report against the plan.
 /// Returns offsets whose value differs from what we expected.
 pub fn verify(plan: &Plan, after: &[u8]) -> Vec<usize> {
+    // 2026-11-29 gi-srgb capture: call 14 sent Level (30) as 0x30; call 56 sent 0x76,
+    // which the device ignored. We preserve the live global byte rather than copying GI's
+    // reset into the write. On the color-mode path that disables AI Brightness (29), its
+    // unchanged level is not under our control. A reviewed explicit change must still verify.
+    // No wire change at 30 means its non-0xFF payload byte equals the starting device byte.
+    let ignore_ai_level = matches!(&plan.change, Change::Mode { to: "srgb" | "adobe_rgb" | "display_p3", .. })
+        && plan.payload[29] == 0xFF
+        && !plan.wire_changes.iter().any(|ch| ch.offset == 30);
     (6..codec::VALUES_CR)
         .filter(|&i| !(9..=11).contains(&i))
         .filter(|&i| (plan.payload[i] != 0xFF || plan.verify_mirrored.contains(&i)) && !is_reserved(i))
+        .filter(|&i| i != 30 || !ignore_ai_level)
         .filter(|&i| after.get(i) != plan.expected_values.get(i))
         .collect()
 }

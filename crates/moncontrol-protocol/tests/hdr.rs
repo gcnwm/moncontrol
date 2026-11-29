@@ -241,7 +241,7 @@ fn unknown_or_disagreeing_hdr_refuses_everything() {
 fn hdr_mode_switches() {
     let (v, s) = pair("x24-hdr-on");
     let profiles = imported_profiles();
-    for key in ["black_white", "hdr", "adobe_rgb", "display_p3"] {
+    for key in ["black_white", "srgb", "adobe_rgb", "display_p3"] {
         let Some(target) = profiles.iter().find(|p| p.mode == key) else { continue };
         assert_eq!(
             MPG322UR_X24.plan_switch_mode(&v, &s, HDR, target, true).unwrap_err(),
@@ -249,7 +249,7 @@ fn hdr_mode_switches() {
             "{key}"
         );
     }
-    assert!(profiles.iter().any(|p| p.mode == "hdr" || p.mode == "black_white" || p.mode == "adobe_rgb" || p.mode == "display_p3"));
+    assert!(profiles.iter().any(|p| p.mode == "srgb" || p.mode == "black_white" || p.mode == "adobe_rgb" || p.mode == "display_p3"));
 
     let fps = profiles.iter().find(|p| p.mode == "fps").unwrap();
     let plan = MPG322UR_X24.plan_switch_mode(&v, &s, HDR, fps, true).unwrap();

@@ -587,6 +587,35 @@ fn set_brightness_69_apply_verified_exits_0() {
 }
 
 #[test]
+fn mode_srgb_canonical_and_legacy_hdr_alias_and_sdr_switches() {
+    for (input, key) in [("srgb", "srgb"), ("sRGB", "srgb"), ("hdr", "srgb"),
+        ("adobe_rgb", "adobe_rgb"), ("display_p3", "display_p3"), ("black_white", "black_white")] {
+        let backend = FakeCliBackend::single_x24();
+        let gi = gi_export_path();
+        let preview = parse_single_json(&run(&backend, &["mode", input, "--gi", &gi, "--json"]));
+        assert_eq!(preview["error"]["refusal"]["code"], "needs_confirmation", "{input}: {preview}");
+        assert_eq!(preview["error"]["change"]["to"], key);
+        assert_eq!(backend.calls().5, 0);
+        let fp = preview["error"]["fingerprint"].as_str().unwrap();
+        let out = run(&backend, &["mode", input, "--gi", &gi, "--confirm-plan", fp, "--from-mode", "user", "--apply", "--json"]);
+        assert_eq!(out.code, 0, "{input}: {}", out.stdout);
+        assert_eq!(backend.calls().5, 1);
+        assert_eq!(parse_single_json(&run(&backend, &["show", "--json"]))["snapshot"]["mode"], key);
+        // --from-mode uses the same alias resolver, never the old IPC key.
+        if key == "srgb" {
+            for from in ["srgb", "sRGB", "hdr"] {
+                let preview = parse_single_json(&run(&backend, &["mode", "user", "--gi", &gi, "--json"]));
+                let fp = preview["error"]["fingerprint"].as_str().unwrap();
+                let out = run(&backend, &["mode", "user", "--gi", &gi, "--confirm-plan", fp, "--from-mode", from, "--json"]);
+                assert_eq!(out.code, 0, "{from}: {}", out.stdout);
+            }
+        }
+        let out = parse_single_json(&run(&backend, &["mode", "nope", "--gi", &gi, "--json"]));
+        assert!(out["error"]["message"].as_str().unwrap().contains("srgb (alias: hdr)"));
+    }
+}
+
+#[test]
 fn mode_fps_requires_confirm_and_dry_runs_with_confirm() {
     let backend = FakeCliBackend::single_x24();
     let gi = gi_export_path();

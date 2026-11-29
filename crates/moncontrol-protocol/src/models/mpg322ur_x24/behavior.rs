@@ -183,7 +183,7 @@ fn mode(p: &mut Profile, index: i32) {
     let m = Mode::from_uart((index + 48) as u8);
     match m {
         Mode::Fps => p.set_enabled(IMAGE_SATURATION, false),
-        Mode::Hdr | Mode::AdobeRgb | Mode::DisplayP3 => {
+        Mode::Srgb | Mode::AdobeRgb | Mode::DisplayP3 => {
             p.set_value(GAMING_AILIGHT_SENSOR, 0);
             p.set_enabled(GAMING_AILIGHT_SENSOR, false);
             p.set_value(GAMING_AIBRIGHTNESS, 0);
@@ -221,16 +221,16 @@ fn ai_light_sensor(p: &mut Profile, modes: &mut ModeList, v: i32) {
         p.set_enabled(IMAGE_CONTRAST, false);
         p.set_enabled(IMAGE_COLOR_TEMPERAUTER, false);
         p.set_enabled(PERFESSIONAL_EYE_CARE, false);
-        modes.set(Mode::Hdr, false);
+        modes.set(Mode::Srgb, false);
         modes.set(Mode::DisplayP3, false);
         modes.set(Mode::AdobeRgb, false);
     } else {
-        if !matches!(p.mode, Mode::Hdr | Mode::AdobeRgb | Mode::DisplayP3) {
+        if !matches!(p.mode, Mode::Srgb | Mode::AdobeRgb | Mode::DisplayP3) {
             p.set_enabled(IMAGE_CONTRAST, true);
         }
         p.set_enabled(IMAGE_COLOR_TEMPERAUTER, true);
         p.set_enabled(PERFESSIONAL_EYE_CARE, true);
-        modes.set(Mode::Hdr, true);
+        modes.set(Mode::Srgb, true);
         modes.set(Mode::DisplayP3, true);
         modes.set(Mode::AdobeRgb, true);
     }

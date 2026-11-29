@@ -106,7 +106,7 @@ const MODE_STATUS_OFFSETS: [(Mode, usize); Mode::COUNT] = [
     (Mode::Rts, 47),
     (Mode::Rpg, 48),
     (Mode::BlackWhite, 49),
-    (Mode::Hdr, 50),
+    (Mode::Srgb, 50),
     (Mode::AdobeRgb, 51),
     (Mode::DisplayP3, 52),
 ];

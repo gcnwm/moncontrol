@@ -318,6 +318,22 @@ pub fn page() -> impl IntoElement {
     ui::form_page([
         ui::form_group(None, [ui::row(0, None, || t(Key::Language).into(), None, language).into_element()], None).into_element(),
         ui::form_group(
+            Some(ui::txt(|| t(Key::GroupConfirmations).into())),
+            [ui::row(
+                0,
+                None,
+                || t(Key::ConfirmModeSwitch).into(),
+                Some(Box::new(|| t(Key::ConfirmModeSwitchHint).into())),
+                ui::toggle_switch(
+                    Prop::bind(move || s.prefs().confirm_mode_switch),
+                    || t(Key::ConfirmModeSwitch).into(),
+                    false,
+                    move |on| s.update_prefs(|p| p.confirm_mode_switch = on),
+                ),
+            ).test_id("confirm-mode-switch").into_element()],
+            None,
+        ).into_element(),
+        ui::form_group(
             Some(ui::txt(|| t(Key::QuickControls).into())),
             [view().py(px(ui::tokens::S2)).gap(px(ui::tokens::S2)).child(chosen_list()).child(ui::separator()).child(all_settings()).into_element()],
             Some(ui::txt(|| t(Key::QuickControlsHint).into())),

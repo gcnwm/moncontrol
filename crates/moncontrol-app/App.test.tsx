@@ -21,7 +21,7 @@ const pages: [string, string][] = [
   ["input", "id:input-2"],
   ["pip", "id:pip"],
   ["general", "id:power_led"],
-  ["preferences", "id:keep-running"],
+  ["preferences", "id:confirm-mode-switch"],
 ];
 // Pages longer than the window: also taken scrolled to their end.
 const long = new Set(["dashboard", "ai", "gaming", "modes", "general", "preferences"]);

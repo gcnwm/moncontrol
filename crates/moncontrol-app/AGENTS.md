@@ -20,8 +20,8 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
   CLI shares the monitor connection and pushes `DeviceUpdated` back to the UI.
 - Never bypass planners or add raw-byte writes from the UI.
 - `nsh.json` enables `singleInstance`; the bare binary also sets a stable app ID and forwards
-  IPC v5 `Activate` before starting the platform (v5 adds the `adaptive_dim` catalog and
-  `pip_source` protected-offset vocabulary). `App()` claims endpoint ownership before any
+  IPC v6 `Activate` before starting the platform (v6 uses the canonical `srgb` mode key;
+  legacy `hdr` is a load/CLI alias). `App()` claims endpoint ownership before any
   storage access, store startup, tray or window work. A secondary exits even if activation fails;
   only non-contention IPC I/O errors permit a daemon without IPC/reminder polling.
 - Bare-binary demo launches bypass the ownership gate, use `dev.zois.moncontrol.demo` for both
@@ -115,7 +115,9 @@ for prerequisites and signing hooks.
   the Gaming page (`osd::HDR_DISCLOSURES`), present only while HDR is on and writable under EOTF Boost too.
   After a read-back mismatch, or when a write or switch leaves the monitor unreadable (it can re-enumerate on USB), the store runs one recovery schedule of reads only (at about 1, 3, 7 and 15 s) that keeps the last values, disables writes while the screen is stale, ends at the first good read and gives up with the normal failure.
 - Mode tabs switch on click (arrow keys do nothing on purpose; the switch dialog is the one
-  confirmation).
+  confirmation by default). `prefs.confirm_mode_switch` may skip only safe saved switches;
+  non-Safe/unknown effects, offers and changed-plan retries always ask with Apply / Cancel.
+  Every send still carries the dry-run plan's fingerprint and starting mode.
 
 ## Store rules (`src/store.rs`)
 

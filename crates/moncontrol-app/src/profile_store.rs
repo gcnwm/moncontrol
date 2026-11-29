@@ -82,18 +82,26 @@ pub fn serialize_entries(profiles: &Profiles) -> Vec<serde_json::Value> {
 }
 
 pub fn parse_entries(entries: &[serde_json::Value]) -> Result<Profiles, String> {
-    entries
-        .iter()
-        .map(|entry| {
-            let profile = ModeProfile::from_json(&entry["profile"]).map_err(|error| error.to_string())?;
-            let source = match entry["source"].as_str() {
-                Some("monitor") => Source::FromMonitor,
-                Some("imported") => Source::Imported,
-                _ => return Err("invalid profile source".to_owned()),
-            };
-            Ok(((profile.model, profile.mode), StoredProfile { profile, source }))
-        })
-        .collect()
+    let mut profiles = Profiles::new();
+    for entry in entries {
+        let profile = ModeProfile::from_json(&entry["profile"]).map_err(|error| error.to_string())?;
+        let source = match entry["source"].as_str() {
+            Some("monitor") => Source::FromMonitor,
+            Some("imported") => Source::Imported,
+            _ => return Err("invalid profile source".to_owned()),
+        };
+        insert_loaded(&mut profiles, entry, StoredProfile { profile, source });
+    }
+    Ok(profiles)
+}
+
+/// A legacy alias must never replace a canonical copy, regardless of entry order.
+fn insert_loaded(profiles: &mut Profiles, entry: &serde_json::Value, stored: StoredProfile) {
+    let key = (stored.profile.model, stored.profile.mode);
+    let alias = entry["profile"]["mode"].as_str() != Some(stored.profile.mode);
+    if !alias || !profiles.contains_key(&key) {
+        profiles.insert(key, stored);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -289,19 +297,18 @@ impl ProfileStore for NshStorageProfileStore {
             serde_json::from_str(&text).map_err(|error| ProfileStoreError::Io(error.to_string()))?;
         // Keep the legacy reader's per-entry recovery and default source. One bad old entry
         // must not hide all the valid copies when the native store migrates this array.
-        let profiles = entries
-            .iter()
-            .filter_map(|entry| match ModeProfile::from_json(&entry["profile"]) {
+        let mut profiles = Profiles::new();
+        for entry in &entries {
+            match ModeProfile::from_json(&entry["profile"]) {
                 Ok(profile) => {
                     let source = if entry["source"] == "monitor" { Source::FromMonitor } else { Source::Imported };
-                    Some(((profile.model, profile.mode), StoredProfile { profile, source }))
+                    insert_loaded(&mut profiles, entry, StoredProfile { profile, source });
                 }
                 Err(error) => {
                     log::warn!("dropping stored profile: {error}");
-                    None
                 }
-            })
-            .collect();
+            }
+        }
         Ok(LoadOutcome::Loaded(profiles))
     }
 
@@ -399,6 +406,29 @@ mod tests {
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
         assert_no_tmp(&parent);
+    }
+
+    #[test]
+    fn legacy_hdr_file_migrates_saves_canonical_and_canonical_wins_in_either_order() {
+        let dir = TestDir::new();
+        let store = FileProfileStore::in_dir(&dir.0);
+        let mut canonical = serialize_entries(&profiles(60)).remove(0);
+        canonical["profile"]["mode"] = serde_json::json!("srgb");
+        let mut legacy = canonical.clone();
+        legacy["profile"]["mode"] = serde_json::json!("hdr");
+        legacy["profile"]["data"]["cmds"]["Image.Brightness"][0] = serde_json::json!(30);
+        for entries in [vec![legacy.clone()], vec![legacy.clone(), canonical.clone()], vec![canonical, legacy]] {
+            fs::write(store.path(), serde_json::to_vec(&serde_json::json!({
+                "version": PROFILE_FILE_VERSION, "profiles": entries,
+            })).unwrap()).unwrap();
+            let LoadOutcome::Loaded(loaded) = store.load().unwrap() else { panic!("loaded") };
+            assert_eq!(loaded.len(), 1);
+            let copy = loaded.get(&(ModelId::Mpg322urQdOledX24, "srgb")).unwrap();
+            assert_eq!(copy.profile.data["cmds"]["Image.Brightness"][0], if entries.len() == 1 { 30 } else { 60 });
+            store.save(&loaded).unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+            assert_eq!(json["profiles"][0]["profile"]["mode"], "srgb");
+        }
     }
 
     #[test]

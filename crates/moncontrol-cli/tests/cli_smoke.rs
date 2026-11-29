@@ -19,6 +19,8 @@ fn offline_settings_json() {
     let v: Value = serde_json::from_slice(&out.stdout).expect("valid json");
     assert_eq!(v["model"], "mpg322ur_qd_oled_x24");
     assert!(v["settings"].as_array().unwrap().iter().any(|s| s["id"] == "brightness"));
+    let mode = v["settings"].as_array().unwrap().iter().find(|s| s["id"] == "mode").unwrap();
+    assert!(mode["domain"]["options"].as_array().unwrap().contains(&serde_json::json!([8, "sRGB"])), "{mode}");
 }
 
 #[test]

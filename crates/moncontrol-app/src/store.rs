@@ -16,6 +16,7 @@ use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
 use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 use moncontrol_protocol::model::{ModelId, Snapshot};
+use moncontrol_protocol::catalog::Risk;
 use moncontrol_protocol::plan::{Change, Effect, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportedProfile, ModeProfile};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
@@ -94,6 +95,17 @@ fn reconnect_class(e: &DeviceError) -> bool {
 mod watch_tests {
     use super::*;
     use nsh_core::desktop::DisplayId;
+
+    #[test]
+    fn switch_effect_risk_is_fail_closed() {
+        let model = ModelId::Mpg322urQdOledX24;
+        let effects = |id| [Effect { id, from: 1, to: 0 }];
+        assert!(!has_risky_effects(model, &[]));
+        assert!(!has_risky_effects(model, &effects("brightness")));
+        for id in ["ai_brightness", "adaptive_dim", "unknown_setting"] {
+            assert!(has_risky_effects(model, &effects(id)), "{id}");
+        }
+    }
 
     #[test]
     fn active_watch_requires_a_visible_window_but_not_focus() {
@@ -510,6 +522,11 @@ fn effect_lines(effects: &[Effect]) -> String {
         .join("\n")
 }
 
+/// Fail closed: only catalogued Safe effects may bypass a saved-switch prompt.
+fn has_risky_effects(model: ModelId, effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| model.catalog().iter().find(|s| s.id == effect.id).is_none_or(|s| s.risk != Risk::Safe))
+}
+
 /// A trusted live read of the current mode: its settings, and the settings the monitor reports
 /// unavailable right now (their decoded values may be decoder defaults, not the monitor's).
 #[derive(Debug, Clone, PartialEq)]
@@ -924,11 +941,6 @@ impl Store {
         }
         if !self.snapshot.with(|s| s.as_ref().is_some_and(|s| s.available_modes.contains(&mode))) {
             return Some(t(Key::ModeDisabled).into());
-        }
-        // The planner refuses these targets whether HDR is on or not (`allowed_while_hdr`;
-        // issue #10), so say so instead of offering a switch that always fails.
-        if blocked {
-            return Some(t(Key::ModeSwitchUnsupported).into());
         }
         if self.mode_sync(mode) == ModeSync::NotSaved {
             return Some(t(Key::ModeNotSavedHint).into());
@@ -1583,7 +1595,7 @@ impl Store {
             if let Some(((model, mode), target)) = &on_screen
                 && (p.model, p.mode) == (*model, *mode)
             {
-                if model.mode_blocked_while_hdr(mode) {
+                if self.hdr() && model.mode_blocked_while_hdr(mode) {
                     out.skipped = Some(mode);
                 } else {
                     out.current = Some(ApplyOffer { profile: p, target: target.clone(), mode });
@@ -2179,23 +2191,46 @@ impl Store {
         let reviewed = self.settle(first, None, Some(from_mode), Some(&profile));
         self.end_busy();
         let Some(mut review) = reviewed else { return };
+        let mut prompt_required = matches!(req, SwitchRequest::Offer(_))
+            || self.prefs.with_untracked(|p| p.confirm_mode_switch)
+            || has_risky_effects(profile.model, &review.effects);
+        let mut retry = false;
 
         loop {
-            let lang = i18n::current();
-            let answer = ui::ask(ui::Confirm {
-                title: tf(
-                    Key::ConfirmModeTitle,
+            if prompt_required {
+                let allow_remember = !retry && matches!(req, SwitchRequest::Saved(..))
+                    && !has_risky_effects(profile.model, &review.effects)
+                    && self.prefs.with_untracked(|p| p.confirm_mode_switch);
+                let lang = i18n::current();
+                let title = tf(
+                    if review.effects.is_empty() { Key::ConfirmModeTitleOnly } else { Key::ConfirmModeTitle },
                     &[("mode", &i18n::mode_label(mode, lang)), ("n", &review.effects.len().to_string())],
-                ),
-                body: review_body(&review),
-                confirm: ("apply", t(Key::Apply).into()),
-                destructive: false,
-                cancel: ("cancel", t(Key::Cancel).into()),
-            })
-            .await;
-            if answer.as_deref() != Some("apply") {
-                self.refresh();
-                return;
+                );
+                let answer = if allow_remember {
+                    let (answer, _) = ui::show_choices(ChoiceDialog {
+                        title,
+                        body: review_body(&review),
+                        actions: vec![("apply", t(Key::Apply).into()), ("apply_always", t(Key::ApplyDontAskAgain).into())],
+                        cancel: ("cancel", t(Key::Cancel).into()),
+                    });
+                    answer.await.ok().and_then(|r| r.action)
+                } else {
+                    ui::ask(ui::Confirm {
+                        title,
+                        body: review_body(&review),
+                        confirm: ("apply", t(Key::Apply).into()),
+                        destructive: false,
+                        cancel: ("cancel", t(Key::Cancel).into()),
+                    }).await
+                };
+                match answer.as_deref() {
+                    Some("apply_always") if allow_remember => self.update_prefs(|p| p.confirm_mode_switch = false),
+                    Some("apply") => {}
+                    _ => {
+                        self.refresh();
+                        return;
+                    }
+                }
             }
             // Wait for any call in flight (a focus refresh, say), then check again.
             self.take_turn().await;
@@ -2213,7 +2248,11 @@ impl Store {
             let again = self.settle(second, None, Some(from_mode), Some(&profile));
             self.end_busy();
             match again {
-                Some(new_review) => review = new_review,
+                Some(new_review) => {
+                    review = new_review;
+                    prompt_required = true;
+                    retry = true;
+                }
                 None => return,
             }
         }

@@ -28,24 +28,26 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | *Monitor / 显示器* (section title) | | |
 | AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, Position: a draggable screen preview with precision X/Y entries), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器", + adaptive_dim read-only), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
 | Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr (+ hdr_brightness, only while HDR is on), dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
-| Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
+| Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation by default), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
 | Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
 | PIP/PBP / 画中画 / 分屏 | PIP/PBP (whole menu ★) | pip (+ size, ratio, position, X/Y), pbp (read-only) |
 | General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
-| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language, tray panel controls, background behaviour, command-line tool |
+| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language, Confirmations (confirm before switching picture mode), tray panel controls, background behaviour, command-line tool |
 
 - OSD items without a catalog entry are not shown: OLED Anti-Flicker PRO, OSD Language, Navi Key,
   Service Info., Reset All, PIP Sub Input / Display Swap / Audio Swap (catalog gaps in
   `research/docs/GI_PARITY.md`). The OSD's SLMB is the catalog's `mprt` (offset 34, Gaming
-  Intelligence's "MPRT"); the monitor has no separate MPRT. The protocol's `hdr` picture mode is the
-  OSD's sRGB (read back as mode 8 on sRGB, 2026-11-28); its key stays `hdr`.
+  Intelligence's "MPRT"); the monitor has no separate MPRT. Mode 8 is the OSD's sRGB (read back
+  2026-11-28), with canonical key `srgb`; legacy `"hdr"` is a load/CLI alias only.
 - HDR and SDR grey out what the monitor does: with HDR on, the ★ settings and the picture settings
   GI's HDR path never sends (brightness, contrast, color temperature, low blue light, saturation,
   six-axis, gamma: `ModelId::refused_in_hdr`) say "Not available while HDR is on." and HDR
   brightness appears under DisplayHDR on the Gaming page, writable (also with DisplayHDR on EOTF
   Boost, as on the OSD); every other write works. In SDR only DisplayHDR is off for HDR's sake
-  and HDR brightness is absent. The sRGB / Adobe RGB / Display P3 / Black-White tabs stay
-  disabled in HDR. No banner says writes are off (protocol invariant 3).
+  and HDR brightness is absent. The sRGB / Adobe RGB / Display P3 / Black-White tabs are
+  switchable in SDR when status allows and a copy is saved, but stay disabled in HDR.
+  AI Light Sensor can disable the three color-space modes in SDR.
+  No banner says writes are off (protocol invariant 3).
 - Names follow the OSD; "MSI OLED Care" drops the brand. "Gaming Features" keeps the OSD's word
   "Features" (normally a wrapper word to avoid) so the label matches the monitor.
 - The OSD decides category, order, names, which children it hides with their switch and which it
@@ -322,6 +324,8 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | Main | Timer duration labels change | New label fades in rising 4pt, `BASE` | Replaced in place |
 | Main | Edit durations dialog | Rises 10pt from 0.97 while the scrim fades, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
 | Main | Mode switching (tab pressed) | The switch's native confirmation; an overlay spinner before the strip fades in after 150 ms, `FAST`; the selection block slides to the new mode once the monitor reports it, `BASE` ease-in-out | Spinner static; block jumps |
+| Preferences | Confirm-before-switching toggle | Existing `ui::toggle_switch` hover wash and thumb/track `FAST` transition (Windows recolors `CONTROL_FASTER`); persisted state updates immediately, no extra motion | Instant, checked state unchanged |
+| Main | Safe saved switch confirmation | Native 3-button alert (Apply / Apply & don't ask again / Cancel); system focus and presentation. Opt-out skips only safe saved switches; risky effects, offers and changed plans always ask | System reduced-motion behavior |
 | Main | Modes page: a mode's hidden settings leave / return as the mode changes | Rows come and go with the read (no motion: they change with the whole page's data) | Same |
 | Overview / AI Navigator | Switch disclosure children appear / leave (including AI Care Sensor's read-only Adaptive Dim) | `Collapsible` reveal (see All) | Instant |
 | Main | Import / backup / restore preview list | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
@@ -349,6 +353,10 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 
 - Native `AlertDialog` for confirmations (side effects, mode switch, cleaning, Panel Protect
   reminders); Escape is the native Cancel role and never sends a command.
+- Safe saved switches with confirmation enabled use `ui::show_choices`: Apply, Apply & don't
+  ask again, Cancel. The preference can be re-enabled in Preferences below Language. Other
+  switches (non-Safe or unknown effects, import/restore offers, and changed-plan retries) use
+  Apply / Cancel only. Empty-effect switches have a title without a setting count.
 - The color field's popover shares the popup surface of selects and menus; Escape, a press
   outside or the swatch close it, and the focus goes back to the swatch (`Popover`'s own).
 - In-window dialogs (`ui::dialog::form_dialog`: the timer's durations, the profile previews) are
@@ -359,6 +367,30 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
   controls holds one banner line.
 
 ## Verification
+
+### 2026-11-29 — picture modes and switch confirmation (#10)
+
+- macOS demo screenshot matrix: light / dark × en-US / zh-CN × 960×680 / 760×520.
+  Inspected `preferences.png`, `preferences-end.png`, and `modes.png` in all eight SDR
+  configurations (`.nsh/out/issue10-sdr/`). Radius, typography, spacing, alignment, color,
+  surfaces, component geometry and long-content states pass: the Confirmations card follows
+  Language, its label and hint fit at both widths, and the trailing switch shares the row spine.
+  No layout corrections were needed.
+- The HDR demo matrix also renders in all eight configurations. It is a visual check, not
+  proof of mode blocking: the demo has no saved copies, so non-current tabs are already
+  disabled as Not saved. HDR blocking is proved by the headless flow
+  `the_four_modes_are_switchable_and_offered_in_sdr_but_blocked_in_hdr`, which first saves and
+  switches all four copies in SDR, then checks their disabled state after switching to HDR.
+  Inspected HDR Modes in dark/EN at 960; the disabled picture rows retain their HDR reasons.
+- Headless flows verify the named preference switch's checked state and persistence, native
+  3-button action order and Cancel role, zero writes on Cancel/dismissal, safe saved-switch
+  opt-out, mandatory 2-button risky/offer/retry prompts, and the unchanged reviewed fingerprint
+  path. The shared switch supplies hover/pressed/focus and `FAST` motion; reduced motion and
+  native-alert presentation remain delegated to the existing shared/system implementations.
+- Hover/pressed animation, live reduced motion, native-alert visuals and VoiceOver speech
+  were not separately witnessed for this change (motion/accessibility behavior reviewed in
+  code and headless tests). Windows/Linux native screenshots still need their own hosts.
+  This change adds no sound, new visual tokens or custom animation.
 
 ### 2026-11-27 — OSD layout, macOS real host
 
@@ -419,7 +451,7 @@ Design review:
 9. **Real platforms:** macOS only (see above).
 
 2026-11-28 corrections from the operator: SLMB is the catalog's `mprt` (moved to Gaming Features,
-labelled SLMB); mode 8 (`hdr`) is labelled sRGB after a read-only check; HDR brightness only
+labelled SLMB); mode 8 (`srgb`, legacy `hdr` alias) is labelled sRGB after a read-only check; HDR brightness only
 shows with HDR (under DisplayHDR on Gaming Features), so in SDR only DisplayHDR is off for HDR's sake.
 
 ### 2026-11-17 — first native-look pass (old layout)

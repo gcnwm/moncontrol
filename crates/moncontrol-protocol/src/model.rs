@@ -92,6 +92,20 @@ impl ModelId {
         }
     }
 
+    /// Resolve case-insensitive user input to a canonical picture-mode key.
+    pub fn resolve_mode_key(self, input: &str) -> Option<&'static str> {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key()),
+        }
+    }
+
+    /// Exact lowercase legacy keys accepted on profile/backup/storage load.
+    pub fn mode_aliases(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::KEY_ALIASES,
+        }
+    }
+
     /// The settings each picture mode keeps for itself: what a mode switch applies from a stored
     /// profile (everything else is global and keeps the device's value).
     pub fn mode_scoped_settings(self) -> &'static [&'static str] {

@@ -233,13 +233,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                         }
                         let key = raw
                             .to_str()
-                            .map(str::to_ascii_lowercase)
-                            .and_then(|k| {
-                                MODELS
-                                    .iter()
-                                    .flat_map(|m| m.id.picture_modes().iter().copied())
-                                    .find(|m| *m == k)
-                            })
+                            .and_then(|k| MODELS.iter().find_map(|m| m.id.resolve_mode_key(k)))
                             .ok_or_else(|| ParseError::usage("--from-mode expects a known picture mode key"))?;
                         flags.from_mode = Some(key);
                     }

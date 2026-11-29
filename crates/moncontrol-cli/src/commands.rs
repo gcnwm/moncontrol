@@ -509,18 +509,18 @@ pub(crate) fn load_mode_profile(
 }
 
 fn resolve_mode_key(model: ModelId, mode: &str) -> Result<&'static str, CliError> {
-    let key = mode.to_ascii_lowercase();
     model
-        .picture_modes()
-        .iter()
-        .copied()
-        .find(|k| *k == key)
+        .resolve_mode_key(mode)
         .ok_or_else(|| {
             CliError::usage_kind(
                 "unknown_mode",
                 format!(
                     "unknown picture mode {mode:?}; known: {}",
-                    model.picture_modes().join(", ")
+                    model.picture_modes().iter().map(|key| {
+                        let aliases: Vec<_> = model.mode_aliases().iter()
+                            .filter(|(_, canonical)| canonical == key).map(|(alias, _)| *alias).collect();
+                        if aliases.is_empty() { (*key).to_string() } else { format!("{key} (alias: {})", aliases.join(", ")) }
+                    }).collect::<Vec<_>>().join(", ")
                 ),
             )
         })

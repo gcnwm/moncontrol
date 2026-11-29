@@ -47,7 +47,7 @@ use Target::{Cmd as C, Num as N};
 table! {
     // ---- Image ----
     s!("brightness", "Brightness", "image", C(IMAGE_BRIGHTNESS), PCT, Safe, EndpointsObserved, 0, "Disabled while AI Brightness is Auto/Custom; in HDR the device mirrors HDR brightness."),
-    s!("contrast", "Contrast", "image", C(IMAGE_CONTRAST), PCT, Safe, UiDomain, 0, "Disabled while AI Light Sensor is on and in HDR/AdobeRGB/DisplayP3 modes."),
+    s!("contrast", "Contrast", "image", C(IMAGE_CONTRAST), PCT, Safe, UiDomain, 0, "Disabled while AI Light Sensor is on and in sRGB/AdobeRGB/DisplayP3 modes."),
     s!("sharpness", "Sharpness", "image", C(IMAGE_SHARPNESS), Domain::Range { min: 0, max: 5 }, Safe, UiDomain, 0, ""),
     s!("image_enhancement", "Image Enhancement", "image", C(PERFESSIONAL_CONTRAST_ENHANCE),
         Domain::Enum { options: &[(0, "Off"), (1, "Level 1"), (2, "Level 2"), (3, "Level 3"), (4, "Level 4"), (5, "Level 5")] }, Safe, AllValuesObserved, 0, ""),
@@ -152,7 +152,7 @@ table! {
         "Auto/Custom takes over manual brightness and switches Adaptive Dim off."),
     s!("ai_brightness_custom", "AI Brightness Level", "ai", C(GAMING_AIBRIGHTNESS_CUSTOM), PCT, Safe, UiDomain, 0, "Only active when AI Brightness is Custom."),
     s!("ai_light_sensor", "AI Light Sensor", "ai", C(GAMING_AILIGHT_SENSOR), ON_OFF, SideEffects, AllValuesObserved, 0,
-        "On forces Color Temperature to Custom and disables Contrast, Low Blue Light and the HDR/AdobeRGB/DisplayP3 modes."),
+        "On forces Color Temperature to Custom and disables Contrast, Low Blue Light and the sRGB/AdobeRGB/DisplayP3 modes."),
 
     // ---- System ----
     s!("osd_transparency", "OSD Transparency", "system", C(GLOBAL_TRANSPARENCY), Domain::Range { min: 0, max: 5 }, Safe, EndpointsObserved, 0, ""),
@@ -184,7 +184,7 @@ table! {
     s!("adaptive_dim", "Adaptive Dim", "blocked", C(GAMING_AICARE_SENSOR_ADAPTIVE_DIM), ON_OFF, Blocked, AllValuesObserved, 0,
         "Part of Presence Sensing (AI Care Sensor); read-only here, except AI Brightness Auto/Custom turns it off."),
     s!("mode", "Picture Mode", "blocked", C(CUR_MODE),
-        Domain::Enum { options: &[(0, "ECO"), (1, "User"), (2, "Premium Color"), (3, "FPS"), (4, "Racing"), (5, "RTS"), (6, "RPG"), (7, "Black White"), (8, "HDR"), (9, "AdobeRGB"), (10, "DisplayP3")] },
+        Domain::Enum { options: &[(0, "ECO"), (1, "User"), (2, "Premium Color"), (3, "FPS"), (4, "Racing"), (5, "RTS"), (6, "RPG"), (7, "Black White"), (8, "sRGB"), (9, "AdobeRGB"), (10, "DisplayP3")] },
         Blocked, UiDomain, 0, "Single-byte writes are refused; switch with ModelId::plan_switch_mode and a stored profile."),
 }
 
