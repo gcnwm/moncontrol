@@ -1,0 +1,131 @@
+; Inno Setup 6, rendered by scripts/package.sh. Per-user installation, no UAC.
+[Setup]
+AppId=@ID@
+AppName=@NAME@
+AppVersion=@VERSION@
+AppVerName=@NAME@ @VERSION@ (@BUILD@)
+VersionInfoVersion=@VERSION@.@BUILD@
+DefaultDirName={localappdata}\Programs\@NAME@
+DefaultGroupName=@NAME@
+PrivilegesRequired=lowest
+ChangesEnvironment=yes
+DisableProgramGroupPage=yes
+UninstallDisplayIcon={app}\@NAME@.exe
+OutputDir=@OUT@
+OutputBaseFilename=@BASE@
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+
+[Tasks]
+Name: "addtopath"; Description: "Add the moncontrol CLI to my PATH"; Flags: unchecked
+
+[Files]
+Source: "@SOURCE@\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{userprograms}\@NAME@"; Filename: "{app}\@NAME@.exe"
+
+[Code]
+const
+  OwnershipKey = 'Software\@ID@\Installer';
+
+function NormalizedEntry(Value: String): String;
+begin
+  Value := Trim(Value);
+  if (Length(Value) >= 2) and (Value[1] = '"') and
+     (Value[Length(Value)] = '"') then
+    Value := Copy(Value, 2, Length(Value) - 2);
+  while (Length(Value) > 3) and (Value[Length(Value)] = '\') do
+    Delete(Value, Length(Value), 1);
+  Result := Lowercase(Value);
+end;
+
+function HasEntry(Value, Entry: String): Boolean;
+var
+  Separator: Integer;
+  Part: String;
+begin
+  Result := False;
+  repeat
+    Separator := Pos(';', Value);
+    if Separator = 0 then begin
+      Part := Value;
+      Value := '';
+    end else begin
+      Part := Copy(Value, 1, Separator - 1);
+      Delete(Value, 1, Separator);
+    end;
+    if NormalizedEntry(Part) = NormalizedEntry(Entry) then begin
+      Result := True;
+      Exit;
+    end;
+  until Value = '';
+end;
+
+function WithoutEntry(Value, Entry: String): String;
+var
+  Separator: Integer;
+  Part: String;
+  First: Boolean;
+begin
+  Result := '';
+  First := True;
+  repeat
+    Separator := Pos(';', Value);
+    if Separator = 0 then begin
+      Part := Value;
+      Value := '';
+    end else begin
+      Part := Copy(Value, 1, Separator - 1);
+      Delete(Value, 1, Separator);
+    end;
+    if NormalizedEntry(Part) <> NormalizedEntry(Entry) then begin
+      if not First then Result := Result + ';';
+      Result := Result + Part;
+      First := False;
+    end;
+  until Value = '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Value, Entry, Updated: String;
+begin
+  if (CurStep <> ssPostInstall) or not WizardIsTaskSelected('addtopath') then Exit;
+  Entry := ExpandConstant('{app}\bin');
+  Value := '';
+  if RegValueExists(HKCU, 'Environment', 'Path') and
+     not RegQueryStringValue(HKCU, 'Environment', 'Path', Value) then begin
+    Log('User PATH is not a string; leaving it untouched.');
+    Exit;
+  end;
+  { An existing entry is not ours. Preserve ownership from previous installs only. }
+  if HasEntry(Value, Entry) then Exit;
+  Updated := Value;
+  if (Updated <> '') and (Updated[Length(Updated)] <> ';') then
+    Updated := Updated + ';';
+  Updated := Updated + Entry;
+  { Record ownership first; if it fails, never mutate PATH. }
+  if not RegWriteStringValue(HKCU, OwnershipKey, 'PathEntry', Entry) then Exit;
+  if not RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Updated) then
+    RegDeleteValue(HKCU, OwnershipKey, 'PathEntry');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Value, Entry: String;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  if not RegQueryStringValue(HKCU, OwnershipKey, 'PathEntry', Entry) then Exit;
+  { Never remove an unrelated install's PATH entry. }
+  if NormalizedEntry(Entry) <> NormalizedEntry(ExpandConstant('{app}\bin')) then Exit;
+  if RegQueryStringValue(HKCU, 'Environment', 'Path', Value) then begin
+    if not HasEntry(Value, Entry) or
+       RegWriteExpandStringValue(HKCU, 'Environment', 'Path', WithoutEntry(Value, Entry)) then begin
+      RegDeleteValue(HKCU, OwnershipKey, 'PathEntry');
+      RegDeleteKeyIfEmpty(HKCU, OwnershipKey);
+    end;
+  end;
+end;

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export APPDIR
+if [ "${1:-}" = "--print-udev-rules" ]; then
+    cat "$APPDIR/usr/share/moncontrol/70-moncontrol.rules"
+    exit 0
+fi
+exec "$APPDIR/usr/bin/MonControl" "$@"

@@ -1,4 +1,5 @@
 target/
+dist/
 
 # Reverse-engineering artefacts, vendor files, and local research notes (NAS-synced, not in git)
 research/

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MonControl
+Comment=Safe control for supported MSI monitors
+Exec=MonControl
+Icon=dev.zois.moncontrol
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupWMClass=dev.zois.moncontrol

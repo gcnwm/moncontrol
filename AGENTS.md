@@ -89,6 +89,38 @@ Never hand-edit golden expectations; regenerate via the oracle if behavior inten
 
 ## Platform notes
 
+### Release packaging
+
+Run `scripts/package.sh <macos|windows|linux>` on the target OS (Git Bash/MSYS2 on
+Windows). `--dry-run` prints the build, staging, signing and archive commands without
+requiring target tools or writing output artifacts. Outputs and SHA-256 checksums go
+to `dist/` (`--out DIR` overrides it). The script builds the CLI and uses NSH 0.7.2's
+`nsh package`; its only executable smoke test is the offline `settings --json` catalog.
+It never launches the app, installs anything, or touches monitor hardware.
+
+- macOS: host-architecture `.app` with CLI in `Contents/Helpers/moncontrol`, inside a
+  DMG by default; `--format zip|both` also supported. Ad-hoc signed by default.
+  `--sign-identity ID` enables hardened-runtime signing; `--notarize --notary-profile NAME`
+  submits with a Keychain notarytool profile and staples tickets. Distribution needs
+  the operator's Developer ID credentials; do not put credentials in source.
+- Windows: Inno Setup 6 per-user `.exe` installer plus portable ZIP by default;
+  `--format zip` skips Inno Setup. No MSIX. Optional CLI-on-PATH task is unchecked and
+  only modifies HKCU; uninstall removes only the installer's recorded PATH entry.
+  `--sign-identity SUBJECT` uses signtool Authenticode signing (timestamp server override:
+  `MONCONTROL_TIMESTAMP_URL`). CLI lives in `MonControl/bin/moncontrol.exe` to avoid the
+  case-insensitive collision with `MonControl.exe`.
+- Linux: AppImage by default (`appimagetool` required), or `--format tarball` for an
+  extracted AppDir. `AppRun --print-udev-rules` prints the bundled rule without starting
+  the app. Output sidecars `70-moncontrol.rules` and `README-udev.txt` explain operator-only
+  rule installation; packages never elevate or auto-install rules. AppImage CLI installs
+  copy out of `APPDIR`, with hash-checked ownership, so they survive unmounting.
+- `--icon PATH` overrides the icon (square PNG for macOS/Windows, PNG or SVG for Linux).
+  Linux otherwise stages a visible placeholder from `assets/monitor-clean.svg`, without
+  changing the source asset.
+
+Packaging templates live in `packaging/`; offline tests in
+`crates/moncontrol-app/tests/packaging.rs` guard version, desktop metadata and model-rule parity.
+
 - **Windows**: stock HidUsb driver; `moncontrol-hid` acquires the vendor `USB_HID` named mutex. Close Gaming Intelligence anyway (it polls in the background).
 - **Linux**: needs a udev rule for hidraw (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"`). Lock is in-process only.
 - **macOS**: works over USB-C; `hidapi` lists the interface once per HID usage and `list()` dedupes by path. OS display name is `MPG 322U X24`.

@@ -51,6 +51,35 @@ A managed `moncontrol` copy or link that differs from the bundled CLI reports `U
 version of a stale copy no longer matches the daemon's, so it would be rejected. Tests swap the
 installer with `set_installer`.
 
+Bundled discovery checks siblings, child `bin/` and `Helpers/`, then the macOS bundle's
+`Contents/{Helpers,Resources}`; every candidate must differ from the app executable.
+Windows packages place the CLI in `MonControl/bin/moncontrol.exe` (not alongside
+`MonControl.exe`, which collides on NTFS). macOS packages use `Contents/Helpers/moncontrol`.
+Unix normally installs a managed symlink. If the source is inside `APPDIR`, installation
+instead makes a mode-0755 copy with length/hash metadata, so an AppImage unmount cannot
+break it. Managed updates and copy/link migrations are atomic with metadata rollback;
+modified or foreign copies/links are never overwritten or uninstalled. Old symlink
+metadata remains readable.
+
+## Packaging
+
+From the repo root, `scripts/package.sh <macos|windows|linux>` builds native-host release
+packages with the bundled CLI; `--dry-run` prints operations without building or installing.
+It runs only the offline CLI catalog smoke test, never the GUI or hardware.
+Default output is ignored `dist/` with `SHA256SUMS`:
+
+- macOS DMG (`--format zip|both`), host architecture; ad-hoc signed unless
+  `--sign-identity ID` is passed. `--notarize --notary-profile NAME` uses Keychain credentials.
+- Windows Inno Setup 6 per-user installer plus portable ZIP (`--format zip` for portable
+  only), optional unchecked CLI PATH task, no UAC or MSIX. Signing uses
+  `--sign-identity SUBJECT` with signtool.
+- Linux AppImage (`--format tarball` for AppDir), udev rule and instructions both bundled
+  and emitted as sidecars. `AppRun --print-udev-rules` needs no GUI. Rules are never
+  installed automatically. The default Linux icon is a staged visible placeholder;
+  `--icon PATH` overrides it (PNG for all targets; SVG also accepted on Linux).
+
+See root `AGENTS.md` and `scripts/package.sh --help` for prerequisites and signing hooks.
+
 ## Layout (main window)
 
 - The sidebar mirrors the monitor's OSD: Overview (usage, Panel Protect, all OLED Care settings),

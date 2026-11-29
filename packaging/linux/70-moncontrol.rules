@@ -1,0 +1,3 @@
+# 70-moncontrol.rules must run before 73-seat-late.rules applies uaccess ACLs.
+# MSI MPG 322UR QD-OLED X24; grant the active local seat access, not all users.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"
