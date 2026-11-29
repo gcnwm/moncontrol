@@ -89,6 +89,41 @@ Never hand-edit golden expectations; regenerate via the oracle if behavior inten
 
 ## Platform notes
 
+### Release packaging
+
+Run `scripts/package.sh <macos|linux>` on the target OS. Windows uses the native
+`scripts/package.ps1` (Windows PowerShell 5.1 or PowerShell 7+); from Git Bash,
+`scripts/package.sh windows` delegates to it. `--dry-run` (`-DryRun` in PowerShell)
+prints operations without requiring target tools or writing output artifacts.
+Outputs and SHA-256 checksums go to `dist/` (`--out DIR` / `-Out DIR` overrides it).
+The scripts build the CLI and use NSH 0.7.2's `nsh package`; their only executable
+smoke test is the offline `settings --json` catalog. They never launch the app,
+install anything, or touch monitor hardware.
+
+- macOS: host-architecture `.app` with CLI in `Contents/Helpers/moncontrol`, inside a
+  DMG by default; `--format zip|both` also supported. Ad-hoc signed by default.
+  `--sign-identity ID` enables hardened-runtime signing; `--notarize --notary-profile NAME`
+  submits with a Keychain notarytool profile and staples tickets. Distribution needs
+  the operator's Developer ID credentials; do not put credentials in source.
+- Windows: `scripts/package.ps1 -Format installer` produces an Inno Setup 6 per-user
+  `.exe` installer plus portable ZIP by default; `-Format zip` skips Inno Setup.
+  No MSIX. Optional CLI-on-PATH task is unchecked and only modifies HKCU; uninstall
+  removes only the installer's recorded PATH entry. `-SignIdentity SUBJECT`
+  (`--sign-identity` via Bash) uses signtool Authenticode signing (timestamp server
+  override: `MONCONTROL_TIMESTAMP_URL`). CLI lives in `MonControl/bin/moncontrol.exe` to avoid the
+  case-insensitive collision with `MonControl.exe`.
+- Linux: AppImage by default (`appimagetool` required), or `--format tarball` for an
+  extracted AppDir. `AppRun --print-udev-rules` prints the bundled rule without starting
+  the app. Output sidecars `70-moncontrol.rules` and `README-udev.txt` explain operator-only
+  rule installation; packages never elevate or auto-install rules. AppImage CLI installs
+  copy out of `APPDIR`, with hash-checked ownership, so they survive unmounting.
+- `--icon PATH` overrides the icon (square PNG for macOS/Windows, PNG or SVG for Linux).
+  Linux otherwise stages a visible placeholder from `assets/monitor-clean.svg`, without
+  changing the source asset.
+
+Packaging templates live in `packaging/`; offline tests in
+`crates/moncontrol-app/tests/packaging.rs` guard version, desktop metadata and model-rule parity.
+
 - **App ownership / IPC v4**: `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.

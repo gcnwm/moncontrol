@@ -66,6 +66,38 @@ test override. Demo mode skips this maintenance; secondary instances exit before
 still offers Update when an update is skipped or fails. Tests swap the installer with
 `set_installer` and restore it with `clear_installer` in RAII guards.
 
+Bundled discovery checks siblings, child `bin/` and `Helpers/`, then the macOS bundle's
+`Contents/{Helpers,Resources}`; every candidate must differ from the app executable.
+Windows packages place the CLI in `MonControl/bin/moncontrol.exe` (not alongside
+`MonControl.exe`, which collides on NTFS). macOS packages use `Contents/Helpers/moncontrol`.
+Unix normally installs a managed symlink. If the source is inside `APPDIR`, installation
+instead makes a mode-0755 copy with length/hash metadata, so an AppImage unmount cannot
+break it. Managed updates and copy/link migrations are atomic with metadata rollback;
+modified or foreign copies/links are never overwritten or uninstalled. Old symlink
+metadata remains readable.
+
+## Packaging
+
+From the repo root, `scripts/package.sh <macos|linux>` builds native-host release
+packages with the bundled CLI. Windows uses native `scripts/package.ps1`, compatible
+with Windows PowerShell 5.1 and PowerShell 7+; `scripts/package.sh windows` delegates
+to it from Git Bash. `--dry-run` / `-DryRun` prints operations without building or installing.
+The scripts run only the offline CLI catalog smoke test, never the GUI or hardware.
+Default output is ignored `dist/` with `SHA256SUMS`:
+
+- macOS DMG (`--format zip|both`), host architecture; ad-hoc signed unless
+  `--sign-identity ID` is passed. `--notarize --notary-profile NAME` uses Keychain credentials.
+- Windows Inno Setup 6 per-user installer plus portable ZIP (`-Format zip` for portable
+  only), optional unchecked CLI PATH task, no UAC or MSIX. Signing uses
+  `-SignIdentity SUBJECT` with signtool (`--format` / `--sign-identity` via Bash).
+- Linux AppImage (`--format tarball` for AppDir), udev rule and instructions both bundled
+  and emitted as sidecars. `AppRun --print-udev-rules` needs no GUI. Rules are never
+  installed automatically. The default Linux icon is a staged visible placeholder;
+  `--icon PATH` overrides it (PNG for all targets; SVG also accepted on Linux).
+
+See root `AGENTS.md`, `scripts/package.sh --help` and `scripts/package.ps1 -Help`
+for prerequisites and signing hooks.
+
 ## Layout (main window)
 
 - The sidebar mirrors the monitor's OSD: Overview (usage, Panel Protect, all OLED Care settings),
