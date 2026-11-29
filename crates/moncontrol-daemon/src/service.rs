@@ -70,6 +70,7 @@ enum RequestOrigin {
 /// Asynchronous notifications pushed from the worker to its host, not over IPC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonEvent {
+    Activate,
     ReminderDue(PendingReminder),
     ReminderCleared {
         id: u64,
@@ -127,9 +128,14 @@ enum WorkerCmd {
 pub(crate) struct ServiceSender {
     tx: mpsc::Sender<WorkerCmd>,
     poll_active: Arc<AtomicBool>,
+    on_event: Arc<dyn Fn(DaemonEvent) + Send + Sync>,
 }
 
 impl ServiceSender {
+    pub(crate) fn emit_activate(&self) {
+        (self.on_event)(DaemonEvent::Activate);
+    }
+
     fn stopped_err() -> DaemonError {
         DaemonError::Hid {
             message: "daemon HID worker thread is stopped".into(),
@@ -154,7 +160,7 @@ impl ServiceSender {
         deadline: Option<Instant>,
         origin: RequestOrigin,
     ) -> Result<Response, DaemonError> {
-        if !matches!(req, Request::Ping) && deadline.is_some_and(|d| Instant::now() >= d) {
+        if !matches!(req, Request::Ping | Request::Activate) && deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(DaemonError::Timeout {
                 message: "request deadline expired before dispatch".into(),
             });
@@ -289,13 +295,14 @@ impl ServiceWorker {
         let poll_active = Arc::new(AtomicBool::new(false));
         let worker_poll_active = Arc::clone(&poll_active);
         let on_event: Arc<dyn Fn(DaemonEvent) + Send + Sync> = Arc::new(on_event);
+        let worker_on_event = Arc::clone(&on_event);
         let config = config.clone();
         let handle = thread::Builder::new()
             .name("moncontrol-hid-worker".into())
             .spawn(move || {
                 let mut state = WorkerState {
                     transport,
-                    on_event,
+                    on_event: worker_on_event,
                     poll_interval: config.poll_interval.max(Duration::from_millis(1)),
                     reminder_ttl: config.reminder_ttl.max(Duration::from_millis(1)),
                     allow_reminders: config.allow_reminders,
@@ -317,7 +324,7 @@ impl ServiceWorker {
                 };
                 state.run(rx);
             })?;
-        let sender = ServiceSender { tx, poll_active };
+        let sender = ServiceSender { tx, poll_active, on_event };
         Ok((
             Self {
                 sender: sender.clone(),
@@ -693,6 +700,10 @@ impl<T: HardwareTransport> WorkerState<T> {
         if matches!(req, Request::Ping) {
             return Ok(Response::Pong);
         }
+        if matches!(req, Request::Activate) {
+            self.emit(DaemonEvent::Activate);
+            return Ok(Response::Activated);
+        }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(DaemonError::Timeout {
                 message: "request deadline expired while queued in daemon".into(),
@@ -700,7 +711,7 @@ impl<T: HardwareTransport> WorkerState<T> {
         }
         let emit_changes = origin == RequestOrigin::Ipc && self.watch_mode != WatchMode::Off;
         match req {
-            Request::Ping => unreachable!("handled above"),
+            Request::Ping | Request::Activate => unreachable!("handled above"),
             Request::ListDevices => {
                 let devices = self.transport.list().map_err(DaemonError::from_hid)?;
                 self.reconcile_topology(&devices, emit_changes);

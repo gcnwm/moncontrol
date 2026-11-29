@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Current local IPC wire protocol version.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -32,6 +32,8 @@ pub struct RequestEnvelope {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Ping,
+    /// Focus the owning app's window. UI-only: never touches HID.
+    Activate,
     ListDevices,
     ReadDevice {
         path: Option<String>,
@@ -97,6 +99,7 @@ impl WireReviewed {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Response {
     Pong,
+    Activated,
     Devices {
         devices: Vec<DaemonDeviceInfo>,
     },
@@ -637,6 +640,30 @@ mod tests {
     use super::*;
     use moncontrol_protocol::catalog::Risk;
     use moncontrol_protocol::plan::ByteChange;
+
+    #[test]
+    fn wire_roundtrip_activate_request_and_response() {
+        let request = RequestEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            request: Request::Activate,
+        };
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"op\":\"activate\""));
+        let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.protocol_version, 4);
+        assert!(matches!(decoded.request, Request::Activate));
+
+        let response = ResponseEnvelope::Ok {
+            protocol_version: PROTOCOL_VERSION,
+            response: Response::Activated,
+        };
+        let json = serde_json::to_string(&response).unwrap();
+        assert!(json.contains("\"op\":\"activated\""));
+        assert!(matches!(
+            serde_json::from_str::<ResponseEnvelope>(&json).unwrap(),
+            ResponseEnvelope::Ok { protocol_version: PROTOCOL_VERSION, response: Response::Activated }
+        ));
+    }
 
     #[test]
     fn wire_rejects_panel_protect_manual_and_defaults_expected_serial() {

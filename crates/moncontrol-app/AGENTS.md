@@ -19,6 +19,14 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
   default), and the owner-private local NDJSON IPC server so an optionally installed `moncontrol`
   CLI shares the monitor connection and pushes `DeviceUpdated` back to the UI.
 - Never bypass planners or add raw-byte writes from the UI.
+- `nsh.json` enables `singleInstance`; the bare binary also sets a stable app ID and forwards
+  IPC v4 `Activate` before starting the platform. `App()` claims endpoint ownership before any
+  storage access, store startup, tray or window work. A secondary exits even if activation fails;
+  only non-contention IPC I/O errors permit a daemon without IPC/reminder polling.
+- Bare-binary demo launches bypass the ownership gate, use `dev.zois.moncontrol.demo` for both
+  the root storage ID and platform app ID, and disable Linux/Windows single-instance forwarding.
+  Non-demo launches keep `dev.zois.moncontrol` and single-instance enforcement.
+- `MainPreview` and `TrayPanelPreview` stay ungated and omit app-launch CLI maintenance.
 
 ## Commands & Verification
 
@@ -26,12 +34,11 @@ From `crates/moncontrol-app/`:
 
 ```sh
 nsh check
-nsh run
 nsh test --target macos   # screenshot matrix into .nsh/out/<config>/ (create the folders first)
 ```
 
 Without the monitor, debug builds can run against a captured state, with no hardware involved:
-`MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-presence-all-restored`, for `nsh run` and
+`MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-presence-all-restored`, for
 `nsh test --target macos`. For HDR use `MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-hdr-on
 MONCONTROL_DEMO_HDR=1` (an SDR snapshot with HDR=1 disagrees, and every write refuses as HDR-unknown).
 `MONCONTROL_DEMO_LATENCY_MS=<n>` makes the demo monitor's reads, writes and mode switches take n ms;
@@ -40,16 +47,24 @@ unchanged: both are for seeing the write feedback. Release builds ignore these v
 
 Write-feedback screenshots: `MONCONTROL_DEMO_LATENCY_MS=3000 [MONCONTROL_DEMO_FAIL_WRITES=1] nsh test
 --target macos --filter write-feedback` (pictures in `.nsh/out/write-feedback-<ok|failed>-<scheme>/`).
-`nsh run` shares storage with an installed MonControl (`~/Library/Application Support/dev.zois.moncontrol/`
-on macOS), so it changes the user's saved page, groups and profiles; prefer headless tests and
-`nsh test`.
+`nsh run` and bare `cargo run -p moncontrol-app` share storage with an installed MonControl
+(`~/Library/Application Support/dev.zois.moncontrol/` on macOS) in non-demo mode, so they can change
+the user's saved page, groups and profiles. Never run them in tests; use headless tests and `nsh test`.
 
 ## CLI install (`src/cli_install.rs`)
 
 A managed `moncontrol` copy or link that differs from the bundled CLI reports `UpdateAvailable`
 (Preferences shows Update, which runs the normal install, and Uninstall): after an app upgrade the IPC protocol
-version of a stale copy no longer matches the daemon's, so it would be rejected. Tests swap the
-installer with `set_installer`.
+version of a stale copy no longer matches the daemon's, so it would be rejected. Primary
+`store::start()` silently checks on a blocking task and refreshes only `UpdateAvailable` managed
+copies (Windows `.exe` installs and non-symlink Unix copies) on release startup, logging
+success/failure without a toast. It never installs `NotInstalled`, `Installed` or `Conflict`.
+Unix symlinks already follow in-place app upgrades and are never silently repointed: if a different
+app path runs (DMG, App Translocation, or worktree), the user must explicitly click Preferences
+Update. Debug builds skip all automatic CLI mutation unless `set_installer` supplies an explicit
+test override. Demo mode skips this maintenance; secondary instances exit before it. Preferences
+still offers Update when an update is skipped or fails. Tests swap the installer with
+`set_installer` and restore it with `clear_installer` in RAII guards.
 
 Bundled discovery checks siblings, child `bin/` and `Helpers/`, then the macOS bundle's
 `Contents/{Helpers,Resources}`; every candidate must differ from the app executable.

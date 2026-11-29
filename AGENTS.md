@@ -71,7 +71,7 @@ cargo run -p moncontrol-cli -- show                         # needs the monitor
 cargo run -p moncontrol-cli -- set gamma 4                  # dry run; prints bytes and side effects
 cargo run -p moncontrol-cli -- set gamma 4 --apply          # sends + verifies (device connected)
 cargo run -p moncontrol-cli -- mode fps --gi research/backup/current_config.txt --confirm
-cd crates/moncontrol-app && nsh check && nsh run            # app; nsh test --target macos for screenshots
+cd crates/moncontrol-app && nsh check                       # app; nsh test --target macos for screenshots
 ```
 
 Verification before claiming done: `cargo test -p moncontrol-protocol` must pass offline. Live
@@ -124,6 +124,12 @@ install anything, or touch monitor hardware.
 Packaging templates live in `packaging/`; offline tests in
 `crates/moncontrol-app/tests/packaging.rs` guard version, desktop metadata and model-rule parity.
 
+- **App ownership / IPC v4**: `Activate` / `Activated` focus the primary app without HID work.
+  A second launch exits before loading storage or starting the store; IPC contention must never
+  start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.
+  Bare-binary demo launches use `dev.zois.moncontrol.demo` storage and disable Linux/Windows
+  single-instance forwarding, keeping them separate from the installed app.
+
 - **Windows**: stock HidUsb driver; `moncontrol-hid` acquires the vendor `USB_HID` named mutex. Close Gaming Intelligence anyway (it polls in the background).
 - **Linux**: needs a udev rule for hidraw (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"`). Lock is in-process only.
 - **macOS**: works over USB-C; `hidapi` lists the interface once per HID usage and `list()` dedupes by path. OS display name is `MPG 322U X24`.
@@ -157,7 +163,7 @@ Labels:
 1. **Pick and branch.** Pick one issue (`gh issue list --label ready`). Branch from the latest `main` as `feat/<n>-<slug>` or `fix/<n>-<slug>`. One issue per branch and per PR; the PR body says `Closes #<n>`.
 2. **Hard rules.**
    - Never write to the real monitor.
-   - Never run `nsh run`: it shares the installed app's storage. Use headless tests and `nsh test` with the demo backend (`MONCONTROL_DEMO_*`).
+   - Never run `nsh run`. Bare `cargo run -p moncontrol-app` also shares the installed app's storage in non-demo mode; do not use it in tests. Use headless tests and `nsh test` with the demo backend (`MONCONTROL_DEMO_*`).
    - Keep all safety invariants.
    - Never hand-edit golden expectations.
    - Never push to `main` directly.
