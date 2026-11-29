@@ -91,23 +91,26 @@ Never hand-edit golden expectations; regenerate via the oracle if behavior inten
 
 ### Release packaging
 
-Run `scripts/package.sh <macos|windows|linux>` on the target OS (Git Bash/MSYS2 on
-Windows). `--dry-run` prints the build, staging, signing and archive commands without
-requiring target tools or writing output artifacts. Outputs and SHA-256 checksums go
-to `dist/` (`--out DIR` overrides it). The script builds the CLI and uses NSH 0.7.2's
-`nsh package`; its only executable smoke test is the offline `settings --json` catalog.
-It never launches the app, installs anything, or touches monitor hardware.
+Run `scripts/package.sh <macos|linux>` on the target OS. Windows uses the native
+`scripts/package.ps1` (Windows PowerShell 5.1 or PowerShell 7+); from Git Bash,
+`scripts/package.sh windows` delegates to it. `--dry-run` (`-DryRun` in PowerShell)
+prints operations without requiring target tools or writing output artifacts.
+Outputs and SHA-256 checksums go to `dist/` (`--out DIR` / `-Out DIR` overrides it).
+The scripts build the CLI and use NSH 0.7.2's `nsh package`; their only executable
+smoke test is the offline `settings --json` catalog. They never launch the app,
+install anything, or touch monitor hardware.
 
 - macOS: host-architecture `.app` with CLI in `Contents/Helpers/moncontrol`, inside a
   DMG by default; `--format zip|both` also supported. Ad-hoc signed by default.
   `--sign-identity ID` enables hardened-runtime signing; `--notarize --notary-profile NAME`
   submits with a Keychain notarytool profile and staples tickets. Distribution needs
   the operator's Developer ID credentials; do not put credentials in source.
-- Windows: Inno Setup 6 per-user `.exe` installer plus portable ZIP by default;
-  `--format zip` skips Inno Setup. No MSIX. Optional CLI-on-PATH task is unchecked and
-  only modifies HKCU; uninstall removes only the installer's recorded PATH entry.
-  `--sign-identity SUBJECT` uses signtool Authenticode signing (timestamp server override:
-  `MONCONTROL_TIMESTAMP_URL`). CLI lives in `MonControl/bin/moncontrol.exe` to avoid the
+- Windows: `scripts/package.ps1 -Format installer` produces an Inno Setup 6 per-user
+  `.exe` installer plus portable ZIP by default; `-Format zip` skips Inno Setup.
+  No MSIX. Optional CLI-on-PATH task is unchecked and only modifies HKCU; uninstall
+  removes only the installer's recorded PATH entry. `-SignIdentity SUBJECT`
+  (`--sign-identity` via Bash) uses signtool Authenticode signing (timestamp server
+  override: `MONCONTROL_TIMESTAMP_URL`). CLI lives in `MonControl/bin/moncontrol.exe` to avoid the
   case-insensitive collision with `MonControl.exe`.
 - Linux: AppImage by default (`appimagetool` required), or `--format tarball` for an
   extracted AppDir. `AppRun --print-udev-rules` prints the bundled rule without starting

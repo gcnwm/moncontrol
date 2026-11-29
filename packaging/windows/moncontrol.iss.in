@@ -1,4 +1,4 @@
-; Inno Setup 6, rendered by scripts/package.sh. Per-user installation, no UAC.
+; Inno Setup 6, rendered by scripts/package.ps1. Per-user installation, no UAC.
 [Setup]
 AppId=@ID@
 AppName=@NAME@
