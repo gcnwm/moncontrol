@@ -5,7 +5,7 @@
 
 use moncontrol_daemon::{
     DaemonConfig, DaemonDeviceRead, DaemonError, DaemonEvent, DaemonHandle, DaemonHost,
-    DaemonPlanOutcome, IpcStartError, PlanExecResult,
+    DaemonPlanOutcome, HardwareTransport, HidTransport, IpcStartError, PlanExecResult, WatchMode,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Refusal, Reviewed};
@@ -100,6 +100,12 @@ impl From<Refusal> for DeviceError {
 }
 
 pub trait DeviceBackend: Send + Sync + 'static {
+    fn set_watch_mode(&self, _mode: WatchMode) -> Result<(), DeviceError> {
+        Ok(())
+    }
+    fn probe_devices(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
     fn read(&self) -> Result<DeviceRead, DeviceError>;
     fn set(
         &self,
@@ -160,7 +166,11 @@ pub struct DaemonBackend {
     state: Mutex<DaemonState>,
     event_tx: Mutex<Option<mpsc::Sender<DaemonEvent>>>,
     event_rx: Mutex<mpsc::Receiver<DaemonEvent>>,
+    config: DaemonConfig,
+    start_host: Box<HostFactory>,
 }
+
+type HostFactory = dyn Fn(DaemonConfig, mpsc::Sender<DaemonEvent>) -> Result<DaemonHost, IpcStartError> + Send + Sync;
 
 impl Default for DaemonBackend {
     fn default() -> Self {
@@ -170,11 +180,26 @@ impl Default for DaemonBackend {
 
 impl DaemonBackend {
     pub fn new() -> Self {
+        Self::with_config_and_transport(DaemonConfig::default(), HidTransport::default)
+    }
+
+    /// Host the complete daemon against an offline transport (created lazily, like HID).
+    pub fn with_config_and_transport<F, T>(config: DaemonConfig, make_transport: F) -> Self
+    where
+        F: Fn() -> T + Send + Sync + 'static,
+        T: HardwareTransport,
+    {
         let (event_tx, event_rx) = mpsc::channel();
         Self {
             state: Mutex::new(DaemonState::Unstarted),
             event_tx: Mutex::new(Some(event_tx)),
             event_rx: Mutex::new(event_rx),
+            config,
+            start_host: Box::new(move |config, tx| {
+                DaemonHost::start(config, make_transport(), move |event| {
+                    let _ = tx.send(event);
+                })
+            }),
         }
     }
 
@@ -198,11 +223,7 @@ impl DaemonBackend {
             return Err(DeviceError::Hid("embedded daemon is shut down".into()));
         };
 
-        let make_cb = |sender: mpsc::Sender<DaemonEvent>| move |ev: DaemonEvent| {
-            let _ = sender.send(ev);
-        };
-
-        let host = match DaemonHost::start_hid(DaemonConfig::default(), make_cb(tx.clone())) {
+        let host = match (self.start_host)(self.config.clone(), tx.clone()) {
             Ok(host) => host,
             Err(err) => {
                 match &err {
@@ -220,9 +241,9 @@ impl DaemonBackend {
                 let fallback = DaemonConfig {
                     enable_ipc: false,
                     allow_reminders: false,
-                    ..DaemonConfig::default()
+                    ..self.config.clone()
                 };
-                DaemonHost::start_hid(fallback, make_cb(tx))
+                (self.start_host)(fallback, tx)
                     .map_err(|e| DeviceError::Hid(format!("failed to start embedded daemon: {e}")))?
             }
         };
@@ -253,6 +274,16 @@ fn outcome_from_daemon(o: DaemonPlanOutcome) -> Result<WriteOutcome, DeviceError
 }
 
 impl DeviceBackend for DaemonBackend {
+    fn set_watch_mode(&self, mode: WatchMode) -> Result<(), DeviceError> {
+        self.handle()?.set_watch_mode(mode)?;
+        Ok(())
+    }
+
+    fn probe_devices(&self) -> Result<(), DeviceError> {
+        self.handle()?.probe_devices()?;
+        Ok(())
+    }
+
     fn read(&self) -> Result<DeviceRead, DeviceError> {
         let read = self.handle()?.read(None)?;
         Ok(read.into())
