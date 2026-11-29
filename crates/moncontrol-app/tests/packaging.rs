@@ -6,6 +6,23 @@ const DESKTOP: &str = include_str!("../../../packaging/linux/dev.zois.moncontrol
 const NSH: &str = include_str!("../nsh.json");
 
 #[test]
+fn packaging_pins_unix_payloads_to_lf() {
+    let attributes = include_str!("../../../.gitattributes");
+    for pattern in ["/scripts/*.sh", "/packaging/linux/*"] {
+        assert!(
+            attributes.lines().any(|line| line.split_whitespace().eq([pattern, "text", "eol=lf"])),
+            "{pattern} must stay LF even with core.autocrlf=true"
+        );
+    }
+}
+
+#[test]
+fn native_windows_packager_is_shipped() {
+    let script = include_str!("../../../scripts/package.ps1");
+    assert!(!script.is_empty(), "ship the native Windows packager");
+}
+
+#[test]
 fn udev_rules_cover_every_registered_model() {
     for model in MODELS {
         let vid = format!(r#"ATTRS{{idVendor}}=="{:04x}""#, model.usb_vid);

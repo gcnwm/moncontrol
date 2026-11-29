@@ -16,9 +16,11 @@ Usage: scripts/package.sh <macos|windows|linux> [options]
   --dry-run               Print commands; skip builds, tool/host requirements and output writes
   -h, --help              Show this help
 
-Run on the target OS (Windows: Git Bash/MSYS2), with cargo and nsh 0.7.2.
+Run on the target OS, with cargo and nsh 0.7.2.
+Windows: use scripts/package.ps1 natively (PowerShell 5.1 or 7+);
+scripts/package.sh windows delegates to it from Git Bash/MSYS2.
 macOS defaults to host architecture and ad-hoc signing, not a distributable identity.
-Windows needs Inno Setup 6 (iscc.exe) for installer, PowerShell for portable zip;
+Windows needs Inno Setup 6 (iscc.exe) for installer;
 signing also needs signtool.exe. Linux AppImage needs appimagetool.
 HELP
 }
@@ -73,6 +75,29 @@ if [[ $NOTARIZE == 1 ]]; then
         die "--notarize requires --sign-identity and --notary-profile"
 elif [[ -n $NOTARY_PROFILE ]]; then
     die "--notary-profile requires --notarize"
+fi
+
+# Delegate before metadata, host/tool checks or staging: Windows needs no Unix
+# packaging tools, and a dry run can print this command on any host.
+if [[ $TARGET == windows ]]; then
+    POWERSHELL=powershell.exe
+    if [[ $DRY_RUN == 0 ]]; then
+        if command -v pwsh >/dev/null 2>&1; then
+            POWERSHELL=pwsh
+        elif ! command -v powershell.exe >/dev/null 2>&1; then
+            die "Windows packaging requires pwsh or powershell.exe (scripts/package.ps1)"
+        fi
+    fi
+    DELEGATE_ARGS=(-NoProfile -ExecutionPolicy Bypass -File "$ROOT/scripts/package.ps1"
+        -Out "$OUT" -Format "$FORMAT")
+    if [[ -n $ICON ]]; then DELEGATE_ARGS+=(-Icon "$ICON"); fi
+    if [[ -n $SIGN_IDENTITY ]]; then DELEGATE_ARGS+=(-SignIdentity "$SIGN_IDENTITY"); fi
+    if [[ $DRY_RUN == 1 ]]; then DELEGATE_ARGS+=(-DryRun); fi
+    printf '+'
+    printf ' %q' "$POWERSHELL" "${DELEGATE_ARGS[@]}"
+    printf '\n'
+    if [[ $DRY_RUN == 0 ]]; then exec "$POWERSHELL" "${DELEGATE_ARGS[@]}"; fi
+    exit 0
 fi
 
 # These intentionally parse only simple, top-level release metadata; tests guard parity.
@@ -135,10 +160,6 @@ case "$TARGET" in
         need codesign; need ditto; need shasum
         [[ $FORMAT == zip ]] || need hdiutil
         [[ $NOTARIZE == 0 ]] || need xcrun ;;
-    windows)
-        need powershell.exe; need cygpath; need sha256sum
-        [[ $FORMAT == zip ]] || need iscc.exe
-        [[ -z $SIGN_IDENTITY ]] || need signtool.exe ;;
     linux)
         need tar; need sha256sum
         [[ $FORMAT == tarball ]] || need appimagetool ;;
@@ -165,9 +186,6 @@ smoke_cli() {
     printf '+ %q settings --json >/dev/null (offline catalog only)\n' "$STAGED_CLI"
     if [[ $DRY_RUN == 0 ]]; then "$STAGED_CLI" settings --json >/dev/null; fi
 }
-windows_path() {
-    if [[ $DRY_RUN == 1 ]]; then printf '%s' "$1"; else cygpath -w "$1"; fi
-}
 ARTIFACTS=()
 BASE="$NAME-$VERSION-$BUILD-$TARGET-$ARCH"
 run mkdir -p "$OUT"
@@ -175,7 +193,6 @@ run_in "$ROOT" cargo build --release --locked -p moncontrol-cli
 CLI_TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
 case "$CLI_TARGET_DIR" in /*|[a-zA-Z]:*) ;; *) CLI_TARGET_DIR="$ROOT/$CLI_TARGET_DIR" ;; esac
 CLI="$CLI_TARGET_DIR/release/moncontrol"
-[[ $TARGET != windows ]] || CLI="$CLI.exe"
 NSH_ARGS=(package --target "$TARGET" -o "$STAGE/nsh")
 if [[ -n $ICON && $ICON == *.png ]]; then NSH_ARGS+=(--icon "$ICON"); fi
 # Let NSH sign its own bundled code with the distribution identity too, before we
@@ -191,35 +208,6 @@ sign_macos() {
     else
         run codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$1"
     fi
-}
-sign_windows() {
-    if [[ -n $SIGN_IDENTITY ]]; then
-        # Git Bash otherwise rewrites signtool's /switches as filesystem paths.
-        run env MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' signtool.exe sign /a /fd SHA256 /td SHA256 \
-            /tr "${MONCONTROL_TIMESTAMP_URL:-http://timestamp.digicert.com}" \
-            /n "$SIGN_IDENTITY" "$(windows_path "$1")"
-    fi
-}
-render_installer() {
-    printf '+ render packaging/windows/moncontrol.iss.in -> %q\n' "$STAGE/moncontrol.iss"
-    if [[ $DRY_RUN == 1 ]]; then return; fi
-    # ENVIRON + literal replacement preserves Windows backslashes and '&' in paths.
-    PKG_NAME="$NAME" PKG_ID="$APP_ID" PKG_VERSION="$VERSION" PKG_BUILD="$BUILD" \
-    PKG_SOURCE="$(windows_path "$STAGE/nsh/$NAME")" PKG_OUT="$(windows_path "$OUT")" \
-    PKG_BASE="$BASE-setup" awk '
-        function replace(s, token, value,    i, result) {
-            result = ""
-            while ((i = index(s, token)) != 0) {
-                result = result substr(s, 1, i - 1) value
-                s = substr(s, i + length(token))
-            }
-            return result s
-        }
-        BEGIN { split("NAME ID VERSION BUILD SOURCE OUT BASE", keys, " ") }
-        { line = $0
-          for (i in keys) line = replace(line, "@" keys[i] "@", ENVIRON["PKG_" keys[i]])
-          print line
-        }' "$ROOT/packaging/windows/moncontrol.iss.in" >"$STAGE/moncontrol.iss"
 }
 
 case "$TARGET" in
@@ -259,24 +247,6 @@ case "$TARGET" in
                 run ditto -c -k --keepParent "$BUNDLE" "$ZIP"
             fi
             ARTIFACTS+=("$BASE.zip")
-        fi ;;
-    windows)
-        STAGED_CLI="$STAGE/nsh/$NAME/bin/moncontrol.exe"
-        run mkdir -p "$STAGE/nsh/$NAME/bin"
-        run install -m 755 "$CLI" "$STAGED_CLI"
-        smoke_cli
-        sign_windows "$STAGED_CLI"
-        sign_windows "$STAGE/nsh/$NAME/$NAME.exe"
-        run env MONCONTROL_ZIP_SOURCE="$(windows_path "$STAGE/nsh/$NAME")" \
-            MONCONTROL_ZIP_DEST="$(windows_path "$OUT/$BASE-portable.zip")" \
-            powershell.exe -NoProfile -NonInteractive -Command \
-            '$ErrorActionPreference = "Stop"; Compress-Archive -LiteralPath $env:MONCONTROL_ZIP_SOURCE -DestinationPath $env:MONCONTROL_ZIP_DEST -Force'
-        ARTIFACTS+=("$BASE-portable.zip")
-        if [[ $FORMAT == installer ]]; then
-            render_installer
-            run iscc.exe "$(windows_path "$STAGE/moncontrol.iss")"
-            sign_windows "$OUT/$BASE-setup.exe"
-            ARTIFACTS+=("$BASE-setup.exe")
         fi ;;
     linux)
         APPDIR="$STAGE/$NAME.AppDir"
