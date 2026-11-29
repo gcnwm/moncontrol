@@ -5,8 +5,8 @@
 
 use moncontrol_daemon::{
     DaemonConfig, DaemonDeviceRead, DaemonError, DaemonEvent, DaemonHandle, DaemonHost,
-    DaemonPlanOutcome, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
-    PlanExecResult, Request, Response,
+    DaemonPlanOutcome, HardwareTransport, HidTransport, IpcClient, IpcClientError, IpcConnectError,
+    IpcEndpoint, IpcStartError, PlanExecResult, Request, Response, WatchMode,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Refusal, Reviewed};
@@ -166,6 +166,12 @@ pub trait DeviceBackend: Send + Sync + 'static {
     fn claim_instance(&self) -> InstanceClaim {
         InstanceClaim::Primary
     }
+    fn set_watch_mode(&self, _mode: WatchMode) -> Result<(), DeviceError> {
+        Ok(())
+    }
+    fn probe_devices(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
     fn read(&self) -> Result<DeviceRead, DeviceError>;
     fn set(
         &self,
@@ -243,21 +249,23 @@ impl Default for DaemonBackend {
 
 impl DaemonBackend {
     pub fn new() -> Self {
-        Self::with_config_and_transport(DaemonConfig::default(), moncontrol_daemon::HidTransport::default)
+        Self::with_config_and_transport(DaemonConfig::default(), HidTransport::default)
     }
 
     /// Supply a fake transport and isolated endpoint without ever opening real hardware.
     pub fn with_config_and_transport<F, T>(config: DaemonConfig, make_transport: F) -> Self
     where
         F: Fn() -> T + Send + Sync + 'static,
-        T: moncontrol_daemon::HardwareTransport,
+        T: HardwareTransport,
     {
         let (event_tx, event_rx) = mpsc::channel();
         Self {
             state: Mutex::new(DaemonState::Unstarted),
             config,
             start_host: Box::new(move |config, sender| {
-                DaemonHost::start(config, make_transport(), move |ev| { let _ = sender.send(ev); })
+                DaemonHost::start(config, make_transport(), move |ev| {
+                    let _ = sender.send(ev);
+                })
             }),
             start_lock: Mutex::new(()),
             event_tx: Mutex::new(Some(event_tx)),
@@ -369,6 +377,16 @@ impl DeviceBackend for DaemonBackend {
         *state = DaemonState::Secondary { activated };
         self.event_tx.lock().unwrap_or_else(|p| p.into_inner()).take();
         InstanceClaim::Secondary { activated }
+    }
+
+    fn set_watch_mode(&self, mode: WatchMode) -> Result<(), DeviceError> {
+        self.handle()?.set_watch_mode(mode)?;
+        Ok(())
+    }
+
+    fn probe_devices(&self) -> Result<(), DeviceError> {
+        self.handle()?.probe_devices()?;
+        Ok(())
     }
 
     fn read(&self) -> Result<DeviceRead, DeviceError> {

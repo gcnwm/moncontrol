@@ -10,29 +10,34 @@ use crate::device::{backend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome
 use crate::i18n::{self, setting_label, t, tf, Key, Lang};
 use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
+use crate::profile_store::{resolve_profile_store, LoadOutcome, NshStorageProfileStore, ProfileStore, ProfileStoreError, LEGACY_PROFILES_KEY};
+pub use crate::profile_store::{Profiles, Source, StoredProfile};
 use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
-use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason};
+use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 use moncontrol_protocol::model::{ModelId, Snapshot};
 use moncontrol_protocol::plan::{Change, Effect, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportedProfile, ModeProfile};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use moncontrol_protocol::{ModelInfo, SettingView};
 use nsh_core::element::DialogCloser;
+use nsh_core::desktop::Display;
+use nsh_core::element::desktop::{displays, WindowRef};
+use nsh_core::platform::{Lifecycle, Os};
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use nsh_core::time::unix_ms;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context as TaskContext, Poll, Waker};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub const PREFS_KEY: &str = "prefs_v1";
 const USAGE_KEY: &str = "usage_v1";
-const PROFILES_KEY: &str = "mode_profiles_v1";
+const PROFILES_KEY: &str = LEGACY_PROFILES_KEY;
 const REMINDER_NOTIF_PREFIX: &str = "panel-reminder:";
 /// Delays between the reads of a recovery (reads at about 1, 3, 7 and 15 s after its trigger).
 const RECOVERY_BACKOFF: [std::time::Duration; 4] = [
@@ -43,6 +48,22 @@ const RECOVERY_BACKOFF: [std::time::Duration; 4] = [
 ];
 /// A failed read this soon after a write or switch settled starts a recovery.
 const RECENT_WRITE_MS: u64 = 15_000;
+
+/// Linux does not reliably report desktop app lifecycle; window visibility is authoritative.
+pub fn should_watch_actively(any_window_visible: bool, lifecycle: Lifecycle, os: Os) -> bool {
+    any_window_visible && (os == Os::Linux || lifecycle != Lifecycle::Background)
+}
+
+/// Ignore work-area changes (Dock/taskbar auto-hide) and enumeration order.
+pub fn display_topology_signature(list: &[Display]) -> Vec<Display> {
+    let mut list = list.to_vec();
+    for display in &mut list {
+        display.visible_bounds = display.bounds;
+        display.cutouts.clear();
+    }
+    list.sort_by_key(|display| display.id.0);
+    list
+}
 
 /// What a recovery resolves when it ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,23 +90,50 @@ fn reconnect_class(e: &DeviceError) -> bool {
     matches!(e, DeviceError::NotFound | DeviceError::Unverified(_) | DeviceError::Hid(_) | DeviceError::Timeout)
 }
 
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+    use nsh_core::desktop::DisplayId;
+
+    #[test]
+    fn active_watch_requires_a_visible_window_but_not_focus() {
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            for lifecycle in [Lifecycle::Active, Lifecycle::Inactive, Lifecycle::Background] {
+                assert!(!should_watch_actively(false, lifecycle, os));
+                assert_eq!(should_watch_actively(true, lifecycle, os),
+                    os == Os::Linux || lifecycle != Lifecycle::Background);
+            }
+        }
+    }
+
+    #[test]
+    fn topology_ignores_work_area_cutouts_and_order_not_identity_or_geometry() {
+        let bounds = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(960.0), px(680.0)) };
+        let a = Display::new(DisplayId(1), bounds, bounds, true);
+        let b = Display::new(DisplayId(2), bounds, bounds, false);
+        let expected = display_topology_signature(&[a.clone(), b.clone()]);
+        let mut modified = a.clone();
+        modified.visible_bounds.origin.y = px(24.0);
+        modified.cutouts.push(bounds);
+        assert_eq!(expected, display_topology_signature(&[b.clone(), modified]));
+        for change in 0..6 {
+            let mut changed = a.clone();
+            match change {
+                0 => changed.id = DisplayId(3),
+                1 => changed.bounds.origin.x = px(960.0),
+                2 => changed.bounds.size.width = px(760.0),
+                3 => changed.scale_factor = 2.0,
+                4 => changed.refresh_rate = Some(240.0),
+                _ => changed.primary = false,
+            }
+            assert_ne!(expected, display_topology_signature(&[changed, b.clone()]));
+        }
+        assert_ne!(expected, display_topology_signature(&[a]));
+    }
+}
+
 /// How long the controls stay locked after Panel Protect starts.
 pub const CLEANING_MS: u64 = 10 * 60 * 1000;
-
-/// Where a stored mode profile came from.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Source {
-    Imported,
-    FromMonitor,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct StoredProfile {
-    pub profile: ModeProfile,
-    pub source: Source,
-}
-
-pub type Profiles = BTreeMap<(ModelId, &'static str), StoredProfile>;
 
 /// How a picture mode's saved copy relates to the monitor ([`Store::mode_sync`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -137,6 +185,9 @@ pub struct Store {
     write_flows: Stored<u32>,
     error: Signal<Option<DeviceError>>,
     profiles: Signal<Profiles>,
+    profile_store: Stored<Arc<dyn ProfileStore>>,
+    /// Legacy copies are retained in NSH until the file writer acknowledges their migration.
+    migration_pending: Signal<bool>,
     /// The current mode's settings as of the latest trusted live read in this session (never
     /// persisted): what [`Store::mode_sync`] compares a saved copy with.
     live: Signal<Option<LiveCapture>>,
@@ -145,7 +196,7 @@ pub struct Store {
     established: Stored<bool>,
     /// The last auto-backup could not be saved; its error was shown once. Every later read
     /// retries; the toast shows again only after a save has succeeded in between.
-    backup_save_failed: Stored<bool>,
+    backup_save_failed: Signal<bool>,
     /// A mode switch owns the switch flow, from its request to its completion (single flight).
     switching: Stored<bool>,
     /// Flows waiting for the monitor (a switch, a color's channel writes), first come first
@@ -173,6 +224,12 @@ pub struct Store {
     /// A stable read succeeded since the last minute tick.
     ok_this_minute: Stored<bool>,
     ticks: Stored<u32>,
+    visible_windows: Signal<BTreeSet<&'static str>>,
+    desired_watch_mode: Stored<WatchMode>,
+    sent_watch_mode: Stored<WatchMode>,
+    watch_mode_syncing: Stored<bool>,
+    probe_in_flight: Stored<bool>,
+    probe_pending: Stored<bool>,
 }
 
 impl Store {
@@ -180,21 +237,47 @@ impl Store {
         Storage::remove_item("exposure_v1");
         let prefs = load::<Prefs>(PREFS_KEY).unwrap_or_default();
         let initial_reminders = prefs.panel_reminders;
-        // `[{"profile": ModeProfile::to_json, "source": "imported" | "monitor"}]`
-        let profiles = load::<Vec<serde_json::Value>>(PROFILES_KEY)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|v| match ModeProfile::from_json(&v["profile"]) {
-                Ok(p) => {
-                    let source = if v["source"] == "monitor" { Source::FromMonitor } else { Source::Imported };
-                    Some(((p.model, p.mode), StoredProfile { profile: p, source }))
+        let profile_store = resolve_profile_store();
+        let legacy = profile_store.is_legacy_nsh_storage();
+        let mut migration_pending = false;
+        let profiles = match profile_store.load() {
+            Ok(LoadOutcome::Loaded(profiles)) => {
+                if !legacy {
+                    Storage::remove_item(PROFILES_KEY);
                 }
-                Err(e) => {
-                    log::warn!("dropping stored profile: {e}");
-                    None
+                profiles
+            }
+            outcome => {
+                match outcome {
+                    Ok(LoadOutcome::CorruptSetAside { aside, reason }) => {
+                        log::warn!("set corrupt profiles aside at {}: {reason}", aside.display());
+                    }
+                    Err(error) => log::warn!("could not load profiles: {error}"),
+                    _ => {}
                 }
-            })
-            .collect();
+                if !legacy && Storage::get_item(PROFILES_KEY).is_some() {
+                    match NshStorageProfileStore.load() {
+                        Ok(LoadOutcome::Loaded(profiles)) => {
+                            match profile_store.save(&profiles) {
+                                Ok(()) => Storage::remove_item(PROFILES_KEY),
+                                Err(error) => {
+                                    log::warn!("could not migrate profiles: {error}");
+                                    migration_pending = true;
+                                }
+                            }
+                            profiles
+                        }
+                        Err(error) => {
+                            log::warn!("could not read legacy profiles: {error}");
+                            Profiles::new()
+                        }
+                        _ => Profiles::new(),
+                    }
+                } else {
+                    Profiles::new()
+                }
+            }
+        };
         Store {
             read: signal(None),
             snapshot: signal(None),
@@ -208,9 +291,11 @@ impl Store {
             write_flows: stored(0),
             error: signal(None),
             profiles: signal(profiles),
+            profile_store: stored(profile_store),
+            migration_pending: signal(migration_pending),
             live: signal(None),
             established: stored(false),
-            backup_save_failed: stored(false),
+            backup_save_failed: signal(false),
             switching: stored(false),
             turn_waiters: stored(VecDeque::new()),
             color_commits: stored(BTreeMap::new()),
@@ -231,6 +316,12 @@ impl Store {
             last_settled_ms: stored(None),
             ok_this_minute: stored(false),
             ticks: stored(0),
+            visible_windows: signal(BTreeSet::new()),
+            desired_watch_mode: stored(WatchMode::Off),
+            sent_watch_mode: stored(WatchMode::Off),
+            watch_mode_syncing: stored(false),
+            probe_in_flight: stored(false),
+            probe_pending: stored(false),
         }
     }
 }
@@ -261,11 +352,8 @@ fn load<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     }
 }
 
-/// Whether storage took `value`. This is NSH's synchronous answer (quota, a refused value). On
-/// the native hosts NSH writes the file afterwards and only logs a later disk error, so `true`
-/// means "accepted into app storage", not "on disk": a disk failure after it is not reported
-/// here, and the app may show a backup as saved (and `Synced`) that a restart won't find.
-/// (Known limit, tracked separately; NSH exposes no acknowledged write.)
+/// Whether NSH accepted preferences or usage (not an acknowledgement of a native disk write).
+/// Profiles must use `Store::persist_profiles`, which waits for the file writer.
 fn save_quiet<T: serde::Serialize>(key: &str, value: &T) -> bool {
     let text = serde_json::to_string(value).expect("serializable state");
     Storage::set_item(key, text).is_ok()
@@ -283,14 +371,11 @@ fn save<T: serde::Serialize>(key: &str, value: &T) {
     let _ = try_save(key, value);
 }
 
-fn serialize_profiles(profiles: &Profiles) -> Vec<serde_json::Value> {
-    profiles
-        .values()
-        .map(|s| {
-            let source = if s.source == Source::FromMonitor { "monitor" } else { "imported" };
-            serde_json::json!({ "profile": s.profile.to_json(), "source": source })
-        })
-        .collect()
+fn profile_save_error_text(error: &ProfileStoreError) -> String {
+    match error {
+        ProfileStoreError::QuotaExceeded => t(Key::SaveFailed).to_string(),
+        ProfileStoreError::Io(error) => tf(Key::ProfileSaveFailed, &[("error", error.as_str())]),
+    }
 }
 
 /// Per-launch tag scoping OS notification IDs to this process session so a surviving
@@ -615,6 +700,80 @@ enum SwitchRequest {
 }
 
 impl Store {
+    /// Owned by the window content, not the process-wide store: closing removes its vote.
+    pub fn track_window(&self, id: &'static str, win: WindowRef) {
+        let visible = self.visible_windows;
+        effect(move || {
+            let shown = win.state().is_none_or(|state| state.visible);
+            visible.update(|windows| {
+                if shown { windows.insert(id); } else { windows.remove(id); }
+            });
+        });
+        cleanup(move || {
+            // NSH 0.7.2 keeps Signal::is_live private; try_get is its public liveness guard.
+            if let Some(mut windows) = visible.try_get() {
+                windows.remove(id);
+                visible.try_set(windows);
+            }
+        });
+    }
+
+    fn sync_watch_mode(&self, mode: WatchMode) {
+        self.desired_watch_mode.replace(mode);
+        if self.watch_mode_syncing.replace(true) {
+            return;
+        }
+        let this = *self;
+        Owner::detached().run(move || spawn(async move {
+            loop {
+                let wanted = this.desired_watch_mode.with(|mode| *mode);
+                let previous = this.sent_watch_mode.with(|mode| *mode);
+                if wanted == previous {
+                    break;
+                }
+                match blocking(move || backend().set_watch_mode(wanted)).await {
+                    Ok(Ok(())) => {
+                        this.sent_watch_mode.replace(wanted);
+                        if previous == WatchMode::Background && wanted == WatchMode::Active {
+                            this.refresh_if_idle();
+                        }
+                    }
+                    result => {
+                        log::debug!("could not synchronize daemon watch mode: {result:?}");
+                        // Don't spin on an unavailable backend; a later transition retries.
+                        if this.desired_watch_mode.with(|mode| *mode) == wanted {
+                            break;
+                        }
+                    }
+                }
+            }
+            this.watch_mode_syncing.replace(false);
+        }));
+    }
+
+    fn trigger_probe(&self) {
+        self.probe_pending.replace(true);
+        if self.probe_in_flight.replace(true) {
+            return;
+        }
+        let this = *self;
+        Owner::detached().run(move || spawn(async move {
+            while this.probe_pending.replace(false) {
+                let result = blocking(|| backend().probe_devices()).await;
+                if !matches!(result, Ok(Ok(()))) {
+                    log::debug!("could not probe devices: {result:?}");
+                }
+            }
+            this.probe_in_flight.replace(false);
+        }));
+    }
+
+    fn refresh_if_idle(&self) {
+        if !self.busy.get_untracked() {
+            self.refresh();
+        }
+    }
+
     // ---- readsimpl Store {
     // ---- reads -------------------------------------------------------------------------
 
@@ -709,9 +868,17 @@ impl Store {
         let Some(model) = self.model() else { return ModeSync::NotSaved };
         let Some(saved) = self.profile(model, mode) else { return ModeSync::NotSaved };
         // Only the current mode has live settings to compare with; `live` is that mode's, and
-        // only the settings the monitor reports available are compared.
+        // only the settings the monitor reports available are compared. A matching copy must
+        // also have an acknowledged backup, including any pending legacy migration.
         let synced = self.live.with(|live| live.as_ref().is_some_and(|l| l.matches(&saved.profile)));
-        if synced { ModeSync::Synced } else { ModeSync::Saved }
+        if synced
+            && !self.backup_save_failed.get()
+            && !self.migration_pending.get()
+        {
+            ModeSync::Synced
+        } else {
+            ModeSync::Saved
+        }
     }
     pub fn usage(&self) -> Option<Usage> {
         let key = self.info()?.key;
@@ -1112,6 +1279,22 @@ impl Store {
     fn handle_daemon_event(&self, ev: DaemonEvent) {
         match ev {
             DaemonEvent::Activate => crate::show_main_window(),
+            DaemonEvent::DevicesChanged(devices) => {
+                if devices.is_empty() {
+                    if self.recovery.with_untracked(|recovery| recovery.is_some()) {
+                        // Never end the bounded post-write recovery on a topology hint.
+                        self.lose_target();
+                    } else if self.read.with_untracked(Option::is_some)
+                        || !self.loaded.get_untracked()
+                        || self.error.get_untracked() != Some(DeviceError::NotFound)
+                    {
+                        // Includes the recent-write protection in refresh().
+                        self.refresh();
+                    }
+                } else {
+                    self.refresh();
+                }
+            }
             DaemonEvent::DeviceUpdated(read) => {
                 // Only an invalidation: events can arrive after newer reads, so their payload is
                 // never shown or backed up. The displayed monitor (path and serial), or any when
@@ -1334,12 +1517,22 @@ impl Store {
         self.error.set(Some(e));
     }
 
+    /// Acknowledge persistence before publishing copies or deleting their legacy source.
+    fn persist_profiles(&self, profiles: &Profiles) -> Result<(), ProfileStoreError> {
+        self.profile_store.with(|store| store.save(profiles))?;
+        if self.migration_pending.get_untracked() {
+            self.migration_pending.set(false);
+            Storage::remove_item(PROFILES_KEY);
+        }
+        Ok(())
+    }
+
     /// Auto-backup of a live read: `p` (the device's current mode, as just read) replaces that
     /// mode's saved copy whatever its source, imported or restored ones included, because the
     /// device is the truth for the mode on screen. Copies of other modes are untouched. Only
-    /// memory and app storage change here: nothing is sent to the monitor.
+    /// memory and profile storage change here: nothing is sent to the monitor.
     ///
-    /// The new map is published only once storage took it, so a copy that failed to save never
+    /// The new map is published only once storage acknowledged it, so a copy that failed to save never
     /// shows as `Synced`; the published map stays what storage holds, and the next read retries.
     ///
     /// The copy is the whole capture (an export carries a full snapshot), though a mode switch
@@ -1348,17 +1541,26 @@ impl Store {
         let key = (live.profile.model, live.profile.mode);
         let previous = self.profiles.with_untracked(|m| m.get(&key).cloned());
         let p = live.merged_with(previous.as_ref().map(|s| &s.profile));
-        if previous.as_ref().is_some_and(|s| s.profile == p && s.source == Source::FromMonitor) {
-            self.backup_save_failed.replace(false);
+        if previous.as_ref().is_some_and(|s| s.profile == p && s.source == Source::FromMonitor)
+            && !self.migration_pending.get_untracked()
+            && !self.backup_save_failed.get_untracked()
+        {
             return;
         }
         let mut candidate = self.profiles.with_untracked(Clone::clone);
         candidate.insert(key, StoredProfile { profile: p, source: Source::FromMonitor });
-        if save_quiet(PROFILES_KEY, &serialize_profiles(&candidate)) {
-            self.profiles.set(candidate);
-            self.backup_save_failed.replace(false);
-        } else if !self.backup_save_failed.replace(true) {
-            ui::toast(Tone::Danger, t(Key::SaveFailed));
+        match self.persist_profiles(&candidate) {
+            Ok(()) => {
+                self.profiles.set(candidate);
+                self.backup_save_failed.set(false);
+            }
+            Err(error) => {
+                let already_failed = self.backup_save_failed.get_untracked();
+                self.backup_save_failed.set(true);
+                if !already_failed {
+                    ui::toast(Tone::Danger, profile_save_error_text(&error));
+                }
+            }
         }
     }
 
@@ -1392,7 +1594,8 @@ impl Store {
             out.saved += 1;
         }
         if out.saved > 0 {
-            if !try_save(PROFILES_KEY, &serialize_profiles(&candidate)) {
+            if let Err(error) = self.persist_profiles(&candidate) {
+                ui::toast(Tone::Danger, profile_save_error_text(&error));
                 return Err(PersistFailed);
             }
             self.profiles.set(candidate);
@@ -1759,6 +1962,15 @@ impl Store {
         self.run_settings(writes, None);
     }
 
+    /// Commit only the axes edited since opening, X then Y. Ownership stays per setting:
+    /// a later X-only edit must not discard an earlier diagonal edit's pending Y.
+    pub fn set_position(&self, ids: [&'static str; 2], from: [i32; 2], to: [i32; 2]) {
+        let writes = (0..2).filter(|&i| from[i] != to[i]).map(|i| (ids[i], to[i])).collect::<Vec<_>>();
+        if !writes.is_empty() {
+            self.run_settings(writes, None);
+        }
+    }
+
     /// Commit a color (an RGB triple `ids`) chosen from `from`, the color the user started from:
     /// only the channels that differ between the two are written, decided now, so a read that
     /// lands before the writes run can't add a channel the user didn't touch. A newer commit for
@@ -2091,7 +2303,7 @@ impl Store {
         save(USAGE_KEY, &self.usage.get_untracked());
     }
 
-    /// Once a minute: count usage, refresh.
+    /// Once a minute: count usage, expire cleaning, and refresh even while hidden.
     pub fn minute(&self) {
         self.now_ms.set(unix_ms() as u64);
         let ok = self.ok_this_minute.replace(false);
@@ -2134,6 +2346,34 @@ pub(crate) fn start_preview() {
     let s = store();
     s.apply_language();
     s.refresh();
+
+    effect(move || {
+        let visible = s.visible_windows.with(|windows| !windows.is_empty());
+        let mode = if should_watch_actively(visible, lifecycle(), os()) {
+            WatchMode::Active
+        } else {
+            WatchMode::Background
+        };
+        s.sync_watch_mode(mode);
+    });
+    let topology = stored(None);
+    effect(move || {
+        let signature = display_topology_signature(&displays());
+        let previous = topology.replace(Some(signature.clone()));
+        if previous.is_some_and(|previous| previous != signature) {
+            s.trigger_probe();
+        }
+    });
+    let wake = stored(None);
+    effect(move || {
+        let count = wake_count();
+        if wake.replace(Some(count)).is_some_and(|previous| previous != count) {
+            s.trigger_probe();
+            if s.desired_watch_mode.with(|mode| *mode) == WatchMode::Active {
+                s.refresh_if_idle();
+            }
+        }
+    });
 
     // Daemon event pump (CLI writes -> instant UI refresh; reminder due/cleared events).
     let event_dev = backend();
@@ -2223,6 +2463,7 @@ pub(crate) fn start_preview() {
         let dev = quit_dev.clone();
         async move {
             let _ = blocking(move || {
+                let _ = dev.set_watch_mode(WatchMode::Off);
                 let _ = dev.set_reminders_enabled(false);
                 notifications::shutdown();
                 dev.shutdown();

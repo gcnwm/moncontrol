@@ -47,5 +47,6 @@ pub use select::{choice_select, Choice};
 pub use slider::value_slider;
 pub use switch::{toggle_switch, toggle_switch_with};
 pub use tab_strip::{tab_strip, TabItem};
-pub use value_entry::{entry_value, value_readout};
+pub mod position_picker;
+pub use value_entry::{entry_value, value_readout, value_readout_with};
 pub use toast::{show as toast, show_besides_row as toast_besides_row, toast_host, Host as ToastHost, Tone};

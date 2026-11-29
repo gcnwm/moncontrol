@@ -93,6 +93,25 @@ pub fn value_readout<C: FnOnce(i32) + 'static>(
     busy_label: impl Fn() -> SharedString + Copy + 'static,
     on_open: impl Fn() -> C + 'static,
 ) -> View {
+    value_readout_with(value, min, max, name, edit_label, disabled, busy, busy_label, on_open, VALUE_W, H_XS, Variant::Ghost)
+}
+
+/// The same edit lifecycle in a caller-sized box (outlined for precision coordinates).
+#[allow(clippy::too_many_arguments)]
+pub fn value_readout_with<C: FnOnce(i32) + 'static>(
+    value: impl Fn() -> i32 + Copy + 'static,
+    min: i32,
+    max: i32,
+    name: impl Fn() -> SharedString + 'static,
+    edit_label: impl Fn() -> SharedString + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    busy: impl Fn() -> bool + Copy + 'static,
+    busy_label: impl Fn() -> SharedString + Copy + 'static,
+    on_open: impl Fn() -> C + 'static,
+    width: f32,
+    height: f32,
+    variant: Variant,
+) -> View {
     let spin = fade(busy, 1.0, 0.0);
     let number = fade(busy, 0.0, 1.0);
     let readout = element_ref();
@@ -143,8 +162,7 @@ pub fn value_readout<C: FnOnce(i32) + 'static>(
         on_key_with("escape", KeyOptions { when: When::Always, for_focus: true, ..Default::default() }, move |_| end(false, true));
     });
 
-    let readout_button = pressable(
-        button()
+    let readout_button = button()
             .element_ref(&readout)
             .disabled(Prop::bind(disabled))
             .on_press(move |_: &()| open())
@@ -175,10 +193,13 @@ pub fn value_readout<C: FnOnce(i32) + 'static>(
                     .pointer_events(PointerEvents::None)
                     .bind_opacity(&spin)
                     .child(spinner_when(busy, busy_label)),
-            ),
-        Variant::Ghost,
-        PRESS,
-    );
+            );
+    let readout_button = if variant == Variant::Outline {
+        readout_button.border(tokens::separator_width()).border_color(tokens::control_border).shadow_2xs()
+    } else {
+        readout_button
+    };
+    let readout_button = pressable(readout_button, variant, PRESS);
 
     let shown_readout = view()
         .w_full()
@@ -187,7 +208,9 @@ pub fn value_readout<C: FnOnce(i32) + 'static>(
         .accessibility_elements_hidden(move || editing.get())
         .child(readout_button);
 
-    view().w(px(VALUE_W)).h(px(H_XS)).child(shown_readout).child(when(move || editing.get(), move || {
+    let name = Rc::new(name);
+    view().w(px(width)).h(px(height)).child(shown_readout).child(when(move || editing.get(), move || {
+        let name = name.clone();
         let typed = move |typed: &str| {
             if filtered(typed, signed) == typed {
                 entry.set(typed.to_owned());
@@ -218,7 +241,7 @@ pub fn value_readout<C: FnOnce(i32) + 'static>(
         .auto_correct(false)
         .max_length(MAX_CHARS)
         .role(AccessibilityRole::Textbox)
-        .label(name)
+        .label(move || name())
         .submit_behavior(SubmitBehavior::Submit)
         .on_change(move |t: &str| typed(t))
         .on_submit({
@@ -274,5 +297,14 @@ mod tests {
         assert_eq!(entry_value("15", 0, 5, 2), Some(5));
         assert_eq!(entry_value("999999", 0, 100, 70), Some(100));
         assert_eq!(entry_value("999999", 0, 5, 5), Some(5), "an edit: typed differs from the opening value");
+    }
+
+    #[test]
+    fn four_digit_coordinates_are_clamped_whole() {
+        assert_eq!(entry_value("3840", 0, 3840, 1944), Some(3840));
+        assert_eq!(entry_value("4000", 0, 3840, 1944), Some(3840));
+        assert_eq!(entry_value("0", 0, 3840, 1944), Some(0));
+        assert_eq!(entry_value("-5", 0, 3840, 1944), Some(0));
+        assert_eq!(entry_value("1944", 0, 3840, 1944), None);
     }
 }

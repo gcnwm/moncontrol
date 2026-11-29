@@ -68,6 +68,7 @@ keys! {
     WriteTargetChanged => "显示器或其画面模式已变化，所以未发送该更改。", "The monitor or its picture mode changed, so that change wasn't sent.";
     ModeChanged => "显示器的画面模式已改变，未发送任何设置。", "The monitor's picture mode changed, so nothing was sent.";
     SaveFailed => "保存失败：存储空间不足", "Couldn't save: storage is full";
+    ProfileSaveFailed => "无法保存配置：{error}", "Couldn't save profiles: {error}";
     CleanScreen => "屏幕清洁", "Clean screen";
     OpenApp => "打开主程序", "Open MonControl";
     Quit => "退出", "Quit";
@@ -93,6 +94,10 @@ keys! {
     ColorHue => "色相", "Hue";
     Done => "完成", "Done";
     CustomColor => "自定义颜色", "Custom color";
+    CrosshairPosition => "位置", "Position";
+    CrosshairPositionLabel => "准星位置预览", "Crosshair position preview";
+    CrosshairPositionValue => "X {x}，Y {y}", "X {x}, Y {y}";
+    CrosshairPositionHint => "拖动以定位，松开后应用。方向键微调 1 像素；Shift 加方向键或 PageUp / PageDown 微调 100 像素。Escape 取消拖动。", "Drag to position; release to apply. Arrow keys move 1 pixel; Shift+Arrow or PageUp / PageDown move 100 pixels. Escape cancels a drag.";
     MoreProfileActions => "更多配置操作", "More profile actions";
     TotalUse => "总用时", "Total use";
     RecordedByApp => "本应用记录", "Recorded by this app";

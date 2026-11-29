@@ -26,7 +26,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 |---|---|---|
 | Overview / 概览 | MSI OLED Care | Panel: usage, Clean screen (time since, last date), protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
 | *Monitor / 显示器* (section title) | | |
-| AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, X/Y), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器"), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
+| AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, Position: a draggable screen preview with precision X/Y entries), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器"), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
 | Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr (+ hdr_brightness, only while HDR is on), dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
 | Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
 | Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
@@ -173,7 +173,7 @@ Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − th
   moves the control or the label.
 - **Control by domain** (`controls::control`): Bool → switch; Enum ≤ 3 short options →
   segmented (falls back to a select when it does not fit); other Enum → select; Range / Position /
-  Color → slider + value. Crosshair icon → `icon_choice`; timer slot durations → `number_field`.
+  Color → slider + value. Crosshair X/Y → `position_picker`; crosshair icon → `icon_choice`; timer slot durations → `number_field`.
 - Indentation (`INDENT`) only for a real level: a detection's reducing level under it.
 
 ### Value entry
@@ -232,10 +232,35 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 Copy for descriptions comes from the catalog notes first (protocol truth), then the OSD's notices
 as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else nothing.
 
+### Live state and hotplug
+
+- While a main window or tray panel is visible, read the monitor's state every 2 s, including
+  when another app has focus. This active OSD/hotplug watcher pauses when hidden/tray-only or
+  backgrounded on macOS; there are no high-frequency daemon watch polls then. The existing
+  60 s usage timer still refreshes, counts monitor on-time and auto-backs up SDR state.
+  Linux uses window visibility even if its app lifecycle reports Background.
+- Disconnected visible windows enumerate with a 1 / 2 / 3 s capped backoff. Display topology
+  changes and wake events request only a bounded enumeration burst at 0 / 1 / 3 s, even hidden;
+  Dock/taskbar work-area changes are not topology changes. Returning to a visible window
+  refreshes immediately.
+- OSD/HDR updates use the existing controls, availability, accessible names and SDR-only
+  auto-backup. No new banners, focus moves, notifications or motion are introduced. Existing
+  motion tokens and reduced-motion behavior apply unchanged.
+- An unplug within 15 s of a write keeps the existing read-only Reconnecting protection;
+  an empty topology hint never aborts an active recovery.
+
 ## Keyboard
 
 - Tray panel Tab order: Clean → Open app → Quit → Mode → each control. Escape closes the panel.
 - Slider: arrows ±1, PageUp / PageDown ±10.
+- Crosshair position preview: one Adjustable focus stop. Arrows move ±1 pixel;
+  Shift+Arrow moves ±100, PageUp / PageDown moves Y −100 / +100. Screen coordinates use a
+  top-left origin (Y increases down). Escape cancels a drag without writing. X/Y precision
+  readouts open the same typed entry as sliders; Enter or blur commits, Escape cancels.
+  Screen readers hear the localized name, instructions and “X …, Y …”. The numeric range
+  tracks X (`min`/`max`/`now` for Windows UIA `RangeValue`); the full X/Y pair is exposed in
+  value text and in the Windows description. Increment/decrement actions move X by one.
+  Disabled previews and readouts cannot be focused or edited.
 - Value readout: focusable in Tab order after its slider; Return / Space opens the field; Enter
   commits, Tab commits and moves on, Escape cancels (focus back to the readout after Enter and
   Escape, also after a write). Accessible name "Brightness, 70, edit"; the field is named with
@@ -274,10 +299,13 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | All | Segmented / icon choice | One selection block slides, `BASE` ease-in-out | Instant |
 | All | Select / menu opens | Grows from the trigger sliding 8pt, `SLOW`; closes `BASE` | Fade, `INSTANT` |
 | All | Dragging a slider | None (value changes many times a second) | Same |
+| AI / Gallery | Position preview drag | Reticle and alignment hairlines follow the pointer instantly; halo fades `FAST`, reticle grows by inverse `PRESS` `FAST`; disabled opacity `FAST` | Instant halo/opacity; no scale |
+| AI / Gallery | Position commit / failure | Release writes only changed axes, X then Y, each planned and verified; readouts use existing per-axis delayed spinners. Failure returns to the last verified position instantly; row alert expands `BASE` and fades `FAST` | Instant, static spinner |
 | All | Slider value readout → field | Readout: hover wash `INSTANT`, press 0.97 `FAST` soft settle. Field appears in place at once (no fade: the number keeps its place, a fade would flicker it); leaves at once, the asked value then follows the Writing line | Same, no press scale |
 | All | Write → done | The control shows the asked value at once. Slider: after 150 ms the readout's number fades out and the spinner fades in (`FAST`), both back when the read-back lands. Others: an overlay spinner before the control fades in after 150 ms, `FAST`, and out `FAST` (a write shorter than 150 ms shows no spinner). Nothing shifts | Spinner static, no fades |
 | All | Write failed | The value returns with `BASE` ease-in-out (slider thumb, segmented block, switch via `slow`; select, icon choice and the readout number have no motion and change at once); the row's error line expands (`LayoutAnimation` `BASE`) and fades in `FAST`; the danger toast as below | Jumps back, error appears at once |
 | All | Gated row enables / disables | Opacity and color transition, `FAST` | Instant |
+| All | OSD / HDR state sync and monitor attach / detach | Existing value, gated-row and connection-state updates only; no added motion or focus changes | Existing instant/static alternatives |
 | All | Reconnecting (rows disabled, spinner kept) | No new motion: the gated-row opacity `FAST` and the Writing spinner | Instant; spinner static |
 | All | Custom-only field appears / leaves | `LayoutAnimation` `BASE` + fade in `FAST` | Instant |
 | All | Banner (HDR, error, cleaning, reminder) appears | `LayoutAnimation` expands, fades in `FAST` | Appears at once |
@@ -307,6 +335,8 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 
 | Component | Wraps | Notes |
 |---|---|---|
+| `position_picker::position_picker` | Core responder `View`, dynamic SVG, `value_readout_with` | Pure component returning preview and coordinate slots; catalog bounds set the aspect ratio (3840:2160). Draft-only until release, terminate/Escape cancels. Appearance follows icon, size and optional custom RGB (dark colors get a contrast halo). `controls::crosshair_position_row` pins monitor identity at edit start; `Store::set_position` coalesces per axis, preserving an untouched sibling axis. |
+| `value_entry::value_readout_with` | `Button`, core `Input` | Sized variant of the existing readout; coordinate entries use `COORD_W` × `H_SM`, Outline with a hairline border and `shadow_2xs`. Preview colors are semantic `preview-*` tokens in both themes; preview width is `PREVIEW_W` (the control lane). |
 | `value_entry::value_readout(value, min, max, name, edit_label, disabled, busy, busy_label, on_open)` | `Button`, core `Input` | The slider's number as an editable button (see "Value entry"); `on_open` captures the edit's aim and returns its commit; `value_entry::entry_value` holds a typed number to the range. |
 | `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting; `controls::hdr_disclosure(id, rows)` opens with HDR instead (DisplayHDR's HDR Brightness). |
 | `disclosure::disclosure(title, open, on_toggle, content)` | `Collapsible` (`reveal`) | A user-toggled header styled as a group title (`group_title`'s type and inset, no fill at rest, faint hover wash, focus ring; button role, `expanded` state, Space / Return) with a small chevron at the end of the title row, as macOS's disclosure groups. `controls::disclosure(id, title, default_open, content)` keeps the choice in `prefs.collapsed_groups` / `expanded_groups`, so a group may start collapsed. |

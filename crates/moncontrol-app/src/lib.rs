@@ -9,6 +9,7 @@ pub mod notifications;
 pub mod osd;
 pub mod panel;
 pub mod prefs;
+pub mod profile_store;
 pub mod store;
 pub mod tray;
 pub mod ui;
@@ -36,6 +37,7 @@ pub fn show_main_window() {
         .attributes(ui::material::main_window_attributes())
         .content(|| {
             let win = current_window();
+            store::store().track_window("main", win.clone());
             win.on_focus_change(|focused| {
                 if focused {
                     store::store().refresh();
