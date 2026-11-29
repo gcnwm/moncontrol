@@ -137,6 +137,8 @@ struct FakeBackend {
     unverified_once: AtomicBool,
     /// The next confirmed `switch_mode` fails with this before planning anything.
     switch_error_once: Mutex<Option<DeviceError>>,
+    /// Change one value between dry-run and reviewed re-plan (without a UI refresh).
+    switch_change_once: Mutex<Option<(usize, u8)>>,
     /// The next confirmed `switch_mode` applies its plan, then fails with `Timeout`.
     switch_timeout_after_apply_once: AtomicBool,
 }
@@ -183,6 +185,7 @@ impl FakeBackend {
             read_failures: AtomicUsize::new(0),
             unverified_once: AtomicBool::new(false),
             switch_error_once: Mutex::new(None),
+            switch_change_once: Mutex::new(None),
             switch_timeout_after_apply_once: AtomicBool::new(false),
         }
     }
@@ -362,6 +365,11 @@ impl DeviceBackend for FakeBackend {
             && let Some(e) = self.switch_error_once.lock().unwrap().take()
         {
             return Err(e);
+        }
+        if reviewed.is_some()
+            && let Some((offset, value)) = self.switch_change_once.lock().unwrap().take()
+        {
+            self.set_raw_value_byte(offset, value);
         }
         let (v, s) = self.state.lock().unwrap().clone();
         let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
@@ -726,7 +734,7 @@ fn flows() -> Result<(), String> {
     // the earlier "应用" answer applies it (its own switch confirmation too), in one write, and
     // the read-back becomes User's saved copy (auto-backup).
     app.wait_for("text:已导入 10 个模式")?;
-    for mode in ["eco", "premium_color", "fps", "racing", "rts", "rpg"] {
+    for mode in ["eco", "premium_color", "fps", "racing", "rts", "rpg", "srgb", "adobe_rgb", "display_p3", "black_white"] {
         wait_hint(&mut app, mode, "已保存")?;
     }
     app.wait_until("the import's User was applied", Duration::from_secs(3), |_| backend.write_count() > writes_before)?;
@@ -2395,7 +2403,7 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
         app.wait_for(&format!("id:{id} >> text:{hdr_reason}"))?;
     }
     assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "HDR brightness is not on the Modes page: {}", shot(&app));
-    for mode in ["hdr", "adobe_rgb", "display_p3", "black_white"] {
+    for mode in ["srgb", "adobe_rgb", "display_p3", "black_white"] {
         let tab = format!("id:tab-{mode}");
         assert!(app.screen().accessibility_state(&tab)?.disabled, "{mode} is disabled in HDR: {}", shot(&app));
     }
@@ -2549,7 +2557,6 @@ const NOT_SAVED_HINT: &str = "Select this mode once on the monitor, or import or
 const SAVE_FAILED: &str = "Couldn't save: storage is full";
 const ALREADY_SWITCHING: &str = "A mode switch is already in progress.";
 const OFFER_STALE: &str = "The monitor or its mode changed, so nothing was applied. Import or restore again to apply it.";
-const SWITCH_UNSUPPORTED: &str = "MonControl can't switch to this mode yet.";
 
 type CopiesResult = Result<moncontrol_app::store::SavedCopies, moncontrol_app::store::PersistFailed>;
 
@@ -2717,6 +2724,136 @@ fn en_storage(profiles: Option<serde_json::Value>) -> Arc<MemoryStorage> {
     MemoryStorage::new(entries)
 }
 
+#[test]
+fn legacy_hdr_nsh_storage_migrates_saves_canonical_and_canonical_wins() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let canonical = imported_seed("srgb", 60);
+    let legacy = imported_seed("hdr", 30);
+    for entries in [vec![legacy.clone()], vec![legacy.clone(), canonical.clone()], vec![canonical, legacy]] {
+        let expected = if entries.len() == 1 { 30 } else { 60 };
+        let storage = en_storage(Some(serde_json::json!(entries)));
+        let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+        app.wait_until("auto-backup saves normalized entries", Duration::from_secs(3), |_| stored_copy(&storage, "user").is_some())?;
+        assert_eq!(stored_brightness(&storage, "srgb"), Some(expected));
+        assert!(stored_copy(&storage, "hdr").is_none(), "saves only canonical keys");
+        assert_eq!(stored_profiles(&storage).len(), 2);
+    }
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+fn confirmation_pref(storage: &MemoryStorage) -> bool {
+    serde_json::from_str::<moncontrol_app::prefs::Prefs>(&storage.entries()["prefs_v1"]).unwrap().confirm_mode_switch
+}
+
+#[test]
+fn mode_switch_dont_ask_again_persists_and_preferences_reenables_it() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let seed = serde_json::json!([{ "profile": copy_with_brightness(&backend, "rts", 70).to_json(), "source": "imported" }]);
+    let storage = en_storage(Some(seed));
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    app.press("id:nav-modes")?;
+    wait_hint(&mut app, "rts", "Saved")?;
+    app.answer_dialogs_myself();
+    app.press("id:tab-rts")?;
+    app.wait_until("safe switch asks", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    let d = app.pending_dialog().unwrap();
+    assert_eq!(d.title.as_deref(), Some("Switch to “RTS”?"), "no count for an empty effects list");
+    assert_eq!(d.buttons.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Apply", "Apply & don't ask again", "Cancel"]);
+    assert_eq!(d.buttons[2].style, DialogButtonStyle::Cancel, "Escape never sends");
+    assert_eq!(backend.write_count(), 0);
+    app.answer_dialog(DialogAnswer::Press("Apply & don't ask again".into()))?;
+    wait_selected(&mut app, "rts")?;
+    assert!(!confirmation_pref(&storage));
+    assert_eq!(backend.write_count(), 1);
+    app.press("id:tab-user")?;
+    wait_selected(&mut app, "user")?;
+    assert_eq!(app.screen().dialogs().len(), 1, "safe switch skips the prompt");
+    assert_eq!(backend.write_count(), 2);
+    drop(app);
+
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    app.press("id:nav-modes")?;
+    wait_hint(&mut app, "rts", "Saved")?;
+    app.answer_dialogs_myself();
+    app.press("id:tab-rts")?;
+    wait_selected(&mut app, "rts")?;
+    assert!(app.screen().dialogs().is_empty(), "skip persists after restarting");
+    assert_eq!(backend.write_count(), 3);
+    app.press("id:nav-preferences")?;
+    let toggle = "id:confirm-mode-switch >> role:switch";
+    app.wait_for(toggle)?;
+    assert_eq!(app.screen().accessibility_state(toggle)?.checked, checked_of(false));
+    // The named preference switch re-enables prompting without a monitor write.
+    app.press(toggle)?;
+    assert_eq!(app.screen().accessibility_state(toggle)?.checked, checked_of(true));
+    assert!(confirmation_pref(&storage));
+    app.press("id:nav-modes")?;
+    for answer in [DialogAnswer::Press("Cancel".into()), DialogAnswer::Dismiss] {
+        let n = app.screen().dialogs().len();
+        app.press("id:tab-user")?;
+        app.wait_until("re-enabled confirmation", Duration::from_secs(3), |s| s.dialogs().len() == n + 1)?;
+        app.answer_dialog(answer)?;
+        app.idle(Duration::from_millis(100))?;
+        assert_eq!(backend.write_count(), 3, "Cancel and dismissal send nothing");
+        assert!(confirmation_pref(&storage));
+    }
+    Ok(())
+}
+
+#[test]
+fn mode_switch_still_prompts_for_side_effects_offers_and_plan_changed_when_skip_enabled() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let storage = MemoryStorage::new([
+        ("prefs_v1".into(), r#"{"language":"en","confirm_mode_switch":false}"#.into()),
+        ("mode_profiles_v1".into(), serde_json::json!([
+            { "profile": copy_with_brightness(&backend, "srgb", 55).to_json(), "source": "imported" },
+            { "profile": copy_with_brightness(&backend, "rts", 55).to_json(), "source": "imported" }
+        ]).to_string()),
+    ]);
+    let mut app = start_probe(storage.clone());
+    app.press("id:nav-modes")?;
+    wait_hint(&mut app, "srgb", "Saved")?;
+    app.answer_dialogs_myself();
+    backend.set_raw_value_byte(29, b'1'); // AI Brightness Auto: a non-Safe effect.
+    app.press("id:tab-srgb")?;
+    app.wait_until("risky switch still asks", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+    let assert_two = |app: &Headless| {
+        let d = app.pending_dialog().unwrap();
+        assert_eq!(d.buttons.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Cancel", "Apply"]);
+        assert_eq!(d.buttons[0].style, DialogButtonStyle::Cancel);
+    };
+    assert_two(&app);
+    assert!(app.pending_dialog().unwrap().message.as_ref().unwrap().contains("AI Brightness"));
+    assert_eq!(backend.write_count(), 0);
+    app.answer_dialog(DialogAnswer::Press("Cancel".into()))?;
+    app.idle(Duration::from_millis(100))?;
+    backend.set_raw_value_byte(29, b'0');
+
+    // Offers always ask, even though the only effect is Safe Brightness.
+    *MODE_SYNC_COPIES.lock().unwrap() = vec![user_copy_with_brightness(&backend, 33)];
+    app.press("id:probe-restore")?;
+    app.press("id:probe-apply")?;
+    app.wait_until("offer still asks", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+    assert_two(&app);
+    assert_eq!(backend.write_count(), 0);
+    app.answer_dialog(DialogAnswer::Press("Cancel".into()))?;
+    app.idle(Duration::from_millis(100))?;
+
+    // Safe saved switch initially skips; a real re-plan after an unseen OSD edit must ask.
+    *backend.switch_change_once.lock().unwrap() = Some((72, 0x30 + 42));
+    app.press("id:tab-rts")?;
+    app.wait_until("changed plan asks", Duration::from_secs(3), |s| s.dialogs().len() == 3)?;
+    assert_two(&app);
+    assert!(app.pending_dialog().unwrap().message.as_ref().unwrap().contains("42 → 55"));
+    assert_eq!(backend.write_count(), 0, "stale fingerprint sends nothing");
+    app.answer_dialog(DialogAnswer::Press("Apply".into()))?;
+    wait_selected(&mut app, "rts")?;
+    assert_eq!(backend.write_count(), 1);
+    assert!(!confirmation_pref(&storage), "mandatory prompts don't change the preference");
+    Ok(())
+}
+
 fn start_probe(storage: Arc<MemoryStorage>) -> Headless {
     reset_mode_sync_probe();
     start_with_storage(windowed_root::<ModeSyncProbe>(), storage, Clock::system())
@@ -2782,29 +2919,46 @@ fn switching_to_a_not_saved_mode_is_refused_without_a_write() -> Result<(), Stri
 }
 
 #[test]
-fn the_four_modes_moncontrol_cant_switch_to_say_so_and_are_never_offered() -> Result<(), String> {
+fn the_four_modes_are_switchable_and_offered_in_sdr_but_blocked_in_hdr() -> Result<(), String> {
     use moncontrol_app::store::ModeSync;
     let (_guard, backend) = acquire_backend();
     let storage = en_storage(None);
     let mut app = start_probe(storage.clone());
     wait_sync(&mut app, "user", ModeSync::Synced)?;
-    // sRGB (`hdr`), Adobe RGB, Display P3 and Black-White: the planner refuses them in SDR too.
-    let modes = [("hdr", 0x38), ("adobe_rgb", 0x39), ("display_p3", 0x3a), ("black_white", 0x37)];
+    let modes = [("srgb", 0x38), ("adobe_rgb", 0x39), ("display_p3", 0x3a), ("black_white", 0x37)];
     for (mode, _) in modes {
-        assert_eq!(block_of(mode).as_deref(), Some(SWITCH_UNSUPPORTED), "{mode}");
+        assert_eq!(block_of(mode).as_deref(), Some(NOT_SAVED_HINT), "{mode}");
     }
+    app.answer_dialogs_myself();
+    app.press("id:nav-modes")?;
     for (mode, byte) in modes {
-        // That mode on screen: restoring its copy stores nothing for it and offers nothing.
+        // That mode on screen: restoring its copy offers Apply without replacing the live copy.
         backend.set_raw_value_byte(71, byte);
         app.press("id:probe-refresh")?;
         wait_sync(&mut app, mode, ModeSync::Synced)?;
         let before = stored_copy(&storage, mode);
         *MODE_SYNC_COPIES.lock().unwrap() = vec![copy_with_brightness(&backend, mode, 33)];
         app.press("id:probe-restore")?;
-        assert_eq!(last_copies(), Some(Ok((0, None, Some(mode)))), "{mode}");
+        assert_eq!(last_copies(), Some(Ok((0, Some(mode), None))), "{mode}");
         assert_eq!(stored_copy(&storage, mode), before, "{mode}: its saved copy is the monitor's");
+        assert_eq!(block_of(mode), None);
     }
-    assert!(backend.write_targets().is_empty());
+    // Saved copies of all four now exist. Each tab previews and applies exactly one switch.
+    for (writes, (mode, byte)) in modes.into_iter().enumerate() {
+        app.press(&format!("id:tab-{mode}"))?;
+        app.wait_until("switch asks", Duration::from_secs(3), |s| s.dialogs().len() == writes + 1)?;
+        assert_eq!(backend.write_count(), writes);
+        app.answer_dialog(DialogAnswer::Press("Apply".into()))?;
+        wait_selected(&mut app, mode)?;
+        assert_eq!(backend.snapshot().values[71], byte);
+        assert_eq!(backend.write_count(), writes + 1);
+    }
+    backend.set_hdr_reports(true);
+    app.press("id:probe-refresh")?;
+    app.wait_until("HDR blocks sRGB", Duration::from_secs(3), |_| block_of("srgb").as_deref() == Some("Not available while HDR is on."))?;
+    for (mode, _) in modes {
+        assert!(app.screen().accessibility_state(&format!("id:tab-{mode}"))?.disabled);
+    }
     Ok(())
 }
 
@@ -2814,8 +2968,8 @@ fn in_hdr_the_four_modes_say_hdr_is_the_reason() -> Result<(), String> {
     backend.set_hdr_reports(true);
     let mut app = start_probe(en_storage(None));
     let hdr_reason = "Not available while HDR is on.";
-    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("hdr").as_deref() == Some(hdr_reason))?;
-    for mode in ["hdr", "adobe_rgb", "display_p3", "black_white"] {
+    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("srgb").as_deref() == Some(hdr_reason))?;
+    for mode in ["srgb", "adobe_rgb", "display_p3", "black_white"] {
         assert_eq!(block_of(mode).as_deref(), Some(hdr_reason), "{mode}");
     }
     assert_ne!(block_of("fps").as_deref(), Some(hdr_reason), "a normal mode is not blocked by HDR");
@@ -3003,7 +3157,7 @@ fn an_offer_of_the_mode_on_screen_applies_in_hdr_without_a_backup() -> Result<()
     let storage = en_storage(None);
     let mut app = start_probe(storage.clone());
     let hdr_reason = "Not available while HDR is on.";
-    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("hdr").as_deref() == Some(hdr_reason))?;
+    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("srgb").as_deref() == Some(hdr_reason))?;
     let mode = MODEL.recognized_mode(&backend.snapshot().values).ok_or("the HDR fixture's mode")?;
 
     let mut copy = live_capture(&backend);
@@ -3026,13 +3180,14 @@ fn an_offer_of_the_mode_on_screen_applies_in_hdr_without_a_backup() -> Result<()
 }
 
 #[test]
-fn a_restore_of_an_unsupported_mode_on_screen_says_it_was_skipped() -> Result<(), String> {
+fn a_restore_of_an_hdr_blocked_mode_on_screen_says_it_was_skipped() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
+    backend.set_hdr_reports(true);
     backend.set_raw_value_byte(71, 0x39); // Adobe RGB on screen
     let storage = en_storage(None);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
     app.press("label:Modes")?;
-    app.wait_until("backed up", Duration::from_secs(3), |_| stored_copy(&storage, "adobe_rgb").is_some())?;
+    app.wait_for("id:tab-adobe_rgb")?;
     let before = stored_copy(&storage, "adobe_rgb");
     let backup_file = TempFile::new("skip-unsupported");
     let backup = moncontrol_protocol::profiles::export_profile_backup(&[copy_with_brightness(&backend, "adobe_rgb", 44)]).map_err(|e| e.to_string())?;
@@ -3041,7 +3196,7 @@ fn a_restore_of_an_unsupported_mode_on_screen_says_it_was_skipped() -> Result<()
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:Choose modes to restore")?;
     app.press("role:button[Restore]")?;
-    app.wait_for("text:Skipped “Adobe RGB”: MonControl can't switch to this mode yet, so it keeps the monitor's settings.")?;
+    app.wait_for("text:Skipped “Adobe RGB”: this mode can't be applied while HDR is on, so it keeps the monitor's settings.")?;
     app.idle(Duration::from_millis(200))?;
     assert!(app.screen().dialogs().is_empty(), "no Apply offer: {:?}", app.screen().dialogs());
     assert_eq!(stored_copy(&storage, "adobe_rgb"), before);
@@ -3736,9 +3891,9 @@ fn phase1_tab_strip_selection_follows_its_owner() -> Result<(), String> {
     app.press("id:tab-rpg")?;
     app.wait_for("text:Selected: RPG · presses: 2")?;
 
-    assert!(app.screen().accessibility_state("id:tab-hdr")?.disabled);
-    assert_eq!(app.screen().accessibility_description("id:tab-hdr")?.as_deref(), Some("Not saved yet. Select this mode once on the monitor."));
-    let _ = app.press("id:tab-hdr");
+    assert!(app.screen().accessibility_state("id:tab-srgb")?.disabled);
+    assert_eq!(app.screen().accessibility_description("id:tab-srgb")?.as_deref(), Some("Not saved yet. Select this mode once on the monitor."));
+    let _ = app.press("id:tab-srgb");
     app.idle(Duration::from_millis(100))?;
     assert!(app.shows("Selected: RPG · presses: 2"), "a disabled tab presses nothing: {}", shot(&app));
     Ok(())
@@ -3825,11 +3980,11 @@ fn phase2_modes_tabs_and_per_mode_hiding() -> Result<(), String> {
     app.wait_for("id:six-axis")?;
     drop(app);
 
-    // sRGB (the protocol's `hdr`, mode 8: ASCII "8"): Contrast, Low Blue Light, Saturation and six-axis leave.
+    // sRGB (`srgb`, mode 8: ASCII "8"): Contrast, Low Blue Light, Saturation and six-axis leave.
     backend.set_raw_value_byte(71, 0x30 + 8);
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","page":"modes"}"#.to_owned())]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
-    wait_selected(&mut app, "hdr")?;
+    wait_selected(&mut app, "srgb")?;
     app.wait_for("id:brightness")?;
     for id in ["contrast", "low_blue_light", "saturation", "six-axis"] {
         assert_eq!(app.screen().count(&format!("id:{id}"))?, 0, "sRGB hides {id}: {}", shot(&app));
@@ -4228,6 +4383,8 @@ fn a_switch_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Res
     let writes = backend.write_count();
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
     app.wait_until("asked again with the new effects", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+    assert_eq!(app.pending_dialog().unwrap().buttons.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Cancel", "Apply"],
+        "even with confirmation enabled, a changed-plan retry cannot opt out");
     assert!(app.pending_dialog().and_then(|d| d.message.clone()).is_some_and(|m| m.contains("42 → 90")), "{:?}", app.pending_dialog());
     assert_eq!(backend.write_count(), writes, "nothing was sent for the stale review");
 

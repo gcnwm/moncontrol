@@ -1949,6 +1949,35 @@ fn confirmed_set_on_an_unchanged_device_sends_once() {
 }
 
 #[test]
+fn sdr_switches_for_srgb_adobe_rgb_display_p3_and_black_white_and_hdr_refusal() {
+    let raw = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
+    let profiles = import_gi_export(&raw).unwrap();
+    for (mode, byte) in [("srgb", 0x38), ("adobe_rgb", 0x39), ("display_p3", 0x3a), ("black_white", 0x37)] {
+        let transport = FakeTransport::single_x24();
+        let host = start_in_process(&transport);
+        let handle = host.handle();
+        let profile = profiles.iter().find(|p| p.profile.mode == mode).unwrap().profile.clone();
+        let (_, fp) = needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, profile.clone(), false, None, true));
+        assert_eq!(transport.apply_calls(), 0);
+        let result = handle.plan_switch_mode(Some(X24_PATH), None, profile.clone(), true, reviewed(fp, Some("user")), true).unwrap();
+        assert_eq!(result.result, PlanExecResult::Verified);
+        assert_eq!(result.read.unwrap().values[71], byte);
+        assert_eq!(transport.apply_calls(), 1);
+        {
+            let mut state = transport.state.lock().unwrap();
+            let device = state.devices.get_mut(X24_PATH).unwrap();
+            device.values = load_report("x24-hdr-on-values.txt");
+            device.status = load_report("x24-hdr-on-status.txt");
+            device.hdr = true;
+        }
+        assert!(matches!(handle.plan_switch_mode(Some(X24_PATH), None, profile, false, None, true),
+            Err(DaemonError::Refused(Refusal::ModeNotAvailableInHdr { mode: m })) if m == mode));
+        assert_eq!(transport.apply_calls(), 1, "HDR refusal sends nothing");
+        host.shutdown();
+    }
+}
+
+#[test]
 fn confirmed_mode_switch_sends_only_the_reviewed_plan() {
     let transport = FakeTransport::single_x24();
     let host = start_in_process(&transport);

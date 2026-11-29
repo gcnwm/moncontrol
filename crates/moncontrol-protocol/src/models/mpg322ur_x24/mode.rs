@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// The subset of `PageFactory.ModeType` that the MPG322UR X24 maps. Discriminant = list index,
 /// not the app's enum value (see [`Mode::app_value`]).
+/// GI's C# `ModeType` called index 8 `HDR`; the monitor's OSD calls it sRGB.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Eco,
@@ -15,7 +16,7 @@ pub enum Mode {
     Rts,
     Rpg,
     BlackWhite,
-    Hdr,
+    Srgb,
     AdobeRgb,
     DisplayP3,
 }
@@ -31,7 +32,7 @@ impl Mode {
         Mode::Rts,
         Mode::Rpg,
         Mode::BlackWhite,
-        Mode::Hdr,
+        Mode::Srgb,
         Mode::AdobeRgb,
         Mode::DisplayP3,
     ];
@@ -44,7 +45,7 @@ impl Mode {
             Mode::Racing => 2,
             Mode::Rts => 3,
             Mode::Rpg => 4,
-            Mode::Hdr => 8,
+            Mode::Srgb => 8,
             Mode::AdobeRgb => 9,
             Mode::DisplayP3 => 10,
             Mode::Eco => 11,
@@ -64,7 +65,7 @@ impl Mode {
             Mode::Rts => 5,
             Mode::Rpg => 6,
             Mode::BlackWhite => 7,
-            Mode::Hdr => 8,
+            Mode::Srgb => 8,
             Mode::AdobeRgb => 9,
             Mode::DisplayP3 => 10,
         }
@@ -80,7 +81,7 @@ impl Mode {
             5 => Mode::Rts,
             6 => Mode::Rpg,
             7 => Mode::BlackWhite,
-            8 => Mode::Hdr,
+            8 => Mode::Srgb,
             9 => Mode::AdobeRgb,
             10 => Mode::DisplayP3,
             _ => Mode::Eco,
@@ -92,17 +93,18 @@ impl Mode {
         Mode::ALL.iter().copied().find(|m| m.index() == i)
     }
 
-    /// `CheckProfileModeInHDRCanChange`: HDR, AdobeRGB, DisplayP3 and BlackWhite are the
+    /// `CheckProfileModeInHDRCanChange`: sRGB, AdobeRGB, DisplayP3 and BlackWhite are the
     /// modes the app refuses to apply while HDR is active.
     pub fn allowed_while_hdr(self) -> bool {
-        !matches!(self, Mode::Hdr | Mode::AdobeRgb | Mode::DisplayP3 | Mode::BlackWhite)
+        !matches!(self, Mode::Srgb | Mode::AdobeRgb | Mode::DisplayP3 | Mode::BlackWhite)
     }
 
     /// Stable model-independent key (also used in stored profiles), in [`Mode::ALL`] order.
-    /// `hdr` keeps Gaming Intelligence's name for mode 8, which the monitor's OSD calls sRGB
-    /// (mode 8 read back with the OSD on sRGB and HDR off, operator 2026-11-28).
     pub const KEYS: [&'static str; Mode::COUNT] =
-        ["eco", "user", "premium_color", "fps", "racing", "rts", "rpg", "black_white", "hdr", "adobe_rgb", "display_p3"];
+        ["eco", "user", "premium_color", "fps", "racing", "rts", "rpg", "black_white", "srgb", "adobe_rgb", "display_p3"];
+
+    /// Legacy input/load keys, never emitted by snapshots or stored profiles.
+    pub const KEY_ALIASES: &[(&'static str, &'static str)] = &[("hdr", "srgb")];
 
     pub fn key(self) -> &'static str {
         Mode::KEYS[self as usize]
@@ -110,6 +112,13 @@ impl Mode {
 
     pub fn from_key(key: &str) -> Option<Mode> {
         Mode::KEYS.iter().position(|k| *k == key).map(|i| Mode::ALL[i])
+    }
+
+    /// Case-insensitive CLI input, including backwards-compatible aliases.
+    pub fn resolve_key(input: &str) -> Option<Mode> {
+        Mode::KEYS.iter().copied().find(|k| k.eq_ignore_ascii_case(input))
+            .or_else(|| Mode::KEY_ALIASES.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(input)).map(|(_, key)| *key))
+            .and_then(Mode::from_key)
     }
 
     /// Inverse of [`Mode::app_value`] (the `Type` field of GI profile exports).

@@ -9,6 +9,8 @@ pub const DEFAULT_QUICK_CONTROLS: &[&str] = &["brightness", "sdr_brightness_mode
 pub struct Prefs {
     /// `"system"`, `"zh"` or `"en"`.
     pub language: String,
+    /// Ask before safe saved picture-mode switches; risky effects and offers always ask.
+    pub confirm_mode_switch: bool,
     /// Setting ids shown in the tray panel, in order.
     pub quick_controls: Vec<String>,
     /// Disclosure groups the user collapsed (main window), by id.
@@ -48,6 +50,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             language: "system".into(),
+            confirm_mode_switch: true,
             quick_controls: DEFAULT_QUICK_CONTROLS.iter().map(|s| s.to_string()).collect(),
             collapsed_groups: Vec::new(),
             expanded_groups: Vec::new(),
@@ -99,6 +102,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn mode_switch_confirmation_defaults_true_and_false_roundtrips() {
+        assert!(Prefs::default().confirm_mode_switch);
+        assert!(serde_json::from_str::<Prefs>(r#"{"language":"en"}"#).unwrap().confirm_mode_switch);
+        let p = Prefs { confirm_mode_switch: false, ..Prefs::default() };
+        assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
+    }
 
     #[test]
     fn partial_json_keeps_defaults() {

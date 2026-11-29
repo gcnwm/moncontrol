@@ -233,7 +233,7 @@ const SIX_AXIS: [&str; 6] = ["six_axis_r", "six_axis_g", "six_axis_b", "six_axis
 const MODE_HIDDEN: &[(&str, &[&str])] = &[
     ("fps", &["saturation"]),
     ("black_white", &["saturation", SIX_AXIS[0], SIX_AXIS[1], SIX_AXIS[2], SIX_AXIS[3], SIX_AXIS[4], SIX_AXIS[5]]),
-    ("hdr", &COLOR_SPACE_HIDDEN),
+    ("srgb", &COLOR_SPACE_HIDDEN),
     ("adobe_rgb", &COLOR_SPACE_HIDDEN),
     ("display_p3", &COLOR_SPACE_HIDDEN),
 ];
@@ -372,7 +372,7 @@ mod tests {
         assert!(!bw("contrast") && !bw("low_blue_light"));
 
         // `hdr` is the OSD's sRGB.
-        for mode in ["hdr", "adobe_rgb", "display_p3"] {
+        for mode in ["srgb", "adobe_rgb", "display_p3"] {
             let h = hidden_in_mode(mode, false);
             for id in ["contrast", "low_blue_light", "saturation"].into_iter().chain(SIX_AXIS) {
                 assert!(h(id), "{mode} hides {id}");

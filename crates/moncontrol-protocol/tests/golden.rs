@@ -31,7 +31,7 @@ const APP_MODE_NAMES: [(&str, Mode); Mode::COUNT] = [
     ("RTS", Mode::Rts),
     ("RPG", Mode::Rpg),
     ("BlackWhite", Mode::BlackWhite),
-    ("HDR", Mode::Hdr),
+    ("HDR", Mode::Srgb),
     ("AdobeRGB", Mode::AdobeRgb),
     ("DisplayP3", Mode::DisplayP3),
 ];

@@ -80,6 +80,7 @@ keys! {
     CleanStart => "开始清洁", "Start cleaning";
     Cancel => "取消", "Cancel";
     Apply => "应用", "Apply";
+    ApplyDontAskAgain => "应用且不再询问", "Apply & don't ask again";
     CleanStarted => "屏幕清洁已开始", "Screen cleaning started";
     Cleaning => "正在清洁，约 {n} 分钟后可调整", "Cleaning — controls return in about {n} min";
     ScreenBack => "屏幕已恢复", "Screen is back";
@@ -87,6 +88,7 @@ keys! {
     ConfirmModeChange => "画面模式：{from} → {to}", "Picture mode: {from} → {to}";
     ConfirmModeRestore => "恢复“{mode}”模式的已保存设置", "Apply the saved settings of {mode}";
     ConfirmModeTitle => "切换到“{mode}”会改变 {n} 项设置", "Switching to “{mode}” changes {n} settings";
+    ConfirmModeTitleOnly => "切换到“{mode}”？", "Switch to “{mode}”?";
     Overview => "概览", "Overview";
     Preferences => "偏好设置", "Preferences";
     Gallery => "组件库", "Components";
@@ -147,6 +149,9 @@ keys! {
     MoveUp => "上移", "Move up";
     MoveDown => "下移", "Move down";
     Language => "语言", "Language";
+    GroupConfirmations => "确认", "Confirmations";
+    ConfirmModeSwitch => "切换图像模式前先确认", "Confirm before switching picture mode";
+    ConfirmModeSwitchHint => "会影响其他功能（如 AI 亮度）的切换仍会先确认。", "Switches that affect other features (such as AI Brightness) still ask.";
     FollowSystem => "跟随系统", "System";
     MultipleDevices => "已连接 {n} 台支持的显示器，请在命令行中指定设备路径", "Multiple supported monitors connected ({n}); select a device path in the CLI";
     ReminderStale => "该提醒已失效或显示器已断开", "This reminder is no longer active or the monitor disconnected";
@@ -248,8 +253,7 @@ keys! {
     ApplyNowBody => "如果不应用，MonControl 会保留显示器上该模式的当前设置。", "If you don't apply it, MonControl keeps the monitor's current settings for this mode.";
     AlreadySwitching => "正在切换模式，请等待完成。", "A mode switch is already in progress.";
     OfferStale => "显示器或其模式已改变，未应用任何设置。如需应用，请重新导入或恢复。", "The monitor or its mode changed, so nothing was applied. Import or restore again to apply it.";
-    ModeSwitchUnsupported => "MonControl 暂时还不能切换到此模式。", "MonControl can't switch to this mode yet.";
-    CopySkippedUnsupported => "已跳过“{mode}”：MonControl 暂时还不能切换到此模式，该模式保留显示器上的设置。", "Skipped “{mode}”: MonControl can't switch to this mode yet, so it keeps the monitor's settings.";
+    CopySkippedInHdr => "已跳过“{mode}”：HDR 开启时无法应用该模式，该模式保留显示器上的设置。", "Skipped “{mode}”: this mode can't be applied while HDR is on, so it keeps the monitor's settings.";
 }
 
 /// `text` with `{name}` placeholders filled.
@@ -423,7 +427,7 @@ const MODES: &[(&str, &str, &str)] = &[
     ("black_white", "黑白", "Black-White"),
     // The protocol's `hdr` (mode index 8, GI's "HDR") is the OSD's sRGB: read back as mode 8 with
     // the OSD on sRGB and HDR off (operator, 2026-11-28).
-    ("hdr", "sRGB", "sRGB"),
+    ("srgb", "sRGB", "sRGB"),
     ("adobe_rgb", "Adobe RGB", "Adobe RGB"),
     ("display_p3", "Display-P3", "Display-P3"),
 ];
@@ -651,7 +655,10 @@ mod tests {
         assert_eq!(setting_label("adaptive_dim", Lang::En), "Adaptive Dim");
         assert_eq!(setting_label("adaptive_dim", Lang::Zh), "自适应调暗");
         assert_eq!(mode_label("black_white", Lang::En), "Black-White");
-        assert_eq!(mode_label("hdr", Lang::En), "sRGB", "mode 8 is the OSD's sRGB");
+        for lang in [Lang::En, Lang::Zh] {
+            assert_eq!(mode_label("srgb", lang), "sRGB", "mode 8 is the OSD's sRGB");
+            assert_eq!(option_label("mode", 8, lang), "sRGB");
+        }
         assert_eq!(setting_label("mprt", Lang::Zh), "SLMB", "the OSD's name for the anti-blur switch");
     }
 

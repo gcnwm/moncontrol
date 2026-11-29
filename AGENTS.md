@@ -51,7 +51,7 @@ Every change to write planning must preserve all seven invariants (read `plan.rs
 2. **Only the model's catalog is writable** (`ModelId::catalog` / `settings::SETTINGS`). Each entry has an evidence-backed `Domain`. Anything unlisted (input source, KVM, PBP, Type-C charging, presence sensing, hotkeys, OSD rotate, reserved bytes) is read-only.
 3. **HDR must be known; in HDR, follow GI's HDR path.** The HDR state is the dedicated read (`ctx.hdr_active`) and the status report (`hdr_from_status`) *agreeing*. Only evidenced encodings are known: the reply digits `000`/`001`, status bytes 26 and 115 each `0x30`/`0x31`. If either is unknown, or they disagree, every write and switch is refused (`HdrUnknown`; an unrecognized reply reaches the planner as `None`). With HDR on:
    - `settings::refused_in_hdr` is refused (`NotAvailableInHdr`). That's the OSD's HDR-disabled items (`disabled_in_hdr`: AI Vision, AI Brightness + level, AI Light Sensor, Optix Scope + ratio, SDR Brightness, PIP/PBP), plus the picture settings GI's HDR path always sends as 0xFF (brightness, contrast, color temperature, low blue light, saturation, six-axis, gamma).
-   - Switching to `hdr` (sRGB), Adobe RGB, Display-P3 or Black-White is refused (`ModeNotAvailableInHdr`). These four stay refused in SDR too, as `ModeUnavailable`.
+   - Switching to `srgb` (sRGB), Adobe RGB, Display-P3 or Black-White is refused (`ModeNotAvailableInHdr`). In SDR these four are switchable when status allows (`ModeUnavailable` otherwise).
    - Every plan applies `codec::hdr_disables` before the build, so GI's HDR-disabled fields go out as 0xFF. HDR Brightness (180) is sent with 72 as 0xFF. Only after an HDR Brightness write (outside EOTF Boost) does the device copy 180 onto 72, so only then `expected_values[72]` mirrors 180 and `verify` checks 72; every other write expects 72 unchanged (device evidence 2026-11-28: a DisplayHDR write left 72 at 80 with 180 at 100).
    - HDR Brightness needs DisplayHDR enabled and is writable under EOTF Boost too (operator evidence 2026-11-28; GI greys it there); the planner then enables the field for that write, and the snapshot and a plan's `from` read the device's value at 180. DisplayHDR stays unavailable in SDR.
    - Custom RGB (`color_r/g/b`) is refused (`NotAvailableInHdr`) when the status disables Color Temperature or its Custom option (bytes 57, 98); a mode switch keeps the live RGB bytes byte for byte. `verify` checks the HDR Brightness mirror at 72 (`Plan::verify_mirrored`).
@@ -124,7 +124,7 @@ install anything, or touch monitor hardware.
 Packaging templates live in `packaging/`; offline tests in
 `crates/moncontrol-app/tests/packaging.rs` guard version, desktop metadata and model-rule parity.
 
-- **App ownership / IPC v5** (catalog/protected-offset vocabulary update: `adaptive_dim`, `pip_source`):
+- **App ownership / IPC v6** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.

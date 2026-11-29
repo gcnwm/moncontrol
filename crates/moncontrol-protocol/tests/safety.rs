@@ -25,6 +25,17 @@ fn pair(base: &str) -> (Payload, Payload) {
     (report(&format!("{base}-values.txt")), report(&format!("{base}-status.txt")))
 }
 
+fn mode_capture(name: &str) -> (Payload, Payload) {
+    let path = research().join("captures/gi-capture-2026-11-29/modes").join(format!("{name}.json"));
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let decode = |key: &str| -> Payload {
+        let hex = json[key].as_str().unwrap();
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect::<Vec<_>>().try_into().expect("256-byte captured report")
+    };
+    (decode("values"), decode("status"))
+}
+
 const SDR: Context = Context { hdr_active: Some(false) };
 
 /// The payload bytes of catalogued setting `id`.
@@ -174,6 +185,115 @@ fn snapshot_exposes_ui_values() {
 fn imported_profiles() -> Vec<moncontrol_protocol::profiles::ModeProfile> {
     let text = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
     moncontrol_protocol::profiles::import_gi_export(&text).unwrap().into_iter().map(|i| i.profile).collect()
+}
+
+#[test]
+fn sdr_switches_to_srgb_adobe_rgb_display_p3_and_black_white() {
+    use moncontrol_protocol::model::ModelId;
+    const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+    let profiles = imported_profiles();
+    for base in ["x24-presence-all-restored", "x24-ai-light-sensor-on"] {
+        let (v, s) = pair(base);
+        for (key, byte) in [("srgb", 0x38), ("adobe_rgb", 0x39), ("display_p3", 0x3a), ("black_white", 0x37)] {
+            let target = profiles.iter().find(|p| p.mode == key).unwrap();
+            if base == "x24-ai-light-sensor-on" && key != "black_white" {
+                assert_eq!(MODEL.plan_switch_mode(&v, &s, SDR, target, true).unwrap_err(), Refusal::ModeUnavailable { mode: target.mode });
+                continue;
+            }
+            let plan = MODEL.plan_switch_mode(&v, &s, SDR, target, true).unwrap();
+            assert_eq!(plan.payload[71], byte, "{base} {key}");
+            assert!(MODEL.verify(&plan, &plan.expected_values).is_empty());
+            assert!(matches!(MODEL.plan_switch_mode(&v, &s, SDR, target, false),
+                Err(Refusal::NeedsConfirmation { id: "mode", .. })));
+        }
+    }
+}
+
+#[test]
+fn capture_2026_11_29_sdr_mode_switches() {
+    use moncontrol_protocol::model::ModelId;
+    const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+    // Like the snapshot and GI-export tests in this file, this requires the research fixture
+    // bundle. Missing/malformed captures must fail, never silently skip the regression.
+    for (base, mode) in [("gi-srgb", "srgb"), ("gi-adobe-rgb", "adobe_rgb"),
+        ("gi-display-p3", "display_p3"), ("black-white", "black_white"), ("osd-srgb", "srgb")] {
+        let (v, s) = mode_capture(&format!("{base}-before"));
+        let (after, status) = mode_capture(&format!("{base}-after"));
+        let target = MODEL.capture_profile(&after, &status).unwrap();
+        assert_eq!(target.mode, mode);
+        let plan = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        if base == "gi-srgb" {
+            // AI Brightness was Off. GI call 14 sent Level=0x30 entering sRGB; call 56
+            // sent 0x76 returning to User, which the device ignored (staying at 0x30).
+            // Our payload preserves the live global byte, but the real read-back must pass.
+            assert_eq!((v[29], v[30], after[30]), (b'0', 0x76, b'0'));
+            assert_eq!(plan.payload[29], 0xff);
+            assert_eq!(plan.payload[30], v[30]);
+            assert_eq!(plan.expected_values[30], v[30]);
+            assert!(untouched(&plan, "ai_brightness_custom"));
+        }
+        assert!(MODEL.verify(&plan, &after).is_empty(), "{base}: {:?}", MODEL.verify(&plan, &after));
+        let (restored, restored_status) = mode_capture(&format!("{base}-restored"));
+        let back = MODEL.capture_profile(&restored, &restored_status).unwrap();
+        let plan = MODEL.plan_switch_mode(&after, &status, SDR, &back, true).unwrap();
+        assert!(MODEL.verify(&plan, &restored).is_empty(), "{base} return: {:?}", MODEL.verify(&plan, &restored));
+    }
+}
+
+#[test]
+fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level() {
+    use moncontrol_protocol::model::ModelId;
+    use moncontrol_protocol::plan::{ByteChange, Effect};
+    const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+    // Synthetic Auto/Custom starting states, NOT captured in the 2026-11-29 session
+    // (that session started with AI Brightness Off). Exercise all three color-mode paths.
+    let profiles = imported_profiles();
+    let (v, s) = pair("x24-presence-all-restored");
+    for ai in [1, 2] {
+        let mut live = v;
+        live[29] = b'0' + ai;
+        live[30] = 0x76;
+        for key in ["srgb", "adobe_rgb", "display_p3"] {
+            let target = profiles.iter().find(|p| p.mode == key).unwrap();
+            let plan = MODEL.plan_switch_mode(&live, &s, SDR, target, true).unwrap();
+            assert!(plan.effects.contains(&Effect { id: "ai_brightness", from: ai.into(), to: 0 }), "{key}: {:?}", plan.effects);
+            assert_eq!(plan.payload[29], 0xff, "GI disables AI Brightness on this path");
+            assert_eq!(plan.payload[30], live[30], "never send a global Level reset");
+            assert_eq!(plan.expected_values[30], live[30], "keep expected values usable by fake/demo backends");
+            assert!(untouched(&plan, "ai_brightness_custom"));
+            let fingerprint = MODEL.plan_fingerprint(&live, &plan);
+            let mut after = plan.expected_values.clone();
+            after[29] = b'0'; // Device turns it off; verification ignores this disabled field.
+            after[30] = b'0'; // Synthetic read-back: device resets the unchanged level.
+            assert!(MODEL.verify(&plan, &after).is_empty());
+            after[30] = live[30]; // Retaining it is also a valid outcome.
+            assert!(MODEL.verify(&plan, &after).is_empty());
+            after[71] = live[71];
+            assert_eq!(MODEL.verify(&plan, &after), vec![71], "the mode itself still verifies");
+            after[71] = plan.expected_values[71];
+            assert_eq!(MODEL.plan_fingerprint(&live, &plan), fingerprint, "verification must not change the reviewed plan");
+
+            // An explicitly changed level must still verify, even on this disabled-AI path.
+            // This fabricated plan only tests the verifier; no transport is involved.
+            let mut explicit = plan.clone();
+            explicit.payload[30] = b'0';
+            explicit.expected_values[30] = b'0';
+            explicit.wire_changes.push(ByteChange { offset: 30, from: live[30], to: b'0' });
+            assert_eq!(MODEL.verify(&explicit, &after), vec![30]);
+            assert_ne!(MODEL.plan_fingerprint(&live, &explicit), fingerprint);
+
+            after[30] = b'0';
+            let back = MODEL.capture_profile(&live, &s).unwrap();
+            let return_plan = MODEL.plan_switch_mode(&after, &s, SDR, &back, true).unwrap();
+            assert!(untouched(&return_plan, "ai_brightness"), "return must not restore global AI Brightness");
+            assert_eq!(return_plan.payload[30], after[30]);
+            assert_eq!(return_plan.expected_values[29], b'0');
+            assert!(MODEL.verify(&return_plan, &return_plan.expected_values).is_empty());
+            let mut wrong_level = return_plan.expected_values.clone();
+            wrong_level[30] = live[30];
+            assert_eq!(MODEL.verify(&return_plan, &wrong_level), vec![30], "User still verifies its enabled level");
+        }
+    }
 }
 
 #[test]
@@ -405,7 +525,7 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     let mut switched = 0;
     for target in imported_profiles() {
         let mode = Mode::from_key(target.mode).unwrap();
-        if !modes.get(mode) || !mode.allowed_while_hdr() {
+        if !modes.get(mode) {
             assert!(matches!(MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true), Err(Refusal::ModeUnavailable { .. })), "{}", target.mode);
             continue;
         }
@@ -1009,7 +1129,7 @@ fn mode_switch_changes_only_mode_scoped_settings() {
         let (_, modes) = load_state(&v, &s).unwrap();
         for target in imported_profiles() {
             let mode = Mode::from_key(target.mode).unwrap();
-            if !modes.get(mode) || !mode.allowed_while_hdr() {
+            if !modes.get(mode) {
                 continue;
             }
             // The stored picture settings, with every global setting set to another in-domain
@@ -1075,6 +1195,51 @@ fn mode_switch_never_applies_an_unobserved_value() {
     fps.data["cmds"]["Image.Brightness"] = json!([80, true, true]);
     let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
     assert_eq!(plan.payload[72], 0x30 + 80);
+}
+
+#[test]
+fn mode_switch_preserves_live_bytes_when_source_and_target_contrast_are_unobserved() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+    let (v, s) = mode_capture("gi-srgb-after");
+    assert_eq!(v[73], 0x76, "the sRGB capture keeps Contrast 70 on the wire");
+    assert!(!snapshot(&v, &s).unwrap().iter().find(|setting| setting.id == "contrast").unwrap().available);
+    let (user_values, user_status) = pair("x24-ai-light-sensor-on");
+    let user = MODEL.capture_profile(&user_values, &user_status).unwrap();
+    assert_eq!(user.mode, "user");
+    assert_eq!(user.data["cmds"]["Image.Contrast"], json!([80, false, true]));
+    let mut black_white = imported_profiles().into_iter().find(|p| p.mode == "black_white").unwrap();
+    black_white.data["cmds"]["Image.Contrast"] = json!([80, false, true]);
+    let span = span_of("contrast");
+    assert_eq!(span, 73..74);
+    for mut target in [user, black_white] {
+        let plan = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        assert_eq!(&plan.payload[span.clone()], &v[span.clone()], "{}", target.mode);
+        assert_eq!(&plan.expected_values[span.clone()], &v[span.clone()], "{}", target.mode);
+        assert!(plan.wire_changes.iter().all(|change| change.offset != 73), "{}", target.mode);
+        assert!(untouched(&plan, "contrast"), "{}: {:?}", target.mode, plan.effects);
+        assert!(MODEL.verify(&plan, &plan.expected_values).is_empty());
+        let mut changed = plan.expected_values.clone();
+        changed[73] = 0x80;
+        assert_eq!(MODEL.verify(&plan, &changed), vec![73], "preserved Contrast still verifies");
+
+        // An unobserved saved value must not influence the reviewed plan or its effects.
+        let fingerprint = MODEL.plan_fingerprint(&v, &plan);
+        target.data["cmds"]["Image.Contrast"][0] = json!(30);
+        let other = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        assert_eq!(MODEL.plan_fingerprint(&v, &other), fingerprint);
+        assert_eq!(other.effects, plan.effects);
+
+        // Positive control: an observed target value still writes Contrast normally.
+        target.data["cmds"]["Image.Contrast"] = json!([80, true, true]);
+        let observed = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        assert_eq!(observed.payload[73], 0x80);
+        assert_eq!(observed.expected_values[73], 0x80);
+        assert!(observed.wire_changes.iter().any(|change| change.offset == 73 && change.from == 0x76 && change.to == 0x80));
+        assert!(observed.effects.iter().any(|effect| effect.id == "contrast" && effect.from == 70 && effect.to == 80));
+        assert_ne!(MODEL.plan_fingerprint(&v, &observed), fingerprint);
+    }
 }
 
 /// A field the switch itself enables is domain-checked after the interlocks: from FPS

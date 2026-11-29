@@ -82,7 +82,9 @@ impl ModeProfile {
         let key = v.get("model").and_then(Value::as_str).ok_or_else(|| ImportError::BadField("model".into()))?;
         let info = model::by_key(key).ok_or_else(|| ImportError::BadField("model".into()))?;
         let mode = v.get("mode").and_then(Value::as_str).ok_or_else(|| ImportError::BadField("mode".into()))?;
-        let mode = info.id.picture_modes().iter().copied().find(|m| *m == mode).ok_or_else(|| ImportError::BadField("mode".into()))?;
+        let mode = info.id.picture_modes().iter().copied().find(|m| *m == mode)
+            .or_else(|| info.id.mode_aliases().iter().find(|(alias, _)| *alias == mode).map(|(_, key)| *key))
+            .ok_or_else(|| ImportError::BadField("mode".into()))?;
         let data = v.get("data").filter(|d| d.is_object()).ok_or_else(|| ImportError::BadField("data".into()))?;
         Ok(ModeProfile { model: info.id, mode, data: data.clone() })
     }

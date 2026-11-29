@@ -17,6 +17,27 @@ fn report(name: &str) -> Vec<u8> {
 const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
 #[test]
+fn mode_alias_resolution_and_srgb_catalog_label() {
+    use moncontrol_protocol::catalog::Domain;
+    use mpg322ur_x24::Mode;
+    assert_eq!(MPG322UR_X24.picture_modes()[8], "srgb");
+    assert_eq!(MPG322UR_X24.mode_aliases(), &[("hdr", "srgb")]);
+    for input in ["srgb", "sRGB", "SRGB", "hdr", "HDR"] {
+        assert_eq!(MPG322UR_X24.resolve_mode_key(input), Some("srgb"), "{input}");
+    }
+    assert_eq!(MPG322UR_X24.resolve_mode_key("nope"), None);
+    assert_eq!(Mode::from_key("hdr"), None, "internal lookup stays canonical");
+    assert_eq!(Mode::from_key("sRGB"), None);
+    assert_eq!(Mode::Srgb.index(), 8);
+    assert_eq!(Mode::Srgb.app_value(), 8);
+    assert_eq!(Mode::from_uart(0x38), Mode::Srgb);
+    let Domain::Enum { options } = MPG322UR_X24.catalog().iter().find(|s| s.id == "mode").unwrap().domain else {
+        panic!("mode enum");
+    };
+    assert!(options.contains(&(8, "sRGB")));
+}
+
+#[test]
 fn registry_lookups() {
     assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(MPG322UR_X24));
     assert!(by_usb(0x1462, 0x3FA4, 1).is_none());
@@ -335,4 +356,3 @@ mod reviewed_plans {
         assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&v, &mode));
     }
 }
-

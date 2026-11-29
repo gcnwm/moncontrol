@@ -33,6 +33,7 @@ fn imports_every_mode_of_the_export() {
     assert_eq!(cmd_value(user, "Image.Contrast"), 70);
     assert_eq!(cmd_value(user, "Image.Gamma"), 3);
     assert_eq!(cmd_value(by_mode("fps"), "CurMode"), 3);
+    assert_eq!(cmd_value(by_mode("srgb"), "CurMode"), 8, "GI Type=8 is sRGB");
 
     for i in &imported {
         assert!(i.missing_paths.is_empty(), "{}: missing {:?}", i.profile.mode, i.missing_paths);
@@ -42,6 +43,24 @@ fn imports_every_mode_of_the_export() {
         let prof = profiles::from_data(mode, &i.profile.data).unwrap();
         assert_eq!(profiles::from_data(mode, &profiles::to_data(&prof)).unwrap(), prof);
         assert_eq!(profiles::to_data(&prof), i.profile.data);
+    }
+}
+
+#[test]
+fn legacy_hdr_mode_key_migrates_to_srgb_and_rejects_hdr_plus_srgb_duplicate() {
+    let p = import_gi_export(&export()).unwrap().into_iter().find(|p| p.profile.mode == "srgb").unwrap().profile;
+    let mut legacy = p.to_json();
+    legacy["mode"] = json!("hdr");
+    assert_eq!(ModeProfile::from_json(&legacy).unwrap(), p);
+    assert_eq!(ModeProfile::from_json(&legacy).unwrap().to_json()["mode"], "srgb");
+    let backup = json!({ "version": PROFILE_BACKUP_VERSION, "profiles": [legacy.clone()] });
+    assert_eq!(import_profile_backup(&backup.to_string(), None).unwrap(), vec![p.clone()]);
+    let duplicate = json!({ "version": PROFILE_BACKUP_VERSION, "profiles": [legacy.clone(), p.to_json()] });
+    assert_eq!(import_profile_backup(&duplicate.to_string(), None).unwrap_err(),
+        BackupError::DuplicateProfile { model: p.model, mode: "srgb" });
+    for key in ["HDR", "sRGB", "SRGB", "unknown"] {
+        legacy["mode"] = json!(key);
+        assert_eq!(ModeProfile::from_json(&legacy), Err(ImportError::BadField("mode".into())), "{key}");
     }
 }
 

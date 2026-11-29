@@ -398,7 +398,7 @@ fn report_saved(s: Store, out: SavedCopies, done: Key, page_owner: Owner) {
         ui::toast(ui::Tone::Success, tf(done, &[("n", &out.saved.to_string())]));
     }
     if let Some(mode) = out.skipped {
-        ui::toast(ui::Tone::Info, tf(Key::CopySkippedUnsupported, &[("mode", &mode_label(mode, i18n::current()))]));
+        ui::toast(ui::Tone::Info, tf(Key::CopySkippedInHdr, &[("mode", &mode_label(mode, i18n::current()))]));
     }
     if let Some(offer) = out.current {
         ask_apply_now(s, offer, page_owner);
