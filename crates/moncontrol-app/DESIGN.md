@@ -240,8 +240,10 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
   Shift+Arrow moves ±100, PageUp / PageDown moves Y −100 / +100. Screen coordinates use a
   top-left origin (Y increases down). Escape cancels a drag without writing. X/Y precision
   readouts open the same typed entry as sliders; Enter or blur commits, Escape cancels.
-  Screen readers hear the localized name, instructions and “X …, Y …”; increment/decrement
-  actions move X by one. Disabled previews and readouts cannot be focused or edited.
+  Screen readers hear the localized name, instructions and “X …, Y …”. The numeric range
+  tracks X (`min`/`max`/`now` for Windows UIA `RangeValue`); the full X/Y pair is exposed in
+  value text and in the Windows description. Increment/decrement actions move X by one.
+  Disabled previews and readouts cannot be focused or edited.
 - Value readout: focusable in Tab order after its slider; Return / Space opens the field; Enter
   commits, Tab commits and moves on, Escape cancels (focus back to the readout after Enter and
   Escape, also after a write). Accessible name "Brightness, 70, edit"; the field is named with
