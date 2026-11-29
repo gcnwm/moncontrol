@@ -22,8 +22,16 @@ fn main() -> std::process::ExitCode {
     } else {
         "dev.zois.moncontrol"
     };
+    let root = platform::Root::of::<moncontrol_app::App>()
+        .tokens(
+            nsh_base::Theme::from_json(include_str!("../theme.json"))
+                .expect("theme.json")
+                .into_tokens(),
+        )
+        .app_id(app_id)
+        .application_json("{\"quitMode\":\"explicit\"}");
     let code = platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<moncontrol_app::App>().app_id(app_id)),
+        platform::AppSource::Rust(root),
         platform::AppOptions {
             title: "MonControl".to_owned(),
             app_id: app_id.to_owned(),
