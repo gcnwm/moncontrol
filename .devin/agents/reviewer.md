@@ -20,10 +20,7 @@ You review the backend code in one change to moncontrol, a Rust workspace that w
 
 # Scope
 
-Review only backend files:
-- `crates/moncontrol-protocol`, `crates/moncontrol-hid`, `crates/moncontrol-daemon`, `crates/moncontrol-cli`;
-- in `crates/moncontrol-app/src`, every file except `main_window/`, `panel/`, `ui/` and `i18n.rs`;
-- tests for any of the above, `scripts/` and `packaging/`.
+Review every changed file except UI files. That includes manifests such as `Cargo.toml` and `nsh.json`, tests, `scripts/` and `packaging/`.
 
 Skip UI files (`main_window/`, `panel/`, `ui/`, `i18n.rs`, `theme.json`, `assets/`, `*.tsx`) except where they call into the backend. There, check only that the call goes through a planner and never builds raw bytes (invariant 7).
 
