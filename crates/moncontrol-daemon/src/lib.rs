@@ -19,8 +19,8 @@ pub use ipc::{
     default_endpoint, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
     ENV_IPC_ENDPOINT,
 };
-pub use moncontrol_hid::ReminderReplyOutcome;
-pub use service::{DaemonEvent, PendingReminder, ReminderClearReason};
+pub use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
+pub use service::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 pub use transport::{
     AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError,
     PlanTxOutcome, RawDeviceRead, RawReportsRead,
@@ -41,6 +41,10 @@ use std::time::Duration;
 
 /// Default host-side decision freshness lifetime for an unanswered Panel Protect reminder.
 pub const DEFAULT_REMINDER_TTL: Duration = Duration::from_secs(120);
+pub const DEFAULT_STATE_SYNC_INTERVAL: Duration = Duration::from_secs(2);
+pub const DEFAULT_HOTPLUG_INTERVAL: Duration = Duration::from_secs(1);
+pub const DEFAULT_HOTPLUG_MAX_INTERVAL: Duration = Duration::from_secs(3);
+pub const DEFAULT_WATCH_ERROR_MAX_BACKOFF: Duration = Duration::from_secs(10);
 
 /// Configuration for [`DaemonHost::start`].
 #[derive(Debug, Clone)]
@@ -60,6 +64,12 @@ pub struct DaemonConfig {
     /// should set this to `false` so secondary instances cannot compete on consume-on-read
     /// reminder polling.
     pub allow_reminders: bool,
+    /// State reads while a host window is visible.
+    pub state_sync_interval: Duration,
+    /// Initial disconnected enumeration delay and probe-burst time unit.
+    pub hotplug_interval: Duration,
+    /// Maximum disconnected enumeration delay.
+    pub hotplug_max_interval: Duration,
 }
 
 impl Default for DaemonConfig {
@@ -70,6 +80,9 @@ impl Default for DaemonConfig {
             poll_interval: Duration::from_secs(1),
             reminder_ttl: DEFAULT_REMINDER_TTL,
             allow_reminders: true,
+            state_sync_interval: DEFAULT_STATE_SYNC_INTERVAL,
+            hotplug_interval: DEFAULT_HOTPLUG_INTERVAL,
+            hotplug_max_interval: DEFAULT_HOTPLUG_MAX_INTERVAL,
         }
     }
 }
@@ -113,9 +126,7 @@ impl DaemonHost {
     {
         let (mut worker, sender) = ServiceWorker::spawn(
             transport,
-            config.poll_interval,
-            config.reminder_ttl,
-            config.allow_reminders,
+            &config,
             on_event,
         )?;
 
@@ -191,6 +202,16 @@ pub struct DaemonHandle {
 }
 
 impl DaemonHandle {
+    /// Control host-visible state watching (independent of reminder polling).
+    pub fn set_watch_mode(&self, mode: WatchMode) -> Result<(), DaemonError> {
+        self.sender.set_watch_mode(mode)
+    }
+
+    /// Schedule a bounded enumeration burst, including while in background mode.
+    pub fn probe_devices(&self) -> Result<(), DaemonError> {
+        self.sender.probe_devices()
+    }
+
     pub fn ipc_endpoint(&self) -> Option<&IpcEndpoint> {
         self.endpoint.as_ref()
     }

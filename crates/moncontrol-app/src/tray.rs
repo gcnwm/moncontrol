@@ -44,7 +44,10 @@ fn open_panel(e: &TrayClickEvent) {
         .attributes(crate::ui::material::panel_window_attributes())
         .title("MonControl")
         .default_size(size)
-        .content(panel::tray_panel);
+        .content(|| {
+            store().track_window("tray-panel", nsh_core::element::desktop::current_window());
+            panel::tray_panel()
+        });
     if let Some(bounds) = e.bounds {
         w = w.default_position(WindowPosition::At(at_icon(bounds, size, &displays())));
     }

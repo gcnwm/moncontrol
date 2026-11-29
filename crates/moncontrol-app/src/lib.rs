@@ -36,6 +36,7 @@ pub fn show_main_window() {
         .attributes(ui::material::main_window_attributes())
         .content(|| {
             let win = current_window();
+            store::store().track_window("main", win.clone());
             win.on_focus_change(|focused| {
                 if focused {
                     store::store().refresh();

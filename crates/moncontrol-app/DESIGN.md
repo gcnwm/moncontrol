@@ -232,6 +232,23 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 Copy for descriptions comes from the catalog notes first (protocol truth), then the OSD's notices
 as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else nothing.
 
+### Live state and hotplug
+
+- While a main window or tray panel is visible, read the monitor's state every 2 s, including
+  when another app has focus. This active OSD/hotplug watcher pauses when hidden/tray-only or
+  backgrounded on macOS; there are no high-frequency daemon watch polls then. The existing
+  60 s usage timer still refreshes, counts monitor on-time and auto-backs up SDR state.
+  Linux uses window visibility even if its app lifecycle reports Background.
+- Disconnected visible windows enumerate with a 1 / 2 / 3 s capped backoff. Display topology
+  changes and wake events request only a bounded enumeration burst at 0 / 1 / 3 s, even hidden;
+  Dock/taskbar work-area changes are not topology changes. Returning to a visible window
+  refreshes immediately.
+- OSD/HDR updates use the existing controls, availability, accessible names and SDR-only
+  auto-backup. No new banners, focus moves, notifications or motion are introduced. Existing
+  motion tokens and reduced-motion behavior apply unchanged.
+- An unplug within 15 s of a write keeps the existing read-only Reconnecting protection;
+  an empty topology hint never aborts an active recovery.
+
 ## Keyboard
 
 - Tray panel Tab order: Clean → Open app → Quit → Mode → each control. Escape closes the panel.
@@ -278,6 +295,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | All | Write → done | The control shows the asked value at once. Slider: after 150 ms the readout's number fades out and the spinner fades in (`FAST`), both back when the read-back lands. Others: an overlay spinner before the control fades in after 150 ms, `FAST`, and out `FAST` (a write shorter than 150 ms shows no spinner). Nothing shifts | Spinner static, no fades |
 | All | Write failed | The value returns with `BASE` ease-in-out (slider thumb, segmented block, switch via `slow`; select, icon choice and the readout number have no motion and change at once); the row's error line expands (`LayoutAnimation` `BASE`) and fades in `FAST`; the danger toast as below | Jumps back, error appears at once |
 | All | Gated row enables / disables | Opacity and color transition, `FAST` | Instant |
+| All | OSD / HDR state sync and monitor attach / detach | Existing value, gated-row and connection-state updates only; no added motion or focus changes | Existing instant/static alternatives |
 | All | Reconnecting (rows disabled, spinner kept) | No new motion: the gated-row opacity `FAST` and the Writing spinner | Instant; spinner static |
 | All | Custom-only field appears / leaves | `LayoutAnimation` `BASE` + fade in `FAST` | Instant |
 | All | Banner (HDR, error, cleaning, reminder) appears | `LayoutAnimation` expands, fades in `FAST` | Appears at once |

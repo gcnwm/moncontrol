@@ -12,18 +12,21 @@ use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
 use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
-use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason};
+use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 use moncontrol_protocol::model::{ModelId, Snapshot};
 use moncontrol_protocol::plan::{Change, Effect, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportedProfile, ModeProfile};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use moncontrol_protocol::{ModelInfo, SettingView};
 use nsh_core::element::DialogCloser;
+use nsh_core::desktop::Display;
+use nsh_core::element::desktop::{displays, WindowRef};
+use nsh_core::platform::{Lifecycle, Os};
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use nsh_core::time::unix_ms;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -43,6 +46,22 @@ const RECOVERY_BACKOFF: [std::time::Duration; 4] = [
 ];
 /// A failed read this soon after a write or switch settled starts a recovery.
 const RECENT_WRITE_MS: u64 = 15_000;
+
+/// Linux does not reliably report desktop app lifecycle; window visibility is authoritative.
+pub fn should_watch_actively(any_window_visible: bool, lifecycle: Lifecycle, os: Os) -> bool {
+    any_window_visible && (os == Os::Linux || lifecycle != Lifecycle::Background)
+}
+
+/// Ignore work-area changes (Dock/taskbar auto-hide) and enumeration order.
+pub fn display_topology_signature(list: &[Display]) -> Vec<Display> {
+    let mut list = list.to_vec();
+    for display in &mut list {
+        display.visible_bounds = display.bounds;
+        display.cutouts.clear();
+    }
+    list.sort_by_key(|display| display.id.0);
+    list
+}
 
 /// What a recovery resolves when it ends.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +86,48 @@ struct Recovery {
 /// Errors a monitor that is re-enumerating produces.
 fn reconnect_class(e: &DeviceError) -> bool {
     matches!(e, DeviceError::NotFound | DeviceError::Unverified(_) | DeviceError::Hid(_) | DeviceError::Timeout)
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+    use nsh_core::desktop::DisplayId;
+
+    #[test]
+    fn active_watch_requires_a_visible_window_but_not_focus() {
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            for lifecycle in [Lifecycle::Active, Lifecycle::Inactive, Lifecycle::Background] {
+                assert!(!should_watch_actively(false, lifecycle, os));
+                assert_eq!(should_watch_actively(true, lifecycle, os),
+                    os == Os::Linux || lifecycle != Lifecycle::Background);
+            }
+        }
+    }
+
+    #[test]
+    fn topology_ignores_work_area_cutouts_and_order_not_identity_or_geometry() {
+        let bounds = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(960.0), px(680.0)) };
+        let a = Display::new(DisplayId(1), bounds, bounds, true);
+        let b = Display::new(DisplayId(2), bounds, bounds, false);
+        let expected = display_topology_signature(&[a.clone(), b.clone()]);
+        let mut modified = a.clone();
+        modified.visible_bounds.origin.y = px(24.0);
+        modified.cutouts.push(bounds);
+        assert_eq!(expected, display_topology_signature(&[b.clone(), modified]));
+        for change in 0..6 {
+            let mut changed = a.clone();
+            match change {
+                0 => changed.id = DisplayId(3),
+                1 => changed.bounds.origin.x = px(960.0),
+                2 => changed.bounds.size.width = px(760.0),
+                3 => changed.scale_factor = 2.0,
+                4 => changed.refresh_rate = Some(240.0),
+                _ => changed.primary = false,
+            }
+            assert_ne!(expected, display_topology_signature(&[changed, b.clone()]));
+        }
+        assert_ne!(expected, display_topology_signature(&[a]));
+    }
 }
 
 /// How long the controls stay locked after Panel Protect starts.
@@ -173,6 +234,12 @@ pub struct Store {
     /// A stable read succeeded since the last minute tick.
     ok_this_minute: Stored<bool>,
     ticks: Stored<u32>,
+    visible_windows: Signal<BTreeSet<&'static str>>,
+    desired_watch_mode: Stored<WatchMode>,
+    sent_watch_mode: Stored<WatchMode>,
+    watch_mode_syncing: Stored<bool>,
+    probe_in_flight: Stored<bool>,
+    probe_pending: Stored<bool>,
 }
 
 impl Store {
@@ -231,6 +298,12 @@ impl Store {
             last_settled_ms: stored(None),
             ok_this_minute: stored(false),
             ticks: stored(0),
+            visible_windows: signal(BTreeSet::new()),
+            desired_watch_mode: stored(WatchMode::Off),
+            sent_watch_mode: stored(WatchMode::Off),
+            watch_mode_syncing: stored(false),
+            probe_in_flight: stored(false),
+            probe_pending: stored(false),
         }
     }
 }
@@ -615,6 +688,80 @@ enum SwitchRequest {
 }
 
 impl Store {
+    /// Owned by the window content, not the process-wide store: closing removes its vote.
+    pub fn track_window(&self, id: &'static str, win: WindowRef) {
+        let visible = self.visible_windows;
+        effect(move || {
+            let shown = win.state().is_none_or(|state| state.visible);
+            visible.update(|windows| {
+                if shown { windows.insert(id); } else { windows.remove(id); }
+            });
+        });
+        cleanup(move || {
+            // NSH 0.7.2 keeps Signal::is_live private; try_get is its public liveness guard.
+            if let Some(mut windows) = visible.try_get() {
+                windows.remove(id);
+                visible.try_set(windows);
+            }
+        });
+    }
+
+    fn sync_watch_mode(&self, mode: WatchMode) {
+        self.desired_watch_mode.replace(mode);
+        if self.watch_mode_syncing.replace(true) {
+            return;
+        }
+        let this = *self;
+        Owner::detached().run(move || spawn(async move {
+            loop {
+                let wanted = this.desired_watch_mode.with(|mode| *mode);
+                let previous = this.sent_watch_mode.with(|mode| *mode);
+                if wanted == previous {
+                    break;
+                }
+                match blocking(move || backend().set_watch_mode(wanted)).await {
+                    Ok(Ok(())) => {
+                        this.sent_watch_mode.replace(wanted);
+                        if previous == WatchMode::Background && wanted == WatchMode::Active {
+                            this.refresh_if_idle();
+                        }
+                    }
+                    result => {
+                        log::debug!("could not synchronize daemon watch mode: {result:?}");
+                        // Don't spin on an unavailable backend; a later transition retries.
+                        if this.desired_watch_mode.with(|mode| *mode) == wanted {
+                            break;
+                        }
+                    }
+                }
+            }
+            this.watch_mode_syncing.replace(false);
+        }));
+    }
+
+    fn trigger_probe(&self) {
+        self.probe_pending.replace(true);
+        if self.probe_in_flight.replace(true) {
+            return;
+        }
+        let this = *self;
+        Owner::detached().run(move || spawn(async move {
+            while this.probe_pending.replace(false) {
+                let result = blocking(|| backend().probe_devices()).await;
+                if !matches!(result, Ok(Ok(()))) {
+                    log::debug!("could not probe devices: {result:?}");
+                }
+            }
+            this.probe_in_flight.replace(false);
+        }));
+    }
+
+    fn refresh_if_idle(&self) {
+        if !self.busy.get_untracked() {
+            self.refresh();
+        }
+    }
+
     // ---- readsimpl Store {
     // ---- reads -------------------------------------------------------------------------
 
@@ -1111,6 +1258,22 @@ impl Store {
 
     fn handle_daemon_event(&self, ev: DaemonEvent) {
         match ev {
+            DaemonEvent::DevicesChanged(devices) => {
+                if devices.is_empty() {
+                    if self.recovery.with_untracked(|recovery| recovery.is_some()) {
+                        // Never end the bounded post-write recovery on a topology hint.
+                        self.lose_target();
+                    } else if self.read.with_untracked(Option::is_some)
+                        || !self.loaded.get_untracked()
+                        || self.error.get_untracked() != Some(DeviceError::NotFound)
+                    {
+                        // Includes the recent-write protection in refresh().
+                        self.refresh();
+                    }
+                } else {
+                    self.refresh();
+                }
+            }
             DaemonEvent::DeviceUpdated(read) => {
                 // Only an invalidation: events can arrive after newer reads, so their payload is
                 // never shown or backed up. The displayed monitor (path and serial), or any when
@@ -2090,7 +2253,7 @@ impl Store {
         save(USAGE_KEY, &self.usage.get_untracked());
     }
 
-    /// Once a minute: count usage, refresh.
+    /// Once a minute: count usage, expire cleaning, and refresh even while hidden.
     pub fn minute(&self) {
         self.now_ms.set(unix_ms() as u64);
         let ok = self.ok_this_minute.replace(false);
@@ -2117,6 +2280,34 @@ pub fn start() {
     let s = store();
     s.apply_language();
     s.refresh();
+
+    effect(move || {
+        let visible = s.visible_windows.with(|windows| !windows.is_empty());
+        let mode = if should_watch_actively(visible, lifecycle(), os()) {
+            WatchMode::Active
+        } else {
+            WatchMode::Background
+        };
+        s.sync_watch_mode(mode);
+    });
+    let topology = stored(None);
+    effect(move || {
+        let signature = display_topology_signature(&displays());
+        let previous = topology.replace(Some(signature.clone()));
+        if previous.is_some_and(|previous| previous != signature) {
+            s.trigger_probe();
+        }
+    });
+    let wake = stored(None);
+    effect(move || {
+        let count = wake_count();
+        if wake.replace(Some(count)).is_some_and(|previous| previous != count) {
+            s.trigger_probe();
+            if s.desired_watch_mode.with(|mode| *mode) == WatchMode::Active {
+                s.refresh_if_idle();
+            }
+        }
+    });
 
     // Daemon event pump (CLI writes -> instant UI refresh; reminder due/cleared events).
     let event_dev = backend();
@@ -2206,6 +2397,7 @@ pub fn start() {
         let dev = quit_dev.clone();
         async move {
             let _ = blocking(move || {
+                let _ = dev.set_watch_mode(WatchMode::Off);
                 let _ = dev.set_reminders_enabled(false);
                 notifications::shutdown();
                 dev.shutdown();
