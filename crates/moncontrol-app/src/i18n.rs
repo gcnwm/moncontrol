@@ -68,6 +68,7 @@ keys! {
     WriteTargetChanged => "显示器或其画面模式已变化，所以未发送该更改。", "The monitor or its picture mode changed, so that change wasn't sent.";
     ModeChanged => "显示器的画面模式已改变，未发送任何设置。", "The monitor's picture mode changed, so nothing was sent.";
     SaveFailed => "保存失败：存储空间不足", "Couldn't save: storage is full";
+    ProfileSaveFailed => "无法保存配置：{error}", "Couldn't save profiles: {error}";
     CleanScreen => "屏幕清洁", "Clean screen";
     OpenApp => "打开主程序", "Open MonControl";
     Quit => "退出", "Quit";

@@ -71,6 +71,7 @@ installer with `set_installer`.
 
 ## Store rules (`src/store.rs`)
 
+- `src/profile_store.rs` saves `mode_profiles_v1.json` atomically with `fsync`; inject `set_profile_store` for persistence tests.
 - Writes go through `set_setting` / `set_settings` / `set_color` / `switch_mode` / `apply_offer`
   only; each plans, asks when there are effects, then sends with the reviewed plan's fingerprint
   (and, for switches and offers, the mode it started from) and verifies. The daemon re-plans in the
