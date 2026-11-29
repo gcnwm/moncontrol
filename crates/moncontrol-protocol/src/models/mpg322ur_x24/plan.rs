@@ -422,6 +422,23 @@ pub fn plan_switch_mode(
     preserve_inactive_children(&cur, &mut p);
     let mut payload = codec::build_values(&p)?;
     keep_raw_globals(values, &cur, &p, &mut payload);
+    // If neither the stored copy nor the source mode observed a field, `cur` only holds a
+    // decoder default (e.g. sRGB Contrast 80 over a live byte of 0x76). Re-enabling it must
+    // preserve the raw device bytes, not encode that default as an unrequested write.
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        if let Target::Cmd(c) = t
+            && settings::MODE_SCOPED.contains(&s.id)
+            && !target.enabled(c)
+            && !field_wire_enabled(t, &cur)
+            && field_wire_enabled(t, &p)
+        {
+            for i in settings::wire_span(t) {
+                if payload[i] != 0xFF {
+                    payload[i] = values[i];
+                }
+            }
+        }
+    }
     if hdr {
         for id in CUSTOM_RGB {
             for i in span_of(id) {

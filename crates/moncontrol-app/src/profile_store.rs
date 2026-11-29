@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub const PROFILES_FILE_NAME: &str = "mode_profiles_v1.json";
 pub const LEGACY_PROFILES_KEY: &str = "mode_profiles_v1";
 pub const EPHEMERAL_PROFILES_TEST_KEY: &str = "__moncontrol_ephemeral_profiles";
-pub const PROFILE_FILE_VERSION: u64 = 1;
+// Older builds must refuse canonical `srgb` files as newer, not set them aside as corrupt.
+pub const PROFILE_FILE_VERSION: u64 = 2;
 
 /// Where a stored mode profile came from.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -114,7 +115,7 @@ pub fn parse_file(bytes: &[u8]) -> Result<Profiles, ParseFileError> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| ParseFileError::Malformed(error.to_string()))?;
     match value["version"].as_u64() {
-        Some(PROFILE_FILE_VERSION) => {}
+        Some(1 | PROFILE_FILE_VERSION) => {}
         Some(version) => return Err(ParseFileError::UnsupportedVersion(version)),
         None => return Err(ParseFileError::Malformed("missing or invalid profile file version".to_owned())),
     }
@@ -417,17 +418,21 @@ mod tests {
         let mut legacy = canonical.clone();
         legacy["profile"]["mode"] = serde_json::json!("hdr");
         legacy["profile"]["data"]["cmds"]["Image.Brightness"][0] = serde_json::json!(30);
-        for entries in [vec![legacy.clone()], vec![legacy.clone(), canonical.clone()], vec![canonical, legacy]] {
-            fs::write(store.path(), serde_json::to_vec(&serde_json::json!({
-                "version": PROFILE_FILE_VERSION, "profiles": entries,
-            })).unwrap()).unwrap();
-            let LoadOutcome::Loaded(loaded) = store.load().unwrap() else { panic!("loaded") };
-            assert_eq!(loaded.len(), 1);
-            let copy = loaded.get(&(ModelId::Mpg322urQdOledX24, "srgb")).unwrap();
-            assert_eq!(copy.profile.data["cmds"]["Image.Brightness"][0], if entries.len() == 1 { 30 } else { 60 });
-            store.save(&loaded).unwrap();
-            let json: serde_json::Value = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
-            assert_eq!(json["profiles"][0]["profile"]["mode"], "srgb");
+        for version in [1, 2] {
+            for entries in [vec![legacy.clone()], vec![legacy.clone(), canonical.clone()], vec![canonical.clone(), legacy.clone()]] {
+                fs::write(store.path(), serde_json::to_vec(&serde_json::json!({
+                    "version": version, "profiles": entries,
+                })).unwrap()).unwrap();
+                let LoadOutcome::Loaded(loaded) = store.load().unwrap() else { panic!("loaded") };
+                assert_eq!(loaded.len(), 1);
+                let copy = loaded.get(&(ModelId::Mpg322urQdOledX24, "srgb")).unwrap();
+                assert_eq!(copy.profile.data["cmds"]["Image.Brightness"][0], if entries.len() == 1 { 30 } else { 60 });
+                store.save(&loaded).unwrap();
+                let json: serde_json::Value = serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+                assert_eq!(json["version"], 2);
+                assert_eq!(json["profiles"][0]["profile"]["mode"], "srgb");
+                assert_eq!(store.load().unwrap(), LoadOutcome::Loaded(loaded));
+            }
         }
     }
 
@@ -469,13 +474,24 @@ mod tests {
     fn unsupported_version_refuses_overwrite() {
         let dir = TestDir::new();
         let store = FileProfileStore::in_dir(&dir.0);
-        let original = br#"{"version":2,"profiles":[]}"#;
+        let original = br#"{"version":3,"profiles":[]}"#;
         fs::write(store.path(), original).unwrap();
-        assert_eq!(parse_file(original), Err(ParseFileError::UnsupportedVersion(2)));
+        assert_eq!(parse_file(original), Err(ParseFileError::UnsupportedVersion(3)));
         assert!(store.load().is_err());
         assert!(store.save(&profiles(60)).is_err());
         assert_eq!(fs::read(store.path()).unwrap(), original);
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn only_v1_and_v2_profile_files_are_supported() {
+        for version in [0, 1, 2, 3, u64::MAX] {
+            let bytes = serde_json::to_vec(&serde_json::json!({ "version": version, "profiles": [] })).unwrap();
+            assert_eq!(parse_file(&bytes), match version {
+                1 | 2 => Ok(Profiles::new()),
+                _ => Err(ParseFileError::UnsupportedVersion(version)),
+            });
+        }
     }
 
     #[cfg(unix)]

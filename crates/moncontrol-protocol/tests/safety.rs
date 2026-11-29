@@ -25,6 +25,17 @@ fn pair(base: &str) -> (Payload, Payload) {
     (report(&format!("{base}-values.txt")), report(&format!("{base}-status.txt")))
 }
 
+fn mode_capture(name: &str) -> (Payload, Payload) {
+    let path = research().join("captures/gi-capture-2026-11-29/modes").join(format!("{name}.json"));
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let decode = |key: &str| -> Payload {
+        let hex = json[key].as_str().unwrap();
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect::<Vec<_>>().try_into().expect("256-byte captured report")
+    };
+    (decode("values"), decode("status"))
+}
+
 const SDR: Context = Context { hdr_active: Some(false) };
 
 /// The payload bytes of catalogued setting `id`.
@@ -204,19 +215,10 @@ fn capture_2026_11_29_sdr_mode_switches() {
     const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
     // Like the snapshot and GI-export tests in this file, this requires the research fixture
     // bundle. Missing/malformed captures must fail, never silently skip the regression.
-    let dir = research().join("captures/gi-capture-2026-11-29/modes");
-    let load = |name: &str| {
-        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(format!("{name}.json"))).unwrap()).unwrap();
-        let decode = |key: &str| -> Vec<u8> {
-            let hex = json[key].as_str().unwrap();
-            (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
-        };
-        (decode("values"), decode("status"))
-    };
     for (base, mode) in [("gi-srgb", "srgb"), ("gi-adobe-rgb", "adobe_rgb"),
         ("gi-display-p3", "display_p3"), ("black-white", "black_white"), ("osd-srgb", "srgb")] {
-        let (v, s) = load(&format!("{base}-before"));
-        let (after, status) = load(&format!("{base}-after"));
+        let (v, s) = mode_capture(&format!("{base}-before"));
+        let (after, status) = mode_capture(&format!("{base}-after"));
         let target = MODEL.capture_profile(&after, &status).unwrap();
         assert_eq!(target.mode, mode);
         let plan = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
@@ -231,7 +233,7 @@ fn capture_2026_11_29_sdr_mode_switches() {
             assert!(untouched(&plan, "ai_brightness_custom"));
         }
         assert!(MODEL.verify(&plan, &after).is_empty(), "{base}: {:?}", MODEL.verify(&plan, &after));
-        let (restored, restored_status) = load(&format!("{base}-restored"));
+        let (restored, restored_status) = mode_capture(&format!("{base}-restored"));
         let back = MODEL.capture_profile(&restored, &restored_status).unwrap();
         let plan = MODEL.plan_switch_mode(&after, &status, SDR, &back, true).unwrap();
         assert!(MODEL.verify(&plan, &restored).is_empty(), "{base} return: {:?}", MODEL.verify(&plan, &restored));
@@ -1193,6 +1195,51 @@ fn mode_switch_never_applies_an_unobserved_value() {
     fps.data["cmds"]["Image.Brightness"] = json!([80, true, true]);
     let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
     assert_eq!(plan.payload[72], 0x30 + 80);
+}
+
+#[test]
+fn mode_switch_preserves_live_bytes_when_source_and_target_contrast_are_unobserved() {
+    use moncontrol_protocol::model::ModelId;
+    use serde_json::json;
+    const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+    let (v, s) = mode_capture("gi-srgb-after");
+    assert_eq!(v[73], 0x76, "the sRGB capture keeps Contrast 70 on the wire");
+    assert!(!snapshot(&v, &s).unwrap().iter().find(|setting| setting.id == "contrast").unwrap().available);
+    let (user_values, user_status) = pair("x24-ai-light-sensor-on");
+    let user = MODEL.capture_profile(&user_values, &user_status).unwrap();
+    assert_eq!(user.mode, "user");
+    assert_eq!(user.data["cmds"]["Image.Contrast"], json!([80, false, true]));
+    let mut black_white = imported_profiles().into_iter().find(|p| p.mode == "black_white").unwrap();
+    black_white.data["cmds"]["Image.Contrast"] = json!([80, false, true]);
+    let span = span_of("contrast");
+    assert_eq!(span, 73..74);
+    for mut target in [user, black_white] {
+        let plan = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        assert_eq!(&plan.payload[span.clone()], &v[span.clone()], "{}", target.mode);
+        assert_eq!(&plan.expected_values[span.clone()], &v[span.clone()], "{}", target.mode);
+        assert!(plan.wire_changes.iter().all(|change| change.offset != 73), "{}", target.mode);
+        assert!(untouched(&plan, "contrast"), "{}: {:?}", target.mode, plan.effects);
+        assert!(MODEL.verify(&plan, &plan.expected_values).is_empty());
+        let mut changed = plan.expected_values.clone();
+        changed[73] = 0x80;
+        assert_eq!(MODEL.verify(&plan, &changed), vec![73], "preserved Contrast still verifies");
+
+        // An unobserved saved value must not influence the reviewed plan or its effects.
+        let fingerprint = MODEL.plan_fingerprint(&v, &plan);
+        target.data["cmds"]["Image.Contrast"][0] = json!(30);
+        let other = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        assert_eq!(MODEL.plan_fingerprint(&v, &other), fingerprint);
+        assert_eq!(other.effects, plan.effects);
+
+        // Positive control: an observed target value still writes Contrast normally.
+        target.data["cmds"]["Image.Contrast"] = json!([80, true, true]);
+        let observed = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        assert_eq!(observed.payload[73], 0x80);
+        assert_eq!(observed.expected_values[73], 0x80);
+        assert!(observed.wire_changes.iter().any(|change| change.offset == 73 && change.from == 0x76 && change.to == 0x80));
+        assert!(observed.effects.iter().any(|effect| effect.id == "contrast" && effect.from == 70 && effect.to == 80));
+        assert_ne!(MODEL.plan_fingerprint(&v, &observed), fingerprint);
+    }
 }
 
 /// A field the switch itself enables is domain-checked after the interlocks: from FPS
