@@ -9,11 +9,13 @@ use super::tokens::{self, COORD_W, H_SM, PREVIEW_W, S0, S2};
 use super::value_entry::value_readout_with;
 use nsh_base::theme;
 use nsh_core::keymap::When;
+use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, Color};
 use nsh_core::element::{ClaimRequest, ResponderEvent, TouchClaim};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PositionBounds {
@@ -50,6 +52,20 @@ impl PositionBounds {
     pub fn nudge(self, [x, y]: [i32; 2], [dx, dy]: [i32; 2]) -> [i32; 2] {
         self.clamp([x.saturating_add(dx), y.saturating_add(dy)])
     }
+}
+
+fn accessibility_value_for(bounds: PositionBounds, pos: [i32; 2], text: SharedString) -> AccessibilityValue {
+    AccessibilityValue {
+        min: Some(bounds.min_x as f32),
+        max: Some(bounds.max_x as f32),
+        now: Some(pos[0] as f32),
+        text: Some(Arc::from(text.as_ref())),
+    }
+}
+
+fn preview_description(os: Os, value_text: &str, hint: &str) -> Option<SharedString> {
+    // Windows omits value text from range controls' help; other platforms already read it.
+    (os == Os::Windows).then(|| format!("{value_text}. {hint}").into())
 }
 
 pub struct ReticleAppearance {
@@ -197,6 +213,7 @@ pub fn position_picker<C: FnOnce([i32; 2], [i32; 2]) + 'static>(
             .transition_transform().duration(|| motion::ms(FAST)));
     let PositionLabels { preview, value_text, hint, x_name, y_name, x_edit, y_edit } = labels;
     let value_text = Rc::new(value_text);
+    let description_value_text = value_text.clone();
     let description = Rc::new(hint);
     let hint = description.clone();
     let preview = view()
@@ -216,8 +233,13 @@ pub fn position_picker<C: FnOnce([i32; 2], [i32; 2]) + 'static>(
         .role(AccessibilityRole::Adjustable)
         .label(preview)
         .hint(move || hint())
-        .accessibility_description(move || description())
-        .accessibility_value(move || AccessibilityValue { text: Some(value_text(shown()).to_string().into()), ..Default::default() })
+        .when(os() == Os::Windows, |v| v.accessibility_description(move || {
+            preview_description(os(), description_value_text(shown()).as_ref(), description().as_ref()).unwrap_or_default()
+        }))
+        .accessibility_value(move || {
+            let pos = shown();
+            accessibility_value_for(bounds, pos, value_text(pos))
+        })
         .accessibility_actions(vec![
             AccessibilityActionDef { name: "increment".into(), label: None },
             AccessibilityActionDef { name: "decrement".into(), label: None },
@@ -315,6 +337,29 @@ mod tests {
     use super::*;
 
     const SCREEN: PositionBounds = PositionBounds { min_x: 0, max_x: 3840, min_y: 0, max_y: 2160 };
+
+    #[test]
+    fn accessibility_value_tracks_x_and_preserves_both_coordinates() {
+        let bounds = PositionBounds { min_x: -100, max_x: 3840, min_y: 10, max_y: 2160 };
+        let value = accessibility_value_for(bounds, [1920, 1080], "X 1920, Y 1080".into());
+        assert_eq!(value.min, Some(-100.0));
+        assert_eq!(value.max, Some(3840.0));
+        assert_eq!(value.now, Some(1920.0));
+        assert_eq!(value.text.as_deref(), Some("X 1920, Y 1080"));
+    }
+
+    #[test]
+    fn windows_preview_description_includes_both_coordinates_and_hint() {
+        let description = preview_description(Os::Windows, "X 1920, Y 1080", "Use arrow keys to move.");
+        assert_eq!(description.as_ref().map(|text| text.as_ref()), Some("X 1920, Y 1080. Use arrow keys to move."));
+    }
+
+    #[test]
+    fn other_platforms_do_not_duplicate_the_preview_hint() {
+        for os in [Os::MacOs, Os::Linux] {
+            assert!(preview_description(os, "X 1920, Y 1080", "Use arrow keys to move.").is_none());
+        }
+    }
 
     #[test]
     fn screen_geometry_is_top_left_and_clamped() {
