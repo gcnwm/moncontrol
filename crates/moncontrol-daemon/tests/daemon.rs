@@ -2112,6 +2112,71 @@ fn ipc_refusals_carry_the_change_and_starting_mode() {
 }
 
 #[test]
+fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
+    let transport = FakeTransport::single_x24();
+    {
+        let mut state = transport.state.lock().unwrap();
+        let dev = state.devices.get_mut(X24_PATH).unwrap();
+        dev.values = load_report("x24-presence-adaptive-dim-on-values.txt");
+        dev.status = load_report("x24-presence-adaptive-dim-on-status.txt");
+    }
+    let (tmp, host) = ipc_daemon("adaptivedim", &transport);
+    let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
+    let request = |id: &str, reviewed: Option<Reviewed>| Request::PlanSet {
+        path: Some(X24_PATH.into()),
+        expected_serial: None,
+        id: id.into(),
+        value: if id == "adaptive_dim" { 0 } else { 1 },
+        confirm: reviewed.is_some(),
+        reviewed: reviewed.map(Into::into),
+        apply: true,
+    };
+    let fp = match client.request(request("ai_brightness", None)) {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation {
+            effects, change: Some(change), from_mode: Some("user"), fingerprint: Some(fp), ..
+        }))) => {
+            assert_eq!(effects, vec![Effect { id: "adaptive_dim", from: 1, to: 0 }]);
+            assert_eq!(change, Change::Setting { id: "ai_brightness", from: 0, to: 1 });
+            fp
+        }
+        other => panic!("expected Adaptive Dim confirmation, got {other:?}"),
+    };
+    assert_eq!(transport.apply_calls(), 0);
+    let reviewed = Some(Reviewed { fingerprint: fp, from_mode: Some("user") });
+
+    // An unseen monitor edit invalidates the review, even though it removes the side effect.
+    transport.set_value_byte(X24_PATH, 28, b'0');
+    match client.request(request("ai_brightness", reviewed)) {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged { effects, fingerprint, .. }))) => {
+            assert!(effects.is_empty());
+            assert_ne!(fingerprint, fp);
+        }
+        other => panic!("expected PlanChanged, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+
+    // Restore the reviewed starting state: one transaction sends and verifies both bytes.
+    transport.set_value_byte(X24_PATH, 28, b'1');
+    match client.request(request("ai_brightness", reviewed)).unwrap() {
+        Response::PlanOutcome { outcome } => {
+            assert_eq!(outcome.result, PlanExecResult::Verified);
+            assert!(outcome.mismatched.is_empty());
+            assert_eq!(outcome.plan.effects, vec![Effect { id: "adaptive_dim", from: 1, to: 0 }]);
+            let offsets: Vec<_> = outcome.plan.wire_changes.iter().map(|ch| ch.offset).collect();
+            assert_eq!(offsets, vec![28, 29]);
+            let read = outcome.read.unwrap();
+            assert_eq!((read.values[28], read.values[29]), (b'0', b'1'));
+        }
+        other => panic!("expected verified plan, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 1);
+    assert!(matches!(client.request(request("adaptive_dim", None)),
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::Blocked { id: "adaptive_dim", .. })))));
+    assert_eq!(transport.apply_calls(), 1);
+    host.shutdown();
+}
+
+#[test]
 fn a_reviewed_switch_over_an_unknown_mode_is_refused() {
     let transport = FakeTransport::single_x24();
     let host = start_in_process(&transport);

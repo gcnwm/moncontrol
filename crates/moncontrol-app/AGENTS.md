@@ -20,7 +20,8 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
   CLI shares the monitor connection and pushes `DeviceUpdated` back to the UI.
 - Never bypass planners or add raw-byte writes from the UI.
 - `nsh.json` enables `singleInstance`; the bare binary also sets a stable app ID and forwards
-  IPC v4 `Activate` before starting the platform. `App()` claims endpoint ownership before any
+  IPC v5 `Activate` before starting the platform (v5 adds the `adaptive_dim` catalog and
+  `pip_source` protected-offset vocabulary). `App()` claims endpoint ownership before any
   storage access, store startup, tray or window work. A secondary exits even if activation fails;
   only non-contention IPC I/O errors permit a daemon without IPC/reminder polling.
 - Bare-binary demo launches bypass the ownership gate, use `dev.zois.moncontrol.demo` for both

@@ -333,6 +333,64 @@ fn set_mprt_requires_confirmation_with_effects() {
 }
 
 #[test]
+fn adaptive_dim_is_read_only_and_ai_brightness_names_its_effect() {
+    let backend = FakeCliBackend::single_x24();
+    {
+        let mut state = backend.state.lock().unwrap();
+        let dev = state.devices.get_mut("/fake/x24-0").unwrap();
+        dev.values = load_report("x24-presence-adaptive-dim-on-values.txt");
+        dev.status = load_report("x24-presence-adaptive-dim-on-status.txt");
+    }
+    let settings = run(&backend, &["settings", "--json"]);
+    assert_eq!(settings.code, 0);
+    let catalog = parse_single_json(&settings);
+    let dim = catalog["settings"].as_array().unwrap().iter().find(|s| s["id"] == "adaptive_dim").unwrap();
+    assert_eq!(dim["risk"], "blocked");
+    assert_eq!(dim["domain"]["kind"], "bool");
+
+    let get = run(&backend, &["get", "adaptive_dim", "--json"]);
+    assert_eq!(get.code, 0);
+    let dim = parse_single_json(&get);
+    assert_eq!(dim["setting"]["value"], 1);
+    assert_eq!(dim["setting"]["available"], true);
+    assert_eq!(dim["setting"]["writable"], false);
+    let blocked = run(&backend, &["set", "adaptive_dim", "0", "--json"]);
+    assert_eq!(blocked.code, 3);
+    assert_eq!(parse_single_json(&blocked)["error"]["refusal"]["code"], "blocked");
+
+    let unconfirmed = run(&backend, &["set", "ai_brightness", "1", "--json"]);
+    assert_eq!(unconfirmed.code, 3);
+    let json = parse_single_json(&unconfirmed);
+    assert_eq!(json["error"]["refusal"]["code"], "needs_confirmation");
+    let effects = serde_json::json!([{ "id": "adaptive_dim", "from": 1, "to": 0 }]);
+    assert_eq!(json["error"]["effects"], effects);
+    let fp = json["error"]["fingerprint"].as_str().unwrap();
+    let text = run(&backend, &["set", "ai_brightness", "1"]);
+    assert_eq!(text.code, 3);
+    assert!(text.stderr.contains("ai_brightness: 0 -> 1"), "{}", text.stderr);
+    assert!(text.stderr.contains("adaptive_dim: 1 -> 0"), "{}", text.stderr);
+    assert!(text.stderr.contains(&format!("--confirm-plan {fp} --from-mode user --apply")), "{}", text.stderr);
+
+    let preview = run(&backend, &["set", "ai_brightness", "1", "--confirm", "--json"]);
+    assert_eq!(preview.code, 0);
+    let plan = parse_single_json(&preview);
+    assert_eq!(plan["result"], "dry_run");
+    assert_eq!(plan["plan"]["effects"], effects);
+    assert_eq!(plan["fingerprint"], fp);
+    let offsets: Vec<_> = plan["plan"]["wire_changes"].as_array().unwrap().iter().map(|ch| ch["offset"].as_u64().unwrap()).collect();
+    assert_eq!(offsets, vec![28, 29]);
+    assert_eq!(backend.calls().5, 0);
+
+    let applied = run(&backend, &["set", "ai_brightness", "1", "--confirm-plan", fp, "--from-mode", "user", "--apply", "--json"]);
+    assert_eq!(applied.code, 0);
+    assert_eq!(parse_single_json(&applied)["result"], "verified");
+    assert_eq!(backend.calls().5, 1);
+    let after = run(&backend, &["get", "adaptive_dim", "--json"]);
+    assert_eq!(after.code, 0);
+    assert_eq!(parse_single_json(&after)["setting"]["value"], 0);
+}
+
+#[test]
 fn confirm_preview_prints_the_exact_rerun_command() {
     let backend = FakeCliBackend::single_x24();
     let human = run(&backend, &["set", "brightness", "69", "--confirm"]);

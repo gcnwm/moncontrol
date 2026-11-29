@@ -124,7 +124,8 @@ install anything, or touch monitor hardware.
 Packaging templates live in `packaging/`; offline tests in
 `crates/moncontrol-app/tests/packaging.rs` guard version, desktop metadata and model-rule parity.
 
-- **App ownership / IPC v4**: `Activate` / `Activated` focus the primary app without HID work.
+- **App ownership / IPC v5** (catalog/protected-offset vocabulary update: `adaptive_dim`, `pip_source`):
+  `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.
   Bare-binary demo launches use `dev.zois.moncontrol.demo` storage and disable Linux/Windows

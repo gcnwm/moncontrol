@@ -378,6 +378,7 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("kvm_upstream", "KVM 上行"),
     ("pbp", "画面并排"),
     ("presence_sensing", "人体感应"),
+    ("adaptive_dim", "自适应调暗"),
     ("mode", "显示器模式"),
 ];
 
@@ -501,6 +502,7 @@ const NOTES: &[(&str, &str, &str)] = &[
     ("type_c_pd_charge", "关闭会切断对所连笔记本电脑的 USB-C 供电。", "Turning it off cuts USB-C power to a connected laptop."),
     ("pbp", "在测试设备上开启 PBP 导致画面错乱。", "Turning on PBP garbled the picture on the test unit."),
     ("presence_sensing", "离开时可能会关闭屏幕或锁定电脑。", "It can blank the screen or lock your computer when you leave."),
+    ("adaptive_dim", "将 AI 亮度设为“自动”或“自定义”时会关闭此项。", "Turning AI Brightness to Auto or Custom switches this off."),
     ("kvm_upstream", "共享 USB Type B 上行接口的输入源。", "The inputs that share the USB Type B upstream port."),
 ];
 
@@ -646,6 +648,8 @@ mod tests {
         assert_eq!(setting_note("corner_uniformity", Lang::En), None, "developer notes stay out of the UI");
         assert_eq!(setting_label("alarm_clock", Lang::En), "Timer", "the OSD's name wins");
         assert_eq!(setting_label("presence_sensing", Lang::En), "AI Care Sensor");
+        assert_eq!(setting_label("adaptive_dim", Lang::En), "Adaptive Dim");
+        assert_eq!(setting_label("adaptive_dim", Lang::Zh), "自适应调暗");
         assert_eq!(mode_label("black_white", Lang::En), "Black-White");
         assert_eq!(mode_label("hdr", Lang::En), "sRGB", "mode 8 is the OSD's sRGB");
         assert_eq!(setting_label("mprt", Lang::Zh), "SLMB", "the OSD's name for the anti-blur switch");

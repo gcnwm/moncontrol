@@ -4262,6 +4262,69 @@ fn a_setting_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Re
 }
 
 #[test]
+fn adaptive_dim_is_read_only_and_its_side_effect_is_reviewed_in_both_languages() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    for (lang, on, off, auto, apply, body, requested, reason) in [
+        ("en", "On", "Off", "Auto", "Apply", "AI Brightness: Off → Auto\nAdaptive Dim: On → Off", "AI Brightness: Off → Auto", "Change this on the monitor."),
+        ("zh", "开", "关", "自动", "应用", "AI 亮度: 关 → 自动\n自适应调暗: 开 → 关", "AI 亮度: 关 → 自动", "请在显示器上更改。"),
+    ] {
+        *backend.state.lock().unwrap() = (
+            report("x24-presence-adaptive-dim-on-values.txt"),
+            report("x24-presence-adaptive-dim-on-status.txt"),
+        );
+        let storage = MemoryStorage::new([("prefs_v1".to_owned(), serde_json::json!({ "language": lang }).to_string())]);
+        let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+        app.press("id:nav-ai")?;
+        app.wait_for(&format!("id:presence_sensing >> text:{on}"))?;
+        app.wait_for(&format!("id:adaptive_dim >> text:{on}"))?;
+        app.wait_for(&format!("id:adaptive_dim >> text:/^{reason}/"))?;
+        assert_eq!(app.screen().count("id:adaptive_dim >> role:switch")?, 0, "no writable control");
+        app.answer_dialogs_myself();
+        app.press(&format!("id:ai_brightness >> text:{auto}"))?;
+        app.wait_until("Adaptive Dim confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
+        assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some(body));
+
+        let writes = backend.write_count();
+        backend.set_raw_value_byte(28, b'0');
+        app.answer_dialog(DialogAnswer::Press(apply.into()))?;
+        app.wait_until("stale review asks again without the effect", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+        assert_eq!(backend.write_count(), writes);
+        assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some(requested));
+
+        // Turning it back on also needs a new review; neither stale fingerprint may send.
+        backend.set_raw_value_byte(28, b'1');
+        app.answer_dialog(DialogAnswer::Press(apply.into()))?;
+        app.wait_until("Adaptive Dim effect reviewed again", Duration::from_secs(3), |s| s.dialogs().len() == 3)?;
+        assert_eq!(backend.write_count(), writes);
+        assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some(body));
+        app.answer_dialog(DialogAnswer::Press(apply.into()))?;
+        app.wait_until("one reviewed write", Duration::from_secs(5), |_| backend.write_count() == writes + 1)?;
+        app.wait_for(&format!("id:adaptive_dim >> text:{off}"))?;
+        assert_eq!(backend.write_count(), writes + 1);
+        assert_eq!(backend.written_offsets().last(), Some(&vec![28, 29]));
+        assert_eq!(backend.state.lock().unwrap().0[28], b'0');
+    }
+    Ok(())
+}
+
+#[test]
+fn adaptive_dim_is_hidden_with_ai_care_off_and_omitted_from_quick_controls() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    assert_eq!(backend.state.lock().unwrap().0[22], b'0');
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-ai")?;
+    app.wait_for("id:presence_sensing >> text:Off")?;
+    assert_eq!(app.screen().count("id:adaptive_dim")?, 0);
+    app.press("id:nav-preferences")?;
+    app.wait_for("text:Quick controls")?;
+    app.wait_for("role:switch[AI Brightness]")?;
+    assert_eq!(app.screen().count("text:Adaptive Dim")?, 0);
+    assert_eq!(app.screen().count("role:switch[Adaptive Dim]")?, 0);
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+#[test]
 fn every_confirmation_dialog_names_the_requested_change() -> Result<(), String> {
     use moncontrol_app::store::ModeSync;
     let (_guard, backend) = acquire_backend();

@@ -26,7 +26,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 |---|---|---|
 | Overview / 概览 | MSI OLED Care | Panel: usage, Clean screen (time since, last date), protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
 | *Monitor / 显示器* (section title) | | |
-| AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, Position: a draggable screen preview with precision X/Y entries), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器"), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
+| AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, Position: a draggable screen preview with precision X/Y entries), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器", + adaptive_dim read-only), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
 | Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr (+ hdr_brightness, only while HDR is on), dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
 | Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
 | Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
@@ -211,7 +211,7 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 | Not connected | Empty state + Retry |
 | Held by Gaming Intelligence | Error line at the bottom of the panel |
 | HDR on | No banner; writes work except `ModelId::refused_in_hdr` rows (★ items and the picture settings GI's HDR path never sends), which are disabled with "Not available while HDR is on."; HDR brightness appears under DisplayHDR on the Gaming page and is writable (also under EOTF Boost); the four modes stay disabled; the PIP/PBP page explains the whole menu is off |
-| Child of a switch disclosure (`osd::DISCLOSURES`: AI Crosshair's settings, Static Screen Detection's, each detection's level, Auto DIM's) | **Hidden** while the switch is off (the region closes), shown one level in while it is on: never greyed |
+| Child of a switch disclosure (`osd::DISCLOSURES`: AI Crosshair's settings, AI Care Sensor's Adaptive Dim, Static Screen Detection's, each detection's level, Auto DIM's) | **Hidden** while the switch is off (the region closes), shown one level in while it is on: never greyed; Adaptive Dim remains read-only |
 | Protocol parent gate closed (`ModelId::parent_gates`, `available == false`) on a row outside a disclosure | Row stays visible and disabled; description becomes "Turn on {parent} to change this." |
 | Setting the current picture mode leaves out (`osd::hidden_in_mode`: FPS → Saturation; Black-White → Saturation, six-axis; sRGB / Adobe RGB / Display P3 → Contrast, Low Blue Light, Saturation, six-axis; AI Light Sensor on → Contrast, Color Temperature (+ RGB), Low Blue Light) | **Hidden** on the Modes page only; elsewhere the usual availability (greyed with the reason) |
 | Child of an HDR disclosure (`osd::HDR_DISCLOSURES`: HDR Brightness under DisplayHDR) | **Hidden** while HDR is off (the region closes), shown one level in while HDR is on; the parent row stays, greyed in SDR |
@@ -323,7 +323,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | Main | Edit durations dialog | Rises 10pt from 0.97 while the scrim fades, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
 | Main | Mode switching (tab pressed) | The switch's native confirmation; an overlay spinner before the strip fades in after 150 ms, `FAST`; the selection block slides to the new mode once the monitor reports it, `BASE` ease-in-out | Spinner static; block jumps |
 | Main | Modes page: a mode's hidden settings leave / return as the mode changes | Rows come and go with the read (no motion: they change with the whole page's data) | Same |
-| Overview / AI Navigator | Switch disclosure children appear / leave | `Collapsible` reveal (see All) | Instant |
+| Overview / AI Navigator | Switch disclosure children appear / leave (including AI Care Sensor's read-only Adaptive Dim) | `Collapsible` reveal (see All) | Instant |
 | Main | Import / backup / restore preview list | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
 | Panel | Panel content appears | Fades in rising 4pt, `SLOW` ease-out | Appears at once |
 | Panel | HDR badge appears / leaves | Fades in, scale 0.9→1, `BASE`; leaves `FAST` | Instant |

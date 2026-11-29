@@ -12,10 +12,13 @@ fn research() -> PathBuf {
 
 fn report(name: &str) -> Payload {
     let text = std::fs::read_to_string(research().join("snapshots").join(name)).unwrap();
-    let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
-    let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
-    assert_eq!(bytes.len(), 257);
-    bytes[1..].try_into().unwrap()
+    parse_report(&text).expect("257-byte RX report")
+}
+
+fn parse_report(text: &str) -> Option<Payload> {
+    let rx = text.lines().rfind(|l| l.starts_with("RX="))?;
+    let bytes = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16)).collect::<Result<Vec<_>, _>>().ok()?;
+    (bytes.len() == 257).then(|| bytes[1..].try_into().unwrap())
 }
 
 fn pair(base: &str) -> (Payload, Payload) {
@@ -49,7 +52,7 @@ fn candidates(d: &Domain) -> Vec<i32> {
 #[test]
 fn every_planned_write_never_touches_protected_bytes() {
     let mut planned = 0;
-    for base in ["x24-presence-all-restored", "x24-pip-on", "x24-dsc-on", "x24-ai-light-sensor-on", "x24-screen-size-1610"] {
+    for base in ["x24-presence-all-restored", "x24-presence-adaptive-dim-on", "x24-pip-on", "x24-dsc-on", "x24-ai-light-sensor-on", "x24-screen-size-1610"] {
         let (v, s) = pair(base);
         for st in SETTINGS.iter().filter(|s| s.risk != Risk::Blocked) {
             for val in candidates(&st.domain) {
@@ -110,7 +113,7 @@ fn brightness_write_matches_known_device_behaviour() {
 #[test]
 fn blocked_and_invalid_requests_are_refused() {
     let (v, s) = pair("x24-presence-all-restored");
-    for id in ["input_source", "type_c_pd_charge", "kvm_upstream", "pbp", "presence_sensing", "mode"] {
+    for id in ["input_source", "type_c_pd_charge", "kvm_upstream", "pbp", "presence_sensing", "adaptive_dim", "mode"] {
         assert!(matches!(plan_set(&v, &s, SDR, id, 1, true), Err(Refusal::Blocked { .. })), "{id}");
     }
     assert!(matches!(plan_set(&v, &s, SDR, "nope", 1, true), Err(Refusal::UnknownSetting { .. })));
@@ -171,6 +174,213 @@ fn snapshot_exposes_ui_values() {
 fn imported_profiles() -> Vec<moncontrol_protocol::profiles::ModeProfile> {
     let text = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
     moncontrol_protocol::profiles::import_gi_export(&text).unwrap().into_iter().map(|i| i.profile).collect()
+}
+
+#[test]
+fn every_non_reserved_payload_offset_is_catalogued_or_protected() {
+    use moncontrol_protocol::models::mpg322ur_x24::{
+        codec::{build_values, VALUES_CR},
+        fields::{Cmd, CMD_FIELDS},
+        settings::{wire_span, TARGETS},
+        Mode, Profile,
+    };
+
+    let mut p = Profile::new(Mode::User);
+    for i in 0..CMD_FIELDS.len() {
+        p.set_enabled(Cmd(i as u16), true);
+    }
+    let payload = build_values(&p).unwrap();
+    for (offset, byte) in payload.iter().enumerate().take(VALUES_CR).skip(6) {
+        if *byte != 0xFF && !(9..=11).contains(&offset) {
+            assert!(
+                TARGETS.iter().any(|&t| wire_span(t).contains(&offset))
+                    || PROTECTED_OFFSETS.iter().any(|&(o, _)| o == offset),
+                "uncatalogued and unprotected payload offset {offset}"
+            );
+        }
+    }
+    for (st, &target) in SETTINGS.iter().zip(TARGETS).filter(|(st, _)| st.risk != Risk::Blocked) {
+        for &(offset, name) in PROTECTED_OFFSETS {
+            assert!(!wire_span(target).contains(&offset), "writable {} overlaps protected {name} at {offset}", st.id);
+        }
+    }
+}
+
+#[test]
+fn every_changed_byte_is_requested_setting_or_named_effect() {
+    use moncontrol_protocol::model::ModelId;
+    use moncontrol_protocol::models::mpg322ur_x24::{load_state, plan::{hdr_from_status, MODE_OFFSET}};
+    use moncontrol_protocol::plan::Effect;
+    const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+
+    // Like the named fixtures above, these require the offline research fixture bundle.
+    // Discover paired long reports only; short/malformed captures aren't planner inputs.
+    let dir = research().join("snapshots");
+    let mut states = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("research snapshots").map(Result::unwrap) {
+        let name = entry.file_name();
+        let Some(base) = name.to_str().and_then(|n| n.strip_suffix("-values.txt")) else { continue };
+        let status = dir.join(format!("{base}-status.txt"));
+        if !status.is_file() {
+            continue;
+        }
+        let v = parse_report(&std::fs::read_to_string(entry.path()).unwrap());
+        let s = parse_report(&std::fs::read_to_string(status).unwrap());
+        if let (Some(v), Some(s)) = (v, s) && load_state(&v, &s).is_ok() {
+            states.push((base.to_owned(), v, s));
+        }
+    }
+    states.sort_by(|a, b| a.0.cmp(&b.0));
+    let (mut clamped, s) = pair("x24-presence-all-restored");
+    clamped[45] = 0x6c;
+    states.push(("clamped timer".into(), clamped, s));
+    let (mut v, mut s) = pair("x24-presence-all-restored");
+    v[29] = b'2';
+    v[72] = 0x30 + 70;
+    s[53] = b'0';
+    states.push(("re-enabled brightness".into(), v, s));
+
+    let mut planned = 0;
+    let mut adaptive_dim_effect = false;
+    for (base, v, s) in &states {
+        let ctx = Context { hdr_active: hdr_from_status(s) };
+        for st in SETTINGS.iter().filter(|st| st.risk != Risk::Blocked) {
+            for val in candidates(&st.domain) {
+                let Ok(plan) = plan_set(v, s, ctx, st.id, val, true) else { continue };
+                planned += 1;
+                adaptive_dim_effect |= plan.effects.contains(&Effect { id: "adaptive_dim", from: 1, to: 0 });
+                for ch in &plan.wire_changes {
+                    if span_of(st.id).contains(&ch.offset) {
+                        continue;
+                    }
+                    assert!(
+                        plan.effects.iter().any(|e| span_of(e.id).contains(&ch.offset)),
+                        "{base} {}={val}: unnamed byte {ch:?}, effects {:?}", st.id, plan.effects
+                    );
+                    match plan_set(v, s, ctx, st.id, val, false) {
+                        Err(Refusal::NeedsConfirmation { effects, .. }) => assert!(
+                            effects.iter().any(|e| span_of(e.id).contains(&ch.offset)),
+                            "{base} {}={val}: unconfirmed effects omit {ch:?}", st.id
+                        ),
+                        other => panic!("{base} {}={val}: unconfirmed side effect: {other:?}", st.id),
+                    }
+                }
+                assert!(verify(&plan, &plan.expected_values).is_empty(), "{base} {}={val}", st.id);
+            }
+        }
+    }
+    assert!(planned > 1_000, "only {planned} plans across {} fixtures", states.len());
+    assert!(adaptive_dim_effect, "no Adaptive Dim effect exercised");
+
+    let mut switch_states: Vec<_> = [
+        "x24-presence-adaptive-dim-on", "x24-presence-all-restored", "x24-hdr-on",
+        "x24-ai-light-sensor-on", "x24-pip-on", "x24-dsc-on",
+    ].map(|base| {
+        let (v, s) = pair(base);
+        (base, v, s)
+    }).into();
+    let (mut v, s) = pair("x24-presence-adaptive-dim-on");
+    v[29] = b'1';
+    switch_states.push(("Adaptive Dim and AI Brightness both on", v, s));
+    let profiles = imported_profiles();
+    let mut switched = 0;
+    for (base, v, s) in switch_states {
+        let ctx = Context { hdr_active: hdr_from_status(&s) };
+        for target in &profiles {
+            match MODEL.plan_switch_mode(&v, &s, ctx, target, true) {
+                Ok(plan) => {
+                    switched += 1;
+                    for ch in &plan.wire_changes {
+                        assert!(
+                            ch.offset == MODE_OFFSET || plan.effects.iter().any(|e| span_of(e.id).contains(&ch.offset)),
+                            "{base} -> {}: unnamed byte {ch:?}, effects {:?}", target.mode, plan.effects
+                        );
+                    }
+                    assert!(verify(&plan, &plan.expected_values).is_empty());
+                }
+                Err(Refusal::ModeUnavailable { .. } | Refusal::ModeNotAvailableInHdr { .. }
+                    | Refusal::PreliminaryWriteRequired | Refusal::ProtectedFieldTouched { .. }) => {}
+                Err(e) => panic!("{base} -> {}: {e}", target.mode),
+            }
+        }
+    }
+    assert!(switched > 20, "only {switched} switches");
+    println!("{planned} setting plans across {} states; {switched} mode switches", states.len());
+}
+
+#[test]
+fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
+    use moncontrol_protocol::model::ModelId;
+    use moncontrol_protocol::plan::{Change, Confirmation, Effect, Reviewed};
+    const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
+    let (v, s) = pair("x24-presence-adaptive-dim-on");
+    let snap = snapshot(&v, &s).unwrap();
+    let dim = snap.iter().find(|st| st.id == "adaptive_dim").unwrap();
+    assert_eq!(dim.value, 1);
+    assert!(dim.available && !dim.writable);
+    assert_eq!(dim.risk, Risk::Blocked);
+    for value in [0, 1] {
+        assert!(matches!(plan_set(&v, &s, SDR, "adaptive_dim", value, true),
+            Err(Refusal::Blocked { id: "adaptive_dim", .. })));
+    }
+    let expected_effects = vec![Effect { id: "adaptive_dim", from: 1, to: 0 }];
+    for value in [1, 2] {
+        // The low-level planner carries the effects; plan_set_with enriches the refusal with
+        // the requested change, starting mode and review fingerprint at the model boundary.
+        assert!(matches!(plan_set(&v, &s, SDR, "ai_brightness", value, false),
+            Err(Refusal::NeedsConfirmation { effects, .. }) if effects == expected_effects));
+        let change = Change::Setting { id: "ai_brightness", from: 0, to: value };
+        let fp = match MODEL.plan_set_with(&v, &s, SDR, "ai_brightness", value, Confirmation::None) {
+            Err(Refusal::NeedsConfirmation { id: "ai_brightness", effects, change: Some(got), from_mode: Some("user"), fingerprint: Some(fp) }) => {
+                assert_eq!(effects, expected_effects);
+                assert_eq!(got, change);
+                fp
+            }
+            other => panic!("{other:?}"),
+        };
+        let reviewed = Confirmation::Reviewed(Reviewed { fingerprint: fp, from_mode: Some("user") });
+        let plan = MODEL.plan_set_with(&v, &s, SDR, "ai_brightness", value, reviewed).unwrap();
+        assert_eq!(plan.effects, expected_effects);
+        let changes: Vec<_> = plan.wire_changes.iter().map(|ch| (ch.offset, ch.from, ch.to)).collect();
+        assert_eq!(changes, vec![(28, b'1', b'0'), (29, b'0', b'0' + value as u8)]);
+        assert!(verify(&plan, &plan.expected_values).is_empty());
+        assert_eq!(verify(&plan, &v), vec![28, 29]);
+        let mut changed = v;
+        changed[28] = b'0';
+        match MODEL.plan_set_with(&changed, &s, SDR, "ai_brightness", value, reviewed) {
+            Err(Refusal::PlanChanged { effects, fingerprint, change: got, from_mode: "user", .. }) => {
+                assert!(effects.is_empty());
+                assert_ne!(fingerprint, fp);
+                assert_eq!(got, change);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
+    let switch = MODEL.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    assert_eq!(switch.payload[28], b'1');
+    assert!(untouched(&switch, "adaptive_dim"));
+
+    let (mut v, s) = pair("x24-presence-all-restored");
+    v[28] = b'1'; // Stale cached value while the status disables Adaptive Dim.
+    assert_eq!(s[19], b'0');
+    let plan = plan_set(&v, &s, SDR, "ai_brightness", 1, true).unwrap();
+    assert_eq!(plan.payload[28], 0xFF);
+    assert!(untouched(&plan, "adaptive_dim"));
+
+    v[28] = b'0';
+    v[93] = 0;
+    let mut refused = 0;
+    for st in SETTINGS.iter().filter(|st| st.risk != Risk::Blocked) {
+        for value in candidates(&st.domain) {
+            match plan_set(&v, &s, SDR, st.id, value, true) {
+                Err(Refusal::ProtectedFieldTouched { offset: 93, name: "pip_source" }) => refused += 1,
+                Err(Refusal::NotAvailable { .. } | Refusal::PreliminaryWriteRequired) => {}
+                other => panic!("{}={value} bypassed pip_source protection: {other:?}", st.id),
+            }
+        }
+    }
+    assert!(refused > 100, "only {refused} protected writes exercised");
 }
 
 #[test]
