@@ -28,7 +28,9 @@ pub const MODE_OFFSET: usize = 71;
 /// Payload offsets that must never change as a side effect of a high-level write.
 /// (Input source, Type-C power delivery, KVM routing, PBP, presence sensing & its timers,
 /// picture mode, hotkey bindings, OSD rotate.) Only [`plan_switch_mode`] may change
-/// [`MODE_OFFSET`].
+/// [`MODE_OFFSET`]. Offset 28 (`adaptive_dim`) is intentionally omitted so `ai_brightness`
+/// Auto/Custom can clear it. It is catalogued as [`Risk::Blocked`] in [`SETTINGS`], so any
+/// change is listed as an [`Effect`] and requires confirmation.
 pub const PROTECTED_OFFSETS: &[(usize, &str)] = &[
     (22, "presence_sensing"),
     (23, "presence_mode"),
@@ -41,6 +43,7 @@ pub const PROTECTED_OFFSETS: &[(usize, &str)] = &[
     (MODE_OFFSET, "picture_mode"),
     (89, "input_source"),
     (90, "type_c_pd_charge"),
+    (93, "pip_source"),
     (105, "pip_display_switch"),
     (106, "pip_audio_switch"),
     (107, "pbp"),
@@ -135,6 +138,11 @@ fn review(values: &Payload, payload: &Payload, allow_mode_byte: bool) -> Result<
         }
         if let Some((_, name)) = PROTECTED_OFFSETS.iter().find(|(o, _)| *o == ch.offset) {
             return Err(Refusal::ProtectedFieldTouched { offset: ch.offset, name });
+        }
+        if !TARGETS.iter().any(|&t| settings::wire_span(t).contains(&ch.offset)) {
+            return Err(Refusal::Codec {
+                message: format!("uncatalogued payload offset {} would change", ch.offset),
+            });
         }
     }
     Ok(wire_changes)
@@ -482,4 +490,27 @@ pub fn hdr_from_status(status: &Payload) -> Option<bool> {
     };
     let (display_hdr, hdr_brightness) = (known(status[26])?, known(status[115])?);
     Some(display_hdr || hdr_brightness)
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn uncatalogued_changes_are_refused_and_only_switches_may_change_the_mode() {
+        let values = [0; codec::PAYLOAD_LEN];
+        let mut payload = values;
+        payload[39] = 1; // Reserved, not covered by any catalog entry.
+        for allow_mode_byte in [false, true] {
+            assert_eq!(review(&values, &payload, allow_mode_byte).unwrap_err(),
+                Refusal::Codec { message: "uncatalogued payload offset 39 would change".into() });
+        }
+        payload[39] = 0;
+        payload[MODE_OFFSET] = 1;
+        assert_eq!(review(&values, &payload, false).unwrap_err(),
+            Refusal::ProtectedFieldTouched { offset: MODE_OFFSET, name: "picture_mode" });
+        let changes = review(&values, &payload, true).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].offset, MODE_OFFSET);
+    }
 }

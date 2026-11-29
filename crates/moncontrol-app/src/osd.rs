@@ -58,7 +58,7 @@ pub const GROUPS: &[Group] = &[
         &["crosshair", "crosshair_icon", "crosshair_color_mode", "crosshair_r", "crosshair_g", "crosshair_b", "crosshair_size", "crosshair_x", "crosshair_y"],
         None,
     ),
-    g(AiNavigator, None, &["ai_vision", "presence_sensing"], None),
+    g(AiNavigator, None, &["ai_vision", "presence_sensing", "adaptive_dim"], None),
     g(AiNavigator, Some(Key::GroupAiBrightness), &["ai_brightness", "ai_brightness_custom", "ai_light_sensor"], None),
     // ---- Gaming Features ----
     // The OSD's "SLMB" is the catalog's `mprt` (offset 34, GI's `ImageAntiBlur`/"MPRT"): the
@@ -191,6 +191,7 @@ pub fn indented(id: &str) -> bool {
 /// them while their parent is off; DESIGN.md, "States"). The children follow their parent in its
 /// card, in this order; the parent's card holds them all.
 pub const DISCLOSURES: &[(&str, &[&str])] = &[
+    ("presence_sensing", &["adaptive_dim"]),
     ("crosshair", &["crosshair_icon", "crosshair_color_mode", "crosshair_r", "crosshair_g", "crosshair_b", "crosshair_size", "crosshair_x", "crosshair_y"]),
     ("static_screen_detection", &["static_screen_start", "static_screen_required", "static_screen_level"]),
     ("multi_logo_detection", &["multi_logo_level"]),

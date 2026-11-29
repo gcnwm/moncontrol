@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Current local IPC wire protocol version.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -650,7 +650,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 4);
+        assert_eq!(decoded.protocol_version, 5);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {
@@ -723,6 +723,18 @@ mod tests {
 
         let refusals = vec![
             Refusal::UnknownSetting { id: "nope".into() },
+            Refusal::Blocked {
+                id: "adaptive_dim",
+                reason: model.catalog().iter().find(|s| s.id == "adaptive_dim").unwrap().notes,
+            },
+            Refusal::NeedsConfirmation {
+                id: "ai_brightness",
+                effects: vec![Effect { id: "adaptive_dim", from: 1, to: 0 }],
+                change: Some(Change::Setting { id: "ai_brightness", from: 0, to: 1 }),
+                from_mode: Some("user"),
+                fingerprint: Some(PlanFingerprint(0xab)),
+            },
+            Refusal::ProtectedFieldTouched { offset: 93, name: "pip_source" },
             Refusal::Blocked {
                 id: blocked.id,
                 reason: blocked.notes,

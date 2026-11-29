@@ -82,7 +82,7 @@ const INTERLOCKS: &[(&str, &[&str])] = &[
     ("pip", &["adaptive_sync", "optix_scope", "screen_size", "dsc", "hdmi_cec", "display_hdr", "ai_vision"]),
     ("dsc", &["pip", "screen_size", "hdmi_cec", "display_hdr"]),
     ("screen_size", &["pip", "adaptive_sync", "optix_scope", "dsc", "hdmi_cec"]),
-    ("ai_brightness", &["brightness"]),
+    ("ai_brightness", &["brightness", "adaptive_dim"]),
     ("ai_light_sensor", &["contrast", "color_temperature", "low_blue_light"]),
 ];
 

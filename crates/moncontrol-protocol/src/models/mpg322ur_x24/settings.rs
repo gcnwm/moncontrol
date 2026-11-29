@@ -179,6 +179,10 @@ table! {
     s!("pbp", "PBP", "blocked", C(PIPPBP_PBPSWITCH), ON_OFF, Blocked, UiDomain, 0, "Enabling PBP garbled the screen on this unit."),
     s!("presence_sensing", "Presence Sensing", "blocked", C(GAMING_AICARE_SENSOR), ON_OFF, Blocked, AllValuesObserved, 0,
         "Blanks/locks the screen when the user is not detected; Lock on Leave can lock the PC session."),
+    // Both 0 (x24-presence-monitor) and 1 (x24-presence-adaptive-dim-on) observed via GI UI;
+    // left out of PROTECTED_OFFSETS so ai_brightness Auto/Custom can clear offset 28.
+    s!("adaptive_dim", "Adaptive Dim", "blocked", C(GAMING_AICARE_SENSOR_ADAPTIVE_DIM), ON_OFF, Blocked, AllValuesObserved, 0,
+        "Part of Presence Sensing (AI Care Sensor); read-only here, except AI Brightness Auto/Custom turns it off."),
     s!("mode", "Picture Mode", "blocked", C(CUR_MODE),
         Domain::Enum { options: &[(0, "ECO"), (1, "User"), (2, "Premium Color"), (3, "FPS"), (4, "Racing"), (5, "RTS"), (6, "RPG"), (7, "Black White"), (8, "HDR"), (9, "AdobeRGB"), (10, "DisplayP3")] },
         Blocked, UiDomain, 0, "Single-byte writes are refused; switch with ModelId::plan_switch_mode and a stored profile."),
@@ -295,6 +299,7 @@ pub fn wire_span(t: Target) -> Range<usize> {
         Target::Num(GAMING_SCREEN_ASSISTANCE_PY) => 17..21,
         Target::Cmd(GAMING_AI_VISION) => 21..22,
         Target::Cmd(GAMING_AICARE_SENSOR) => 22..23,
+        Target::Cmd(GAMING_AICARE_SENSOR_ADAPTIVE_DIM) => 28..29,
         Target::Cmd(GAMING_AIBRIGHTNESS) => 29..30,
         Target::Cmd(GAMING_AIBRIGHTNESS_CUSTOM) => 30..31,
         Target::Cmd(GAMING_AILIGHT_SENSOR) => 31..32,
