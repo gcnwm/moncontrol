@@ -184,6 +184,8 @@ fn rows_for(model: ModelId, id: &'static str, level: Option<u8>) -> Vec<ui::Form
         None => page_row(id),
     };
     match id {
+        "crosshair_x" => crate::controls::crosshair_position_row(["crosshair_x", "crosshair_y"], level.unwrap_or(0)).into_iter().collect(),
+        "crosshair_y" => Vec::new(),
         // The crosshair's custom color: one color field for the three channels.
         "crosshair_r" => crate::controls::custom_color_row(["crosshair_r", "crosshair_g", "crosshair_b"], "crosshair_color_mode", 1, level.unwrap_or(0))
             .into_iter()

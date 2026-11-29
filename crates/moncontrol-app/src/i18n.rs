@@ -93,6 +93,10 @@ keys! {
     ColorHue => "色相", "Hue";
     Done => "完成", "Done";
     CustomColor => "自定义颜色", "Custom color";
+    CrosshairPosition => "位置", "Position";
+    CrosshairPositionLabel => "准星位置预览", "Crosshair position preview";
+    CrosshairPositionValue => "X {x}，Y {y}", "X {x}, Y {y}";
+    CrosshairPositionHint => "拖动以定位，松开后应用。方向键微调 1 像素；Shift 加方向键或 PageUp / PageDown 微调 100 像素。Escape 取消拖动。", "Drag to position; release to apply. Arrow keys move 1 pixel; Shift+Arrow or PageUp / PageDown move 100 pixels. Escape cancels a drag.";
     MoreProfileActions => "更多配置操作", "More profile actions";
     TotalUse => "总用时", "Total use";
     RecordedByApp => "本应用记录", "Recorded by this app";

@@ -223,6 +223,73 @@ fn edit_aim(id: &str) -> Option<(DeviceTarget, Option<&'static str>)> {
     Some((r.target(), mode))
 }
 
+/// The crosshair's two catalogued coordinates as one screen-space draft and precision bar.
+pub fn crosshair_position_row(ids: [&'static str; 2], level: u8) -> Option<ui::FormItem> {
+    use ui::position_picker::{position_picker, PositionBounds, PositionLabels, ReticleAppearance};
+    let Domain::Position { max: max_x } = domain_of(ids[0])? else { return None };
+    let Domain::Position { max: max_y } = domain_of(ids[1])? else { return None };
+    let s = store();
+    let off = move || ids.iter().any(|id| availability(id) != Availability::Writable);
+    let value = move || [s.shown_value(ids[0]).unwrap_or(0), s.shown_value(ids[1]).unwrap_or(0)];
+    let picker = position_picker(
+        PositionBounds { min_x: 0, max_x, min_y: 0, max_y },
+        value,
+        ReticleAppearance {
+            icon: Box::new(move || IconName::Crosshair(s.shown_value("crosshair_icon").unwrap_or(0).clamp(0, 7) as u8)),
+            size: Box::new(move || s.shown_value("crosshair_size").unwrap_or(1)),
+            rgb: Box::new(move || {
+                (s.shown_value("crosshair_color_mode") == Some(1)).then(|| [
+                    s.shown_value("crosshair_r").unwrap_or(255),
+                    s.shown_value("crosshair_g").unwrap_or(255),
+                    s.shown_value("crosshair_b").unwrap_or(255),
+                ])
+            }),
+        },
+        PositionLabels {
+            preview: ui::txt(|| t(Key::CrosshairPositionLabel).into()),
+            value_text: Box::new(|[x, y]| tf(Key::CrosshairPositionValue, &[("x", &x.to_string()), ("y", &y.to_string())]).into()),
+            hint: ui::txt(|| t(Key::CrosshairPositionHint).into()),
+            x_name: ui::txt(move || label(ids[0]).into()),
+            y_name: ui::txt(move || label(ids[1]).into()),
+            x_edit: Box::new(move |v| tf(Key::EditValue, &[("name", &label(ids[0])), ("value", &v.to_string())]).into()),
+            y_edit: Box::new(move |v| tf(Key::EditValue, &[("name", &label(ids[1])), ("value", &v.to_string())]).into()),
+        },
+        off,
+        move |axis| s.row_writing(ids[axis]),
+        communicating,
+        move || {
+            let opened = ids.map(edit_aim);
+            move |from, to| {
+                if ids.map(edit_aim) != opened {
+                    ui::toast(ui::Tone::Info, t(Key::WriteTargetChanged));
+                    return;
+                }
+                s.set_position(ids, from, to);
+            }
+        },
+    );
+    let error = move || ids.iter().find_map(|id| s.row_error(id));
+    let reason = description(ids[0], false);
+    let row = view()
+        .test_id("crosshair-position")
+        .flex_row().items_center().gap(px(ui::tokens::S3))
+        .py(px(ui::tokens::S2)).pl(px(f32::from(level) * ui::tokens::INDENT))
+        .child(view().flex_1().min_w(px(0.0)).gap(px(ui::tokens::S2))
+            .child(text(move || t(Key::CrosshairPosition)).text_size(ui::tokens::body_size()))
+            .child(when(move || error().is_none() && !reason().is_empty(), move || {
+                text(description(ids[0], false)).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)
+            }))
+            .child(when(move || error().is_some(), move || {
+                ui::motion::glide();
+                let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
+                view().role(AccessibilityRole::Alert).bind_motion(&enter)
+                    .child(text(move || error().unwrap_or_default()).text_size(ui::tokens::caption_size()).text_color(ui::tokens::danger))
+            }))
+            .child(picker.coordinates))
+        .child(picker.preview);
+    Some(ui::FormItem::Row(row.into_element()))
+}
+
 /// The names of the crosshair's eight icons (`crosshair_icon` 0…7), after the OSD's pictures.
 fn crosshair_name(i: i32, lang: Lang) -> String {
     let (zh, en) = match i {
