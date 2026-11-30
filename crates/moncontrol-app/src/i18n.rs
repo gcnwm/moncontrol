@@ -47,7 +47,6 @@ macro_rules! keys {
 }
 
 keys! {
-    AppName => "MonControl", "MonControl";
     NotConnected => "未连接显示器", "No monitor connected";
     NotFound => "未检测到支持的显示器", "No supported monitor found";
     Retry => "重试", "Retry";
@@ -73,11 +72,11 @@ keys! {
     OpenApp => "打开主程序", "Open MonControl";
     Quit => "退出", "Quit";
     SinceCleanTip => "自上次屏幕清洁后的使用时间", "Use since the last screen cleaning";
-    NeedsImport => "导入 GI 配置后可用", "Import a GI profile to enable";
     ModeDisabled => "显示器当前不提供该模式", "The monitor doesn't offer this mode now";
     CleanTitle => "开始屏幕清洁？", "Start screen cleaning?";
     CleanBody => "屏幕会黑屏几分钟，完成后自动恢复。期间请勿关闭显示器电源。", "The screen goes dark for a few minutes and comes back by itself. Keep the monitor powered on.";
     CleanStart => "开始清洁", "Start cleaning";
+    ConfirmClean => "确认", "Confirm";
     Cancel => "取消", "Cancel";
     Apply => "应用", "Apply";
     ApplyDontAskAgain => "应用且不再询问", "Apply & don't ask again";
@@ -106,12 +105,10 @@ keys! {
     SinceClean => "距上次清洁", "Since last cleaning";
     LastClean => "上次清洁", "Last cleaning";
     NoRecord => "尚无记录", "No record yet";
-    PanelCare => "护理状态", "Panel care";
     SixAxis => "六轴颜色", "Six-axis color";
     Imported => "导入", "Imported";
     FromMonitor => "从显示器读取", "Read from monitor";
     CurrentMode => "当前", "Current";
-    Switch => "切换", "Switch";
     ImportGi => "导入 Gaming Intelligence 配置…", "Import Gaming Intelligence profiles…";
     ImportOtherModel => "该配置属于 {name}，与当前显示器不符", "These profiles are for {name}, not the connected monitor";
     ImportPreviewTitle => "选择要导入的模式", "Choose modes to import";
@@ -212,7 +209,6 @@ keys! {
     GroupRefreshRate => "刷新率", "Refresh Rate";
     GroupModeList => "图像模式", "Picture mode";
     GroupPicture => "画面", "Picture";
-    GroupProfiles => "模式配置", "Profiles";
     GroupPip => "画中画", "PIP";
     GroupPanelProtect => "面板保护", "Panel Protect";
     GroupStaticScreen => "静态画面检测", "Static Screen Detection";
@@ -233,18 +229,14 @@ keys! {
     PipHdr => "HDR 开启时不能使用画中画 / 分屏。", "PIP/PBP isn't available while HDR is on.";
     UsbUpstream => "Type B 上行接口", "USB upstream (Type B)";
     NoInputs => "无", "None";
-    UnknownValue => "未知", "Unknown";
     EditDurations => "编辑时长…", "Edit durations…";
     DurationsTitle => "计时器时长", "Timer durations";
     DurationSlot => "时长 {n}", "Duration {n}";
-    Minutes => "分", "Minutes";
-    Seconds => "秒", "Seconds";
     Save => "保存", "Save";
     KeepRunning => "关闭窗口后继续运行", "Keep running after the window closes";
     KeepRunningHint => "仍可从菜单栏或系统托盘打开 MonControl", "MonControl stays available from the menu bar or system tray";
     PreferencesMenu => "偏好设置…", "Preferences…";
     AboutApp => "关于 MonControl", "About MonControl";
-    ChangeCare => "在“OLED 护理”中更改", "Change in OLED Care";
     // Modes: saved-copy sync status (`store::ModeSync`, #12).
     ModeSynced => "已同步", "Synced";
     ModeSaved => "已保存", "Saved";

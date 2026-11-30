@@ -43,7 +43,7 @@ When the MonControl desktop app is running, `moncontrol` automatically routes de
   ```sh
   moncontrol show --json
   ```
-- Preview a change without writing anything to hardware (**"preview" means omit `--apply` — zero HID writes occur!**):
+- Preview a change without writing anything to hardware (**"preview" means omit `--apply` — no monitor settings are changed**):
   ```sh
   moncontrol set gamma 4 --json
   ```

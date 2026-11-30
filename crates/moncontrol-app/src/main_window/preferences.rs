@@ -63,23 +63,28 @@ fn chosen_list() -> impl IntoElement {
     })
 }
 
-/// Every writable setting as a switch, under its OSD page's name.
-fn all_settings() -> impl IntoElement {
+/// Settings available to add, grouped by OSD page. Chosen controls already have a row above.
+fn available_settings() -> impl IntoElement {
     let s = store();
     let current = computed(move || s.model());
+    let chosen = computed(move || s.prefs().quick_controls);
     dynamic(move || {
         let model = current.get();
+        let chosen = chosen.get();
         untracked(|| {
             let Some(model) = model else { return view().into_element() };
             view()
                 .gap(px(ui::tokens::S2))
-                .children(Category::ALL.into_iter().map(move |c| {
+                .children(Category::ALL.into_iter().filter_map(move |c| {
                     let ids: Vec<&'static str> = osd::groups(c)
                         .flat_map(|g| g.ids.iter().copied())
-                        .filter(|id| !osd::drawn_elsewhere(id))
+                        .filter(|id| !osd::drawn_elsewhere(id) && !chosen.iter().any(|v| v == id))
                         .filter(|id| model.catalog().iter().any(|x| x.id == *id && x.risk != Risk::Blocked))
                         .collect();
-                    view()
+                    if ids.is_empty() {
+                        return None;
+                    }
+                    Some(view()
                         .child(
                             text(move || t(c.label()))
                                 .text_size(ui::tokens::caption_size())
@@ -89,15 +94,14 @@ fn all_settings() -> impl IntoElement {
                                 .role(AccessibilityRole::Header),
                         )
                         .children(ids.into_iter().map(move |id| {
-                            let on = move || s.prefs().quick_controls.iter().any(|x| x == id);
                             ui::row(
                                 0,
                                 None,
                                 move || setting_label(id, i18n::current()).into(),
                                 None,
-                                ui::toggle_switch(Prop::bind(on), move || setting_label(id, i18n::current()).into(), false, move |v| set_quick(id, v)),
+                                ui::toggle_switch(false, move || setting_label(id, i18n::current()).into(), false, move |v| set_quick(id, v)),
                             )
-                        }))
+                        })))
                 }))
                 .into_element()
         })
@@ -334,12 +338,6 @@ pub fn page() -> impl IntoElement {
             None,
         ).into_element(),
         ui::form_group(
-            Some(ui::txt(|| t(Key::QuickControls).into())),
-            [view().py(px(ui::tokens::S2)).gap(px(ui::tokens::S2)).child(chosen_list()).child(ui::separator()).child(all_settings()).into_element()],
-            Some(ui::txt(|| t(Key::QuickControlsHint).into())),
-        )
-        .into_element(),
-        ui::form_group(
             Some(ui::txt(|| t(Key::GroupBackground).into())),
             [ui::row(
                 0,
@@ -356,5 +354,11 @@ pub fn page() -> impl IntoElement {
         )
         .into_element(),
         cli_tool_card().into_element(),
+        ui::form_group(
+            Some(ui::txt(|| t(Key::QuickControls).into())),
+            [view().py(px(ui::tokens::S2)).gap(px(ui::tokens::S2)).child(chosen_list()).child(ui::separator()).child(available_settings()).into_element()],
+            Some(ui::txt(|| t(Key::QuickControlsHint).into())),
+        )
+        .into_element(),
     ])
 }

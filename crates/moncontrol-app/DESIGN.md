@@ -24,7 +24,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 
 | Sidebar (EN / ZH) | OSD menu | Contents (catalog ids) |
 |---|---|---|
-| Overview / 概览 | MSI OLED Care | Panel: usage, Clean screen (time since, last date), protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
+| Overview / 概览 | MSI OLED Care | Panel: time since cleaning (large figure) with Clean screen, last cleaning date, total use, protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
 | *Monitor / 显示器* (section title) | | |
 | AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, Position: a draggable screen preview with precision X/Y entries), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器", + adaptive_dim read-only), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
 | Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr (+ hdr_brightness, only while HDR is on), dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
@@ -32,7 +32,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
 | PIP/PBP / 画中画 / 分屏 | PIP/PBP (whole menu ★) | pip (+ size, ratio, position, X/Y), pbp (read-only) |
 | General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
-| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language, Confirmations (confirm before switching picture mode), tray panel controls, background behaviour, command-line tool |
+| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language, Confirmations (confirm before switching picture mode), background behaviour, command-line tool, tray panel controls |
 
 - OSD items without a catalog entry are not shown: OLED Anti-Flicker PRO, OSD Language, Navi Key,
   Service Info., Reset All, PIP Sub Input / Display Swap / Audio Swap (catalog gaps in
@@ -273,6 +273,8 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
   the macOS app menu has About, Settings… (⌘,), Hide, Hide Others, Show All and Quit.
 - Dialogs return focus to the control that opened them.
 - Every icon-only button has an accessibility label, also shown as its tooltip.
+
+The tray header stays visible while the quick controls and footer scroll together when they exceed the popup height. The tray's Clean screen confirms in place: the first press turns the icon into a short primary "Confirm" button with no icon or tooltip (anything wider pushes Open and Quit out of the header), the second starts Panel Protect, and an unanswered arm folds back after 4 s. It uses no native dialog, which would be a sheet of the popup and close with it. In Preferences, selected controls appear once in tray order, followed by the remaining choices grouped by OSD page.
 
 ## Quick controls (default)
 
