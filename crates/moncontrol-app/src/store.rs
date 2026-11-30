@@ -861,7 +861,7 @@ impl Store {
         self.pending_reminders
             .with_untracked(|list| list.iter().find(|p| p.id == id).cloned())
     }
-    fn current_target(&self) -> Option<DeviceTarget> {
+    pub fn current_target(&self) -> Option<DeviceTarget> {
         self.read.with_untracked(|r| r.as_ref().map(DeviceRead::target))
     }
     pub fn profiles(&self) -> Profiles {
@@ -2289,13 +2289,22 @@ impl Store {
         });
     }
 
+    /// The displayed monitor's identity, tracked: what the tray's inline confirmation is armed for.
+    pub fn displayed_target(&self) -> Option<DeviceTarget> {
+        self.read.with(|r| r.as_ref().map(DeviceRead::target))
+    }
+
     /// Start Panel Protect without asking: for the tray's own inline confirmation (a native
-    /// sheet of the popup would close with it).
-    pub fn start_cleaning_confirmed(&self) {
-        let target = self.current_target();
+    /// sheet of the popup would close with it). `armed_for` is the monitor shown when the user
+    /// armed it; if another one is shown now, nothing is sent.
+    pub fn start_cleaning_confirmed(&self, armed_for: DeviceTarget) {
+        if self.current_target().as_ref() != Some(&armed_for) {
+            ui::toast(Tone::Danger, t(Key::WriteTargetChanged));
+            return;
+        }
         let this = *self;
         Owner::detached().run(move || {
-            spawn(async move { this.run_cleaning(target).await });
+            spawn(async move { this.run_cleaning(Some(armed_for)).await });
         });
     }
 

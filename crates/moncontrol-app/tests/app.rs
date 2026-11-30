@@ -1913,6 +1913,27 @@ fn tray_clean_confirms_in_place() -> Result<(), String> {
     Ok(())
 }
 
+/// The tray's armed Clean belongs to the monitor shown when it was armed: when a read replaces
+/// it with another monitor (no disconnected state between), the arm folds back and nothing is
+/// sent to either.
+#[test]
+fn tray_clean_arm_folds_back_when_another_monitor_is_shown() -> Result<(), String> {
+    let (_guard, backend, _) = acquire_env();
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.answer_dialogs_myself();
+    panel.wait_for("role:button[Clean screen]")?;
+    panel.press("role:button[Clean screen]")?;
+    panel.wait_for("role:button[Confirm]")?;
+
+    *backend.identity.lock().unwrap() = ("/fake/x24-other".into(), Some("SN999".into()));
+    backend.push_event(DaemonEvent::DevicesChanged(Vec::new()));
+    panel.wait_until("arm folds back", Duration::from_secs(3), |s| s.count("role:button[Clean screen]").unwrap_or(0) == 1)?;
+    assert_eq!(panel.screen().count("role:button[Confirm]")?, 0);
+    panel.idle(Duration::from_millis(150))?;
+    assert_eq!(backend.write_count(), 0, "nothing was sent to either monitor");
+    Ok(())
+}
+
 #[test]
 fn tray_shows_pending_reminder_banner_and_opens_dialog() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();

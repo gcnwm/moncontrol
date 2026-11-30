@@ -2,6 +2,7 @@
 //! select and the time since the last cleaning.
 
 use crate::i18n::{self, mode_label, t, Key};
+use crate::device::DeviceTarget;
 use crate::store::store;
 use crate::ui::{self, BadgeVariant, Choice, IconName, Size, Variant};
 use crate::usage::format_duration;
@@ -50,18 +51,21 @@ pub fn header() -> impl IntoElement {
 /// of this popup, which closes as soon as it loses focus.
 fn clean_button() -> AnyElement {
     let s = store();
-    let armed = signal(None::<u32>);
+    // The arm's token and the monitor it was armed for.
+    let armed = signal(None::<(u32, DeviceTarget)>);
     let next = stored(0_u32);
     // The fold-back timer lives with this control, not with the icon it replaces.
     let owner = Owner::current();
     let blocked = move || s.write_block().is_some();
+    // Disarm when writes are blocked or another monitor is shown.
     effect(move || {
-        if blocked() {
+        let shown = s.displayed_target();
+        if blocked() || armed.with_untracked(|a| a.as_ref().is_some_and(|(_, t)| Some(t) != shown.as_ref())) {
             armed.set(None);
         }
     });
     dynamic(move || {
-        let is_armed = armed.get().is_some();
+        let is_armed = armed.with(Option::is_some);
         untracked(move || {
             if is_armed {
                 view().test_id("tray-clean-confirm").child(ui::btn_with(
@@ -71,8 +75,10 @@ fn clean_button() -> AnyElement {
                     None,
                     Prop::bind(blocked),
                     move || {
-                        armed.set(None);
-                        s.start_cleaning_confirmed();
+                        if let Some((_, target)) = armed.get_untracked() {
+                            armed.set(None);
+                            s.start_cleaning_confirmed(target);
+                        }
                     },
                 ))
                 .into_element()
@@ -82,10 +88,11 @@ fn clean_button() -> AnyElement {
                         *n += 1;
                         *n
                     });
-                    armed.set(Some(token));
+                    let Some(target) = s.current_target() else { return };
+                    armed.set(Some((token, target)));
                     owner.run(|| {
                         set_timeout(std::time::Duration::from_secs(4), move || {
-                            if armed.get_untracked() == Some(token) {
+                            if armed.with_untracked(|a| a.as_ref().is_some_and(|(t, _)| *t == token)) {
                                 armed.set(None);
                             }
                         });
