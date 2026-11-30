@@ -12,12 +12,8 @@ use nsh_core::prelude::*;
 
 pub fn tray_panel() -> impl IntoElement {
     let s = store();
-    let win = current_window_handle();
-    on_key("escape", move |_| {
-        if let Some(w) = &win {
-            w.close();
-        }
-    });
+    let win = nsh_core::element::desktop::current_window();
+    on_key("escape", move |_| win.close());
     let state = computed(move || (s.loaded(), s.model().is_some()));
     let enter = motion().entering(ui::motion::rise_in(ui::motion::D1, ui::motion::SLOW));
     ui::material::floating()
@@ -31,31 +27,30 @@ pub fn tray_panel() -> impl IntoElement {
                 .bind_motion(&enter)
                 .child(header::header())
                 .child(ui::separator())
-                .child(dynamic(move || {
-                    let (loaded, connected) = state.get();
-                    untracked(|| {
-                        if !loaded {
-                            loading().into_element()
-                        } else if !connected {
-                            ui::empty(
-                                IconName::Monitor,
-                                || t(Key::NotFound).into(),
-                                None,
-                                Some(ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.refresh()).into_element()),
-                            )
-                            .into_element()
-                        } else {
-                            controls::quick_controls().into_element()
-                        }
-                    })
-                }))
-                .child(footer()),
+                .child(scroll().flex_1().test_id("tray-scroll").child(
+                    view().self_stretch().gap(px(ui::tokens::S2))
+                        .child(dynamic(move || {
+                            let (loaded, connected) = state.get();
+                            untracked(|| {
+                                if !loaded {
+                                    loading().into_element()
+                                } else if !connected {
+                                    ui::empty(
+                                        IconName::Monitor,
+                                        || t(Key::NotFound).into(),
+                                        None,
+                                        Some(ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.refresh()).into_element()),
+                                    )
+                                    .into_element()
+                                } else {
+                                    controls::quick_controls().into_element()
+                                }
+                            })
+                        }))
+                        .child(footer()),
+                )),
         )
         .child(ui::toast_host(ui::ToastHost::Panel))
-}
-
-fn current_window_handle() -> Option<nsh_core::element::desktop::WindowRef> {
-    Some(nsh_core::element::desktop::current_window())
 }
 
 fn loading() -> View {

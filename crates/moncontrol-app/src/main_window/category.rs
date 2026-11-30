@@ -7,7 +7,6 @@ use crate::i18n::{self, setting_label, t, tf, Key, Lang};
 use crate::osd::{self, Category, Group};
 use crate::store::{reminder_banner_text, store};
 use crate::ui::{self, BannerVariant, IconName, Size, Variant};
-use crate::usage::format_duration;
 use moncontrol_protocol::model::ModelId;
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -17,7 +16,6 @@ pub fn page(c: Category) -> impl IntoElement {
     let model = computed(move || s.model());
     view()
         .gap(px(ui::tokens::S6))
-        .child((c == Category::OledCare).then(reminder_banner))
         .child(status_banners(c))
         .child(dynamic(move || {
         let model = model.get();
@@ -33,7 +31,7 @@ fn retry() -> AnyElement {
     ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.refresh()).into_element()
 }
 
-/// Pending Panel Protect reminders (Overview and OLED Care), each with its "Review reminder".
+/// Pending Panel Protect reminders on Overview, each with its "Review reminder".
 pub fn reminder_banner() -> impl IntoElement {
     let s = store();
     when(
@@ -133,7 +131,7 @@ pub fn card_ids(model: ModelId, g: &'static Group) -> Vec<&'static str> {
 fn items_for(model: ModelId, id: &'static str) -> Vec<ui::FormItem> {
     let has = |id: &str| model.catalog().iter().any(|x| x.id == id);
     let inner = |children: &'static [&'static str]| -> Vec<ui::FormItem> {
-        children.iter().copied().filter(|c| has(c)).flat_map(|c| rows_for(model, c, Some(1))).collect()
+        children.iter().copied().filter(|c| has(c)).flat_map(|c| rows_for(c, Some(1))).collect()
     };
     if let Some(children) = osd::disclosure_children(id) {
         return crate::controls::switch_disclosure(id, inner(children)).map(ui::FormItem::Row).into_iter().collect();
@@ -141,7 +139,7 @@ fn items_for(model: ModelId, id: &'static str) -> Vec<ui::FormItem> {
     if let Some(children) = osd::hdr_disclosure_children(id) {
         return crate::controls::hdr_disclosure(id, inner(children)).map(ui::FormItem::Row).into_iter().collect();
     }
-    rows_for(model, id, None)
+    rows_for(id, None)
 }
 
 fn build_group(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<View> {
@@ -177,7 +175,7 @@ fn build_group(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<
 }
 
 /// The rows of setting `id`; `level` overrides its indentation (a disclosure's children).
-fn rows_for(model: ModelId, id: &'static str, level: Option<u8>) -> Vec<ui::FormItem> {
+fn rows_for(id: &'static str, level: Option<u8>) -> Vec<ui::FormItem> {
     let row = ui::FormItem::Row;
     let page_row = |id: &'static str| match level {
         Some(l) => crate::controls::page_row_at(id, l),
@@ -193,17 +191,6 @@ fn rows_for(model: ModelId, id: &'static str, level: Option<u8>) -> Vec<ui::Form
         "crosshair_g" | "crosshair_b" => Vec::new(),
         "input_source" => input_rows().into_iter().map(row).collect(),
         "kvm_upstream" => vec![row(kvm_row())],
-        "protect_notice" => {
-            let mut v = Vec::new();
-            if model.info().panel_protect {
-                v.push(row(clean_row()));
-            }
-            v.extend(page_row(id));
-            if model.info().panel_protect {
-                v.push(row(reminders_row()));
-            }
-            v
-        }
         "alarm_clock_preset" => vec![row(duration_row())],
         _ => page_row(id).into_iter().collect(),
     }
@@ -254,27 +241,6 @@ fn kvm_row() -> AnyElement {
         text(names).text_size(ui::tokens::body_size()).text_color(move || theme().muted_foreground),
     )
     .test_id(id)
-    .into_element()
-}
-
-/// Panel Protect: the time since the last cleaning and the command that starts one.
-pub fn clean_row() -> AnyElement {
-    let s = store();
-    ui::row(
-        0,
-        None,
-        || t(Key::SinceClean).into(),
-        Some(Box::new(move || s.usage().map(|u| format_duration(u.since_clean_seconds)).unwrap_or_default().into())),
-        ui::btn_with(
-            || SharedString::from(t(Key::CleanScreen)),
-            Variant::Secondary,
-            Size::Sm,
-            Some(IconName::MonitorClean),
-            Prop::bind(move || s.write_block().is_some()),
-            move || s.start_cleaning(),
-        ),
-    )
-    .test_id("clean-screen")
     .into_element()
 }
 

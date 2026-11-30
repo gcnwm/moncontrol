@@ -1870,6 +1870,71 @@ fn external_device_updated_event_refreshes_ui_immediately() -> Result<(), String
 }
 
 #[test]
+fn tray_scroll_reaches_the_last_quick_control_in_a_full_popup() -> Result<(), String> {
+    let (_guard, backend, _) = acquire_env();
+    let prefs = r#"{"language":"en","quick_controls":["brightness","contrast","sharpness","low_blue_light","saturation","gamma","power_led","rgb_led","auto_scan","auto_dim","static_screen_detection","alarm_clock","audio_mute"]}"#;
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs.to_owned())]);
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
+    panel.set_viewport(Size { width: px(320.0), height: px(560.0) })?;
+    panel.wait_for("id:audio_mute")?;
+    let bottom = |app: &Headless| -> Result<f32, String> {
+        let row = app.screen().layout("id:audio_mute")?.ok_or("missing last control")?.bounds;
+        Ok((row.origin.y + row.size.height).0)
+    };
+    assert!(bottom(&panel)? > 560.0);
+    panel.scroll("id:tray-scroll", px(2000.0))?;
+    assert!(bottom(&panel)? <= 560.0);
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+/// The tray's Clean button confirms in place, with no native dialog (a sheet of the popup would
+/// close with it): the first press only arms it, an unanswered arm folds back, the second press
+/// starts Panel Protect.
+#[test]
+fn tray_clean_confirms_in_place() -> Result<(), String> {
+    let (_guard, backend, _) = acquire_env();
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.answer_dialogs_myself();
+    panel.wait_for("role:button[Clean screen]")?;
+
+    panel.press("role:button[Clean screen]")?;
+    panel.wait_for("role:button[Confirm]")?;
+    panel.idle(Duration::from_millis(150))?;
+    assert_eq!(panel.screen().dialogs().len(), 0, "no native dialog from the tray");
+    assert_eq!(backend.write_count(), 0, "the first press only arms");
+    panel.wait_until("arm folds back", Duration::from_secs(6), |s| s.count("role:button[Clean screen]").unwrap_or(0) == 1)?;
+    assert_eq!(backend.write_count(), 0);
+
+    panel.press("role:button[Clean screen]")?;
+    panel.press("role:button[Confirm]")?;
+    panel.wait_until("cleaning started", Duration::from_secs(3), |_| backend.write_count() == 1)?;
+    assert_eq!(panel.screen().dialogs().len(), 0);
+    Ok(())
+}
+
+/// The tray's armed Clean belongs to the monitor shown when it was armed: when a read replaces
+/// it with another monitor (no disconnected state between), the arm folds back and nothing is
+/// sent to either.
+#[test]
+fn tray_clean_arm_folds_back_when_another_monitor_is_shown() -> Result<(), String> {
+    let (_guard, backend, _) = acquire_env();
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.answer_dialogs_myself();
+    panel.wait_for("role:button[Clean screen]")?;
+    panel.press("role:button[Clean screen]")?;
+    panel.wait_for("role:button[Confirm]")?;
+
+    *backend.identity.lock().unwrap() = ("/fake/x24-other".into(), Some("SN999".into()));
+    backend.push_event(DaemonEvent::DevicesChanged(Vec::new()));
+    panel.wait_until("arm folds back", Duration::from_secs(3), |s| s.count("role:button[Clean screen]").unwrap_or(0) == 1)?;
+    assert_eq!(panel.screen().count("role:button[Confirm]")?, 0);
+    panel.idle(Duration::from_millis(150))?;
+    assert_eq!(backend.write_count(), 0, "nothing was sent to either monitor");
+    Ok(())
+}
+
+#[test]
 fn tray_shows_pending_reminder_banner_and_opens_dialog() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
@@ -3747,6 +3812,22 @@ fn phase1_color_field_writes_only_changed_channels() -> Result<(), String> {
     assert_eq!(offsets[offsets.len() - 2], plan("crosshair_g", 10).map_err(|e| format!("{e:?}"))?, "green first");
     assert_eq!(offsets[offsets.len() - 1], plan("crosshair_b", 20).map_err(|e| format!("{e:?}"))?, "then blue");
     app.wait_for("label:/^Crosshair color, #C80A14/")?;
+    Ok(())
+}
+
+#[test]
+fn choosing_a_tray_control_moves_its_single_switch_between_lists() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-preferences")?;
+    let switch = "role:switch[Brightness]";
+    app.wait_for(switch)?;
+    for expected in [nsh_core::Checked::True, nsh_core::Checked::False, nsh_core::Checked::True] {
+        assert_eq!(app.screen().count(switch)?, 1);
+        assert_eq!(app.screen().accessibility_state(switch)?.checked, Some(expected));
+        app.press(switch)?;
+    }
+    assert_eq!(backend.write_count(), 0);
     Ok(())
 }
 

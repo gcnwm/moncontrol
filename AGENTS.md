@@ -132,7 +132,7 @@ Packaging templates live in `packaging/`; offline tests in
   single-instance forwarding, keeping them separate from the installed app.
 
 - **Windows**: stock HidUsb driver; `moncontrol-hid` acquires the vendor `USB_HID` named mutex. Close Gaming Intelligence anyway (it polls in the background).
-- **Linux**: needs a udev rule for hidraw (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"`). Lock is in-process only.
+- **Linux**: needs a udev rule for hidraw (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"`). Linux and macOS serialize HID access with a process mutex and an owner-private per-user lock file.
 - **macOS**: works over USB-C; `hidapi` lists the interface once per HID usage and `list()` dedupes by path. OS display name is `MPG 322U X24`.
 
 ## Conventions

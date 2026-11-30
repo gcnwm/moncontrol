@@ -2,6 +2,7 @@
 //! select and the time since the last cleaning.
 
 use crate::i18n::{self, mode_label, t, Key};
+use crate::device::DeviceTarget;
 use crate::store::store;
 use crate::ui::{self, BadgeVariant, Choice, IconName, Size, Variant};
 use crate::usage::format_duration;
@@ -30,9 +31,7 @@ pub fn header() -> impl IntoElement {
                     ui::badge(|| "HDR".into(), BadgeVariant::Inverse).bind_motion(&pop)
                 }))
                 .child(view().flex_1())
-                .child(when(move || s.info().is_some_and(|i| i.panel_protect), move || {
-                    ui::icon_btn(IconName::MonitorClean, || t(Key::CleanScreen).into(), Variant::Ghost, Size::Sm, Prop::bind(move || s.write_block().is_some()), move || s.start_cleaning())
-                }))
+                .child(when(move || s.info().is_some_and(|i| i.panel_protect), clean_button))
                 .child(ui::icon_btn(IconName::External, || t(Key::OpenApp).into(), Variant::Ghost, Size::Sm, false, crate::show_main_window))
                 .child(ui::icon_btn(IconName::Logout, || t(Key::Quit).into(), Variant::Ghost, Size::Sm, false, quit)),
         )
@@ -45,6 +44,65 @@ pub fn header() -> impl IntoElement {
                 .child(view().flex_1())
                 .child(since_clean()),
         )
+}
+
+/// Clean screen, confirmed in place: the first press turns the icon into "Confirm",
+/// the second starts it, and it folds back after a few seconds. A native dialog would be a sheet
+/// of this popup, which closes as soon as it loses focus.
+fn clean_button() -> AnyElement {
+    let s = store();
+    // The arm's token and the monitor it was armed for.
+    let armed = signal(None::<(u32, DeviceTarget)>);
+    let next = stored(0_u32);
+    // The fold-back timer lives with this control, not with the icon it replaces.
+    let owner = Owner::current();
+    let blocked = move || s.write_block().is_some();
+    // Disarm when writes are blocked or another monitor is shown.
+    effect(move || {
+        let shown = s.displayed_target();
+        if blocked() || armed.with_untracked(|a| a.as_ref().is_some_and(|(_, t)| Some(t) != shown.as_ref())) {
+            armed.set(None);
+        }
+    });
+    dynamic(move || {
+        let is_armed = armed.with(Option::is_some);
+        untracked(move || {
+            if is_armed {
+                view().test_id("tray-clean-confirm").child(ui::btn_with(
+                    || SharedString::from(t(Key::ConfirmClean)),
+                    Variant::Primary,
+                    Size::Sm,
+                    None,
+                    Prop::bind(blocked),
+                    move || {
+                        if let Some((_, target)) = armed.get_untracked() {
+                            armed.set(None);
+                            s.start_cleaning_confirmed(target);
+                        }
+                    },
+                ))
+                .into_element()
+            } else {
+                ui::icon_btn(IconName::MonitorClean, || t(Key::CleanScreen).into(), Variant::Ghost, Size::Sm, Prop::bind(blocked), move || {
+                    let token = next.with(|n| {
+                        *n += 1;
+                        *n
+                    });
+                    let Some(target) = s.current_target() else { return };
+                    armed.set(Some((token, target)));
+                    owner.run(|| {
+                        set_timeout(std::time::Duration::from_secs(4), move || {
+                            if armed.with_untracked(|a| a.as_ref().is_some_and(|(t, _)| *t == token)) {
+                                armed.set(None);
+                            }
+                        });
+                    });
+                })
+                .into_element()
+            }
+        })
+    })
+    .into_element()
 }
 
 /// Disabled options say why.

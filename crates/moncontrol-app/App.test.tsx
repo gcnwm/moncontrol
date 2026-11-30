@@ -68,13 +68,13 @@ for (const shot of matrix) {
     // A slider's number opened for typing (Escape closes it; nothing is written). Skipped when
     // Brightness is disabled (the HDR demo state).
     await app.press("id:nav-modes");
-    try {
-      await app.press(shot.locale === "zh-CN" ? "label:/^亮度，\\d+，编辑$/" : "label:/^Brightness, \\d+, edit$/");
+    const brightness = shot.locale === "zh-CN" ? "label:/^亮度，\\d+，编辑$/" : "label:/^Brightness, \\d+, edit$/";
+    await app.waitFor(brightness);
+    if (app.enabled(brightness)) {
+      await app.press(brightness);
       await app.wait(400);
       await capture(app, `.nsh/out/${name}/value-entry.png`);
       await app.keyboard.press("escape");
-    } catch (e) {
-      console.log(`value-entry: skipped (${String(e).slice(0, 60)})`);
     }
     // The component gallery (debug builds) and the tray panel at its real width, at its end.
     await app.press("id:nav-gallery");
@@ -108,6 +108,9 @@ for (const shot of matrix) {
     await app.waitFor("id:main-toasts >> id:toast");
     await app.wait(800);
     await capture(app, `.nsh/out/${name}/gallery-toast.png`);
+    // A hovered toast holds its timer; at 760 the pointer left by "Long" is over it.
+    await app.hover("id:nav-gallery");
+    await app.waitFor("id:main-toasts >> id:toast", { state: "gone", timeout: 10000 });
     await app.scroll("id:page-scroll", 6000);
     await capture(app, `.nsh/out/${name}/gallery-panel.png`);
     expect(app.texts().length).toBeGreaterThan(0);

@@ -5,15 +5,16 @@
 
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use moncontrol_protocol::models::mpg322ur_x24::{behavior, codec, load_state, Mode, ModeList, Payload, Profile};
 
-fn golden() -> Value {
+static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
     let path = std::env::var_os("X24_GOLDEN").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/golden/x24-golden.json")
     });
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&text).expect("golden json")
-}
+});
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
@@ -63,7 +64,7 @@ fn diff_profile(ctx: &str, p: &Profile, modes: &ModeList, want: &Value) -> Vec<S
     out
 }
 
-fn diff_bytes(ctx: &str, ours: &[u8], app: &[u8]) -> Vec<String> {
+fn diff_bytes(ctx: &str, ours: &Payload, app: &Payload) -> Vec<String> {
     ours.iter()
         .zip(app)
         .enumerate()
@@ -81,7 +82,7 @@ fn report(failures: Vec<String>, total: usize, what: &str) {
 
 #[test]
 fn read_state_and_noop_write_match_app() {
-    let g = golden();
+    let g = &*GOLDEN;
     let states = g["states"].as_array().unwrap();
     assert!(states.len() > 200);
     let mut fails = Vec::new();
@@ -92,13 +93,13 @@ fn read_state_and_noop_write_match_app() {
         let (p, modes) = load_state(&values, &status).expect("load");
         fails.extend(diff_profile(name, &p, &modes, &s["parsed"]));
         let built = codec::build_values(&p).expect("build");
-        fails.extend(diff_bytes(&format!("{name} noop"), &built, &hex(s["noop"].as_str().unwrap())));
+        fails.extend(diff_bytes(&format!("{name} noop"), &built, &payload(s["noop"].as_str().unwrap())));
         for (key, hdr) in [("presync_hdr0", 0), ("presync_hdr1", 1)] {
             let (mut q, _) = load_state(&values, &status).unwrap();
             let pre = codec::pre_send_sync(&mut q, &values, &status, hdr).unwrap().preliminary;
             match (pre, s[key].as_str()) {
                 (None, None) => {}
-                (Some(a), Some(b)) => fails.extend(diff_bytes(&format!("{name} {key}"), &a, &hex(b))),
+                (Some(a), Some(b)) => fails.extend(diff_bytes(&format!("{name} {key}"), &a, &payload(b))),
                 (a, b) => fails.push(format!("{name} {key}: ours={} app={}", a.is_some(), b.is_some())),
             }
         }
@@ -108,11 +109,10 @@ fn read_state_and_noop_write_match_app() {
 
 #[test]
 fn single_changes_match_app() {
-    let g = golden();
+    let g = &*GOLDEN;
     let states: std::collections::HashMap<&str, &Value> =
         g["states"].as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap(), s)).collect();
     let changes = g["changes"].as_array().unwrap();
-    assert!(changes.len() > 1000);
     let mut fails = Vec::new();
     let mut checked = 0;
     for c in changes {
@@ -131,17 +131,18 @@ fn single_changes_match_app() {
         p.set_value(field, val);
         behavior::update_behavior(&mut p, &mut modes, Profile::command_type(field), val);
         match codec::build_values(&p) {
-            Ok(w) => fails.extend(diff_bytes(change, &w, &hex(c["wire"].as_str().unwrap()))),
+            Ok(w) => fails.extend(diff_bytes(change, &w, &payload(c["wire"].as_str().unwrap()))),
             Err(e) => fails.push(format!("{change}: build error {e}")),
         }
         fails.extend(diff_profile(change, &p, &modes, &c["after"]));
         let pre = codec::pre_send_sync(&mut p, &values, &status, 0).unwrap().preliminary;
         match (pre, c["pre_hdr0"].as_str()) {
             (None, None) => {}
-            (Some(a), Some(b)) => fails.extend(diff_bytes(&format!("{change} pre"), &a, &hex(b))),
+            (Some(a), Some(b)) => fails.extend(diff_bytes(&format!("{change} pre"), &a, &payload(b))),
             (a, b) => fails.push(format!("{change} pre: ours={} app={}", a.is_some(), b.is_some())),
         }
         checked += 1;
     }
+    assert!(checked > 1000, "only {checked} change vectors were compared");
     report(fails, checked, "change");
 }

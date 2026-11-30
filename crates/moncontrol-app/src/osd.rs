@@ -229,7 +229,6 @@ const SIX_AXIS: [&str; 6] = ["six_axis_r", "six_axis_g", "six_axis_b", "six_axis
 
 /// What each picture mode (protocol key) leaves out of its OSD picture menu (operator, FW
 /// `.015`, 2026-11-28). Unlisted modes (Eco, User, Premium Color, Racing, RTS, RPG) hide nothing.
-/// The protocol key `hdr` is the OSD's sRGB mode.
 const MODE_HIDDEN: &[(&str, &[&str])] = &[
     ("fps", &["saturation"]),
     ("black_white", &["saturation", SIX_AXIS[0], SIX_AXIS[1], SIX_AXIS[2], SIX_AXIS[3], SIX_AXIS[4], SIX_AXIS[5]]),

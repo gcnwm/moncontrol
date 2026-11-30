@@ -861,7 +861,7 @@ impl Store {
         self.pending_reminders
             .with_untracked(|list| list.iter().find(|p| p.id == id).cloned())
     }
-    fn current_target(&self) -> Option<DeviceTarget> {
+    pub fn current_target(&self) -> Option<DeviceTarget> {
         self.read.with_untracked(|r| r.as_ref().map(DeviceRead::target))
     }
     pub fn profiles(&self) -> Profiles {
@@ -2282,26 +2282,51 @@ impl Store {
                     cancel: ("cancel", t(Key::Cancel).into()),
                 })
                 .await;
-                if answer.as_deref() != Some("start") || !this.try_begin_write() {
-                    return;
+                if answer.as_deref() == Some("start") {
+                    this.run_cleaning(target).await;
                 }
-                let result = blocking(move || backend().panel_protect(target.as_ref())).await;
-                match result {
-                    Ok(Ok(())) => {
-                        let now = unix_ms() as u64;
-                        this.update_usage(|u| usage::mark_cleaned(u, now));
-                        this.cleaning_until.set(Some(now + CLEANING_MS));
-                        ui::toast(Tone::Success, t(Key::CleanStarted));
-                    }
-                    Ok(Err(e)) => {
-                        this.note_error(&e);
-                        ui::toast(Tone::Danger, error_text(&e));
-                    }
-                    Err(e) => ui::toast(Tone::Danger, e.to_string()),
-                }
-                this.end_busy();
             });
         });
+    }
+
+    /// The displayed monitor's identity, tracked: what the tray's inline confirmation is armed for.
+    pub fn displayed_target(&self) -> Option<DeviceTarget> {
+        self.read.with(|r| r.as_ref().map(DeviceRead::target))
+    }
+
+    /// Start Panel Protect without asking: for the tray's own inline confirmation (a native
+    /// sheet of the popup would close with it). `armed_for` is the monitor shown when the user
+    /// armed it; if another one is shown now, nothing is sent.
+    pub fn start_cleaning_confirmed(&self, armed_for: DeviceTarget) {
+        if self.current_target().as_ref() != Some(&armed_for) {
+            ui::toast(Tone::Danger, t(Key::WriteTargetChanged));
+            return;
+        }
+        let this = *self;
+        Owner::detached().run(move || {
+            spawn(async move { this.run_cleaning(Some(armed_for)).await });
+        });
+    }
+
+    async fn run_cleaning(self, target: Option<DeviceTarget>) {
+        if !self.try_begin_write() {
+            return;
+        }
+        let result = blocking(move || backend().panel_protect(target.as_ref())).await;
+        match result {
+            Ok(Ok(())) => {
+                let now = unix_ms() as u64;
+                self.update_usage(|u| usage::mark_cleaned(u, now));
+                self.cleaning_until.set(Some(now + CLEANING_MS));
+                ui::toast(Tone::Success, t(Key::CleanStarted));
+            }
+            Ok(Err(e)) => {
+                self.note_error(&e);
+                ui::toast(Tone::Danger, error_text(&e));
+            }
+            Err(e) => ui::toast(Tone::Danger, e.to_string()),
+        }
+        self.end_busy();
     }
 
     /// The user says the screen is back.
