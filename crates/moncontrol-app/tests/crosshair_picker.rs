@@ -282,6 +282,7 @@ fn responder_termination_discards_a_drag_without_writing() -> Result<(), String>
             id: 0, target: pad, path: vec![pad], page: Point::default(),
             location: Point::default(), changed: true,
             pointer_type: nsh_core::PointerType::Mouse, pressure: 0.0, tilt_x: 0.0, tilt_y: 0.0,
+            coalesced: Vec::new(), eraser: false, barrel: false,
         }],
         activated: None,
         modifiers: Default::default(),

@@ -16,7 +16,7 @@ Usage: scripts/package.sh <macos|windows|linux> [options]
   --dry-run               Print commands; skip builds, tool/host requirements and output writes
   -h, --help              Show this help
 
-Run on the target OS, with cargo and nsh 0.7.2.
+Run on the target OS, with cargo and nsh 0.8.0.
 Windows: use scripts/package.ps1 natively (PowerShell 5.1 or 7+);
 scripts/package.sh windows delegates to it from Git Bash/MSYS2.
 macOS defaults to host architecture and ad-hoc signing, not a distributable identity.
