@@ -176,6 +176,12 @@ pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
     }
 }
 
+const POST_WRITE_SETTLE: Duration = Duration::from_millis(500);
+/// Waits before each post-write read retry. With the settle and each failed read's 2 s timeout
+/// the last read starts about 13 s after the write (the blank lasts 6-10 s), and the whole apply
+/// stays under the IPC client's 20 s reply timeout.
+const POST_WRITE_RETRIES: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+
 /// Core apply-and-verify state machine shared by [`Monitor::apply_locked`] and unit tests.
 ///
 /// Guarantees:
@@ -184,6 +190,9 @@ pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
 /// * Once `send_feature_report` succeeds — even if the write ACK times out — we ALWAYS
 ///   wait, attempt a stable read-back (mapping read failure to [`HidError::PostWriteRead`]),
 ///   and run [`ModelId::verify`]. Never resends automatically.
+/// * A read-back that times out or is malformed is retried after each [`POST_WRITE_RETRIES`]
+///   wait: a scaler re-sync (Screen Size 24.5″/27″, 2026-12-04) keeps the monitor from
+///   answering for several seconds after it accepted the write.
 fn apply_plan_with<W, R, S>(
     model: ModelId,
     plan: &Plan,
@@ -194,7 +203,7 @@ fn apply_plan_with<W, R, S>(
 where
     W: FnMut(&[u8]) -> Result<WriteAck, HidError>,
     R: FnMut() -> Result<(Report, Report), HidError>,
-    S: FnMut(),
+    S: FnMut(Duration),
 {
     if plan.model != model {
         return Err(HidError::ModelMismatch);
@@ -211,8 +220,16 @@ where
     // Both `WriteAck::Acked` and `WriteAck::TimedOut` mean `send_feature_report` succeeded
     // and MUST proceed to settle + stable read-back + verify without resending.
     let _ack = write_and_wait_ack(&plan.payload)?;
-    wait_settle();
-    let (values, status) = read_stable().map_err(|e| HidError::PostWriteRead(Box::new(e)))?;
+    wait_settle(POST_WRITE_SETTLE);
+    let mut read = read_stable();
+    for &wait in POST_WRITE_RETRIES {
+        if !matches!(read, Err(HidError::Timeout { .. } | HidError::BadResponse { .. })) {
+            break;
+        }
+        wait_settle(wait);
+        read = read_stable();
+    }
+    let (values, status) = read.map_err(|e| HidError::PostWriteRead(Box::new(e)))?;
     let mismatched = model.verify(plan, &values);
     Ok(Applied {
         values: values.to_vec(),
@@ -530,7 +547,7 @@ impl Monitor {
             plan,
             |payload| self.write_values_inner_locked(payload),
             || self.read_stable_locked(),
-            || std::thread::sleep(Duration::from_millis(500)),
+            std::thread::sleep,
         )
     }
 
@@ -1203,7 +1220,7 @@ mod tests {
                 reads += 1;
                 Ok((make_valid_report(0x30 + 69), status))
             },
-            || sleeps += 1,
+            |_| sleeps += 1,
         )
         .expect("ACK timeout that applied on device must verify");
         assert!(ok.mismatched.is_empty());
@@ -1219,7 +1236,7 @@ mod tests {
                 Ok(WriteAck::TimedOut)
             },
             || Ok((make_valid_report(0x30 + 70), status)),
-            || {},
+            |_| {},
         )
         .expect("ACK timeout with mismatch returns Applied with mismatched offsets");
         assert_eq!(mm.mismatched, vec![72]);
@@ -1235,11 +1252,71 @@ mod tests {
                 Ok(WriteAck::TimedOut)
             },
             || Err(HidError::Timeout { what: "a stable snapshot" }),
-            || {},
+            |_| {},
         )
         .expect_err("failed read-back after ACK timeout must return PostWriteRead");
         assert!(matches!(err, HidError::PostWriteRead(_)));
         assert_eq!(sends, 1);
+
+        // 3b. The monitor stops answering while its scaler re-syncs, then answers: the read-back
+        // is retried after growing waits and verifies, still with one send.
+        let (mut sends, mut reads) = (0usize, 0usize);
+        let mut waits = Vec::new();
+        let ok = apply_plan_with(
+            model,
+            &plan,
+            |_| {
+                sends += 1;
+                Ok(WriteAck::Acked)
+            },
+            || {
+                reads += 1;
+                if reads < 4 {
+                    Err(HidError::Timeout { what: "values report" })
+                } else {
+                    Ok((make_valid_report(0x30 + 69), status))
+                }
+            },
+            |d| waits.push(d),
+        )
+        .expect("a read-back that recovers within the retries verifies");
+        assert!(ok.mismatched.is_empty());
+        assert_eq!((sends, reads), (1, 4));
+        assert_eq!(waits, [Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
+
+        // 3c. A monitor that never answers again uses every retry, then reports PostWriteRead.
+        let mut reads = 0usize;
+        let mut waits = Vec::new();
+        let err = apply_plan_with(
+            model,
+            &plan,
+            |_| Ok(WriteAck::Acked),
+            || {
+                reads += 1;
+                Err(HidError::Timeout { what: "values report" })
+            },
+            |d| waits.push(d),
+        )
+        .expect_err("a read-back that never recovers returns PostWriteRead");
+        assert!(matches!(err, HidError::PostWriteRead(_)));
+        assert_eq!(reads, 1 + super::POST_WRITE_RETRIES.len());
+        assert_eq!(waits.iter().sum::<Duration>(), Duration::from_millis(7_500));
+
+        // 3d. Any other read error (e.g. the device is gone) is not retried.
+        let mut reads = 0usize;
+        let err = apply_plan_with(
+            model,
+            &plan,
+            |_| Ok(WriteAck::Acked),
+            || {
+                reads += 1;
+                Err(HidError::Busy)
+            },
+            |_| {},
+        )
+        .expect_err("a non-timeout read error returns PostWriteRead at once");
+        assert!(matches!(err, HidError::PostWriteRead(_)));
+        assert_eq!(reads, 1);
 
         // 4. send_feature_report itself fails -> returns direct error, skips settle/read-back.
         let mut reads = 0usize;
@@ -1252,7 +1329,7 @@ mod tests {
                 reads += 1;
                 Ok((make_valid_report(0x30 + 69), status))
             },
-            || sleeps += 1,
+            |_| sleeps += 1,
         )
         .expect_err("pre-send / send error returns directly");
         assert!(matches!(send_err, HidError::Busy));
