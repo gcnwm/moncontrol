@@ -405,6 +405,8 @@ const OPTION_ZH: &[(&str, &str)] = &[
     ("Full screen", "全屏"),
     ("After 24 hours", "24 小时后"),
     ("16:10 (forced)", "16:10（强制）"),
+    ("24.5\"", "24.5 英寸"),
+    ("27\"", "27 英寸"),
     ("Peak 1000 nits", "峰值 1000 尼特"),
 ];
 
@@ -477,7 +479,7 @@ pub fn setting_label(id: &str, lang: Lang) -> String {
 /// What a user needs to know before changing a setting: its side effects or limits, written for
 /// people (the catalog's notes are evidence notes for developers). (id, zh, en).
 const NOTES: &[(&str, &str, &str)] = &[
-    ("screen_size", "16:10 不能与 DSC 或画中画/分屏同时开启。", "16:10 can't be on together with DSC or PIP/PBP."),
+    ("screen_size", "16:10 不能与 DSC 或画中画/分屏同时开启。24.5 英寸和 27 英寸会黑屏数秒，刷新率可能降到 60 Hz，需要在电脑上调回。HDR 开启时不可用。", "16:10 can't be on together with DSC or PIP/PBP. 24.5\" and 27\" black out the screen for several seconds and may drop the refresh rate to 60 Hz; set it back on the computer. They're unavailable while HDR is on."),
     ("adaptive_sync", "不能与 SLMB、画中画/分屏、画面比例或 Optix Scope 同时开启。OLED Anti-Flicker PRO 需要开启它。", "Can't be on together with SLMB, PIP/PBP, Screen Size or Optix Scope. OLED Anti-Flicker PRO needs it on."),
     ("mprt", "开启后会关闭 Adaptive-Sync；关闭 SLMB 后不会自动恢复。", "Turning on switches Adaptive-Sync off; it isn't restored when SLMB is turned off."),
     ("dsc", "不能与画中画/分屏或画面比例同时开启。", "Can't be on together with PIP/PBP or Screen Size."),
@@ -582,6 +584,8 @@ const OPTION_OVERRIDES: &[(&str, i32, &str, &str)] = &[
     ("screen_size", 1, "4:3（强制）", "4:3 (Forced)"),
     ("screen_size", 2, "16:9（强制）", "16:9 (Forced)"),
     ("screen_size", 5, "16:10（强制）", "16:10 (Forced)"),
+    ("screen_size", 7, "24.5 英寸", "24.5\""),
+    ("screen_size", 8, "27 英寸", "27\""),
 ];
 
 pub fn mode_label(key: &str, lang: Lang) -> String {

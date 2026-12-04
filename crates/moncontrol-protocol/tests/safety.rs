@@ -129,7 +129,9 @@ fn blocked_and_invalid_requests_are_refused() {
     }
     assert!(matches!(plan_set(&v, &s, SDR, "nope", 1, true), Err(Refusal::UnknownSetting { .. })));
     assert!(matches!(plan_set(&v, &s, SDR, "brightness", 101, true), Err(Refusal::OutOfDomain { .. })));
-    assert!(matches!(plan_set(&v, &s, SDR, "screen_size", 3, true), Err(Refusal::OutOfDomain { .. })));
+    for value in [3, 4, 6] {
+        assert!(matches!(plan_set(&v, &s, SDR, "screen_size", value, true), Err(Refusal::OutOfDomain { .. })), "{value}");
+    }
     assert!(matches!(plan_set(&v, &s, SDR, "display_hdr", 3, true), Err(Refusal::OutOfDomain { .. })));
     assert!(matches!(plan_set(&v, &s, SDR, "gamma", -1, true), Err(Refusal::OutOfDomain { .. })));
 }

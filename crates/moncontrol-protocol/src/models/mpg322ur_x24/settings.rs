@@ -13,6 +13,7 @@ use std::ops::Range;
 
 use super::codec::{self, Payload};
 use super::fields::{cmd::*, num::*, Cmd, Num};
+use super::profile::Profile;
 use crate::catalog::{Domain, Evidence, Risk, SettingInfo};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -75,9 +76,12 @@ table! {
         Domain::Enum { options: &[(0, "True Black 500"), (1, "Peak 1000 nits"), (2, "EOTF Boost")] }, Safe, AllValuesObserved, 0,
         "Custom curve modes (3/4) are excluded: their curve write was never tested."),
     s!("corner_uniformity", "Corner Uniformity", "image", C(GAMING_CORNER_UNIFORMITY), Domain::Enum { options: LEVEL4 }, Safe, AllValuesObserved, 1, "UI level 1..4 = protocol 0..3."),
+    // 24.5" / 27" (7 / 8): OSD read-back only, no verified --apply write yet. Offset 70 reads
+    // 0x37 / 0x38 and status 39 / 40 stay 0x31 (research/captures/gi-capture-2026-11-29/
+    // flicker-screensize/RESULT.md, 2026-11-29).
     s!("screen_size", "Screen Size", "image", C(IMAGE_SCREEN_SIZE),
-        Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (5, "16:10 (forced)")] }, SideEffects, AllValuesObserved, 0,
-        "Screen blanks briefly while the scaler re-syncs. 16:10 turns Adaptive-Sync off and it is not restored automatically. 1:1/21:9/32:9/24.5/27 are blocked (hidden or greyed in the app)."),
+        Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (5, "16:10 (forced)"), (7, "24.5\""), (8, "27\"")] }, SideEffects, EndpointsObserved, 0,
+        "Screen blanks briefly while the scaler re-syncs; 24.5\"/27\" blank for about 6-10 s and reconnect the signal, and the host may come back at 60 Hz. 16:10 and 24.5\"/27\" turn Adaptive-Sync off and it is not restored automatically. 24.5\"/27\" are unavailable while HDR is on. 1:1/21:9/32:9 are blocked (hidden or greyed in the app)."),
 
     // ---- Gaming ----
     s!("adaptive_sync", "Adaptive-Sync", "gaming", C(GAMING_ADAPTIVE_SYNC), ON_OFF, SideEffects, AllValuesObserved, 0, "Turning on switches off MPRT, Optix Scope and PIP."),
@@ -190,6 +194,23 @@ table! {
 
 pub fn find(id: &str) -> Option<(&'static SettingInfo, Target)> {
     SETTINGS.iter().position(|s| s.id == id).map(|i| (&SETTINGS[i], TARGETS[i]))
+}
+
+/// Whether the status report offers Screen Size option `v` (flags parsed from status 32..40).
+pub fn screen_size_option_available(p: &Profile, v: i32) -> bool {
+    let flag = match v {
+        0 => IMAGE_SCREENSIZE_AUTO,
+        1 => IMAGE_SCREENSIZE_43,
+        2 => IMAGE_SCREENSIZE_169,
+        3 => IMAGE_SCREENSIZE_11,
+        4 => IMAGE_SCREENSIZE_219,
+        5 => IMAGE_SCREENSIZE_1610,
+        6 => IMAGE_SCREENSIZE_329,
+        7 => IMAGE_SCREENSIZE_245,
+        8 => IMAGE_SCREENSIZE_27,
+        _ => return false,
+    };
+    p.flag(flag)
 }
 
 /// Settings the monitor itself greys out while HDR is on (marked in its OSD): AI Vision, AI
