@@ -172,6 +172,11 @@ fn every_hdr_write_is_reviewed_and_bounded() {
                     refused += 1;
                     continue;
                 }
+                if st.id == "screen_size" && matches!(val, 7 | 8) {
+                    assert_eq!(result.unwrap_err(), Refusal::NotAvailableInHdr { id: st.id }, "{base} {}={val}", st.id);
+                    refused += 1;
+                    continue;
+                }
                 let plan = match result {
                     Ok(plan) => plan,
                     Err(Refusal::NotAvailable { .. })

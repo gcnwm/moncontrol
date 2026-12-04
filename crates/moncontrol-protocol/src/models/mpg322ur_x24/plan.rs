@@ -257,6 +257,14 @@ pub fn plan_set(
     if !setting_available(s.id, target, &before) {
         return Err(Refusal::NotAvailable { id: s.id });
     }
+    if s.id == "screen_size" {
+        if hdr && matches!(value, 7 | 8) {
+            return Err(Refusal::NotAvailableInHdr { id: s.id });
+        }
+        if !settings::screen_size_option_available(&before, value) {
+            return Err(Refusal::NotAvailable { id: s.id });
+        }
+    }
     let (mut p, mut modes): (Profile, ModeList) = load(values, status)?;
 
     // Exactly what a UI handler does before PageCtrlViewModel.LongCommand.
@@ -399,6 +407,16 @@ pub fn plan_switch_mode(
         }
     }
     super::behavior::update_all_behavior(&mut p, &mut modes);
+    // update_all_behavior replays every setting's interlock (e.g. 24.5"/27"/16:10 turning
+    // Adaptive-Sync off); a switch may only change mode-scoped values, so the rest keep the device's.
+    for (s, &t) in SETTINGS.iter().zip(TARGETS) {
+        if s.id != "mode" && !settings::MODE_SCOPED.contains(&s.id) {
+            match t {
+                Target::Cmd(c) => p.set_value(c, cur.value(c)),
+                Target::Num(n) => p.set_num(n, cur.num(n)),
+            }
+        }
+    }
     super::behavior::update_behavior(&mut p, &mut modes, Profile::command_type(CUR_MODE), target.mode.index());
     // pip_switch(0)/pbp_switch(0)/dsc(1) enable DisplayHDR unconditionally; keep status[26]
     // authoritative so SDR-disabled DisplayHDR remains 0xFF like load_state.

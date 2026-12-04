@@ -1949,6 +1949,28 @@ fn confirmed_set_on_an_unchanged_device_sends_once() {
 }
 
 #[test]
+fn screen_size_27_is_reviewed_then_sent_and_verified() {
+    let transport = FakeTransport::single_x24();
+    let host = start_in_process(&transport);
+    let handle = host.handle();
+    let set = |confirm, rev| handle.plan_set(Some(X24_PATH), None, "screen_size", 8, confirm, rev, true);
+
+    let (_, fp) = needs_confirmation(set(false, None));
+    assert_eq!(transport.apply_calls(), 0);
+    match set(true, None) {
+        Err(DaemonError::Refused(Refusal::UnreviewedConfirm)) => {}
+        other => panic!("expected UnreviewedConfirm, got {other:?}"),
+    }
+    assert_eq!(transport.apply_calls(), 0);
+
+    let applied = set(true, reviewed(fp, None)).expect("reviewed plan is sent");
+    assert_eq!(applied.result, PlanExecResult::Verified);
+    assert_eq!(applied.read.expect("re-read").values[70], 0x38);
+    assert_eq!(transport.apply_calls(), 1);
+    host.shutdown();
+}
+
+#[test]
 fn sdr_switches_for_srgb_adobe_rgb_display_p3_and_black_white_and_hdr_refusal() {
     let raw = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
     let profiles = import_gi_export(&raw).unwrap();

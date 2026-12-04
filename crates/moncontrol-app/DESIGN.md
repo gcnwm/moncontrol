@@ -62,7 +62,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
   ("Multi Logo: Reducing Level") as its accessible name, and the tray, Preferences and dialogs use
   the full label. Segmented and icon-choice groups are named with their setting.
 - Option names follow the OSD where they differ from the catalog: Screen Size's "4:3 (Forced)",
-  "16:9 (Forced)", "16:10 (Forced)" (`i18n::OPTION_OVERRIDES`).
+  "16:9 (Forced)", "16:10 (Forced)", "24.5\"", "27\"" (`i18n::OPTION_OVERRIDES`).
 
 ## Platforms and density
 

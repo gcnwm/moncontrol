@@ -1,0 +1,139 @@
+//! Screen Size 24.5" / 27" (values 7 / 8) on states captured from the OSD (2026-11-29).
+
+use moncontrol_protocol::model::ModelId;
+use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, verify};
+use moncontrol_protocol::models::mpg322ur_x24::Payload;
+use moncontrol_protocol::plan::{Context, Plan, Refusal};
+use std::path::PathBuf;
+
+const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+const SDR: Context = Context { hdr_active: Some(false) };
+const HDR: Context = Context { hdr_active: Some(true) };
+
+fn research() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
+}
+
+fn unhex(hex: &str) -> Payload {
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect::<Vec<_>>().try_into().expect("256-byte captured report")
+}
+
+fn screensize_capture(name: &str) -> (Payload, Payload) {
+    let path = research().join("captures/gi-capture-2026-11-29/flicker-screensize").join(format!("{name}.json"));
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    (unhex(json["values"].as_str().unwrap()), unhex(json["status"].as_str().unwrap()))
+}
+
+fn report(name: &str) -> Payload {
+    let text = std::fs::read_to_string(research().join("snapshots").join(name)).unwrap();
+    let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
+    let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
+    assert_eq!(bytes.len(), 257);
+    bytes[1..].try_into().unwrap()
+}
+
+fn pair(base: &str) -> (Payload, Payload) {
+    (report(&format!("{base}-values.txt")), report(&format!("{base}-status.txt")))
+}
+
+fn fps_profile() -> moncontrol_protocol::profiles::ModeProfile {
+    let text = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
+    moncontrol_protocol::profiles::import_gi_export(&text).unwrap().into_iter().map(|i| i.profile).find(|p| p.mode == "fps").unwrap()
+}
+
+fn changes(plan: &Plan) -> Vec<(usize, u8, u8)> {
+    plan.wire_changes.iter().map(|c| (c.offset, c.from, c.to)).collect()
+}
+
+fn effects(plan: &Plan) -> Vec<(&'static str, i32, i32)> {
+    plan.effects.iter().map(|e| (e.id, e.from, e.to)).collect()
+}
+
+#[test]
+fn sizes_7_and_8_write_only_offset_70_from_sync_off() {
+    for (name, value, byte) in [("screensize-1to1-unavailable", 7, 0x37), ("screensize-245-restored", 8, 0x38)] {
+        let (v, s) = screensize_capture(name);
+        assert_eq!((v[70], v[40]), (0x30, 0x30), "{name}");
+        assert!(matches!(plan_set(&v, &s, SDR, "screen_size", value, false), Err(Refusal::NeedsConfirmation { .. })));
+        let plan = plan_set(&v, &s, SDR, "screen_size", value, true).unwrap();
+        assert_eq!(changes(&plan), vec![(70, 0x30, byte)], "{name}");
+        assert!(plan.effects.is_empty(), "{name}: {:?}", plan.effects);
+        assert_eq!(plan.expected_values[70], byte);
+        assert!(verify(&plan, &plan.expected_values).is_empty());
+    }
+}
+
+#[test]
+fn size_8_turns_adaptive_sync_off_like_gi() {
+    let (v, s) = screensize_capture("screensize-27-sync-on-before");
+    assert_eq!((v[70], v[40]), (0x30, 0x31));
+    let plan = plan_set(&v, &s, SDR, "screen_size", 8, true).unwrap();
+    assert!(effects(&plan).contains(&("adaptive_sync", 1, 0)), "{:?}", plan.effects);
+    assert!(changes(&plan).contains(&(40, 0x31, 0x30)), "{:?}", plan.wire_changes);
+    assert!(changes(&plan).contains(&(70, 0x30, 0x38)));
+    assert_eq!(plan.expected_values[40], 0x30);
+}
+
+#[test]
+fn every_screen_size_option_needs_its_status_flag() {
+    let (v, s) = screensize_capture("screensize-1to1-unavailable");
+    for (offset, value) in [(39, 7), (40, 8), (37, 5), (32, 0), (33, 1), (34, 2)] {
+        let mut tampered = s;
+        tampered[offset] = 0x30;
+        assert_eq!(
+            plan_set(&v, &tampered, SDR, "screen_size", value, true).unwrap_err(),
+            Refusal::NotAvailable { id: "screen_size" },
+            "status {offset} off, value {value}"
+        );
+        assert!(plan_set(&v, &s, SDR, "screen_size", value, true).is_ok(), "value {value} with status intact");
+    }
+}
+
+#[test]
+fn pip_on_state_refuses_7_and_8() {
+    let (v, s) = pair("x24-pip-on");
+    for value in [7, 8] {
+        // PIP clears the 24.5" / 27" option flags (status 39 / 40), so the option gate refuses.
+        assert_eq!(plan_set(&v, &s, SDR, "screen_size", value, true).unwrap_err(), Refusal::NotAvailable { id: "screen_size" }, "{value}");
+    }
+}
+
+#[test]
+fn sizes_7_and_8_are_refused_while_hdr_is_on() {
+    let (v, s) = pair("x24-hdr-on");
+    for value in [7, 8] {
+        assert_eq!(
+            plan_set(&v, &s, HDR, "screen_size", value, true).unwrap_err(),
+            Refusal::NotAvailableInHdr { id: "screen_size" }
+        );
+    }
+    for value in [0, 5] {
+        assert!(plan_set(&v, &s, HDR, "screen_size", value, true).is_ok(), "{value}");
+    }
+}
+
+#[test]
+fn size_27_state_keeps_adaptive_sync_and_size_through_other_writes_and_mode_switch() {
+    let (v, s) = screensize_capture("screensize-27-sync-on-after");
+    assert_eq!((v[70], v[40]), (0x38, 0x31));
+
+    let led = plan_set(&v, &s, SDR, "power_led", 0, true).unwrap();
+    assert!(led.wire_changes.iter().all(|c| c.offset != 40 && c.offset != 70), "{:?}", led.wire_changes);
+    assert!(led.effects.iter().all(|e| e.id != "adaptive_sync" && e.id != "screen_size"), "{:?}", led.effects);
+
+    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_profile(), true).unwrap();
+    assert!(plan.wire_changes.iter().all(|c| c.offset != 40 && c.offset != 70), "{:?}", plan.wire_changes);
+    assert!(plan.effects.iter().all(|e| e.id != "adaptive_sync" && e.id != "screen_size"), "{:?}", plan.effects);
+    assert_eq!((plan.expected_values[40], plan.expected_values[70]), (0x31, 0x38));
+}
+
+#[test]
+fn adaptive_sync_on_from_27_resets_screen_size() {
+    let (v, s) = screensize_capture("screensize-27-after");
+    assert_eq!((v[70], v[40]), (0x38, 0x30));
+    assert!(matches!(plan_set(&v, &s, SDR, "adaptive_sync", 1, false), Err(Refusal::NeedsConfirmation { .. })));
+    let plan = plan_set(&v, &s, SDR, "adaptive_sync", 1, true).unwrap();
+    assert!(effects(&plan).contains(&("screen_size", 8, 0)), "{:?}", plan.effects);
+    assert_eq!(plan.expected_values[70], 0x30);
+}
