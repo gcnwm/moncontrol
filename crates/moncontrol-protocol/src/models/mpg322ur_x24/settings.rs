@@ -76,11 +76,12 @@ table! {
         Domain::Enum { options: &[(0, "True Black 500"), (1, "Peak 1000 nits"), (2, "EOTF Boost")] }, Safe, AllValuesObserved, 0,
         "Custom curve modes (3/4) are excluded: their curve write was never tested."),
     s!("corner_uniformity", "Corner Uniformity", "image", C(GAMING_CORNER_UNIFORMITY), Domain::Enum { options: LEVEL4 }, Safe, AllValuesObserved, 1, "UI level 1..4 = protocol 0..3."),
-    // 24.5" / 27" (7 / 8): OSD read-back only, no verified --apply write yet. Offset 70 reads
-    // 0x37 / 0x38 and status 39 / 40 stay 0x31 (research/captures/gi-capture-2026-11-29/
-    // flicker-screensize/RESULT.md, 2026-11-29).
+    // 24.5" / 27" (7 / 8): the OSD reads back offset 70 = 0x37 / 0x38 with status 39 / 40 at 0x31
+    // (research/captures/gi-capture-2026-11-29/flicker-screensize/RESULT.md, 2026-11-29), and
+    // `set screen_size 7` / `8 --apply` verified on the monitor (operator, SDR, 2026-12-04;
+    // research/docs/GI_PARITY.md), with Adaptive-Sync forced off and refused in HDR as planned.
     s!("screen_size", "Screen Size", "image", C(IMAGE_SCREEN_SIZE),
-        Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (5, "16:10 (forced)"), (7, "24.5\""), (8, "27\"")] }, SideEffects, EndpointsObserved, 0,
+        Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (5, "16:10 (forced)"), (7, "24.5\""), (8, "27\"")] }, SideEffects, AllValuesObserved, 0,
         "Screen blanks briefly while the scaler re-syncs; 24.5\"/27\" blank for about 6-10 s and reconnect the signal, and the host may come back at 60 Hz. 16:10 and 24.5\"/27\" turn Adaptive-Sync off and it is not restored automatically. 24.5\"/27\" are unavailable while HDR is on. 1:1/21:9/32:9 are blocked (hidden or greyed in the app)."),
 
     // ---- Gaming ----
