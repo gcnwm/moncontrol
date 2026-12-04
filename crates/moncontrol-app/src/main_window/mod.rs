@@ -207,7 +207,10 @@ pub fn shell() -> impl IntoElement {
                             .flex_1()
                             .child(
                                 view()
-                                    .self_stretch()
+                                    // Centered in the pane, at most CONTENT_MAX_W wide: a wide window adds
+                                    // even margins instead of stranding the page at the left edge.
+                                    .self_center()
+                                    .w_full()
                                     .max_w(px(ui::tokens::CONTENT_MAX_W))
                                     .px(px(ui::tokens::S6))
                                     .pt(px(ui::tokens::S2))

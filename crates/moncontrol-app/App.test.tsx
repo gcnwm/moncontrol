@@ -33,6 +33,10 @@ for (const scheme of ["light", "dark"] as const) {
   }
   matrix.push({ platform: "macos", locale: "en-US", scheme, width: 760, height: 520 });
   matrix.push({ platform: "macos", locale: "zh-CN", scheme, width: 760, height: 520 });
+  // A wide window: the page stays at most CONTENT_MAX_W wide, centered in the pane.
+  matrix.push({ platform: "macos", locale: "en-US", scheme, width: 1440, height: 900 });
+  // A wide window: the page stays at most CONTENT_MAX_W wide, centered in the pane.
+  matrix.push({ platform: "macos", locale: "en-US", scheme, width: 1440, height: 900 });
 }
 
 async function capture(app: Awaited<ReturnType<typeof open>>, path: string) {
