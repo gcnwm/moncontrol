@@ -38,8 +38,6 @@ fn main() -> std::process::ExitCode {
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             single_instance: !demo,
             size: (960, 680),
-            // Open at login (Preferences). Demo launches are not the installed app.
-            login_item: !demo,
             ..Default::default()
         },
     );

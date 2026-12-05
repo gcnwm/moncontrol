@@ -22,6 +22,21 @@ fn native_windows_packager_is_shipped() {
     assert!(!script.is_empty(), "ship the native Windows packager");
 }
 
+/// Open at login writes a `Run` value named by the app id; the uninstaller removes it, but only when
+/// it starts this installation's executable.
+#[test]
+fn windows_uninstaller_removes_only_its_own_login_item() {
+    let iss = include_str!("../../../packaging/windows/moncontrol.iss.in");
+    let body = iss.split("procedure RemoveLoginItem;").nth(1).expect("RemoveLoginItem").split("\nend;").next().unwrap();
+    let guard = body.find("ExpandConstant('{app}\\@NAME@.exe')").expect("compares with this install's exe");
+    let delete = body.find("RegDeleteValue(HKCU, RunKey, '@ID@')").expect("deletes the Run value");
+    assert!(guard < delete, "the path check comes before the delete");
+    let uninstall = iss.split("procedure CurUninstallStepChanged").nth(1).expect("uninstall step");
+    let call = uninstall.find("RemoveLoginItem;").expect("uninstall removes the login item");
+    let path_exit = uninstall.find("'PathEntry', Entry) then Exit;").expect("PATH cleanup");
+    assert!(call < path_exit, "login item cleanup must not depend on the CLI PATH task");
+}
+
 #[test]
 fn udev_rules_cover_every_registered_model() {
     for model in MODELS {
