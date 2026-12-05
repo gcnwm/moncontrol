@@ -1,5 +1,6 @@
 //! Preferences: language, which settings the tray panel shows (and their order), whether the app
-//! keeps running after its window closes, and the optional command-line tool.
+//! keeps running after its window closes, whether it opens at login, and the optional
+//! command-line tool.
 
 use crate::cli_install::{self, CliInstallStatus};
 use crate::i18n::{self, setting_label, t, tf, Key};
@@ -8,6 +9,8 @@ use crate::store::store;
 use crate::ui::{self, BannerVariant, IconName, SegOption, Size, Tone, Variant};
 use moncontrol_protocol::catalog::Risk;
 use nsh_base::theme;
+use nsh_core::desktop::LaunchAtLoginError;
+use nsh_core::element::desktop::{launch_at_login, set_launch_at_login};
 use nsh_core::prelude::*;
 
 fn set_quick(id: &'static str, on: bool) {
@@ -106,6 +109,65 @@ fn available_settings() -> impl IntoElement {
                 .into_element()
         })
     })
+}
+
+/// Open at login. The system owns this setting (the user may change it in the system's settings),
+/// so it is read each time the page is built and never stored or set on the app's own: only the
+/// user's flip of this switch changes it.
+fn open_at_login_row() -> impl IntoElement {
+    // `None` until the first read lands.
+    let on = signal(None::<bool>);
+    let busy = signal(false);
+    let awaiting_approval = signal(false);
+    let returned = signal(false);
+    let read = launch_at_login();
+    spawn(async move { on.set(Some(read.await)) });
+
+    let change = move |want: bool| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        returned.set(false);
+        on.set(Some(want));
+        let result = set_launch_at_login(want);
+        let read = launch_at_login();
+        spawn(async move {
+            let result = result.await;
+            let now = read.await;
+            busy.set(false);
+            returned.set(now != want);
+            on.set(Some(now));
+            // macOS (and Windows, where the user turned the app off in Startup apps) can hold an
+            // enabled item for the user's approval: it then reads off.
+            awaiting_approval.set(want && result.is_ok() && !now);
+            match result {
+                Ok(()) => {}
+                Err(LaunchAtLoginError::Unavailable) => ui::toast(Tone::Info, t(Key::OpenAtLoginUnavailable)),
+                Err(e) => ui::toast(Tone::Danger, e.to_string()),
+            }
+        });
+    };
+
+    view()
+        .child(ui::row(
+            0,
+            None,
+            || t(Key::OpenAtLogin).into(),
+            Some(Box::new(|| t(Key::OpenAtLoginHint).into())),
+            ui::toggle_switch_with(
+                Prop::bind(move || on.get().unwrap_or(false)),
+                || t(Key::OpenAtLogin).into(),
+                Prop::bind(move || busy.get() || on.get().is_none()),
+                change,
+                move || returned.get(),
+            ),
+        ))
+        .child(when(
+            move || awaiting_approval.get(),
+            || ui::banner(BannerVariant::Info, || t(Key::OpenAtLoginApproval).into(), None),
+        ))
+        .test_id("open-at-login")
 }
 
 fn cli_tool_card() -> impl IntoElement {
@@ -349,7 +411,8 @@ pub fn page() -> impl IntoElement {
                 }),
             )
             .test_id("keep-running")
-            .into_element()],
+            .into_element(),
+            open_at_login_row().into_element()],
             None,
         )
         .into_element(),

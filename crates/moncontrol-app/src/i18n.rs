@@ -235,6 +235,10 @@ keys! {
     Save => "保存", "Save";
     KeepRunning => "关闭窗口后继续运行", "Keep running after the window closes";
     KeepRunningHint => "仍可从菜单栏或系统托盘打开 MonControl", "MonControl stays available from the menu bar or system tray";
+    OpenAtLogin => "登录时打开", "Open at login";
+    OpenAtLoginHint => "登录系统时自动启动 MonControl", "Start MonControl when you log in";
+    OpenAtLoginApproval => "请在系统设置的登录项或启动应用中允许 MonControl", "Allow MonControl in your system's Login Items or Startup apps settings";
+    OpenAtLoginUnavailable => "仅安装后的 MonControl 可在登录时打开", "Only the installed MonControl can open at login";
     PreferencesMenu => "偏好设置…", "Preferences…";
     AboutApp => "关于 MonControl", "About MonControl";
     // Modes: saved-copy sync status (`store::ModeSync`, #12).

@@ -5099,3 +5099,115 @@ fn value_entry_tab_commits_once() -> Result<(), String> {
     assert_eq!(backend.written_offsets().last().cloned().unwrap_or_default(), brightness_offsets(65)?);
     Ok(())
 }
+
+/// The system's login item, as a platform backend would keep it: `set` moves it to `after_set`
+/// (Enabled, or RequiresApproval as macOS can answer) and every call is counted.
+struct FakeLoginItem {
+    status: Mutex<nsh_core::desktop::LoginItemStatus>,
+    after_enable: nsh_core::desktop::LoginItemStatus,
+    sets: Mutex<Vec<bool>>,
+}
+
+impl FakeLoginItem {
+    fn new(status: nsh_core::desktop::LoginItemStatus, after_enable: nsh_core::desktop::LoginItemStatus) -> Arc<Self> {
+        Arc::new(Self { status: Mutex::new(status), after_enable, sets: Mutex::new(Vec::new()) })
+    }
+    fn sets(&self) -> Vec<bool> {
+        self.sets.lock().unwrap().clone()
+    }
+}
+
+impl nsh_core::desktop::LoginItemBackend for FakeLoginItem {
+    fn status(&self) -> std::io::Result<nsh_core::desktop::LoginItemStatus> {
+        Ok(*self.status.lock().unwrap())
+    }
+    fn set(&self, enabled: bool) -> std::io::Result<nsh_core::desktop::LoginItemStatus> {
+        use nsh_core::desktop::LoginItemStatus;
+        self.sets.lock().unwrap().push(enabled);
+        let next = if enabled { self.after_enable } else { LoginItemStatus::Disabled };
+        *self.status.lock().unwrap() = next;
+        Ok(next)
+    }
+}
+
+fn start_preferences_with_login_item(login_item: Option<Arc<FakeLoginItem>>) -> Result<Headless, String> {
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
+    let mut config = EngineConfig {
+        viewport: Size::new(px(1100.0), px(900.0)),
+        storage: Some(storage),
+        clock: Clock::system(),
+        login_item: login_item.map(|l| l as Arc<dyn nsh_core::desktop::LoginItemBackend>),
+        ..EngineConfig::new(windowed_root::<MainPreview>())
+    };
+    config.environment.os = Os::MacOs;
+    let mut app = Headless::start(config).unwrap();
+    app.first_render().unwrap();
+    app.press("role:button[Preferences]")?;
+    app.wait_for("id:open-at-login")?;
+    Ok(app)
+}
+
+fn open_at_login_checked(app: &Headless) -> Option<nsh_core::Checked> {
+    app.screen().accessibility_state("id:open-at-login >> role:switch").ok().and_then(|a| a.checked)
+}
+
+fn wait_open_at_login(app: &mut Headless, want: nsh_core::Checked) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while open_at_login_checked(app) != Some(want) {
+        if std::time::Instant::now() > deadline {
+            return Err(format!("open at login: want {want:?}, got {:?}", open_at_login_checked(app)));
+        }
+        app.idle(Duration::from_millis(20))?;
+    }
+    Ok(())
+}
+
+/// Open at login shows the system's state, and only the user's flips change it: opening
+/// Preferences reads, never sets.
+#[test]
+fn open_at_login_reads_the_system_and_follows_the_switch() -> Result<(), String> {
+    use nsh_core::desktop::LoginItemStatus;
+    let (_guard, _) = acquire_backend();
+    let item = FakeLoginItem::new(LoginItemStatus::Enabled, LoginItemStatus::Enabled);
+    let mut app = start_preferences_with_login_item(Some(item.clone()))?;
+    wait_open_at_login(&mut app, nsh_core::Checked::True)?;
+    app.idle(Duration::from_millis(100))?;
+    assert!(item.sets().is_empty(), "showing the setting must not change it");
+
+    app.press("id:open-at-login >> role:switch")?;
+    wait_open_at_login(&mut app, nsh_core::Checked::False)?;
+    assert_eq!(*item.status.lock().unwrap(), LoginItemStatus::Disabled);
+
+    app.press("id:open-at-login >> role:switch")?;
+    wait_open_at_login(&mut app, nsh_core::Checked::True)?;
+    assert_eq!(item.sets(), vec![false, true]);
+    assert_eq!(app.screen().count("text:/Login Items/")?, 0, "no approval hint once enabled");
+    Ok(())
+}
+
+/// macOS can hold the item for the user's approval: the switch reads off and says where to allow it.
+#[test]
+fn open_at_login_awaiting_approval_says_where_to_allow_it() -> Result<(), String> {
+    use nsh_core::desktop::LoginItemStatus;
+    let (_guard, _) = acquire_backend();
+    let item = FakeLoginItem::new(LoginItemStatus::Disabled, LoginItemStatus::RequiresApproval);
+    let mut app = start_preferences_with_login_item(Some(item.clone()))?;
+    wait_open_at_login(&mut app, nsh_core::Checked::False)?;
+    app.press("id:open-at-login >> role:switch")?;
+    app.wait_for("text:/Login Items or Startup apps/")?;
+    wait_open_at_login(&mut app, nsh_core::Checked::False)?;
+    assert_eq!(item.sets(), vec![true]);
+    Ok(())
+}
+
+/// A run without a login item (development, demo) says so and leaves the switch off.
+#[test]
+fn open_at_login_unavailable_explains_and_stays_off() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let mut app = start_preferences_with_login_item(None)?;
+    wait_open_at_login(&mut app, nsh_core::Checked::False)?;
+    app.press("id:open-at-login >> role:switch")?;
+    app.wait_for("text:Only the installed MonControl can open at login")?;
+    wait_open_at_login(&mut app, nsh_core::Checked::False)?;
+    Ok(())
+}
