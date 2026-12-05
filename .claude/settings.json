@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(nsh run:*)",
+      "Bash(cargo run -p moncontrol-app:*)",
+      "Bash(*--apply*)",
+      "Bash(git push origin main:*)",
+      "Bash(git push --force:*)"
+    ]
+  },
+  "enabledPlugins": {}
+}

@@ -6,7 +6,8 @@ research/
 
 # Installed skills & local agent tooling
 .agents/
-.claude/
+.claude/*
+!.claude/settings.json
 skills-lock.json
 
 # OS / editor noise
