@@ -157,6 +157,18 @@ mod release {
         assert!(log.contains(&format!("/MonControl-{version}-macos-")), "{log}");
     }
 
+    /// CI runs the scripts directly, so git must record them as executable (checkouts with
+    /// `core.fileMode=false` don't record a `chmod`).
+    #[test]
+    fn shell_scripts_are_executable_in_git() {
+        let out = Command::new("git").current_dir(root()).args(["ls-files", "-s", "--", "scripts/*.sh"]).output().unwrap();
+        let listing = String::from_utf8(out.stdout).unwrap();
+        assert!(listing.contains("scripts/release-version.sh"), "{listing}");
+        for line in listing.lines() {
+            assert!(line.starts_with("100755 "), "not executable in git: {line} (git update-index --chmod=+x)");
+        }
+    }
+
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(dir)
