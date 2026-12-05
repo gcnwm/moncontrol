@@ -131,7 +131,10 @@ Packaging templates live in `packaging/`; offline tests in
 not built in CI and have no OTA; `package.sh` still packages them locally.
 
 - **stable**: a `vX.Y.Z` tag, which must equal `nsh.json`'s version, becomes a GitHub Release.
-- **dev**: every `main` push replaces the assets of the rolling `dev` prerelease.
+- **dev**: a daily scheduled run (19:17 UTC) replaces the assets of the rolling `dev` prerelease,
+  but only when `main` has commits since the `dev` tag; otherwise only the `version` job runs. A
+  manual run on `main` (`gh workflow run release.yml --ref main`) publishes at once. Merging a PR
+  runs nothing.
   - The version is `BASE-dev.N`, with `N` the commit count. `BASE` is `nsh.json`'s version, or its
     next patch once `vVERSION` is tagged.
   - `scripts/release-version.sh <ref>` computes channel, version, build and tag.
@@ -148,8 +151,8 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   the channel's previous archives.
 - **CI tests:** CI has no `research/`, so it runs clippy, `nsh check` and only the tests that need
   no research data. The full `cargo test --workspace` stays a local check before merging.
-- **Pull requests:** PRs into `main` run the same checks and build the dev packages as workflow
-  artifacts, but never publish anything.
+- **Pull requests:** no automatic runs. `gh workflow run release.yml --ref <branch>` runs the
+  checks and builds the dev packages as workflow artifacts, without publishing.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 

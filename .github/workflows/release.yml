@@ -2,17 +2,17 @@ name: Release
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
-    branches: [main]
+  schedule:
+    - cron: '17 19 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,6 +26,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
       tag: ${{ steps.version.outputs.tag }}
+      run: ${{ steps.version.outputs.run }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,10 +36,21 @@ jobs:
         run: |
           set -euo pipefail
           ref=$GITHUB_REF
-          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then ref=refs/heads/main; fi
+          publish=false
+          if [[ $ref == refs/tags/* || $ref == refs/heads/main ]]; then publish=true; fi
+          if [[ $ref != refs/tags/* ]]; then ref=refs/heads/main; fi
+          run=true
+          if [[ $GITHUB_EVENT_NAME == schedule ]] &&
+            [[ $(git rev-parse -q --verify 'refs/tags/dev^{commit}' || true) == "$(git rev-parse HEAD)" ]]; then
+            run=false
+            echo "::notice::main has no commits since the last dev build"
+          fi
           scripts/release-version.sh "$ref" | tee -a "$GITHUB_OUTPUT"
+          printf 'run=%s\npublish=%s\n' "$run" "$publish" | tee -a "$GITHUB_OUTPUT"
 
   check:
+    needs: version
+    if: needs.version.outputs.run == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,7 +130,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push'
+    if: needs.version.outputs.publish == 'true'
     needs: [version, package]
     runs-on: ubuntu-latest
     permissions:
