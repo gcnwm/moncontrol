@@ -39,14 +39,17 @@ jobs:
           publish=false
           if [[ $ref == refs/tags/* || $ref == refs/heads/main ]]; then publish=true; fi
           if [[ $ref != refs/tags/* ]]; then ref=refs/heads/main; fi
+          outputs=$(scripts/release-version.sh "$ref")
+          version=$(sed -n 's/^version=//p' <<< "$outputs")
           run=true
-          if [[ $GITHUB_EVENT_NAME == schedule ]] &&
-            [[ $(git rev-parse -q --verify 'refs/tags/dev^{commit}' || true) == "$(git rev-parse HEAD)" ]]; then
-            run=false
-            echo "::notice::main has no commits since the last dev build"
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            published=$(curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/dev/latest.json" | jq -r .version || true)
+            if [[ $published == "$version" ]]; then
+              run=false
+              echo "::notice::the dev feed already offers $version"
+            fi
           fi
-          scripts/release-version.sh "$ref" | tee -a "$GITHUB_OUTPUT"
-          printf 'run=%s\npublish=%s\n' "$run" "$publish" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\nrun=%s\npublish=%s\n' "$outputs" "$run" "$publish" | tee -a "$GITHUB_OUTPUT"
 
   check:
     needs: version
@@ -223,7 +226,8 @@ jobs:
             [[ $file == release/latest.json || $file == release/latest.json.sig ]] || files+=("$file")
           done
           gh release upload dev "${files[@]}" --clobber
-          gh release upload dev release/latest.json release/latest.json.sig --clobber
+          gh release upload dev release/latest.json.sig --clobber
+          gh release upload dev release/latest.json --clobber
           gh release view dev --json assets -q '.assets[].name' | while read -r name; do
             [[ -e release/$name ]] || gh release delete-asset dev "$name" -y
           done
