@@ -430,16 +430,6 @@ const MODES: &[(&str, &str, &str)] = &[
     ("display_p3", "Display-P3", "Display-P3"),
 ];
 
-const GROUPS: &[(&str, &str, &str)] = &[
-    ("image", "图像", "Image"),
-    ("gaming", "游戏", "Gaming"),
-    ("pip", "画中画", "Picture in picture"),
-    ("oled_care", "OLED 护理", "OLED care"),
-    ("ai", "AI", "AI"),
-    ("system", "系统", "System"),
-    ("blocked", "只读信息", "Read-only"),
-];
-
 fn english_label(id: &str) -> Option<&'static str> {
     moncontrol_protocol::MODELS
         .iter()
@@ -598,19 +588,6 @@ pub fn mode_label(key: &str, lang: Lang) -> String {
         .find(|(k, _, _)| *k == key)
         .map_or(key, |(_, zh, en)| if lang == Lang::Zh { zh } else { en })
         .to_string()
-}
-
-pub fn group_label(group: &str, lang: Lang) -> String {
-    GROUPS
-        .iter()
-        .find(|(k, _, _)| *k == group)
-        .map_or(group, |(_, zh, en)| if lang == Lang::Zh { zh } else { en })
-        .to_string()
-}
-
-/// Known group ids, in display order.
-pub fn group_order() -> impl Iterator<Item = &'static str> {
-    GROUPS.iter().map(|(k, _, _)| *k)
 }
 
 #[cfg(test)]

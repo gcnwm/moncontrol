@@ -572,11 +572,6 @@ pub struct IpcClient {
 }
 
 impl IpcClient {
-    /// Connect to the default local IPC endpoint.
-    pub fn connect_default() -> Result<Self, IpcConnectError> {
-        Self::connect(&default_endpoint())
-    }
-
     /// Connect to an explicit local IPC endpoint.
     pub fn connect(endpoint: &IpcEndpoint) -> Result<Self, IpcConnectError> {
         Self::connect_with_timeout(endpoint, CLIENT_TIMEOUT)

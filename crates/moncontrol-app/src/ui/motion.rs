@@ -15,13 +15,9 @@ pub const SPINNER_DELAY: f32 = 150.0;
 /// Distances, points.
 pub const D1: f32 = 4.0;
 pub const D2: f32 = 8.0;
-pub const D3: f32 = 16.0;
 
 pub const PRESS: f32 = 0.97;
 pub const PRESS_ICON: f32 = 0.95;
-
-/// Soft settle for presses.
-pub const SETTLE: Easing = Easing::Bezier(0.22, 1.0, 0.36, 1.0);
 
 /// Animate the layout change of the next commit (a row appearing, a banner expanding) over
 /// `BASE`, ease-in-out; jumps under reduced motion.
