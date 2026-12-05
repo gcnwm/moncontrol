@@ -4,13 +4,15 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,7 +31,10 @@ jobs:
         with:
           fetch-depth: 0
       - id: version
-        run: scripts/release-version.sh "$GITHUB_REF" | tee -a "$GITHUB_OUTPUT"
+        run: |
+          ref=$GITHUB_REF
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then ref=refs/heads/main; fi
+          scripts/release-version.sh "$ref" | tee -a "$GITHUB_OUTPUT"
 
   check:
     runs-on: macos-15
@@ -113,6 +118,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.event_name == 'push'
     needs: [version, package]
     runs-on: ubuntu-latest
     permissions:

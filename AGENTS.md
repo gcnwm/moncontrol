@@ -148,6 +148,8 @@ not built in CI.
   the channel's previous archives.
 - **CI tests:** CI has no `research/`, so it runs clippy, `nsh check` and only the tests that need
   no research data. The full `cargo test --workspace` stays a local check before merging.
+- **Pull requests:** PRs into `main` run the same checks and build the dev packages as workflow
+  artifacts, but never publish anything.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
