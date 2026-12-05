@@ -47,6 +47,7 @@ if (-not $DryRun -and $env:OS -ne 'Windows_NT') {
     throw 'Windows packaging requires a Windows host; use -DryRun to preview elsewhere.'
 }
 
+$buildOverride = $Build
 $root = Split-Path -Parent $PSScriptRoot
 $appDir = Join-Path $root 'crates/moncontrol-app'
 $metadata = Get-Content -LiteralPath (Join-Path $appDir 'nsh.json') -Raw | ConvertFrom-Json
@@ -87,9 +88,9 @@ if ($Channel -eq 'dev') {
 elseif ($AppVersion -and $AppVersion -ne $version) {
     throw "A stable package's version must be nsh.json's ($version), not $AppVersion."
 }
-if ($Build) {
-    if ($Build -notmatch '^[1-9][0-9]*$') { throw "Invalid -Build: $Build" }
-    $build = $Build
+if ($buildOverride) {
+    if ($buildOverride -notmatch '^[1-9][0-9]*$') { throw "Invalid -Build: $buildOverride" }
+    $build = $buildOverride
 }
 
 $architecture = $env:PROCESSOR_ARCHITECTURE

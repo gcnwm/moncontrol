@@ -116,6 +116,17 @@ fn windows_file_version_is_numeric() {
     assert!(script.contains("Replace('@CORE_VERSION@', $coreVersion)"));
 }
 
+/// PowerShell names are case-insensitive: `$build = ...nsh.json` overwrites the `-Build`
+/// parameter, so the script must read it first.
+#[test]
+fn windows_build_override_is_read_before_nsh_json() {
+    let script = include_str!("../../../scripts/package.ps1");
+    let saved = script.find("$buildOverride = $Build").expect("saves -Build");
+    let metadata = script.find("$build = [string]$metadata.build").expect("reads nsh.json's build");
+    assert!(saved < metadata, "-Build must be saved before $build is assigned");
+    assert!(script.contains("$build = $buildOverride"));
+}
+
 #[cfg(unix)]
 mod release {
     use std::path::{Path, PathBuf};
