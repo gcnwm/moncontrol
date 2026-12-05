@@ -1,5 +1,5 @@
 //! The tray icon: a click opens the panel as a popup window under (or above) the icon; the
-//! menu opens the main window or quits.
+//! menu opens the main window, checks for updates (macOS and Windows) or quits.
 
 use crate::i18n::{t, Key};
 use crate::panel;
@@ -60,19 +60,12 @@ fn open_panel(e: &TrayClickEvent) {
 /// Install the tray icon; its menu follows the language.
 pub fn install() {
     effect(|| {
-        let open = t(Key::OpenApp);
-        let quit_label = t(Key::Quit);
-        set_tray(
-            tray()
-                .icon(asset!("tray.svg"))
-                .tooltip("MonControl")
-                .on_click(open_panel)
-                .menu([
-                    MenuItem::new(open).on_select(crate::show_main_window),
-                    MenuItem::separator(),
-                    MenuItem::new(quit_label).on_select(quit),
-                ]),
-        );
+        let mut items = vec![MenuItem::new(t(Key::OpenApp)).on_select(crate::show_main_window)];
+        if crate::updates::supported() {
+            items.push(MenuItem::new(t(Key::CheckForUpdates)).on_select(crate::updates::check_now));
+        }
+        items.extend([MenuItem::separator(), MenuItem::new(t(Key::Quit)).on_select(quit)]);
+        set_tray(tray().icon(asset!("tray.svg")).tooltip("MonControl").on_click(open_panel).menu(items));
     });
 }
 

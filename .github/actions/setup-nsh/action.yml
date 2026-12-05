@@ -1,0 +1,35 @@
+name: Set up NSH
+description: Installs the NSH CLI 0.8.1 from its GitHub release, checked against pinned SHA-256 digests.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NSH_VERSION: v0.8.1
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          macOS-ARM64) asset=nsh-macos-arm64.tar.gz sha=9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55 ;;
+          Linux-X64) asset=nsh-linux-x86_64.tar.gz sha=3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076 ;;
+          Windows-X64) asset=nsh-windows-x86_64.zip sha=8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274 ;;
+          *) echo "no NSH $NSH_VERSION build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        dir="$RUNNER_TEMP/nsh-dist"
+        mkdir -p "$dir"
+        cd "$dir"
+        gh release download "$NSH_VERSION" -R longbridge/nsh -p "$asset" --clobber
+        if [[ $RUNNER_OS == macOS ]]; then
+          echo "$sha  $asset" | shasum -a 256 -c -
+        else
+          echo "$sha  $asset" | sha256sum -c -
+        fi
+        if [[ $asset == *.zip ]]; then
+          pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$asset' -DestinationPath '.' -Force"
+          bin=$(cygpath -w "$dir/nsh/bin")
+        else
+          tar -xzf "$asset"
+          bin="$dir/nsh/bin"
+        fi
+        echo "$bin" >> "$GITHUB_PATH"
+        "$dir/nsh/bin/nsh" --version

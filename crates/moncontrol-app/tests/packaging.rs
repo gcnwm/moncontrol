@@ -106,6 +106,129 @@ fn package_versions_match_across_manifests() {
     assert!(nsh["build"].as_u64().is_some_and(|build| build > 0));
 }
 
+/// Inno's `VersionInfoVersion` takes only numbers, so a dev version's `-dev.N` must stay out of it.
+#[test]
+fn windows_file_version_is_numeric() {
+    let iss = include_str!("../../../packaging/windows/moncontrol.iss.in");
+    assert!(iss.lines().any(|line| line == "VersionInfoVersion=@CORE_VERSION@.@BUILD@"));
+    assert!(iss.lines().any(|line| line == "AppVersion=@VERSION@"));
+    let script = include_str!("../../../scripts/package.ps1");
+    assert!(script.contains("Replace('@CORE_VERSION@', $coreVersion)"));
+}
+
+/// NSH's Windows updater replaces every top-level entry of the app's directory, so the installer
+/// must not let the user pick a shared one.
+#[test]
+fn windows_installs_into_a_directory_of_its_own() {
+    let iss = include_str!("../../../packaging/windows/moncontrol.iss.in");
+    assert!(iss.lines().any(|line| line == r"DefaultDirName={localappdata}\Programs\@NAME@"));
+    assert!(iss.lines().any(|line| line == "DisableDirPage=yes"));
+}
+
+/// PowerShell names are case-insensitive: `$build = ...nsh.json` overwrites the `-Build`
+/// parameter, so the script must read it first.
+#[test]
+fn windows_build_override_is_read_before_nsh_json() {
+    let script = include_str!("../../../scripts/package.ps1");
+    let saved = script.find("$buildOverride = $Build").expect("saves -Build");
+    let metadata = script.find("$build = [string]$metadata.build").expect("reads nsh.json's build");
+    assert!(saved < metadata, "-Build must be saved before $build is assigned");
+    assert!(script.contains("$build = $buildOverride"));
+}
+
+#[cfg(unix)]
+mod release {
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Output};
+
+    fn root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn text(output: &Output) -> String {
+        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
+    }
+
+    fn package(args: &[&str]) -> Output {
+        Command::new("bash").arg(root().join("scripts/package.sh")).args(["macos", "--dry-run"]).args(args).output().unwrap()
+    }
+
+    #[test]
+    fn dev_packages_follow_the_dev_channel_with_a_dev_version() {
+        let out = package(&["--channel", "dev", "--app-version", "0.1.1-dev.3", "--build", "3"]);
+        let log = text(&out);
+        assert!(out.status.success(), "{log}");
+        assert!(log.contains("env MONCONTROL_UPDATE_CHANNEL=dev nsh package --target macos --app-version 0.1.1-dev.3 --build 3"), "{log}");
+        assert!(log.contains("tar -C") && log.contains("/MonControl-0.1.1-dev.3-macos-"), "{log}");
+        for args in [&["--channel", "dev"][..], &["--channel", "dev", "--app-version", "0.1.1"], &["--app-version", "9.9.9"]] {
+            let out = package(args);
+            assert!(!out.status.success(), "{args:?} must be refused: {}", text(&out));
+        }
+    }
+
+    #[test]
+    fn stable_packages_clear_the_channel_and_keep_nsh_json_version() {
+        let out = package(&[]);
+        let log = text(&out);
+        assert!(out.status.success(), "{log}");
+        let nsh: serde_json::Value = serde_json::from_str(super::NSH).unwrap();
+        let version = nsh["version"].as_str().unwrap();
+        assert!(log.contains(&format!("env MONCONTROL_UPDATE_CHANNEL= nsh package --target macos --app-version {version} ")), "{log}");
+        assert!(log.contains(&format!("/MonControl-{version}-macos-")), "{log}");
+    }
+
+    /// CI runs the scripts directly, so git must record them as executable (checkouts with
+    /// `core.fileMode=false` don't record a `chmod`).
+    #[test]
+    fn shell_scripts_are_executable_in_git() {
+        let out = Command::new("git").current_dir(root()).args(["ls-files", "-s", "--", "scripts/*.sh"]).output().unwrap();
+        let listing = String::from_utf8(out.stdout).unwrap();
+        assert!(listing.contains("scripts/release-version.sh"), "{listing}");
+        for line in listing.lines() {
+            assert!(line.starts_with("100755 "), "not executable in git: {line} (git update-index --chmod=+x)");
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", text(&out));
+    }
+
+    fn version(dir: &Path, reference: &str) -> Result<String, String> {
+        let out = Command::new("bash").arg(dir.join("scripts/release-version.sh")).arg(reference).output().unwrap();
+        if out.status.success() { Ok(String::from_utf8(out.stdout).unwrap()) } else { Err(text(&out)) }
+    }
+
+    #[test]
+    fn dev_versions_sort_above_the_release_they_follow() {
+        let dir = std::env::temp_dir().join(format!("moncontrol-release-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        std::fs::create_dir_all(dir.join("crates/moncontrol-app")).unwrap();
+        std::fs::copy(root().join("scripts/release-version.sh"), dir.join("scripts/release-version.sh")).unwrap();
+        std::fs::write(dir.join("crates/moncontrol-app/nsh.json"), "{\n  \"version\": \"0.3.0\",\n  \"build\": 1\n}\n").unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-q", "-m", "one"]);
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "two"]);
+
+        assert_eq!(version(&dir, "refs/heads/main").unwrap(), "channel=dev\nversion=0.3.0-dev.2\nbuild=2\ntag=dev\n");
+        assert_eq!(version(&dir, "refs/tags/v0.3.0").unwrap(), "channel=stable\nversion=0.3.0\nbuild=2\ntag=v0.3.0\n");
+        assert!(version(&dir, "refs/tags/v0.3.1").unwrap_err().contains("does not match"));
+        assert!(version(&dir, "refs/heads/feature").is_err());
+
+        git(&dir, &["tag", "v0.3.0"]);
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "three"]);
+        assert_eq!(version(&dir, "refs/heads/main").unwrap(), "channel=dev\nversion=0.3.1-dev.3\nbuild=3\ntag=dev\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn linux_desktop_entry_matches_nsh_metadata() {
     let nsh: Value = serde_json::from_str(NSH).unwrap();
