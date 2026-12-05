@@ -145,6 +145,8 @@ Packaging templates live in `packaging/`; offline tests in
 - Widening a `Domain` or admitting a setting needs evidence: an OSD read-back via `moncontrol show`
   plus a verified `--apply` write, recorded in `research/docs/GI_PARITY.md` and cited in a comment on
   the `settings.rs` entry (e.g. Saturation `0..=100`, 2026-11-28).
+  When an issue is `ready` + `needs-hardware`, the read-back evidence is enough to write the code
+  now: admit the values, and the operator's verified `--apply` is the PR's hardware test before merge.
 - Operator-confirmed OSD facts (category, order, names, HDR-disabled items) decide the app's layout;
   the protocol catalog decides domains, writability and interlocks.
 - Follow-up work is tracked as GitHub issues (`gh issue list`); hardware-dependent issues need a
@@ -156,7 +158,7 @@ Open work is tracked as GitHub issues. In Devin, `/fix-issue <n>` (`.devin/skill
 
 Labels:
 - `ready`: can be built offline with fakes or the demo backend.
-- `needs-hardware`: the operator must test it on the monitor before merge.
+- `needs-hardware`: implement it now (offline, with fakes); the operator tests it on the monitor before merge. It is not a reason to stop before coding.
 - `needs-capture`: new GI capture or device evidence is needed before any code is written.
 - `needs-platform`: needs a Windows or Linux host, or an upstream NSH change.
 - `deferred`: postponed by the operator.

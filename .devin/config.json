@@ -7,7 +7,7 @@
       "Exec(gh issue view)", "Exec(gh issue list)", "Exec(gh pr view)", "Exec(gh pr checks)", "Exec(gh api)"
     ],
     "deny": [
-      "Exec(nsh run)",
+      "Exec(nsh run)", "Exec(cargo run -p moncontrol-app)",
       "Exec(git push origin main)", "Exec(git push --force origin main)",
       "Exec(git reset --hard)", "Exec(git stash)", "Exec(git checkout --)"
     ]
