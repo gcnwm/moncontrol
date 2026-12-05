@@ -69,8 +69,6 @@ jobs:
         include:
           - name: macos-aarch64
             runner: macos-15
-          - name: macos-x86_64
-            runner: macos-15-intel
           - name: windows-x86_64
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
@@ -150,8 +148,7 @@ jobs:
           mkdir -p previous
           if [[ -n $previous ]]; then
             gh release download "$previous" -D previous \
-              -p 'MonControl-*-macos-aarch64.tar.gz' -p 'MonControl-*-macos-x86_64.tar.gz' \
-              -p 'MonControl-*-windows-x86_64.zip' || true
+              -p 'MonControl-*-macos-aarch64.tar.gz' -p 'MonControl-*-windows-x86_64.zip' || true
           fi
           if [[ -n $previous ]] && git rev-parse -q --verify "refs/tags/$previous^{commit}" >/dev/null; then
             git log --no-merges --format='- %s' "refs/tags/$previous..HEAD" > notes.md
@@ -172,8 +169,10 @@ jobs:
           entry="$RUNNER_TEMP/entry"
           mkdir -p "$entry" manifest
           jq --arg version "$VERSION" '.version = $version' crates/moncontrol-app/nsh.json > "$entry/nsh.json"
-          updates=(dist/MonControl-"$VERSION"-macos-*.tar.gz dist/MonControl-"$VERSION"-windows-*.zip)
-          [[ ${#updates[@]} -eq 3 ]] || { echo "expected 3 update archives, found: ${updates[*]}" >&2; exit 1; }
+          updates=(dist/MonControl-"$VERSION"-macos-aarch64.tar.gz dist/MonControl-"$VERSION"-windows-x86_64.zip)
+          for archive in "${updates[@]}"; do
+            [[ -f $archive ]] || { echo "missing update archive $archive" >&2; exit 1; }
+          done
           previous=()
           for archive in previous/*; do
             [[ $archive == *-"$VERSION"-* ]] || previous+=(--previous "$archive")

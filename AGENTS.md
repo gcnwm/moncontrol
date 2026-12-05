@@ -126,9 +126,9 @@ Packaging templates live in `packaging/`; offline tests in
 
 ### Release CI and self-update (#50)
 
-`.github/workflows/release.yml` publishes two update channels. macOS (arm64, x86_64) and Windows
-(x86_64) apps update themselves through NSH's updater (`src/updates.rs`). Linux has no OTA and is
-not built in CI.
+`.github/workflows/release.yml` publishes two update channels. macOS (Apple silicon) and Windows
+(x86_64) apps update themselves through NSH's updater (`src/updates.rs`). Intel Macs and Linux are
+not built in CI and have no OTA; `package.sh` still packages them locally.
 
 - **stable**: a `vX.Y.Z` tag, which must equal `nsh.json`'s version, becomes a GitHub Release.
 - **dev**: every `main` push replaces the assets of the rolling `dev` prerelease.
