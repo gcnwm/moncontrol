@@ -34,10 +34,20 @@ pub fn main_window_attributes() -> WindowAttributes {
 }
 
 /// Popup windows expose the rounded material of their content on macOS, Acrylic on Windows.
+/// On macOS the popup is a non-activating panel: it takes the keyboard (Escape, close on blur)
+/// without activating the app, so an open main window stays behind the app the user is in.
+/// Windows and Linux keep activating it, as their popups need that for the keyboard and blur.
 pub fn panel_window_attributes() -> WindowAttributes {
+    panel_window_attributes_on(os())
+}
+
+fn panel_window_attributes_on(os: Os) -> WindowAttributes {
     let mut attrs = WindowAttributes::default();
-    match os() {
-        Os::MacOs => attrs.transparent = Some(true),
+    match os {
+        Os::MacOs => {
+            attrs.transparent = Some(true);
+            attrs.activate = Some(false);
+        }
         Os::Windows => attrs.backdrop = Some(Backdrop::Popover),
         _ => {}
     }
@@ -110,4 +120,17 @@ pub fn title_actions(content: impl IntoElement) -> View {
         .pr(px(tokens::S3))
         .window_drag(false)
         .child(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_macos_tray_popup_opens_without_activating_the_app() {
+        assert_eq!(panel_window_attributes_on(Os::MacOs).activate, Some(false));
+        for os in [Os::Windows, Os::Linux] {
+            assert_eq!(panel_window_attributes_on(os).activate, None);
+        }
+    }
 }

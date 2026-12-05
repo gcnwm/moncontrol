@@ -254,6 +254,8 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
 ## Keyboard
 
 - Tray panel Tab order: Clean → Open app → Quit → Mode → each control. Escape closes the panel.
+  On macOS the panel takes the keyboard without activating the app (a non-activating panel),
+  so an open main window stays behind the app the user is in; Open app activates it.
 - Slider: arrows ±1, PageUp / PageDown ±10.
 - Crosshair position preview: one Adjustable focus stop. Arrows move ±1 pixel;
   Shift+Arrow moves ±100, PageUp / PageDown moves Y −100 / +100. Screen coordinates use a
