@@ -116,6 +116,15 @@ fn windows_file_version_is_numeric() {
     assert!(script.contains("Replace('@CORE_VERSION@', $coreVersion)"));
 }
 
+/// NSH's Windows updater replaces every top-level entry of the app's directory, so the installer
+/// must not let the user pick a shared one.
+#[test]
+fn windows_installs_into_a_directory_of_its_own() {
+    let iss = include_str!("../../../packaging/windows/moncontrol.iss.in");
+    assert!(iss.lines().any(|line| line == r"DefaultDirName={localappdata}\Programs\@NAME@"));
+    assert!(iss.lines().any(|line| line == "DisableDirPage=yes"));
+}
+
 /// PowerShell names are case-insensitive: `$build = ...nsh.json` overwrites the `-Build`
 /// parameter, so the script must read it first.
 #[test]

@@ -6,6 +6,7 @@ AppVersion=@VERSION@
 AppVerName=@NAME@ @VERSION@ (@BUILD@)
 VersionInfoVersion=@CORE_VERSION@.@BUILD@
 DefaultDirName={localappdata}\Programs\@NAME@
+DisableDirPage=yes
 DefaultGroupName=@NAME@
 PrivilegesRequired=lowest
 ChangesEnvironment=yes

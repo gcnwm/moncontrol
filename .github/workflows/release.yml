@@ -196,6 +196,11 @@ jobs:
         if: env.CHANNEL == 'dev'
         run: |
           set -euo pipefail
+          if published=$(git rev-parse -q --verify 'refs/tags/dev^{commit}') && [[ $published != "$GITHUB_SHA" ]] &&
+            git merge-base --is-ancestor "$GITHUB_SHA" "$published"; then
+            echo "::notice::dev already has a newer build ($published); not publishing $GITHUB_SHA"
+            exit 0
+          fi
           { echo "Development build of $GITHUB_SHA. Dev builds update only to newer dev builds."; echo; cat notes.md; } > page.md
           if ! gh release view dev >/dev/null 2>&1; then
             gh release create dev --prerelease --latest=false --target "$GITHUB_SHA" --title "MonControl $VERSION" --notes-file page.md
