@@ -124,6 +124,33 @@ install anything, or touch monitor hardware.
 Packaging templates live in `packaging/`; offline tests in
 `crates/moncontrol-app/tests/packaging.rs` guard version, desktop metadata and model-rule parity.
 
+### Release CI and self-update (#50)
+
+`.github/workflows/release.yml` publishes two update channels. macOS (arm64, x86_64) and Windows
+(x86_64) apps update themselves through NSH's updater (`src/updates.rs`). Linux has no OTA and is
+not built in CI.
+
+- **stable**: a `vX.Y.Z` tag, which must equal `nsh.json`'s version, becomes a GitHub Release.
+- **dev**: every `main` push replaces the assets of the rolling `dev` prerelease.
+  - The version is `BASE-dev.N`, with `N` the commit count. `BASE` is `nsh.json`'s version, or its
+    next patch once `vVERSION` is tagged.
+  - `scripts/release-version.sh <ref>` computes channel, version, build and tag.
+- **Which feed a build checks:** the channel is compiled in (`MONCONTROL_UPDATE_CHANNEL`, set by
+  `--channel dev` / `-Channel dev`). A dev build checks only `nsh.json`'s `updater.channels.dev`
+  manifest, and a stable build only `releases/latest`, which never serves prereleases.
+- **Update archives:** `package.sh` / `package.ps1` take `--app-version`, `--build` and
+  `--channel` (`-AppVersion`, `-Build`, `-Channel`). After signing they write
+  `MonControl-VERSION-OS-ARCH` (macOS `.tar.gz`, Windows `.zip`, with Rust arch names
+  `aarch64` / `x86_64`), which `nsh update-manifest` maps to platforms. NSH's own update archive
+  predates the bundled CLI and the re-signing, so it is never shipped.
+- **Publishing:** the publish job signs `latest.json` with the `NSH_UPDATE_KEY` Actions secret,
+  `nsh keygen`'s `.secret` for `updater.publicKey`. Never commit it. It also writes patches from
+  the channel's previous archives.
+- **CI tests:** CI has no `research/`, so it runs clippy, `nsh check` and only the tests that need
+  no research data. The full `cargo test --workspace` stays a local check before merging.
+- **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
+  push the tag `vX.Y.Z` on `main`.
+
 - **App ownership / IPC v6** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never

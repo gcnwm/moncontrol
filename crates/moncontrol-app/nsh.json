@@ -10,5 +10,12 @@
   "theme": "theme.json",
   "application": {
     "quitMode": "explicit"
+  },
+  "updater": {
+    "github": "gcnwm/moncontrol",
+    "publicKey": "Q0pfmsy2W92nJjazOwqqtLtxjALRbLqtvNmc8leg+/k=",
+    "channels": {
+      "dev": "https://github.com/gcnwm/moncontrol/releases/download/dev/latest.json"
+    }
   }
 }

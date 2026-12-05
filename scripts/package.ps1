@@ -5,6 +5,10 @@ param(
     [ValidateSet('installer', 'zip')]
     [string]$Format = 'installer',
     [string]$Icon,
+    [ValidateSet('stable', 'dev')]
+    [string]$Channel = 'stable',
+    [string]$AppVersion,
+    [string]$Build,
     [string]$SignIdentity,
     [switch]$DryRun,
     [switch]$Help
@@ -20,6 +24,10 @@ Usage: .\scripts\package.ps1 [options]
   -Format installer|zip  Per-user Inno Setup installer + portable ZIP (default),
                          or portable ZIP only
   -Icon PATH             Square PNG passed to nsh package
+  -Channel stable|dev    Update channel the app follows (default: stable)
+  -AppVersion VERSION    Package version (default: nsh.json's); stable must equal it,
+                         dev needs X.Y.Z-dev.N
+  -Build N               Build number (default: nsh.json's)
   -SignIdentity SUBJECT  Authenticode certificate subject for signtool.exe
   -DryRun                Print every step without builds, tool/host requirements
                          or output writes
@@ -29,6 +37,7 @@ Run on Windows with Windows PowerShell 5.1 or PowerShell 7+, cargo and nsh 0.8.1
 Installers need Inno Setup 6 (iscc.exe); signing also needs signtool.exe.
 MONCONTROL_TIMESTAMP_URL overrides http://timestamp.digicert.com for signing.
 Only the offline CLI catalog is smoke-tested; the GUI and hardware are never used.
+Also writes the self-update archive NAME-VERSION-windows-ARCH.zip for nsh update-manifest.
 From Git Bash, scripts/package.sh windows delegates to this script.
 '@
     exit 0
@@ -45,6 +54,7 @@ $name = [string]$metadata.name
 $appId = [string]$metadata.id
 $version = [string]$metadata.version
 $build = [string]$metadata.build
+$coreVersion = $version
 if ($name -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Invalid nsh name.' }
 if ($appId -notmatch '^[a-zA-Z0-9.-]+$') { throw 'Invalid nsh id.' }
 if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a numeric x.y.z version.' }
@@ -68,16 +78,29 @@ foreach ($manifest in @(
         throw "Version in $manifest does not match nsh.json ($version)."
     }
 }
+if ($Channel -eq 'dev') {
+    $devVersion = [regex]::Match([string]$AppVersion, '^([0-9]+\.[0-9]+\.[0-9]+)-dev\.[0-9]+$')
+    if (-not $devVersion.Success) { throw 'The dev channel needs -AppVersion X.Y.Z-dev.N.' }
+    $version = $AppVersion
+    $coreVersion = $devVersion.Groups[1].Value
+}
+elseif ($AppVersion -and $AppVersion -ne $version) {
+    throw "A stable package's version must be nsh.json's ($version), not $AppVersion."
+}
+if ($Build) {
+    if ($Build -notmatch '^[1-9][0-9]*$') { throw "Invalid -Build: $Build" }
+    $build = $Build
+}
 
 $architecture = $env:PROCESSOR_ARCHITECTURE
 if (-not $architecture) {
     $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 }
 switch ($architecture.ToLowerInvariant()) {
-    'arm64' { $arch = 'arm64' }
-    'amd64' { $arch = 'x86_64' }
-    'x64' { $arch = 'x86_64' }
-    'x86_64' { $arch = 'x86_64' }
+    'arm64' { $arch = 'arm64'; $rustArch = 'aarch64' }
+    'amd64' { $arch = 'x86_64'; $rustArch = 'x86_64' }
+    'x64' { $arch = 'x86_64'; $rustArch = 'x86_64' }
+    'x86_64' { $arch = 'x86_64'; $rustArch = 'x86_64' }
     default { throw "Unsupported host architecture: $architecture" }
 }
 # Keep both builds native and the CLI lookup consistent with the artifact name.
@@ -149,7 +172,9 @@ $bin = Join-Path $bundle 'bin'
 $stagedCli = Join-Path $bin 'moncontrol.exe'
 $appExe = Join-Path $bundle "$name.exe"
 $base = "$name-$version-$build-windows-$arch"
-$artifacts = @("$base-portable.zip")
+$updateArchive = "$name-$version-windows-$rustArch.zip"
+$artifacts = @("$base-portable.zip", $updateArchive)
+$previousChannel = $env:MONCONTROL_UPDATE_CHANNEL
 $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 
 try {
@@ -162,8 +187,13 @@ try {
     Invoke-PackageCommand -Directory $root -Command 'cargo' -Arguments @(
         'build', '--release', '--locked', '-p', 'moncontrol-cli'
     )
-    $nshArguments = @('package', '--target', 'windows', '-o', $nshOut)
+    $nshArguments = @('package', '--target', 'windows', '--app-version', $version, '--build', $build, '-o', $nshOut)
     if ($Icon) { $nshArguments += @('--icon', $Icon) }
+    $updateChannel = ''
+    if ($Channel -eq 'dev') { $updateChannel = 'dev' }
+    Invoke-PackageStep "`$env:MONCONTROL_UPDATE_CHANNEL = '$updateChannel'" {
+        $env:MONCONTROL_UPDATE_CHANNEL = $updateChannel
+    }
     Invoke-PackageCommand -Directory $appDir -Command 'nsh' -Arguments $nshArguments
 
     Invoke-PackageStep "New-Item -ItemType Directory -Force: $bin" {
@@ -186,6 +216,14 @@ try {
     Invoke-PackageStep "Compress-Archive -LiteralPath '$bundle' -DestinationPath '$zip' -Force" {
         Compress-Archive -LiteralPath $bundle -DestinationPath $zip -Force
     }
+    $update = Join-Path $Out $updateArchive
+    Invoke-PackageStep "ZipFile.CreateFromDirectory('$bundle', '$update', includeBaseDirectory)" {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        if (Test-Path -LiteralPath $update) { Remove-Item -LiteralPath $update -Force }
+        [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $bundle, $update, [System.IO.Compression.CompressionLevel]::Optimal, $true
+        )
+    }
     if ($Format -eq 'installer') {
         $template = Join-Path $root 'packaging/windows/moncontrol.iss.in'
         $installerScript = Join-Path $stage 'moncontrol.iss'
@@ -194,6 +232,7 @@ try {
             $installer = $installer.Replace('@NAME@', $name)
             $installer = $installer.Replace('@ID@', $appId)
             $installer = $installer.Replace('@VERSION@', $version)
+            $installer = $installer.Replace('@CORE_VERSION@', $coreVersion)
             $installer = $installer.Replace('@BUILD@', $build)
             $installer = $installer.Replace('@SOURCE@', $bundle)
             $installer = $installer.Replace('@OUT@', $Out)
@@ -213,9 +252,10 @@ try {
         }
         [System.IO.File]::WriteAllText($sums, (($lines -join "`n") + "`n"), $utf8NoBom)
     }
-    Write-Host "package: $name $version ($build), windows/$Format -> $Out"
+    Write-Host "package: $name $version ($build), windows/$Format, $Channel channel -> $Out"
 }
 finally {
+    $env:MONCONTROL_UPDATE_CHANNEL = $previousChannel
     Invoke-PackageStep "Remove-Item -Recurse -Force: $stage" {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     }

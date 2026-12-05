@@ -1,0 +1,206 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: '1.100'
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.version.outputs.channel }}
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: version
+        run: scripts/release-version.sh "$GITHUB_REF" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: ./.github/actions/setup-nsh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-check-${{ runner.os }}-${{ runner.arch }}-
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --lib
+      - run: cargo test --locked -p moncontrol-app --test packaging
+      - run: cargo test --locked -p moncontrol-protocol --test repo_rules
+      - run: nsh check
+        working-directory: crates/moncontrol-app
+
+  package:
+    needs: [version, check]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: macos-aarch64
+            runner: macos-15
+          - name: macos-x86_64
+            runner: macos-15-intel
+          - name: windows-x86_64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    env:
+      CHANNEL: ${{ needs.version.outputs.channel }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: ./.github/actions/setup-nsh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-package-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-package-${{ matrix.name }}-
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/package.sh macos --format dmg --channel "$CHANNEL" --app-version "$VERSION" --build "$BUILD"
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue)) {
+            $inno = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6'
+            if (-not (Test-Path (Join-Path $inno 'ISCC.exe'))) { choco install innosetup -y --no-progress }
+            Add-Content -Path $env:GITHUB_PATH -Value $inno
+          }
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/package.ps1 -Format installer -Channel $env:CHANNEL -AppVersion $env:VERSION -Build $env:BUILD
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.name }}
+          path: |
+            dist/*
+            !dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHANNEL: ${{ needs.version.outputs.channel }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-nsh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Previous release and notes
+        run: |
+          set -euo pipefail
+          if [[ $CHANNEL == stable ]]; then
+            previous=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          else
+            previous=$(gh release view dev --json tagName -q .tagName 2>/dev/null || true)
+          fi
+          mkdir -p previous
+          if [[ -n $previous ]]; then
+            gh release download "$previous" -D previous \
+              -p 'MonControl-*-macos-aarch64.tar.gz' -p 'MonControl-*-macos-x86_64.tar.gz' \
+              -p 'MonControl-*-windows-x86_64.zip' || true
+          fi
+          if [[ -n $previous ]] && git rev-parse -q --verify "refs/tags/$previous^{commit}" >/dev/null; then
+            git log --no-merges --format='- %s' "refs/tags/$previous..HEAD" > notes.md
+          else
+            git log --no-merges -20 --format='- %s' > notes.md
+          fi
+          [[ -s notes.md ]] || echo '- Rebuilt from the same source.' > notes.md
+          cat notes.md
+      - name: Update manifest
+        env:
+          NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          [[ -n $NSH_UPDATE_KEY ]] || { echo "set the NSH_UPDATE_KEY secret (nsh keygen's .secret)" >&2; exit 1; }
+          key="$RUNNER_TEMP/update.secret"
+          (umask 077; printf '%s' "$NSH_UPDATE_KEY" > "$key")
+          entry="$RUNNER_TEMP/entry"
+          mkdir -p "$entry" manifest
+          jq --arg version "$VERSION" '.version = $version' crates/moncontrol-app/nsh.json > "$entry/nsh.json"
+          updates=(dist/MonControl-"$VERSION"-macos-*.tar.gz dist/MonControl-"$VERSION"-windows-*.zip)
+          [[ ${#updates[@]} -eq 3 ]] || { echo "expected 3 update archives, found: ${updates[*]}" >&2; exit 1; }
+          previous=()
+          for archive in previous/*; do
+            [[ $archive == *-"$VERSION"-* ]] || previous+=(--previous "$archive")
+          done
+          nsh update-manifest "${updates[@]}" --entry "$entry" --key "$key" --notes notes.md \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            "${previous[@]}" -o manifest
+          rm -f "$key"
+          mkdir -p release
+          cp dist/* manifest/* release/
+          (cd release && sha256sum -- * > SHA256SUMS)
+          ls -l release
+      - name: Publish stable release
+        if: env.CHANNEL == 'stable'
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --verify-tag --draft --title "MonControl $VERSION" --notes-file notes.md release/*
+          gh release edit "$TAG" --draft=false --latest
+      - name: Publish dev prerelease
+        if: env.CHANNEL == 'dev'
+        run: |
+          set -euo pipefail
+          { echo "Development build of $GITHUB_SHA. Dev builds update only to newer dev builds."; echo; cat notes.md; } > page.md
+          if ! gh release view dev >/dev/null 2>&1; then
+            gh release create dev --prerelease --latest=false --target "$GITHUB_SHA" --title "MonControl $VERSION" --notes-file page.md
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          files=()
+          for file in release/*; do
+            [[ $file == release/latest.json || $file == release/latest.json.sig ]] || files+=("$file")
+          done
+          gh release upload dev "${files[@]}" --clobber
+          gh release upload dev release/latest.json release/latest.json.sig --clobber
+          gh release view dev --json assets -q '.assets[].name' | while read -r name; do
+            [[ -e release/$name ]] || gh release delete-asset dev "$name" -y
+          done
+          gh release edit dev --prerelease --title "MonControl $VERSION" --notes-file page.md

@@ -241,6 +241,7 @@ keys! {
     OpenAtLoginUnavailable => "仅安装后的 MonControl 可在登录时打开", "Only the installed MonControl can open at login";
     PreferencesMenu => "偏好设置…", "Preferences…";
     AboutApp => "关于 MonControl", "About MonControl";
+    CheckForUpdates => "检查更新…", "Check for Updates…";
     // Modes: saved-copy sync status (`store::ModeSync`, #12).
     ModeSynced => "已同步", "Synced";
     ModeSaved => "已保存", "Saved";

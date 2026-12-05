@@ -99,6 +99,19 @@ Default output is ignored `dist/` with `SHA256SUMS`:
 See root `AGENTS.md`, `scripts/package.sh --help` and `scripts/package.ps1 -Help`
 for prerequisites and signing hooks.
 
+## Updates (`src/updates.rs`)
+
+- **When it checks:** on macOS and Windows, the primary instance runs a quiet
+  `prompt_for_update` at launch. "Check for Updates…" sits in the app menu and the tray menu
+  and reports every outcome.
+- **Never checks:** Linux, demo launches, previews, and the second instance, which exits before
+  `App()` gets this far.
+- **Which feed:** the channel is fixed at build time (`MONCONTROL_UPDATE_CHANNEL`, from
+  `package.sh --channel dev`). It must name a channel in `nsh.json`'s `updater.channels`.
+- **Features:** the platform crates need the `updater` feature, and Windows also `net`.
+- **Development runs:** bare `cargo run` and `nsh run` have no packaged updater config, so the
+  check finds nothing.
+
 ## Layout (main window)
 
 - The sidebar mirrors the monitor's OSD: Overview (usage, Panel Protect, all OLED Care settings),

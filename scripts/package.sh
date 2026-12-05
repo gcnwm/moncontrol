@@ -10,6 +10,10 @@ Usage: scripts/package.sh <macos|windows|linux> [options]
                           windows: installer (default, also emits zip), zip
                           linux: appimage (default), tarball
   --icon PATH             Square PNG for macOS/Windows; PNG or SVG for Linux
+  --channel CHANNEL       Update channel the app follows: stable (default) or dev
+  --app-version VERSION   Package version (default: nsh.json's); stable must equal it,
+                          dev needs X.Y.Z-dev.N
+  --build N               Build number (default: nsh.json's)
   --sign-identity ID       macOS codesign identity / Windows certificate subject
   --notarize              Submit macOS artifact and staple (requires signing)
   --notary-profile NAME   Keychain profile for xcrun notarytool
@@ -20,6 +24,8 @@ Run on the target OS, with cargo and nsh 0.8.1.
 Windows: use scripts/package.ps1 natively (PowerShell 5.1 or 7+);
 scripts/package.sh windows delegates to it from Git Bash/MSYS2.
 macOS defaults to host architecture and ad-hoc signing, not a distributable identity.
+macOS and Windows also write the self-update archive NAME-VERSION-OS-ARCH (.tar.gz / .zip)
+that nsh update-manifest takes; Linux packages do not update themselves.
 Windows needs Inno Setup 6 (iscc.exe) for installer;
 signing also needs signtool.exe. Linux AppImage needs appimagetool.
 HELP
@@ -35,6 +41,9 @@ ICON=
 SIGN_IDENTITY=
 NOTARIZE=0
 NOTARY_PROFILE=
+CHANNEL=stable
+APP_VERSION=
+BUILD_OVERRIDE=
 DRY_RUN=0
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then usage; exit 0; fi
@@ -44,12 +53,15 @@ shift
 case "$TARGET" in macos|windows|linux) ;; *) die "unknown target: $TARGET" ;; esac
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -o|--out|--format|--icon|--sign-identity|--notary-profile)
+        -o|--out|--format|--icon|--channel|--app-version|--build|--sign-identity|--notary-profile)
             [[ $# -ge 2 && -n $2 && $2 != --* ]] || die "$1 requires a value"
             case "$1" in
                 -o|--out) OUT=$2 ;;
                 --format) FORMAT=$2 ;;
                 --icon) ICON=$2 ;;
+                --channel) CHANNEL=$2 ;;
+                --app-version) APP_VERSION=$2 ;;
+                --build) BUILD_OVERRIDE=$2 ;;
                 --sign-identity) SIGN_IDENTITY=$2 ;;
                 --notary-profile) NOTARY_PROFILE=$2 ;;
             esac
@@ -76,6 +88,7 @@ if [[ $NOTARIZE == 1 ]]; then
 elif [[ -n $NOTARY_PROFILE ]]; then
     die "--notary-profile requires --notarize"
 fi
+case "$CHANNEL" in stable|dev) ;; *) die "unknown channel: $CHANNEL (stable or dev)" ;; esac
 
 # Delegate before metadata, host/tool checks or staging: Windows needs no Unix
 # packaging tools, and a dry run can print this command on any host.
@@ -89,8 +102,10 @@ if [[ $TARGET == windows ]]; then
         fi
     fi
     DELEGATE_ARGS=(-NoProfile -ExecutionPolicy Bypass -File "$ROOT/scripts/package.ps1"
-        -Out "$OUT" -Format "$FORMAT")
+        -Out "$OUT" -Format "$FORMAT" -Channel "$CHANNEL")
     if [[ -n $ICON ]]; then DELEGATE_ARGS+=(-Icon "$ICON"); fi
+    if [[ -n $APP_VERSION ]]; then DELEGATE_ARGS+=(-AppVersion "$APP_VERSION"); fi
+    if [[ -n $BUILD_OVERRIDE ]]; then DELEGATE_ARGS+=(-Build "$BUILD_OVERRIDE"); fi
     if [[ -n $SIGN_IDENTITY ]]; then DELEGATE_ARGS+=(-SignIdentity "$SIGN_IDENTITY"); fi
     if [[ $DRY_RUN == 1 ]]; then DELEGATE_ARGS+=(-DryRun); fi
     printf '+'
@@ -122,6 +137,17 @@ for manifest in "$APP_DIR/Cargo.toml" "$ROOT/crates/moncontrol-cli/Cargo.toml"; 
     [[ $(manifest_version "$manifest") == "$VERSION" ]] ||
         die "version in $manifest does not match nsh.json ($VERSION)"
 done
+if [[ $CHANNEL == dev ]]; then
+    [[ $APP_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]] ||
+        die "the dev channel needs --app-version X.Y.Z-dev.N"
+    VERSION=$APP_VERSION
+elif [[ -n $APP_VERSION && $APP_VERSION != "$VERSION" ]]; then
+    die "a stable package's version must be nsh.json's ($VERSION), not $APP_VERSION"
+fi
+if [[ -n $BUILD_OVERRIDE ]]; then
+    [[ $BUILD_OVERRIDE =~ ^[1-9][0-9]*$ ]] || die "invalid --build: $BUILD_OVERRIDE"
+    BUILD=$BUILD_OVERRIDE
+fi
 case "$OUT" in /*|[a-zA-Z]:*) ;; *) OUT="$PWD/$OUT" ;; esac
 if [[ -n $ICON ]]; then
     [[ -f $ICON ]] || die "icon does not exist: $ICON"
@@ -143,8 +169,8 @@ esac
     die "$TARGET packaging requires a $TARGET host (found $HOST)"
 ARCH=$(uname -m)
 case "$ARCH" in
-    arm64|aarch64) ARCH=arm64; APPIMAGE_ARCH=aarch64 ;;
-    x86_64|amd64|AMD64) ARCH=x86_64; APPIMAGE_ARCH=x86_64 ;;
+    arm64|aarch64) ARCH=arm64; RUST_ARCH=aarch64 ;;
+    x86_64|amd64|AMD64) ARCH=x86_64; RUST_ARCH=x86_64 ;;
     *) die "unsupported host architecture: $ARCH" ;;
 esac
 # Both builds must use the native host architecture, including on Apple Silicon.
@@ -157,7 +183,7 @@ need() {
 for tool in cargo nsh install; do need "$tool"; done
 case "$TARGET" in
     macos)
-        need codesign; need ditto; need shasum
+        need codesign; need ditto; need shasum; need tar
         [[ $FORMAT == zip ]] || need hdiutil
         [[ $NOTARIZE == 0 ]] || need xcrun ;;
     linux)
@@ -193,14 +219,16 @@ run_in "$ROOT" cargo build --release --locked -p moncontrol-cli
 CLI_TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
 case "$CLI_TARGET_DIR" in /*|[a-zA-Z]:*) ;; *) CLI_TARGET_DIR="$ROOT/$CLI_TARGET_DIR" ;; esac
 CLI="$CLI_TARGET_DIR/release/moncontrol"
-NSH_ARGS=(package --target "$TARGET" -o "$STAGE/nsh")
+NSH_ARGS=(package --target "$TARGET" --app-version "$VERSION" --build "$BUILD" -o "$STAGE/nsh")
 if [[ -n $ICON && $ICON == *.png ]]; then NSH_ARGS+=(--icon "$ICON"); fi
 # Let NSH sign its own bundled code with the distribution identity too, before we
 # add the helper and re-seal the outer app with hardened runtime.
 if [[ $TARGET == macos && -n $SIGN_IDENTITY && $SIGN_IDENTITY != - ]]; then
     NSH_ARGS+=(--sign "$SIGN_IDENTITY")
 fi
-run_in "$APP_DIR" nsh "${NSH_ARGS[@]}"
+UPDATE_CHANNEL=
+if [[ $CHANNEL == dev ]]; then UPDATE_CHANNEL=dev; fi
+run_in "$APP_DIR" env MONCONTROL_UPDATE_CHANNEL="$UPDATE_CHANNEL" nsh "${NSH_ARGS[@]}"
 
 sign_macos() {
     if [[ -z $SIGN_IDENTITY || $SIGN_IDENTITY == - ]]; then
@@ -247,7 +275,10 @@ case "$TARGET" in
                 run ditto -c -k --keepParent "$BUNDLE" "$ZIP"
             fi
             ARTIFACTS+=("$BASE.zip")
-        fi ;;
+        fi
+        UPDATE_ARCHIVE="$NAME-$VERSION-macos-$RUST_ARCH.tar.gz"
+        run env COPYFILE_DISABLE=1 tar -C "$STAGE/nsh" -czf "$OUT/$UPDATE_ARCHIVE" "$NAME.app"
+        ARTIFACTS+=("$UPDATE_ARCHIVE") ;;
     linux)
         APPDIR="$STAGE/$NAME.AppDir"
         STAGED_CLI="$APPDIR/usr/bin/moncontrol"
@@ -276,7 +307,7 @@ case "$TARGET" in
         fi
         run ln -s "$APP_ID.$ICON_EXT" "$APPDIR/.DirIcon"
         if [[ $FORMAT == appimage ]]; then
-            run env ARCH="$APPIMAGE_ARCH" appimagetool "$APPDIR" "$OUT/$BASE.AppImage"
+            run env ARCH="$RUST_ARCH" appimagetool "$APPDIR" "$OUT/$BASE.AppImage"
             ARTIFACTS+=("$BASE.AppImage")
         else
             run tar -C "$STAGE" -czf "$OUT/$BASE.tar.gz" "$NAME.AppDir"
@@ -293,4 +324,4 @@ if [[ $DRY_RUN == 0 ]]; then
         done
     ) >"$OUT/SHA256SUMS"
 fi
-printf 'package: %s %s (%s), %s/%s -> %s\n' "$NAME" "$VERSION" "$BUILD" "$TARGET" "$FORMAT" "$OUT"
+printf 'package: %s %s (%s), %s/%s, %s channel -> %s\n' "$NAME" "$VERSION" "$BUILD" "$TARGET" "$FORMAT" "$CHANNEL" "$OUT"
