@@ -22,7 +22,7 @@ These rules protect the operator's monitor, their saved profiles and the repo's 
 </rules>
 
 <how_to_work>
-- Read the code before you change it. Don't guess an API. NSH is pinned `=0.8.0`, and its source is in `~/.cargo/registry/src/*/nsh-*-0.8.0`.
+- Read the code before you change it. Don't guess an API. NSH is pinned `=0.8.1`, and its source is in `~/.cargo/registry/src/*/nsh-*-0.8.1`.
 - Make the minimum sufficient change. Don't refactor nearby code, add flags or config, or "improve" anything the issue doesn't need. A small diff is easier to review safely.
 - Reuse existing code and patterns first. Add an abstraction only when a second real caller needs it, and don't design for rare or future cases nobody asked about.
 - Fix bugs at the root cause. Don't stack patches around a wrong premise.

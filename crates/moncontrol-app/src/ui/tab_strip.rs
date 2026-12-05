@@ -8,7 +8,7 @@
 //! tab shown selected is the one `selected` returns (the device's value), so the block moves only
 //! once the device reports the change.
 //!
-//! Arrow keys, Home and End do nothing here, on purpose. NSH 0.8.0's `Tabs` moves the focus with
+//! Arrow keys, Home and End do nothing here, on purpose. NSH 0.8.1's `Tabs` moves the focus with
 //! them and activates the tab it reaches (automatic activation); a press here is a confirmed
 //! monitor write, so the tabs are `Tab`s outside a `Tabs` list: each enabled tab is its own Tab
 //! stop, with the tab role, its selected and disabled states, and its hint as its description.
