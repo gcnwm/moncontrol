@@ -158,14 +158,6 @@ impl DaemonHost {
         Ok(Self { runtime, handle })
     }
 
-    /// Convenience constructor using the real [`HidTransport`].
-    pub fn start_hid<F>(config: DaemonConfig, on_event: F) -> Result<Self, IpcStartError>
-    where
-        F: Fn(DaemonEvent) + Send + Sync + 'static,
-    {
-        Self::start(config, HidTransport::default(), on_event)
-    }
-
     /// Return a cloneable handle for interacting with the daemon in-process.
     pub fn handle(&self) -> DaemonHandle {
         self.handle.clone()

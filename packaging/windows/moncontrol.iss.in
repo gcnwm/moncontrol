@@ -30,6 +30,8 @@ Name: "{userprograms}\@NAME@"; Filename: "{app}\@NAME@.exe"
 [Code]
 const
   OwnershipKey = 'Software\@ID@\Installer';
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  StartupApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
 
 function NormalizedEntry(Value: String): String;
 begin
@@ -113,11 +115,26 @@ begin
     RegDeleteValue(HKCU, OwnershipKey, 'PathEntry');
 end;
 
+{ Open at login (NSH's login item): a value of the user's Run key named by the app id, holding the
+  quoted executable path. Remove it only when it starts this installation's executable, so
+  uninstalling one copy leaves another copy's registration alone. }
+procedure RemoveLoginItem;
+var
+  Command: String;
+begin
+  if not RegQueryStringValue(HKCU, RunKey, '@ID@', Command) then Exit;
+  if CompareText(Command, '"' + ExpandConstant('{app}\@NAME@.exe') + '"') <> 0 then Exit;
+  RegDeleteValue(HKCU, RunKey, '@ID@');
+  { Settings' and Task Manager's on/off mark for that value. }
+  RegDeleteValue(HKCU, StartupApprovedKey, '@ID@');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Value, Entry: String;
 begin
   if CurUninstallStep <> usPostUninstall then Exit;
+  RemoveLoginItem;
   if not RegQueryStringValue(HKCU, OwnershipKey, 'PathEntry', Entry) then Exit;
   { Never remove an unrelated install's PATH entry. }
   if NormalizedEntry(Entry) <> NormalizedEntry(ExpandConstant('{app}\bin')) then Exit;
