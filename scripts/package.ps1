@@ -25,7 +25,7 @@ Usage: .\scripts\package.ps1 [options]
                          or output writes
   -Help                  Show this help
 
-Run on Windows with Windows PowerShell 5.1 or PowerShell 7+, cargo and nsh 0.8.0.
+Run on Windows with Windows PowerShell 5.1 or PowerShell 7+, cargo and nsh 0.8.1.
 Installers need Inno Setup 6 (iscc.exe); signing also needs signtool.exe.
 MONCONTROL_TIMESTAMP_URL overrides http://timestamp.digicert.com for signing.
 Only the offline CLI catalog is smoke-tested; the GUI and hardware are never used.

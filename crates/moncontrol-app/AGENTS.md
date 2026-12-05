@@ -4,7 +4,7 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
 
 ## Stack & Design System
 
-- Rust NSH app (`nsh` CLI `0.8.0`, nsh crates `=0.8.0`, platform crates enable `features = ["svg"]`):
+- Rust NSH app (`nsh` CLI `0.8.1`, nsh crates `=0.8.1`, platform crates enable `features = ["svg"]`):
   a tray popup panel and a main window.
 - Read the `nsh` and `nsh-design-guides` / `gpui-kit-design-guides` skills before changing UI,
   and keep `DESIGN.md` (tokens, states, motion inventory) current.

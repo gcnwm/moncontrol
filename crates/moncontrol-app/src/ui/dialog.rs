@@ -46,7 +46,7 @@ pub struct ChoiceDialog {
 /// [`DialogCloser`] so stale dialogs can be closed automatically if the monitor disconnects or
 /// reminders are disabled.
 ///
-/// NSH 0.8.0 binds Escape directly to the button with the native cancel role (`c.cancel`).
+/// NSH 0.8.1 binds Escape directly to the button with the native cancel role (`c.cancel`).
 /// Putting all explicit hardware choices in `c.actions` and using `c.cancel` for local dismissal
 /// ensures Escape never transmits a physical command.
 pub fn show_choices(c: ChoiceDialog) -> (AlertDialogAnswer, Option<DialogCloser>) {
