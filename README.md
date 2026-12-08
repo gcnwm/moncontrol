@@ -1,51 +1,194 @@
-# moncontrol
+# MonControl
 
-Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence.
-Currently supported: **MSI MPG322UR X24** (MPG 322UR QD-OLED X24; USB `1462:3FA4`, HID interface 0).
+English | [简体中文](README.zh-CN.md)
 
-## Crates
+Safe, cross-platform control of supported MSI monitors over USB HID — without MSI Gaming Intelligence.
+
+MonControl provides a native desktop app (tray panel + full OSD-mirrored settings window) and a scriptable CLI (`moncontrol`) with dry-run planning, interlock review, and post-write verification.
+
+> **Demo screenshots below** are captured from the app running against a simulated **MSI MPG 322UR QD-OLED X24** (`322UR X24`) device snapshot.
+
+<p align="center">
+  <img src="docs/screenshots/overview.png" alt="MonControl Overview — OLED Care and Panel Protect" width="49%" />
+  <img src="docs/screenshots/modes.png" alt="MonControl Modes — Picture modes and settings" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/gaming.png" alt="MonControl Gaming Features" width="49%" />
+  <img src="docs/screenshots/ai-navigator.png" alt="MonControl AI Navigator" width="49%" />
+</p>
+
+## Features
+
+- **Native desktop app (macOS, Windows, Linux)** — Lightweight tray panel for quick adjustments (brightness, SDR brightness, Low Blue Light, OLED Care toggles, Panel Protect) and a full main window organized to mirror the monitor's OSD (`Overview`, `AI Navigator`, `Gaming Features`, `Modes`, `Input Source`, `PIP/PBP`, `General`, `Preferences`).
+- **Bilingual UI** — English and Simplified Chinese, switchable in Preferences.
+- **OLED Care & Panel Protect** — Tracks panel usage and time since last cleaning, triggers Panel Protect cleaning with confirmation, and offers opt-in native Panel Protect reminder notifications.
+- **HDR-aware writes** — Works while HDR is active: OSD-disabled items are greyed out cleanly, HDR Brightness is exposed under DisplayHDR (including under EOTF Boost), and HDR state must be confirmed by both the dedicated HDR read and the status report before any write.
+- **Picture modes & profiles** — Automatically backs up SDR picture-mode settings, supports full profile backup/restore, and imports Gaming Intelligence profile exports (`.txt`).
+- **Safe CLI & agent skill** — `moncontrol` defaults to dry-run (`--apply` to write), emits single-object JSON with `--json`, automatically shares the running app's monitor connection over local IPC, and ships an agent skill at [`skills/moncontrol/SKILL.md`](skills/moncontrol/SKILL.md).
+- **Self-updating releases** — macOS (Apple Silicon) and Windows (x86_64) packages support automatic updates on both `stable` and `dev` channels.
+
+## Supported Monitors & Compatibility
+
+| Model | Protocol Key | USB VID:PID | Interface | Status |
+| --- | --- | --- | --- | --- |
+| **MSI MPG 322UR QD-OLED X24** (`322UR X24`) | `mpg322ur_qd_oled_x24` | `1462:3FA4` | HID 0 | Supported & verified (Windows, macOS) |
+
+**Other MSI Gaming Intelligence monitors:** USB HID captures indicate that other MSI monitors supported by Gaming Intelligence use the same HID feature-report transport architecture. MonControl isolates all model-specific byte layouts, value domains, and interlock rules behind `moncontrol-protocol`'s model registry (`ModelId`, `ModelInfo`, `MODELS`), so the daemon, CLI, and desktop app do not need model-specific code. Additional models are only enabled once their report offsets, legal value domains, and interlocks are verified from captures and live read-back.
+
+## Installation
+
+Download packaged builds from [GitHub Releases](https://github.com/gcnwm/moncontrol/releases):
+
+- **Stable releases (`vX.Y.Z`)** — Tagged releases for daily use.
+- **Dev builds (`dev` prerelease)** — Rolling builds updated daily when `main` changes. Dev builds follow the `dev` update feed; stable builds follow `releases/latest`.
+
+### macOS (Apple Silicon)
+
+1. Download `MonControl-<version>-macos-aarch64.dmg` from Releases and drag **MonControl** to `/Applications`.
+2. Connect the monitor's USB upstream cable (USB-B or USB-C).
+3. Launch MonControl. If the build is ad-hoc signed, allow it via **System Settings → Privacy & Security** on first launch.
+4. Optional: open **Preferences** to install the bundled `moncontrol` CLI into your user PATH and enable **Open at login**.
+
+### Windows (x86_64)
+
+1. Download the per-user Inno Setup installer (`MonControl-<version>-windows-x86_64-setup.exe`) or the portable archive (`MonControl-<version>-windows-x86_64-portable.zip`) from Releases.
+2. **Close MSI Gaming Intelligence** before using MonControl (MonControl acquires the vendor `USB_HID` mutex, but closing Gaming Intelligence prevents background polling conflicts).
+3. Run the installer (no administrator privileges required; optionally add `moncontrol.exe` to your user `PATH` during setup or from **Preferences**).
+
+### Linux
+
+Linux packages are built locally (CI currently publishes macOS and Windows binaries):
+
+1. Build an AppImage or tarball with `scripts/package.sh linux` (see [Building & Packaging](#building--packaging)).
+2. Install the USB `hidraw` udev rule once so MonControl can talk to the monitor without running as root:
+
+   ```sh
+   sudo install -m 644 packaging/linux/70-moncontrol.rules /etc/udev/rules.d/70-moncontrol.rules
+   sudo udevadm control --reload-rules
+   ```
+
+   You can also print the bundled rule directly from an AppImage without extracting:
+
+   ```sh
+   ./MonControl-<version>-<build>-linux-<arch>.AppImage --print-udev-rules
+   ```
+
+3. Unplug and reconnect the monitor's USB cable. See [`packaging/linux/README-udev.txt`](packaging/linux/README-udev.txt) for details and removal instructions.
+
+## CLI Usage
+
+Install `moncontrol` from **Preferences → Command-line tool** in the desktop app, or run it from source with `cargo run -p moncontrol-cli -- ...`.
+
+When the desktop app is running, `moncontrol` automatically routes commands through the app's local IPC so the UI stays in sync and HID access is never contested. When the app is closed, it falls back transparently to direct HID access with cross-process locking.
+
+```sh
+# Discover connected supported monitors
+moncontrol list --json
+
+# Inspect all catalogued settings, value domains, risk tiers, and UI offsets (offline)
+moncontrol settings --json
+
+# Read current state or a single setting
+moncontrol show
+moncontrol get brightness
+
+# Preview a setting change (dry-run by default: 0 HID writes)
+moncontrol set gamma 4
+
+# Apply and verify a change on the monitor
+moncontrol set gamma 4 --apply
+
+# Preview a change with side effects or a picture-mode switch, then apply the reviewed plan
+moncontrol mode fps --gi /path/to/current_config.txt --confirm
+moncontrol mode fps --gi /path/to/current_config.txt --confirm-plan <fingerprint> --from-mode <mode> --apply
+```
+
+For AI coding agents and automation workflows, see [`skills/moncontrol/SKILL.md`](skills/moncontrol/SKILL.md).
+
+## How Writes Stay Safe
+
+MSI Gaming Intelligence changes almost every setting by rewriting the entire 256-byte Feature report (`0x11`). `moncontrol-protocol` reproduces that payload byte for byte and adds safety checks the vendor app does not enforce:
+
+1. **Stable double-read** — Reads values and status twice and requires identical snapshots before planning.
+2. **Evidence-backed catalog** — Only catalogued settings are writable, each with an evidence-backed value domain. High-risk controls (input source, KVM, PBP, Type-C PD charging, presence sensing, hotkeys, OSD rotate) are read-only.
+3. **Strict HDR gating** — Requires agreement between the dedicated HDR read and the status report (`hdr_unknown` refuses all writes otherwise). While HDR is on, HDR-disabled settings and unsupported modes are refused and outgoing payloads follow Gaming Intelligence's HDR disable rules.
+4. **Interlock & byte-level review** — Applies interlock rules, verifies no protected offset changes, requires explicit confirmation for side effects, and pins confirmed writes to a cryptographic `PlanFingerprint` and starting mode.
+5. **No two-step writes** — Refuses writes that would require a preliminary hardware write (`PreliminaryWriteRequired`).
+6. **Post-write verification** — Re-reads the monitor after sending and verifies every written byte matches the expected state.
+
+## Architecture
 
 | Crate | Purpose |
 | --- | --- |
-| `moncontrol-protocol` | Pure protocol models, no I/O. Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::mpg322ur_x24` holds the MPG322UR X24's read parsers, 256-byte combined write builder, interlock rules and safety planner. |
-| `moncontrol-hid` | hidapi transport: discovery through the model registry, Feature report `0x11` exchange with header matching, HDR read, write ACK, apply + verify, Panel Protect, `USB_HID` mutex shared with the vendor DLL. |
-| `moncontrol-daemon` | Owns the HID worker, serves local IPC and handles opt-in Panel Protect reminders. |
-| `moncontrol-cli` | `moncontrol` command-line tool. Writes are dry-run unless `--apply`. |
-| `moncontrol-app` | NSH desktop app: tray panel and main window (dashboard, settings, modes & GI import, preferences). macOS, Windows, Linux; Chinese and English. |
+| `moncontrol-protocol` | Pure protocol models (no I/O). Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::mpg322ur_x24` holds the MPG 322UR QD-OLED X24 parsers, 256-byte combined write builder, interlock rules, and safety planner. |
+| `moncontrol-hid` | `hidapi` transport: discovery through the model registry, Feature report `0x11` exchange with header matching, HDR read, write ACK, apply + verify, Panel Protect, and cross-process locking (`USB_HID` mutex on Windows; per-user lock on macOS/Linux). |
+| `moncontrol-daemon` | Single dedicated HID worker thread, opt-in Panel Protect reminder state machine, and owner-private local NDJSON IPC server. |
+| `moncontrol-cli` | `moncontrol` command-line tool. Routes via app IPC when running; dry-run unless `--apply`. |
+| `moncontrol-app` | NSH 0.8.1 desktop app: tray panel and main window (Overview, OSD categories, Modes & GI import, Preferences). macOS, Windows, Linux; English and Chinese. |
 
-## How writes stay safe
+## Building & Packaging
 
-Gaming Intelligence changes almost every setting by rewriting the whole 256-byte settings report. The protocol crate reproduces that byte for byte and adds checks the app does not have:
+### Prerequisites
 
-1. Read values and status twice and require identical snapshots.
-2. Only catalogued settings are writable, each with an evidence-backed value domain. Input source, KVM, PBP, Type-C charging and presence sensing are read-only.
-3. Require agreement between the HDR read and status report. With HDR on, reject settings and modes disabled by the HDR planner. Refuse unavailable fields and two-step writes.
-4. Apply the app's interlock rules, then review the actual outgoing bytes: protected offsets must not change, and side effects on other settings need explicit confirmation.
-5. Picture mode changes only through `ModelId::plan_switch_mode` with a stored profile: it takes only mode-scoped picture settings and the mode byte from the profile. The apply transaction checks the reviewed plan and starting mode.
-6. After sending, re-read and verify every written byte.
+- **Rust** `1.100` (edition 2024)
+- **NSH CLI** `0.8.1` (for `nsh check`, `nsh run`, and `nsh package`)
+- **Linux**: GTK 4.14+ (Ubuntu 22.04's system GTK 4.6 is too old) and `appimagetool` for AppImage packaging
+- **Windows**: Inno Setup 6 (`iscc.exe`) for `.exe` installers
+
+### Build & Run
+
+```sh
+cargo build --workspace --all-targets
+cd crates/moncontrol-app && nsh check
+cd crates/moncontrol-app && nsh run
+```
+
+### Package Locally
+
+Run on the target OS (outputs and `SHA256SUMS` go to `dist/`; pass `--dry-run` / `-DryRun` to preview without building):
+
+```sh
+# macOS (.dmg by default; --format zip|both; --sign-identity / --notarize supported)
+scripts/package.sh macos
+
+# Linux (.AppImage by default; --format tarball for extracted AppDir)
+scripts/package.sh linux
+```
+
+```powershell
+# Windows (per-user Inno Setup installer + portable ZIP; -Format zip for portable only)
+.\scripts\package.ps1
+```
+
+### Release Process
+
+1. Bump the version in `crates/moncontrol-app/nsh.json`, `crates/moncontrol-app/Cargo.toml`, and `crates/moncontrol-cli/Cargo.toml` in a PR and merge to `main`.
+2. Push tag `vX.Y.Z` on `main`. `.github/workflows/release.yml` runs checks, packages macOS (Apple Silicon) and Windows (x86_64), signs the update manifest (`latest.json`), and publishes the GitHub Release.
 
 ## Verification
 
-The offline suite reads captures and golden vectors from the separately synced `research/` directory. Restore that directory before running the workspace tests from a fresh checkout.
-
-- `tests/golden.rs`: 223 real device snapshots and 1,947 single changes, compared with output from the app's own code (`research/tools/oracle`). All byte-exact.
-- `tests/safety.rs`: planner safety properties on captured states, including mode switching.
-- `tests/model.rs`, `tests/profiles.rs`: registry dispatch and Gaming Intelligence export import.
-- `moncontrol-app/tests/app.rs`: the app's flows headless against a fake device built from a captured state.
-- Live (Windows, 2026-11-04): brightness 70→69→70 via combined write, verified each step (`research/captures/rust-live-write-brightness.txt`).
-- Live (macOS, 2026-11-14): discovery and stable reads (`moncontrol show`).
-
-## Usage
+Full workspace tests include offline golden vectors and captures stored in the separately synced `research/` directory:
 
 ```sh
+# Full suite (requires ../research or ./research fixture directory)
 cargo test --workspace
-cargo run -p moncontrol-cli -- show
-cargo run -p moncontrol-cli -- set gamma 4            # dry run: shows bytes and side effects
-cargo run -p moncontrol-cli -- set gamma 4 --apply    # send and verify
-cargo run -p moncontrol-cli -- mode fps --gi research/backup/current_config.txt --confirm   # dry run
-cd crates/moncontrol-app && nsh run                    # tray app
+
+# Data-free checks (run in CI without research/)
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --lib
+cargo test --locked -p moncontrol-cli --test cli_smoke
+cargo test --locked -p moncontrol-hid
+cargo test --locked -p moncontrol-app --test packaging
+cargo test --locked -p moncontrol-protocol --test repo_rules
+(cd crates/moncontrol-app && nsh check)
 ```
+
+- `tests/golden.rs`: 223 real device snapshots and 1,947 single changes, byte-exact against the vendor oracle.
+- `tests/safety.rs`: planner safety properties on captured states, including mode switching and HDR gating.
+- `tests/model.rs`, `tests/profiles.rs`: model registry dispatch and Gaming Intelligence export import.
+- `moncontrol-app/tests/app.rs`: headless UI, reminder, profile persistence, and CLI installer tests against a captured device state.
+- Live hardware verification on Windows (combined write + read-back verification) and macOS (USB-C discovery and stable reads).
 
 ## License
 
-MIT
+[MIT](LICENSE)
