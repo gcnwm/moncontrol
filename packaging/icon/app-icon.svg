@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="336 343 1260 1260">
+  <defs>
+    <!-- Frame and stand as one shape, so the translucent glass never doubles where they meet -->
+    <path id="body" fill-rule="evenodd" d="
+      M495 455H1437a130 130 0 0 1 130 130V1178a130 130 0 0 1-130 130H1127v32c0 34 4 54 12 65h-2.5a43.5 43.5 0 0 1 0 87H795.5a43.5 43.5 0 0 1 0-87H793c8-11 12-31 12-65V1308H495a130 130 0 0 1-130-130V585a130 130 0 0 1 130-130Z
+      M497 552H1434a35 35 0 0 1 35 35V1176a35 35 0 0 1-35 35H497a35 35 0 0 1-35-35V587a35 35 0 0 1 35-35Z"/>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.52"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.36"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.45"/>
+    </linearGradient>
+    <clipPath id="clip"><use href="#body"/></clipPath>
+  </defs>
+
+  <!-- Translucent glass frame: takes its tint from whatever is behind it -->
+  <use href="#body" fill="url(#glass)"/>
+  <!-- Specular edge, kept inside the shape -->
+  <use href="#body" fill="none" stroke="url(#rim)" stroke-width="8" clip-path="url(#clip)"/>
+
+  <!-- Controls -->
+  <g fill="#FFFFFF">
+    <path d="M672 770H1260M672 995H1260" stroke="#FFFFFF" stroke-width="56" stroke-linecap="round"/>
+    <circle cx="853" cy="770" r="85"/>
+    <circle cx="1078" cy="995" r="85"/>
+  </g>
+</svg>
