@@ -99,6 +99,10 @@ for (const shot of matrix) {
     await app.hover("id:gallery-disclosed-row");
     await app.wait(800);
     await capture(app, `.nsh/out/${name}/gallery-disclosure-open.png`);
+    // The opened disclosure pushes the color field below the window; NSH 0.9 presses only where a
+    // view is on screen, so bring it up and let the scroll settle first.
+    await app.scroll("id:page-scroll", 400);
+    await app.wait(400);
     await app.press("label:/^Crosshair color, #/");
     await app.waitFor("label:Red");
     await app.wait(800);
