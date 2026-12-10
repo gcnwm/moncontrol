@@ -10,6 +10,8 @@ Usage: scripts/package.sh <macos|windows|linux> [options]
                           windows: installer (default, also emits zip), zip
                           linux: appimage (default), tarball
   --icon PATH             Square PNG for macOS/Windows; PNG or SVG for Linux
+                          (default: packaging/icon/app-icon-macos.png on macOS,
+                          app-icon-square.png elsewhere)
   --channel CHANNEL       Update channel the app follows: stable (default) or dev
   --app-version VERSION   Package version (default: nsh.json's); stable must equal it,
                           dev needs X.Y.Z-dev.N
@@ -149,6 +151,13 @@ if [[ -n $BUILD_OVERRIDE ]]; then
     BUILD=$BUILD_OVERRIDE
 fi
 case "$OUT" in /*|[a-zA-Z]:*) ;; *) OUT="$PWD/$OUT" ;; esac
+if [[ -z $ICON ]]; then
+    # macOS keeps Apple's margin around the tile; the others use it full bleed.
+    case "$TARGET" in
+        macos) ICON="$ROOT/packaging/icon/app-icon-macos.png" ;;
+        *) ICON="$ROOT/packaging/icon/app-icon-square.png" ;;
+    esac
+fi
 if [[ -n $ICON ]]; then
     [[ -f $ICON ]] || die "icon does not exist: $ICON"
     case "$ICON" in /*|[a-zA-Z]:*) ;; *) ICON="$PWD/$ICON" ;; esac
@@ -294,17 +303,8 @@ case "$TARGET" in
             run install -m 644 "$ROOT/packaging/linux/$sidecar" "$OUT/$sidecar"
             ARTIFACTS+=("$sidecar")
         done
-        ICON_EXT=svg
-        if [[ -n $ICON ]]; then
-            ICON_EXT=${ICON##*.}
-            run install -m 644 "$ICON" "$APPDIR/$APP_ID.$ICON_EXT"
-        else
-            printf '+ stage monitor-clean.svg with visible placeholder stroke -> %q\n' "$APPDIR/$APP_ID.svg"
-            if [[ $DRY_RUN == 0 ]]; then
-                sed 's/stroke="currentColor"/stroke="#18181b"/g' \
-                    "$APP_DIR/assets/monitor-clean.svg" >"$APPDIR/$APP_ID.svg"
-            fi
-        fi
+        ICON_EXT=${ICON##*.}
+        run install -m 644 "$ICON" "$APPDIR/$APP_ID.$ICON_EXT"
         run ln -s "$APP_ID.$ICON_EXT" "$APPDIR/.DirIcon"
         if [[ $FORMAT == appimage ]]; then
             run env ARCH="$RUST_ARCH" appimagetool "$APPDIR" "$OUT/$BASE.AppImage"

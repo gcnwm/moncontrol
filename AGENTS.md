@@ -117,9 +117,10 @@ install anything, or touch monitor hardware.
   the app. Output sidecars `70-moncontrol.rules` and `README-udev.txt` explain operator-only
   rule installation; packages never elevate or auto-install rules. AppImage CLI installs
   copy out of `APPDIR`, with hash-checked ownership, so they survive unmounting.
-- `--icon PATH` overrides the icon (square PNG for macOS/Windows, PNG or SVG for Linux).
-  Linux otherwise stages a visible placeholder from `assets/monitor-clean.svg`, without
-  changing the source asset.
+- The app icon defaults to `packaging/icon/app-icon-macos.png` on macOS (Apple's margin
+  around the tile) and `app-icon-square.png` on Windows and Linux (full bleed). Each PNG is
+  rendered from its SVG beside it; `app-icon.svg` is the glyph alone, on no background.
+  `--icon PATH` overrides it (square PNG for macOS/Windows, PNG or SVG for Linux).
 
 Packaging templates live in `packaging/`; offline tests in
 `crates/moncontrol-app/tests/packaging.rs` guard version, desktop metadata and model-rule parity.

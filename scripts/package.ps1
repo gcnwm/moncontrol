@@ -24,6 +24,7 @@ Usage: .\scripts\package.ps1 [options]
   -Format installer|zip  Per-user Inno Setup installer + portable ZIP (default),
                          or portable ZIP only
   -Icon PATH             Square PNG passed to nsh package
+                         (default: packaging\icon\app-icon-square.png)
   -Channel stable|dev    Update channel the app follows (default: stable)
   -AppVersion VERSION    Package version (default: nsh.json's); stable must equal it,
                          dev needs X.Y.Z-dev.N
@@ -108,6 +109,7 @@ switch ($architecture.ToLowerInvariant()) {
 if ($env:CARGO_BUILD_TARGET) { throw 'Unset CARGO_BUILD_TARGET for native packaging.' }
 
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+if (-not $Icon) { $Icon = Join-Path $root 'packaging\icon\app-icon-square.png' }
 if ($Icon) {
     $Icon = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Icon)
     if (-not (Test-Path -LiteralPath $Icon -PathType Leaf)) { throw "Icon does not exist: $Icon" }

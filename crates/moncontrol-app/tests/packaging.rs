@@ -246,3 +246,23 @@ fn linux_desktop_entry_matches_nsh_metadata() {
     assert_eq!(entry("StartupWMClass"), nsh["id"].as_str().unwrap());
     assert_eq!(entry("Terminal"), "false");
 }
+
+/// `package.sh` / `package.ps1` fall back to these when no `--icon` is given; a missing or
+/// non-square icon would only fail at release time.
+#[test]
+fn default_app_icons_are_square_1024_pngs() {
+    for icon in [
+        include_bytes!("../../../packaging/icon/app-icon-macos.png").as_slice(),
+        include_bytes!("../../../packaging/icon/app-icon-square.png").as_slice(),
+    ] {
+        assert_eq!(&icon[..8], b"\x89PNG\r\n\x1a\n", "a PNG");
+        assert_eq!(&icon[12..16], b"IHDR");
+        let width = u32::from_be_bytes(icon[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(icon[20..24].try_into().unwrap());
+        assert_eq!((width, height), (1024, 1024));
+    }
+    let sh = include_str!("../../../scripts/package.sh");
+    assert!(sh.contains("packaging/icon/app-icon-macos.png") && sh.contains("packaging/icon/app-icon-square.png"));
+    let ps1 = include_str!("../../../scripts/package.ps1");
+    assert!(ps1.contains(r"packaging\icon\app-icon-square.png"));
+}
