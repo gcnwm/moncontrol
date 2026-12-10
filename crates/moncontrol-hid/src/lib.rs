@@ -4,8 +4,12 @@
 //! ([`moncontrol_protocol::model::by_usb`]). Two exchanges are used, both the Gaming
 //! Intelligence channels verified on the MPG322UR X24:
 //! * Feature report 0x11, 257 bytes: combined values/status reads and the combined write.
-//! * Output/Input report 0x01, 64 bytes: standard single commands (HDR read, Panel Protect
-//!   manual trigger, Panel Protect reminder poll and reply).
+//! * Output/Input report 0x01, 64 bytes: standard single commands (model read, HDR read,
+//!   Panel Protect manual trigger, Panel Protect reminder poll and reply).
+//!
+//! The USB identity only says the device speaks MSI's protocol: Gaming Intelligence accepts the
+//! same few USB IDs for every model. [`Monitor::open`] therefore reads the model index the
+//! device reports and refuses a monitor whose index is not registered for that USB identity.
 //!
 //! Every exchange (or scoped [`Monitor::transaction`]) holds a cross-process lock:
 //! * Windows: `Local\MonControl_HID` followed by the vendor DLL mutex `USB_HID`.
@@ -34,6 +38,12 @@ pub type Report = [u8; PAYLOAD_LEN];
 const HDR_QUERY: &[u8] = b"5800190\r";
 const HDR_ANSWER_PREFIX: &[u8] = b"5b00190";
 
+/// Standard model read, CommandType 53 (`5800140\r`); answer `5b00140` + `00` + value byte +
+/// `\r`. Gaming Intelligence (`Nuvoton.GetReturnValue`, case 53) decodes the model index as the
+/// value byte minus `0x30`; the MPG322UR X24 answers `0xBE` (142).
+const MODEL_QUERY: &[u8] = b"5800140\r";
+const MODEL_ANSWER_PREFIX: &[u8] = b"5b00140";
+
 /// `CommandProtocol.SetPanelProtectShortTime` (research/panel-protect-followup-2026-11-09.md).
 const PANEL_PROTECT_SHORT: &[u8] = b"5b00;10001\r";
 
@@ -50,6 +60,9 @@ pub enum HidError {
     ModelMismatch,
     /// The connected model does not support the requested operation.
     Unsupported,
+    /// The monitor reports a Gaming Intelligence model index that is not registered for its
+    /// USB identity, so it is not opened (no reads, no writes).
+    UnknownModel { index: u8 },
     /// The write was sent, but post-write read-back verification failed.
     PostWriteRead(Box<HidError>),
     /// The requested Panel Protect reminder reply is not valid for this model or event.
@@ -68,6 +81,9 @@ impl std::fmt::Display for HidError {
             HidError::Busy => write!(f, "device is in use by another program (close MSI Gaming Intelligence)"),
             HidError::ModelMismatch => write!(f, "plan was made for another monitor model"),
             HidError::Unsupported => write!(f, "this monitor model does not support the operation"),
+            HidError::UnknownModel { index } => {
+                write!(f, "the connected MSI monitor reports model index {index}, which MonControl does not support yet")
+            }
             HidError::PostWriteRead(e) => write!(f, "write was sent, but post-write read-back failed: {e}"),
             HidError::InvalidReminderReply(e) => write!(f, "invalid panel protect reminder reply: {e}"),
         }
@@ -174,6 +190,32 @@ pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
         b"001" => Ok(true),
         _ => Err(bad()),
     }
+}
+
+/// Strictly parse a raw short HID report as a model response (`5b00140` `00` value `\r` `\0*`).
+///
+/// Performs a single optional leading-`0x01` report ID normalization, requires the exact
+/// `5b00140` prefix, the evidenced high digits `00`, one value byte of at least `0x30`, a
+/// `b'\r'` terminator and only `0x00` after it. Returns the value byte minus `0x30`.
+pub(crate) fn parse_model_response(raw: &[u8]) -> Result<u8, HidError> {
+    let body = raw.strip_prefix(&[0x01]).unwrap_or(raw);
+    let bad = || HidError::BadResponse {
+        what: "model",
+        raw: raw.to_vec(),
+    };
+    let rest = body.strip_prefix(MODEL_ANSWER_PREFIX).ok_or_else(bad)?;
+    match rest {
+        [b'0', b'0', value @ 0x30..=0xFF, b'\r', trailing @ ..] if trailing.iter().all(|&b| b == 0) => Ok(value - 0x30),
+        _ => Err(bad()),
+    }
+}
+
+/// The registered model a device with this USB identity is, given the model index it reports.
+fn model_for(vid: u16, pid: u16, interface: i32, index: u8) -> Result<ModelId, HidError> {
+    model::by_gi_index(i64::from(index))
+        .filter(|m| m.usb_vid == vid && m.usb_pid == pid && m.hid_interface == interface)
+        .map(|m| m.id)
+        .ok_or(HidError::UnknownModel { index })
 }
 
 const POST_WRITE_SETTLE: Duration = Duration::from_millis(500);
@@ -346,6 +388,9 @@ pub struct Monitor {
 
 impl Monitor {
     /// Open the first supported monitor, or the one whose HID path equals `path`.
+    ///
+    /// Reads the model index the device reports and refuses ([`HidError::UnknownModel`]) a
+    /// monitor whose index is not registered for its USB identity.
     pub fn open(path: Option<&str>) -> Result<Monitor, HidError> {
         let api = hidapi::HidApi::new()?;
         let (d, info) = supported(&api)
@@ -353,12 +398,20 @@ impl Monitor {
             .ok_or(HidError::NotFound)?;
         let dev = d.open_device(&api)?;
         let model = info.model;
-        Ok(Monitor {
+        let mut monitor = Monitor {
             dev,
             lock: lock::NamedLock::new()?,
             info,
             model,
-        })
+        };
+        let index = {
+            let _guard = monitor.lock.acquire(LOCK_TIMEOUT)?;
+            monitor.read_model_index_locked()?
+        };
+        let model = model_for(d.vendor_id(), d.product_id(), d.interface_number(), index)?;
+        monitor.model = model;
+        monitor.info.model = model;
+        Ok(monitor)
     }
 
     /// Execute `f` while holding a single cross-process HID lock guard on this opened device.
@@ -476,6 +529,24 @@ impl Monitor {
         let mut rx = [0u8; SHORT_LEN];
         let n = self.dev.read_timeout(&mut rx, timeout_ms)?;
         Ok(rx[..n].to_vec())
+    }
+
+    fn read_model_index_locked(&self) -> Result<u8, HidError> {
+        self.send_short(MODEL_QUERY)?;
+        let start = Instant::now();
+        let deadline = Duration::from_millis(1500);
+        while start.elapsed() < deadline {
+            let remaining_ms = deadline
+                .saturating_sub(start.elapsed())
+                .as_millis()
+                .min(200) as i32;
+            let raw = self.read_short_raw(remaining_ms.max(1))?;
+            let body = raw.strip_prefix(&[0x01]).unwrap_or(&raw);
+            if body.starts_with(MODEL_ANSWER_PREFIX) {
+                return parse_model_response(&raw);
+            }
+        }
+        Err(HidError::Timeout { what: "model index" })
     }
 
     fn read_hdr_locked(&self) -> Result<bool, HidError> {
@@ -1067,7 +1138,7 @@ mod lock {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_plan_with, parse_hdr_response, poll_reminder_with, HidError, Report, WriteAck};
+    use super::{apply_plan_with, model_for, parse_hdr_response, parse_model_response, poll_reminder_with, HidError, Report, WriteAck};
     use moncontrol_protocol::models::mpg322ur_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
     use moncontrol_protocol::plan::ByteChange;
     use moncontrol_protocol::{ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
@@ -1582,5 +1653,47 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&base);
         }
+    }
+
+    /// The X24's live reply to `5800140\r` (research/data/read-probes-all.csv), padded to 64 bytes.
+    fn x24_model_reply() -> Vec<u8> {
+        let mut raw = vec![0x01, b'5', b'b', b'0', b'0', b'1', b'4', b'0', b'0', b'0', 0xBE, b'\r'];
+        raw.resize(64, 0);
+        raw
+    }
+
+    #[test]
+    fn model_response_decodes_the_x24_capture() {
+        assert_eq!(parse_model_response(&x24_model_reply()).unwrap(), 142);
+        // Without the report ID too.
+        assert_eq!(parse_model_response(&x24_model_reply()[1..]).unwrap(), 142);
+    }
+
+    #[test]
+    fn model_response_rejects_malformed_frames() {
+        let bad = |mutate: &dyn Fn(&mut Vec<u8>)| {
+            let mut raw = x24_model_reply();
+            mutate(&mut raw);
+            matches!(parse_model_response(&raw), Err(HidError::BadResponse { what: "model", .. }))
+        };
+        assert!(bad(&|r| r[7] = b'1'), "non-zero high digit");
+        assert!(bad(&|r| r[2] = b'8'), "query echo, not an answer");
+        assert!(bad(&|r| r[6] = b'9'), "another command's answer");
+        assert!(bad(&|r| r[10] = 0x2F), "value byte below 0x30");
+        assert!(bad(&|r| r[11] = 0), "missing CR");
+        assert!(bad(&|r| r[12] = b'x'), "garbage after CR");
+        assert!(bad(&|r| r.insert(0, 0x01)), "double report ID");
+        assert!(bad(&|r| r.truncate(10)), "truncated");
+    }
+
+    #[test]
+    fn model_index_must_match_a_registered_model_with_the_same_usb_identity() {
+        assert_eq!(model_for(0x1462, 0x3FA4, 0, 142).unwrap(), ModelId::Mpg322urQdOledX24);
+        // Another GI model on the X24's USB identity is refused, not treated as an X24.
+        assert!(matches!(model_for(0x1462, 0x3FA4, 0, 137), Err(HidError::UnknownModel { index: 137 })));
+        assert!(matches!(model_for(0x1462, 0x3FA4, 0, 0), Err(HidError::UnknownModel { index: 0 })));
+        // The X24's index on another USB identity or interface is refused too.
+        assert!(matches!(model_for(0x1462, 0x3FA3, 0, 142), Err(HidError::UnknownModel { .. })));
+        assert!(matches!(model_for(0x1462, 0x3FA4, 1, 142), Err(HidError::UnknownModel { .. })));
     }
 }
