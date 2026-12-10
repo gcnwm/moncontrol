@@ -97,13 +97,13 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
   `window_drag(true)`, its controls `window_drag(false)`.
 - Sidebar selection is one sliding fill (`sidebar-accent`). Windows' NavigationView draws an
   extra leading pill; the design guide forbids leading-edge selection bars, so it is left out.
-- NSH 0.8.1 exposes no system accent colour; the accents above are the platforms' defaults.
+- NSH 0.9.0 exposes no system accent colour; the accents above are the platforms' defaults.
 - `control-thumb` stays white in both appearances; `control-border`, `selected-control` and
   `switch-off` separate control parts from the window background.
 
 ### Switch
 
-NSH 0.8.1 has no native desktop switch (the mobile `nsh/switch` moved to the nsh-system-controls nshm), so desktop keeps the drawn
+NSH 0.9.0 has no native desktop switch (the mobile `nsh/switch` moved to the nsh-system-controls nshm), so desktop keeps the drawn
 switch (`ui::toggle_switch` on `nsh_base::Switch`, which owns accessibility, focus and keyboard
 activation; a native `NSSwitch` embedded in it would be a second focus owner), retuned to each
 platform's metrics below. `ui::toggle_switch_with` takes `slow`: while true the thumb and track move
@@ -350,7 +350,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting; `controls::hdr_disclosure(id, rows)` opens with HDR instead (DisplayHDR's HDR Brightness). |
 | `disclosure::disclosure(title, open, on_toggle, content)` | `Collapsible` (`reveal`) | A user-toggled header styled as a group title (`group_title`'s type and inset, no fill at rest, faint hover wash, focus ring; button role, `expanded` state, Space / Return) with a small chevron at the end of the title row, as macOS's disclosure groups. `controls::disclosure(id, title, default_open, content)` keeps the choice in `prefs.collapsed_groups` / `expanded_groups`, so a group may start collapsed. |
 | `color_field::color_field(rgb, labels, disabled, on_commit)` | `Popover`, `ColorPicker` (`ColorArea`, `ColorSlider`, `ColorField`, `ColorSwatch`), `Button` | A swatch button with the hex value; the popover is a draft: Done, a press outside or the swatch commit it once, Escape drops it; R / G / B typed as numbers. `controls::color_setting(ids, name)` writes only the changed channels in R, G, B order through `Store::set_settings` (each planned, confirmed and verified alone), deferring while another write runs. |
-| `tab_strip::tab_strip(items, selected, label, on_press)` | `Tab`s (outside `Tabs`) in a named tab-list row, in a horizontal `Scroll` | One sliding selection block (`View::follow`) on `selected`, the device's value, moving only once the device reports it; a press (click, Space, Return) calls `on_press`. **Arrow keys, Home and End are disabled on purpose:** NSH 0.8.1's `Tabs` activates the tab the arrows reach, and a press here is a confirmed monitor write, so each enabled tab is its own Tab stop. Scrolls sideways when the tabs do not fit, with an alpha-mask fade at each edge that hides more (not drawn on Windows); per-tab disabled, status dot and hint (tooltip + accessibility description). |
+| `tab_strip::tab_strip(items, selected, label, on_press)` | `Tab`s (outside `Tabs`) in a named tab-list row, in a horizontal `Scroll` | One sliding selection block (`View::follow`) on `selected`, the device's value, moving only once the device reports it; a press (click, Space, Return) calls `on_press`. **Arrow keys, Home and End are disabled on purpose:** NSH 0.9.0's `Tabs` activates the tab the arrows reach, and a press here is a confirmed monitor write, so each enabled tab is its own Tab stop. Scrolls sideways when the tabs do not fit, with an alpha-mask fade at each edge that hides more (not drawn on Windows); per-tab disabled, status dot and hint (tooltip + accessibility description). |
 | `nav::nav_button(id, icon, label, selected, on_press)` | `Button` | An icon-only sidebar destination (the bottom bar), named, tooltip, selected state. |
 | `material::title_actions(content)` | — | The title band's trailing slot. |
 

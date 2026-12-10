@@ -1,18 +1,18 @@
 name: Set up NSH
-description: Installs the NSH CLI 0.8.1 from its GitHub release, checked against pinned SHA-256 digests.
+description: Installs the NSH CLI 0.9.0 from its GitHub release, checked against pinned SHA-256 digests.
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        NSH_VERSION: v0.8.1
+        NSH_VERSION: v0.9.0
       run: |
         set -euo pipefail
         case "$RUNNER_OS-$RUNNER_ARCH" in
-          macOS-ARM64) asset=nsh-macos-arm64.tar.gz sha=9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55 ;;
-          Linux-X64) asset=nsh-linux-x86_64.tar.gz sha=3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076 ;;
-          Windows-X64) asset=nsh-windows-x86_64.zip sha=8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274 ;;
+          macOS-ARM64) asset=nsh-macos-arm64.tar.gz sha=eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913 ;;
+          Linux-X64) asset=nsh-linux-x86_64.tar.gz sha=d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200 ;;
+          Windows-X64) asset=nsh-windows-x86_64.zip sha=2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4 ;;
           *) echo "no NSH $NSH_VERSION build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
         esac
         dir="$RUNNER_TEMP/nsh-dist"

@@ -4,7 +4,7 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
 
 ## Stack & Design System
 
-- Rust NSH app (`nsh` CLI `0.8.1`, nsh crates `=0.8.1`, platform crates enable `features = ["svg"]`):
+- Rust NSH app (`nsh` CLI `0.9.0`, nsh crates `=0.9.0`, platform crates enable `features = ["svg"]`):
   a tray popup panel and a main window.
 - Read the `nsh` and `nsh-design-guides` / `gpui-kit-design-guides` skills before changing UI,
   and keep `DESIGN.md` (tokens, states, motion inventory) current.
@@ -40,7 +40,9 @@ nsh test --target macos   # screenshot matrix into .nsh/out/<config>/ (create th
 
 Without the monitor, debug builds can run against a captured state, with no hardware involved:
 `MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-presence-all-restored`, for
-`nsh test --target macos`. For HDR use `MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-hdr-on
+`nsh test --target macos`. Always set it: without it the test host is a normal launch, and if an
+installed MonControl is running it activates that app and exits (every test fails with "the host
+left"). For HDR use `MONCONTROL_DEMO_SNAPSHOT=<repo>/research/snapshots/x24-hdr-on
 MONCONTROL_DEMO_HDR=1` (an SDR snapshot with HDR=1 disagrees, and every write refuses as HDR-unknown).
 `MONCONTROL_DEMO_LATENCY_MS=<n>` makes the demo monitor's reads, writes and mode switches take n ms;
 `MONCONTROL_DEMO_FAIL_WRITES=1` makes its writes and mode switches fail (after that latency), state

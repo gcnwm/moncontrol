@@ -127,14 +127,14 @@ MSI Gaming Intelligence 修改几乎所有设置时都会整包重写 256 字节
 | `moncontrol-hid` | `hidapi` 传输层：基于型号注册表发现设备、Feature Report `0x11` 帧校验、HDR 读取、写入 ACK、应用与回读校验、Panel Protect 以及跨进程互斥锁。 |
 | `moncontrol-daemon` | 独占 HID 工作线程、可选 Panel Protect 提醒状态机以及当前用户私有的本地 NDJSON IPC 服务。 |
 | `moncontrol-cli` | `moncontrol` 命令行工具；应用运行时自动走 IPC，默认 dry-run，需 `--apply` 才会写入。 |
-| `moncontrol-app` | 基于 NSH 0.8.1 的跨平台桌面应用（托盘面板 + 主窗口），支持 macOS、Windows、Linux 及中英双语。 |
+| `moncontrol-app` | 基于 NSH 0.9.0 的跨平台桌面应用（托盘面板 + 主窗口），支持 macOS、Windows、Linux 及中英双语。 |
 
 ## 从源码构建与打包
 
 ### 环境要求
 
 - **Rust** `1.100`（edition 2024）
-- **NSH CLI** `0.8.1`（用于 `nsh check`、`nsh run` 与 `nsh package`）
+- **NSH CLI** `0.9.0`（用于 `nsh check`、`nsh run` 与 `nsh package`）
 - **Linux**：GTK 4.14+（Ubuntu 22.04 自带的 GTK 4.6 版本过旧）以及用于生成 AppImage 的 `appimagetool`
 - **Windows**：Inno Setup 6（`iscc.exe`，用于构建 `.exe` 安装包）
 

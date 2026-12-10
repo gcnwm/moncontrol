@@ -127,14 +127,14 @@ MSI Gaming Intelligence changes almost every setting by rewriting the entire 256
 | `moncontrol-hid` | `hidapi` transport: discovery through the model registry, Feature report `0x11` exchange with header matching, HDR read, write ACK, apply + verify, Panel Protect, and cross-process locking (`USB_HID` mutex on Windows; per-user lock on macOS/Linux). |
 | `moncontrol-daemon` | Single dedicated HID worker thread, opt-in Panel Protect reminder state machine, and owner-private local NDJSON IPC server. |
 | `moncontrol-cli` | `moncontrol` command-line tool. Routes via app IPC when running; dry-run unless `--apply`. |
-| `moncontrol-app` | NSH 0.8.1 desktop app: tray panel and main window (Overview, OSD categories, Modes & GI import, Preferences). macOS, Windows, Linux; English and Chinese. |
+| `moncontrol-app` | NSH 0.9.0 desktop app: tray panel and main window (Overview, OSD categories, Modes & GI import, Preferences). macOS, Windows, Linux; English and Chinese. |
 
 ## Building & Packaging
 
 ### Prerequisites
 
 - **Rust** `1.100` (edition 2024)
-- **NSH CLI** `0.8.1` (for `nsh check`, `nsh run`, and `nsh package`)
+- **NSH CLI** `0.9.0` (for `nsh check`, `nsh run`, and `nsh package`)
 - **Linux**: GTK 4.14+ (Ubuntu 22.04's system GTK 4.6 is too old) and `appimagetool` for AppImage packaging
 - **Windows**: Inno Setup 6 (`iscc.exe`) for `.exe` installers
 
