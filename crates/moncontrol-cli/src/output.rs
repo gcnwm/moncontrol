@@ -64,6 +64,7 @@ impl CliError {
             HidError::BadResponse { .. } => (1, "bad_response"),
             HidError::ModelMismatch => (1, "model_mismatch"),
             HidError::Unsupported => (1, "unsupported"),
+            HidError::UnknownModel { .. } => (1, "unknown_model"),
             HidError::Hid(_) => (1, "hid_error"),
             HidError::PostWriteRead(_) => (4, "verification_read_failed"),
             HidError::InvalidReminderReply(_) => (1, "invalid_reminder_reply"),

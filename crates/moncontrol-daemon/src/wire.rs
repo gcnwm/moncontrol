@@ -270,7 +270,7 @@ impl DaemonError {
             HidError::Timeout { .. } => DaemonError::Timeout { message },
             HidError::BadResponse { .. } => DaemonError::BadResponse { message },
             HidError::Unsupported => DaemonError::Unsupported { message },
-            HidError::ModelMismatch => DaemonError::ModelMismatch { message },
+            HidError::ModelMismatch | HidError::UnknownModel { .. } => DaemonError::ModelMismatch { message },
             HidError::InvalidReminderReply(_) => DaemonError::InvalidReply { message },
             HidError::Hid(_) | HidError::PostWriteRead(_) => DaemonError::Hid { message },
         }

@@ -7,6 +7,8 @@ For desktop app / NSH specifics, also read `crates/moncontrol-app/AGENTS.md` and
 
 Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence.
 Supported now: **MSI MPG322UR X24** (MPG 322UR QD-OLED X24; USB `1462:3FA4`, HID interface 0).
+A USB ID does not identify the model (GI uses four IDs for all its models): `Monitor::open` reads the
+device-reported GI model index (`5800140\r`) and refuses (`UnknownModel`) one not registered for that USB ID.
 The monitor exposes one 256-byte combined Feature report (`0x11`) that Gaming Intelligence rewrites
 whole on almost every setting change. We reproduce that byte for byte and enforce safety checks
 the vendor app lacks.
