@@ -6,15 +6,18 @@ Safe, cross-platform control of supported MSI monitors over USB HID — without 
 
 MonControl provides a native desktop app (tray panel + full OSD-mirrored settings window) and a scriptable CLI (`moncontrol`) with dry-run planning, interlock review, and post-write verification.
 
-> **Demo screenshots below** are captured from the app running against a simulated **MSI MPG 322UR QD-OLED X24** (`322UR X24`) device snapshot.
+> **Screenshots below** are captured from the app connected to a real **MSI MPG 322UR QD-OLED X24** (`322UR X24`).
 
 <p align="center">
-  <img src="docs/screenshots/overview.png" alt="MonControl Overview — OLED Care and Panel Protect" width="49%" />
-  <img src="docs/screenshots/modes.png" alt="MonControl Modes — Picture modes and settings" width="49%" />
+  <img src="docs/screenshots/overview.png" alt="MonControl Overview, light and dark — OLED Care and Panel Protect" width="88%" />
 </p>
 <p align="center">
+  <img src="docs/screenshots/modes.png" alt="MonControl Modes — Picture modes and settings" width="49%" />
   <img src="docs/screenshots/gaming.png" alt="MonControl Gaming Features" width="49%" />
-  <img src="docs/screenshots/ai-navigator.png" alt="MonControl AI Navigator" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/ai-navigator.png" alt="MonControl AI Navigator" width="57%" />
+  <img src="docs/screenshots/tray.png" alt="MonControl tray panel — quick controls" width="40%" />
 </p>
 
 ## Features
