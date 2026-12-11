@@ -70,7 +70,6 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-            crates/moncontrol-app/.nsh/rust/target
           key: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -103,6 +102,12 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        # setup-nsh extracts under RUNNER_TEMP and then moves the result into
+        # RUNNER_TOOL_CACHE. On Windows those are on different drives (D: and C:),
+        # and Windows PowerShell's Move-Item can't move a folder across drives, so
+        # install into RUNNER_TEMP instead.
+        env:
+          RUNNER_TOOL_CACHE: ${{ runner.temp }}
         with:
           version: v0.9.0
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -111,7 +116,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-            crates/moncontrol-app/.nsh/rust/target
+            crates/moncontrol-app/target
           key: cargo-package-v2-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-package-v2-${{ matrix.name }}-
       - name: Package (macOS)
