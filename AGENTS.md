@@ -7,7 +7,7 @@ For desktop app / NSH specifics, also read `crates/moncontrol-app/AGENTS.md` and
 
 Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence.
 Supported now: **MSI MPG322UR X24** (MPG 322UR QD-OLED X24; USB `1462:3FA4`, HID interface 0).
-Read-only: **MSI MPG271QR X50** (GI model 135, same USB identity; `models::mpg271qr_x50`, #66). A model
+Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `models::mpg271qr_qd_oled_x50`, #66). A model
 whose `ModelInfo::writable` is false is only read: every planner refuses (`ReadOnlyModel`), no profile
 is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`).
 A USB ID does not identify the model (GI uses four IDs for all its models): `Monitor::open` reads the
@@ -164,7 +164,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   push the tag `vX.Y.Z` on `main`.
 
 - **App ownership / IPC v7** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
-  v7 adds the read-only X50 model key and the `read_only_model` refusal):
+  v7 adds the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.

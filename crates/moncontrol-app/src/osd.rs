@@ -311,10 +311,10 @@ mod tests {
 
     #[test]
     fn helper_tables_name_catalogued_settings() {
-        // PANEL_INFO is the X24's panel; other models show the ids they catalogue.
-        let x24 = |id: &str| MODELS[0].id.catalog().iter().any(|s| s.id == id);
+        // PANEL_INFO is the MPG 322UR QD-OLED X24's panel; other models show the ids they catalogue.
+        let mpg322ur = |id: &str| MODELS[0].id.catalog().iter().any(|s| s.id == id);
         for id in PANEL_INFO {
-            assert!(x24(id), "{id}");
+            assert!(mpg322ur(id), "{id}");
         }
         for m in MODELS {
             let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
@@ -357,7 +357,7 @@ mod tests {
             for (parent, children) in HDR_DISCLOSURES {
                 assert!(has(parent));
                 let card = GROUPS.iter().find(|g| g.ids.contains(parent)).expect("placed");
-                // A model may lack a child (the X50 has no HDR Brightness); one it has sits here.
+                // A model may lack a child (the MPG 271QR QD-OLED X50 has no HDR Brightness); one it has sits here.
                 for child in children.iter().filter(|c| has(c)) {
                     assert!(card.ids.contains(child), "{child} shares {parent}'s card");
                     assert_eq!(hdr_disclosure_parent(child), Some(*parent));

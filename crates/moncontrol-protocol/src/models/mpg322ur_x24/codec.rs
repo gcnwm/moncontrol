@@ -247,18 +247,18 @@ pub fn parse_values(p: &mut Profile, v: &Payload) -> Result<(), CodecError> {
 /// `SyncStatusToProfile(profile, modeList, status)`.
 pub fn parse_status(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Result<(), CodecError> {
     parse_status_shared(p, modes, st)?;
-    // The X24's status items that the MPG271QR X50's `SyncStatusToProfile` does not read.
-    // Each sets only its own field's flags, so running them after the shared part is the
-    // same as the app's order.
+    // The MPG 322UR QD-OLED X24's status items that the MPG 271QR QD-OLED X50's
+    // `SyncStatusToProfile` does not read. Each sets only its own field's flags, so running them
+    // after the shared part is the same as the app's order.
     apply_status(p, GAMING_OPTIX_SCOPE_RATIO, st[25]);
     apply_status(p, IMAGE_HDRBRIGHTNESS, st[115]);
     apply_status(p, GAMING_SDRBRIGHTNESS, st[99]);
     Ok(())
 }
 
-/// The part of `SyncStatusToProfile` the X24 shares with the MPG271QR X50 (GI 0.1.4.9 IL:
-/// identical statements, minus the X24's Optix Scope Ratio (25), HDR Brightness (115) and
-/// SDR Brightness (99) items).
+/// The part of `SyncStatusToProfile` the MPG 322UR QD-OLED X24 shares with the MPG 271QR QD-OLED
+/// X50 (GI 0.1.4.9 IL: identical statements, minus the MPG 322UR QD-OLED X24's Optix Scope Ratio
+/// (25), HDR Brightness (115) and SDR Brightness (99) items).
 pub(crate) fn parse_status_shared(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Result<(), CodecError> {
     if &st[..6] != STATUS_HEADER {
         return Err(CodecError::BadHeader { expected: "5b00<1" });

@@ -12,7 +12,7 @@ use moncontrol_protocol::profiles::ModeProfile;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Current local IPC wire protocol version. v7 adds the read-only MPG271QR X50 model key and
+/// Current local IPC wire protocol version. v7 adds the read-only MPG 271QR QD-OLED X50 model key and
 /// the `read_only_model` refusal.
 pub const PROTOCOL_VERSION: u32 = 7;
 

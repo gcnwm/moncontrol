@@ -1,23 +1,24 @@
 //! MSI MPG 271QR QD-OLED X50 (GI ModelType 135, USB 1462:3FA4 MI_00): read-only.
 //!
-//! Gaming Intelligence 0.1.4.9 drives this model through the same 256-byte combined report as
-//! the X24, with every shared field at the X24's offset. This module ports only the read side
-//! ([`codec`]); every write is refused at [`crate::model::ModelId`] until an owner of this
-//! monitor provides an OSD read-back and a verified write (AGENTS.md conventions).
+//! Gaming Intelligence 0.1.4.9 drives this model through the same 256-byte combined report as the
+//! MPG 322UR QD-OLED X24, with every shared field at the MPG 322UR QD-OLED X24's offset. This
+//! module ports only the read side ([`codec`]); every write is refused at [`crate::model::ModelId`]
+//! until an owner of this monitor provides an OSD read-back and a verified write (AGENTS.md
+//! conventions).
 //!
-//! The USB identity is the X24's, so only the device-reported model index (`5800140\r`) tells
-//! the two apart (owner report: storkme/msi-mpg-271qr-control, FW 020).
+//! The USB identity is the MPG 322UR QD-OLED X24's, so only the device-reported model index
+//! (`5800140\r`) tells the two apart (owner report: storkme/msi-mpg-271qr-control, FW 020).
 
 pub mod codec;
 
 use crate::catalog::{Evidence, Risk, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::plan::{read_setting, setting_available};
-use crate::models::mpg322ur_x24::settings::{self as x24_settings, Target};
+use crate::models::mpg322ur_x24::settings::{self as mpg322ur_settings, Target};
 use crate::models::mpg322ur_x24::{Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
-/// X24 catalog entries whose field this model's `SyncDataToProfile` never reads.
+/// MPG 322UR QD-OLED X24 catalog entries whose field this model's `SyncDataToProfile` never reads.
 const NOT_ON_THIS_MODEL: &[&str] = &[
     "sdr_brightness_mode",  // 174
     "audio_volume",         // 176
@@ -28,14 +29,14 @@ const NOT_ON_THIS_MODEL: &[&str] = &[
     "corner_uniformity",    // 193
 ];
 
-/// The X24 catalog restricted to fields this model reads, every entry `Blocked`: values are
-/// shown, never written. Domains and labels are the X24's (same GI profile fields); they only
-/// shape how a value is displayed here, and widening any of them for writes needs evidence
-/// from this model.
+/// The MPG 322UR QD-OLED X24 catalog restricted to fields this model reads, every entry `Blocked`:
+/// values are shown, never written. Domains and labels are the MPG 322UR QD-OLED X24's (same GI
+/// profile fields); they only shape how a value is displayed here, and widening any of them for
+/// writes needs evidence from this model.
 static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
-    x24_settings::SETTINGS
+    mpg322ur_settings::SETTINGS
         .iter()
-        .zip(x24_settings::TARGETS)
+        .zip(mpg322ur_settings::TARGETS)
         .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
         .map(|(s, &t)| {
             let info = SettingInfo { risk: Risk::Blocked, evidence: Evidence::UiDomain, notes: "", ..s.clone() };
@@ -49,14 +50,14 @@ pub fn settings() -> &'static [SettingInfo] {
 }
 
 /// The picture mode byte 71 names, or `None` for a byte outside the known indices (the
-/// X24's mapping: GI's `ConvertUARTToMode` treats 135 and 142 alike).
+/// MPG 322UR QD-OLED X24's mapping: GI's `ConvertUARTToMode` treats 135 and 142 alike).
 pub fn recognized_mode(values: &Payload) -> Option<Mode> {
     values[71].checked_sub(0x30).and_then(|i| Mode::from_index(i32::from(i)))
 }
 
-/// The application's state after loading a device snapshot: status, then values. The X50's
-/// values do not depend on the status flags, and its interlock rules are not ported (nothing
-/// is planned), so this is the whole read.
+/// The application's state after loading a device snapshot: status, then values. The MPG 271QR
+/// QD-OLED X50's values do not depend on the status flags, and its interlock rules are not ported
+/// (nothing is planned), so this is the whole read.
 pub fn load_state(values: &Payload, status: &Payload) -> Result<(Profile, ModeList), CodecError> {
     codec::check_values_report(values)?;
     codec::check_status_report(status)?;

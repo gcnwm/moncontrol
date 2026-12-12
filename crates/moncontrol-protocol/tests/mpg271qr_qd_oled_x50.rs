@@ -1,17 +1,17 @@
-//! MPG271QR X50 (GI model 135): read-only support. The parser is checked against the field
+//! MPG 271QR QD-OLED X50 (GI model 135): read-only support. The parser is checked against the field
 //! table extracted from GI 0.1.4.9's `MPG271QR_QD_OLED_X50.SyncDataToProfile` IL (2026-12-12,
 //! `research/tools/ilx.py` + `oracle/extract_parse.py`), and every write path refuses.
 //! Needs no research data: fixtures are built from the documented layout.
 
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::{by_gi_index, by_usb, ModelId};
-use moncontrol_protocol::models::mpg271qr_x50::codec;
+use moncontrol_protocol::models::mpg271qr_qd_oled_x50::codec;
 use moncontrol_protocol::models::mpg322ur_x24::settings::{wire_span, SETTINGS, TARGETS};
-use moncontrol_protocol::models::mpg322ur_x24::{self as x24, Mode, ModeList, Profile};
+use moncontrol_protocol::models::mpg322ur_x24::{self as mpg322ur, Mode, ModeList, Profile};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{import_gi_export, ImportError, ModeProfile};
 
-const X50: ModelId = ModelId::Mpg271qrQdOledX50;
+const MPG271QR_QD_OLED_X50: ModelId = ModelId::Mpg271qrQdOledX50;
 
 // ---- IL-derived field table of `SyncDataToProfile` ------------------------------------
 // Single-byte fields: CheckUnDefineValue(values[n]).
@@ -140,7 +140,7 @@ const THREE: &[(&str, usize)] = &[
 // Action buttons the parser always resets.
 const ZERO: &[&str] = &["PIPPBP.AudioSwitch", "PIPPBP.DisplaySwitch", "PIPPBP.PBPCustomizeAdjustment"];
 
-/// A values report as the X50 sends it: header, CR at 161, zeros after.
+/// A values report as the MPG 271QR QD-OLED X50 sends it: header, CR at 161, zeros after.
 fn values() -> [u8; 256] {
     let mut v = [0u8; 256];
     v[..6].copy_from_slice(b"5b001q");
@@ -149,7 +149,7 @@ fn values() -> [u8; 256] {
     v
 }
 
-/// A status report with every item enabled (`'1'`) and the CR where the X24 puts it.
+/// A status report with every item enabled (`'1'`) and the CR where the MPG 322UR QD-OLED X24 puts it.
 fn status() -> [u8; 256] {
     let mut s = [0u8; 256];
     s[..6].copy_from_slice(b"5b00<1");
@@ -242,7 +242,8 @@ fn bytes_outside_the_il_table_are_never_read() {
 
 #[test]
 fn values_do_not_depend_on_the_status_flags() {
-    // Unlike the X24 there is no CheckDataStatusForSync: a disabled field keeps the device value.
+    // Unlike the MPG 322UR QD-OLED X24 there is no CheckDataStatusForSync: a disabled field keeps
+    // the device value.
     let mut v = values();
     v[72] = 0x30 + 42; // Brightness
     let mut s = status();
@@ -263,37 +264,38 @@ fn ai_care_active_mode_is_read_only_with_the_sensor_on() {
 }
 
 #[test]
-fn catalog_is_the_x24_catalog_on_fields_the_x50_reads_and_all_blocked() {
+fn catalog_is_the_mpg322ur_catalog_on_fields_the_mpg271qr_reads_and_all_blocked() {
     let mut read = std::collections::BTreeSet::new();
     read.extend(ONE.iter().map(|&(_, at)| at));
     read.extend(MIN_SEC.iter().map(|&(_, at, _)| at));
     read.extend(FOUR.iter().map(|&(_, at)| at));
     read.extend(THREE.iter().map(|&(_, at)| at));
-    let x50: Vec<_> = X50.catalog().iter().map(|s| s.id).collect();
+    let catalog: Vec<_> = MPG271QR_QD_OLED_X50.catalog().iter().map(|s| s.id).collect();
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
         let reads = read.contains(&wire_span(t).start);
-        assert_eq!(x50.contains(&s.id), reads, "{} at {:?}", s.id, wire_span(t));
+        assert_eq!(catalog.contains(&s.id), reads, "{} at {:?}", s.id, wire_span(t));
     }
-    for s in X50.catalog() {
+    for s in MPG271QR_QD_OLED_X50.catalog() {
         assert_eq!(s.risk, moncontrol_protocol::catalog::Risk::Blocked, "{}", s.id);
     }
     for missing in ["sdr_brightness_mode", "hdr_brightness", "corner_uniformity", "audio_volume", "multi_icon_detection"] {
-        assert!(!x50.contains(&missing), "{missing}");
+        assert!(!catalog.contains(&missing), "{missing}");
     }
 }
 
 #[test]
-fn registry_identifies_the_x50_by_its_reported_index_only() {
-    let info = X50.info();
+fn registry_identifies_the_mpg271qr_by_its_reported_index_only() {
+    let info = MPG271QR_QD_OLED_X50.info();
     assert_eq!((info.key, info.gi_model_index), ("mpg271qr_qd_oled_x50", 135));
     assert_eq!((info.usb_vid, info.usb_pid, info.hid_interface), (0x1462, 0x3FA4, 0));
     assert!(!info.writable && !info.panel_protect);
-    assert_eq!(by_gi_index(135).map(|m| m.id), Some(X50));
-    // Same USB identity as the X24: the USB ID alone still yields the X24 candidate.
+    assert_eq!(by_gi_index(135).map(|m| m.id), Some(MPG271QR_QD_OLED_X50));
+    // Same USB identity as the MPG 322UR QD-OLED X24: the USB ID alone still yields the MPG 322UR
+    // QD-OLED X24 candidate.
     assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(ModelId::Mpg322urQdOledX24));
     assert!(ModelId::Mpg322urQdOledX24.info().writable);
-    assert_eq!(X50.reminder_poll_command(), None);
-    assert_eq!(X50.decode_reminder(b"\x016b00;30000\r"), None);
+    assert_eq!(MPG271QR_QD_OLED_X50.reminder_poll_command(), None);
+    assert_eq!(MPG271QR_QD_OLED_X50.decode_reminder(b"\x016b00;30000\r"), None);
 }
 
 #[test]
@@ -306,7 +308,7 @@ fn snapshot_reads_the_documented_layout() {
     let mut s = status();
     s[45] = b'0'; // FPS mode item disabled
     s[54] = b'0'; // Contrast disabled
-    let snap = X50.snapshot(&v, &s).unwrap();
+    let snap = MPG271QR_QD_OLED_X50.snapshot(&v, &s).unwrap();
     assert_eq!(snap.mode, "fps");
     assert!(!snap.available_modes.contains(&"fps") && snap.available_modes.contains(&"user"));
     let view = |id: &str| snap.settings.iter().find(|x| x.id == id).unwrap().clone();
@@ -314,67 +316,68 @@ fn snapshot_reads_the_documented_layout() {
     assert_eq!(view("gamma").value, 3);
     assert!(view("brightness").available && !view("contrast").available);
     assert!(snap.settings.iter().all(|x| !x.writable));
-    assert_eq!(snap.settings.len(), X50.catalog().len());
-    assert_eq!(X50.recognized_mode(&v), Some("fps"));
+    assert_eq!(snap.settings.len(), MPG271QR_QD_OLED_X50.catalog().len());
+    assert_eq!(MPG271QR_QD_OLED_X50.recognized_mode(&v), Some("fps"));
     v[71] = 0x40;
-    assert_eq!(X50.recognized_mode(&v), None);
+    assert_eq!(MPG271QR_QD_OLED_X50.recognized_mode(&v), None);
 }
 
 #[test]
 fn reports_are_checked_per_model() {
-    assert_eq!(X50.check_values_report(&values()), Ok(()));
-    assert_eq!(X50.check_status_report(&status()), Ok(()));
-    // An X24 values report ends at 197, not 161.
-    let mut x24_values = [0u8; 256];
-    x24_values[..6].copy_from_slice(b"5b001q");
-    x24_values[x24::codec::VALUES_CR] = b'\r';
-    assert_eq!(X50.check_values_report(&x24_values), Err(CodecError::MissingTerminator { offset: 161 }));
+    assert_eq!(MPG271QR_QD_OLED_X50.check_values_report(&values()), Ok(()));
+    assert_eq!(MPG271QR_QD_OLED_X50.check_status_report(&status()), Ok(()));
+    // A values report of the MPG 322UR QD-OLED X24 ends at 197, not 161.
+    let mut mpg322ur_values = [0u8; 256];
+    mpg322ur_values[..6].copy_from_slice(b"5b001q");
+    mpg322ur_values[mpg322ur::codec::VALUES_CR] = b'\r';
+    assert_eq!(MPG271QR_QD_OLED_X50.check_values_report(&mpg322ur_values), Err(CodecError::MissingTerminator { offset: 161 }));
     assert_eq!(ModelId::Mpg322urQdOledX24.check_values_report(&values()), Err(CodecError::MissingTerminator { offset: 197 }));
     let mut s = status();
     s[138] = b'1';
-    assert_eq!(X50.check_status_report(&s), Err(CodecError::MissingTerminator { offset: 99 }));
+    assert_eq!(MPG271QR_QD_OLED_X50.check_status_report(&s), Err(CodecError::MissingTerminator { offset: 99 }));
     let mut bad = values();
     bad[5] = b'x';
-    assert!(matches!(X50.check_values_report(&bad), Err(CodecError::BadHeader { .. })));
-    assert!(matches!(X50.snapshot(&values()[..200], &status()), Err(CodecError::BadLength { .. })));
+    assert!(matches!(MPG271QR_QD_OLED_X50.check_values_report(&bad), Err(CodecError::BadHeader { .. })));
+    assert!(matches!(MPG271QR_QD_OLED_X50.snapshot(&values()[..200], &status()), Err(CodecError::BadLength { .. })));
     // No HDR evidence in this model's status report.
-    assert_eq!(X50.hdr_from_status(&status()), Ok(None));
+    assert_eq!(MPG271QR_QD_OLED_X50.hdr_from_status(&status()), Ok(None));
 }
 
 #[test]
 fn every_write_path_refuses() {
     let (v, s) = (values(), status());
     let ctx = Context { hdr_active: Some(false) };
-    let read_only = Some(Refusal::ReadOnlyModel { model: X50 });
-    assert_eq!(X50.plan_set(&v, &s, ctx, "brightness", 50, false).err(), read_only);
-    assert_eq!(X50.plan_set(&v, &s, ctx, "brightness", 50, true).err(), read_only);
-    assert_eq!(X50.plan_set(&v, &s, ctx, "nope", 1, true).err(), read_only);
+    let read_only = Some(Refusal::ReadOnlyModel { model: MPG271QR_QD_OLED_X50 });
+    assert_eq!(MPG271QR_QD_OLED_X50.plan_set(&v, &s, ctx, "brightness", 50, false).err(), read_only);
+    assert_eq!(MPG271QR_QD_OLED_X50.plan_set(&v, &s, ctx, "brightness", 50, true).err(), read_only);
+    assert_eq!(MPG271QR_QD_OLED_X50.plan_set(&v, &s, ctx, "nope", 1, true).err(), read_only);
     let reviewed = Reviewed { fingerprint: PlanFingerprint(1), from_mode: Some("eco") };
     for c in [Confirmation::None, Confirmation::Preview, Confirmation::Reviewed(reviewed)] {
-        assert_eq!(X50.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
+        assert_eq!(MPG271QR_QD_OLED_X50.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
     }
-    let profile = ModeProfile { model: X50, mode: "user", data: serde_json::json!({}) };
-    assert_eq!(X50.plan_switch_mode(&v, &s, ctx, &profile, true).err(), read_only);
-    assert_eq!(X50.plan_switch_mode_with(&v, &s, ctx, &profile, Confirmation::Reviewed(reviewed)).err(), read_only);
+    let profile = ModeProfile { model: MPG271QR_QD_OLED_X50, mode: "user", data: serde_json::json!({}) };
+    assert_eq!(MPG271QR_QD_OLED_X50.plan_switch_mode(&v, &s, ctx, &profile, true).err(), read_only);
+    assert_eq!(MPG271QR_QD_OLED_X50.plan_switch_mode_with(&v, &s, ctx, &profile, Confirmation::Reviewed(reviewed)).err(), read_only);
     // A profile of another model is refused as read-only first, not as a mismatch.
-    let x24_profile = ModeProfile { model: ModelId::Mpg322urQdOledX24, ..profile.clone() };
-    assert_eq!(X50.plan_switch_mode(&v, &s, ctx, &x24_profile, true).err(), read_only);
-    assert!(X50.protected_offsets().is_empty());
+    let mpg322ur_profile = ModeProfile { model: ModelId::Mpg322urQdOledX24, ..profile.clone() };
+    assert_eq!(MPG271QR_QD_OLED_X50.plan_switch_mode(&v, &s, ctx, &mpg322ur_profile, true).err(), read_only);
+    assert!(MPG271QR_QD_OLED_X50.protected_offsets().is_empty());
 
     // The transport's last check refuses any payload, even a well-formed one.
-    assert_eq!(X50.check_write_payload(&v), Err(CodecError::Unsupported { what: "writing" }));
-    assert!(!X50.verify(&moncontrol_plan_stub(), &v).is_empty());
+    assert_eq!(MPG271QR_QD_OLED_X50.check_write_payload(&v), Err(CodecError::Unsupported { what: "writing" }));
+    assert!(!MPG271QR_QD_OLED_X50.verify(&moncontrol_plan_stub(), &v).is_empty());
 
     // No profiles: nothing to switch to, nothing to import.
-    assert_eq!(X50.capture_profile(&v, &s), Err(CodecError::Unsupported { what: "profile capture" }));
-    assert_eq!(X50.validate_profile(&profile), Err(ImportError::UnknownModel(135)));
+    assert_eq!(MPG271QR_QD_OLED_X50.capture_profile(&v, &s), Err(CodecError::Unsupported { what: "profile capture" }));
+    assert_eq!(MPG271QR_QD_OLED_X50.validate_profile(&profile), Err(ImportError::UnknownModel(135)));
     assert_eq!(import_gi_export(r#"[{"ModelIndex": 135}]"#).unwrap_err(), ImportError::UnknownModel(135));
-    assert_eq!(X50.profile_value_pointer("brightness"), None);
+    assert_eq!(MPG271QR_QD_OLED_X50.profile_value_pointer("brightness"), None);
 }
 
-/// Any plan of the X24 (the only model that plans) to hand to the X50's `verify`.
+/// Any plan of the MPG 322UR QD-OLED X24 (the only model that plans) to hand to the MPG 271QR
+/// QD-OLED X50's `verify`.
 fn moncontrol_plan_stub() -> moncontrol_protocol::Plan {
-    let x24 = ModelId::Mpg322urQdOledX24;
+    let mpg322ur = ModelId::Mpg322urQdOledX24;
     let mut v = [0u8; 256];
     v[..6].copy_from_slice(b"5b001q");
     v[6..197].fill(b'0');
@@ -386,5 +389,5 @@ fn moncontrol_plan_stub() -> moncontrol_protocol::Plan {
     s[138] = b'\r';
     s[115] = b'0';
     s[26] = b'0';
-    x24.plan_set(&v, &s, Context { hdr_active: Some(false) }, "sharpness", 2, true).expect("x24 plans")
+    mpg322ur.plan_set(&v, &s, Context { hdr_active: Some(false) }, "sharpness", 2, true).expect("the MPG 322UR QD-OLED X24 plans")
 }

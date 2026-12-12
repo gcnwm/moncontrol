@@ -1685,9 +1685,9 @@ mod tests {
     #[test]
     fn model_index_must_match_a_registered_model_with_the_same_usb_identity() {
         assert_eq!(model_for(0x1462, 0x3FA4, 0, 142).unwrap(), ModelId::Mpg322urQdOledX24);
-        // The read-only MPG271QR X50 shares the X24's USB identity; its index selects it.
+        // The read-only MPG 271QR QD-OLED X50 shares the MPG 322UR QD-OLED X24's USB identity; its index selects it.
         assert_eq!(model_for(0x1462, 0x3FA4, 0, 135).unwrap(), ModelId::Mpg271qrQdOledX50);
-        // An unregistered GI model on the X24's USB identity is refused, not treated as an X24.
+        // An unregistered GI model on that USB identity is refused, not treated as the MPG 322UR QD-OLED X24.
         assert!(matches!(model_for(0x1462, 0x3FA4, 0, 137), Err(HidError::UnknownModel { index: 137 })));
         assert!(matches!(model_for(0x1462, 0x3FA4, 0, 0), Err(HidError::UnknownModel { index: 0 })));
         // The X24's index on another USB identity or interface is refused too.

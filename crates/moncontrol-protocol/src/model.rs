@@ -6,7 +6,7 @@
 
 use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
-use crate::models::{mpg271qr_x50, mpg322ur_x24};
+use crate::models::{mpg271qr_qd_oled_x50, mpg322ur_x24};
 use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
 use crate::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
@@ -53,13 +53,13 @@ pub static MODELS: &[ModelInfo] = &[ModelInfo {
     writable: true,
 },
 // Read-only until an owner provides an OSD read-back and a verified write (#66). Same USB
-// identity as the X24 (owner report, storkme/msi-mpg-271qr-control); the device-reported
+// identity as the MPG 322UR QD-OLED X24 (owner report, storkme/msi-mpg-271qr-control); the device-reported
 // model index tells them apart.
 ModelInfo {
     id: ModelId::Mpg271qrQdOledX50,
     key: "mpg271qr_qd_oled_x50",
     name: "MSI MPG 271QR QD-OLED X50",
-    short_name: "271QR X50",
+    short_name: "MPG 271QR QD-OLED X50",
     gi_model_index: 135,
     usb_vid: 0x1462,
     usb_pid: 0x3FA4,
@@ -93,7 +93,7 @@ pub struct Snapshot {
     pub settings: Vec<SettingView>,
 }
 
-/// The models share the X24's 256-byte report type.
+/// The models share the MPG 322UR QD-OLED X24's 256-byte report type.
 fn mpg322ur_x24_report(b: &[u8]) -> Result<&mpg322ur_x24::Payload, CodecError> {
     <&mpg322ur_x24::Payload>::try_from(b).map_err(|_| CodecError::BadLength { expected: mpg322ur_x24::PAYLOAD_LEN, got: b.len() })
 }
@@ -106,7 +106,7 @@ impl ModelId {
     pub fn catalog(self) -> &'static [SettingInfo] {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::SETTINGS,
-            ModelId::Mpg271qrQdOledX50 => mpg271qr_x50::settings(),
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::settings(),
         }
     }
 
@@ -205,7 +205,7 @@ impl ModelId {
         let v = mpg322ur_x24_report(values)?;
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_values_report(v),
-            ModelId::Mpg271qrQdOledX50 => mpg271qr_x50::codec::check_values_report(v),
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_values_report(v),
         }
     }
 
@@ -214,7 +214,7 @@ impl ModelId {
         let s = mpg322ur_x24_report(status)?;
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_status_report(s),
-            ModelId::Mpg271qrQdOledX50 => mpg271qr_x50::codec::check_status_report(s),
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_status_report(s),
         }
     }
 
@@ -255,11 +255,11 @@ impl ModelId {
             }
             ModelId::Mpg271qrQdOledX50 => {
                 let (v, s) = (mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?);
-                let (p, modes) = mpg271qr_x50::load_state(v, s)?;
+                let (p, modes) = mpg271qr_qd_oled_x50::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
                     available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
-                    settings: mpg271qr_x50::snapshot(v, s)?,
+                    settings: mpg271qr_qd_oled_x50::snapshot(v, s)?,
                 })
             }
         }
@@ -411,7 +411,7 @@ impl ModelId {
     pub fn recognized_mode(self, values: &[u8]) -> Option<&'static str> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
-            ModelId::Mpg271qrQdOledX50 => mpg271qr_x50::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
         }
     }
 

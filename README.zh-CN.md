@@ -35,7 +35,7 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 | 型号 | 协议标识 | USB VID:PID | 接口 | 状态 |
 | --- | --- | --- | --- | --- |
 | **MSI MPG 322UR QD-OLED X24**（`322UR X24`） | `mpg322ur_qd_oled_x24` | `1462:3FA4` | HID 0 | 已支持并实机验证（Windows、macOS） |
-| **MSI MPG 271QR QD-OLED X50**（`271QR X50`） | `mpg271qr_qd_oled_x50` | `1462:3FA4` | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
+| **MSI MPG 271QR QD-OLED X50** | `mpg271qr_qd_oled_x50` | `1462:3FA4` | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
 
 多个型号共用同一个 USB ID，MonControl 依据显示器上报的型号编号来识别型号。
 

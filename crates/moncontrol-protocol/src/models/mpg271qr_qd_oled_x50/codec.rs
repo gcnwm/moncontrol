@@ -1,4 +1,4 @@
-//! Read-side ports of the MPG271QR X50 combined-report functions in GamingIntelligence 0.1.4.9
+//! Read-side ports of the MPG 271QR QD-OLED X50 combined-report functions in GamingIntelligence 0.1.4.9
 //! (`GamingMonitor...Behavior.Model.MPG271QR_QD_OLED_X50`):
 //!
 //! | Rust             | App method            |
@@ -7,9 +7,9 @@
 //! | [`parse_status`] | `SyncStatusToProfile` |
 //!
 //! There is no write side: this model is read-only here. The profile model, field table and
-//! picture-mode mapping are the X24's (GI's `ProfileInfo` is shared by every model, and
-//! `ConvertFactory.ConvertUARTToMode` sends 135 and 142 to the same mapping).
-//! Evidence (static IL, read 2026-12-12): `research/docs/gi-model-families-2026-12-10.md`.
+//! picture-mode mapping are the MPG 322UR QD-OLED X24's (GI's `ProfileInfo` is shared by every
+//! model, and `ConvertFactory.ConvertUARTToMode` sends 135 and 142 to the same mapping). Evidence
+//! (static IL, read 2026-12-12): `research/docs/gi-model-families-2026-12-10.md`.
 
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::codec::{
@@ -19,9 +19,9 @@ use crate::models::mpg322ur_x24::codec::{
 use crate::models::mpg322ur_x24::fields::{cmd::*, num::*, Cmd};
 use crate::models::mpg322ur_x24::{ModeList, Profile};
 
-/// CR of the values report. GI's X50 `SetLongCommand` writes it at 161 (the X24's at 197); an
-/// owner's read-back documents the same layout for the device's reply (storkme/msi-mpg-271qr-control,
-/// `docs/protocol.md`, FW 020).
+/// CR of the values report. GI's MPG 271QR QD-OLED X50 `SetLongCommand` writes it at 161 (the MPG
+/// 322UR QD-OLED X24's at 197); an owner's read-back documents the same layout for the device's
+/// reply (storkme/msi-mpg-271qr-control, `docs/protocol.md`, FW 020).
 pub const VALUES_CR: usize = 161;
 /// Last status byte `SyncStatusToProfile` reads. Where the device puts the status CR on this
 /// model is not evidenced, so the check only asks for one after the parsed bytes.
@@ -49,7 +49,7 @@ pub fn check_status_report(p: &Payload) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// `SyncDataToProfile(profile, values)`. Unlike the X24, every field takes
+/// `SyncDataToProfile(profile, values)`. Unlike the MPG 322UR QD-OLED X24, every field takes
 /// `CheckUnDefineValue(values[n])` whether or not the status enables it (no
 /// `CheckDataStatusForSync`), and there are no bytes past 160.
 pub fn parse_values(p: &mut Profile, v: &Payload) -> Result<(), CodecError> {
@@ -178,7 +178,7 @@ pub fn parse_values(p: &mut Profile, v: &Payload) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// `SyncStatusToProfile(profile, modeList, status)`: the X24's statements without its
+/// `SyncStatusToProfile(profile, modeList, status)`: the MPG 322UR QD-OLED X24's statements without its
 /// Optix Scope Ratio (25), HDR Brightness (115) and SDR Brightness (99) items.
 pub fn parse_status(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Result<(), CodecError> {
     parse_status_shared(p, modes, st)
