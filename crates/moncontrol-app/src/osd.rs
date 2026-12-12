@@ -293,28 +293,31 @@ mod tests {
 
     #[test]
     fn every_catalogued_setting_has_exactly_one_place() {
-        for m in MODELS {
-            let catalog: HashSet<&str> = m.id.catalog().iter().map(|s| s.id).collect();
-            let mut seen = HashSet::new();
-            for g in GROUPS {
-                for id in g.ids {
-                    assert!(catalog.contains(id), "{id} is not in the {} catalog", m.key);
-                    assert!(seen.insert(*id), "{id} is placed twice");
-                }
+        // Pages draw only the ids the connected model catalogues (`card_ids`), so a model may
+        // leave places empty; every placed id belongs to some model.
+        let mut seen = HashSet::new();
+        for g in GROUPS {
+            for id in g.ids {
+                assert!(MODELS.iter().any(|m| m.id.catalog().iter().any(|s| s.id == *id)), "{id} is in no catalog");
+                assert!(seen.insert(*id), "{id} is placed twice");
             }
-            for id in &catalog {
-                assert!(seen.contains(id), "{id} has no place in the main window");
+        }
+        for m in MODELS {
+            for s in m.id.catalog() {
+                assert!(seen.contains(s.id), "{} ({}) has no place in the main window", s.id, m.key);
             }
         }
     }
 
     #[test]
     fn helper_tables_name_catalogued_settings() {
+        // PANEL_INFO is the X24's panel; other models show the ids they catalogue.
+        let x24 = |id: &str| MODELS[0].id.catalog().iter().any(|s| s.id == id);
+        for id in PANEL_INFO {
+            assert!(x24(id), "{id}");
+        }
         for m in MODELS {
             let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
-            for id in PANEL_INFO {
-                assert!(has(id), "{id}");
-            }
             for s in m.id.catalog() {
                 if let Some((selector, _)) = custom_only(s.id) {
                     assert!(has(selector), "{selector}");
@@ -332,6 +335,10 @@ mod tests {
         for m in MODELS {
             let domain = |id: &str| m.id.catalog().iter().find(|s| s.id == id).map(|s| s.domain);
             for (parent, children) in DISCLOSURES {
+                if domain(parent).is_none() {
+                    assert!(children.iter().all(|c| domain(c).is_none()), "{parent}'s children need it in {}", m.key);
+                    continue;
+                }
                 assert_eq!(domain(parent), Some(moncontrol_protocol::catalog::Domain::Bool), "{parent} is a switch");
                 let card = GROUPS.iter().find(|g| g.ids.contains(parent)).expect("placed");
                 for child in *children {
@@ -350,8 +357,8 @@ mod tests {
             for (parent, children) in HDR_DISCLOSURES {
                 assert!(has(parent));
                 let card = GROUPS.iter().find(|g| g.ids.contains(parent)).expect("placed");
-                for child in *children {
-                    assert!(has(child), "{child}");
+                // A model may lack a child (the X50 has no HDR Brightness); one it has sits here.
+                for child in children.iter().filter(|c| has(c)) {
                     assert!(card.ids.contains(child), "{child} shares {parent}'s card");
                     assert_eq!(hdr_disclosure_parent(child), Some(*parent));
                 }

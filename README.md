@@ -35,6 +35,9 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 | Model | Protocol Key | USB VID:PID | Interface | Status |
 | --- | --- | --- | --- | --- |
 | **MSI MPG 322UR QD-OLED X24** (`322UR X24`) | `mpg322ur_qd_oled_x24` | `1462:3FA4` | HID 0 | Supported & verified (Windows, macOS) |
+| **MSI MPG 271QR QD-OLED X50** (`271QR X50`) | `mpg271qr_qd_oled_x50` | `1462:3FA4` | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
+
+Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.
 
 **Other MSI Gaming Intelligence monitors:** USB HID captures indicate that other MSI monitors supported by Gaming Intelligence use the same HID feature-report transport architecture. MonControl isolates all model-specific byte layouts, value domains, and interlock rules behind `moncontrol-protocol`'s model registry (`ModelId`, `ModelInfo`, `MODELS`), so the daemon, CLI, and desktop app do not need model-specific code. Additional models are only enabled once their report offsets, legal value domains, and interlocks are verified from captures and live read-back.
 

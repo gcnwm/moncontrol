@@ -12,8 +12,9 @@ use moncontrol_protocol::profiles::ModeProfile;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Current local IPC wire protocol version.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// Current local IPC wire protocol version. v7 adds the read-only MPG271QR X50 model key and
+/// the `read_only_model` refusal.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -539,6 +540,7 @@ mod serde_refusal {
         Codec { message: String },
         ModeUnavailable { mode: String },
         WrongModel { expected: ModelId, got: ModelId },
+        ReadOnlyModel { model: ModelId },
     }
 
     pub fn serialize<S: Serializer>(refusal: &Refusal, s: S) -> Result<S::Ok, S::Error> {
@@ -631,6 +633,7 @@ mod serde_refusal {
                 Ok(Refusal::ModeUnavailable { mode })
             }
             WireRefusal::WrongModel { expected, got } => Ok(Refusal::WrongModel { expected, got }),
+            WireRefusal::ReadOnlyModel { model } => Ok(Refusal::ReadOnlyModel { model }),
         }
     }
 }
@@ -650,7 +653,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 6);
+        assert_eq!(decoded.protocol_version, 7);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {
@@ -811,6 +814,9 @@ mod tests {
             Refusal::WrongModel {
                 expected: model,
                 got: model,
+            },
+            Refusal::ReadOnlyModel {
+                model: ModelId::Mpg271qrQdOledX50,
             },
         ];
 

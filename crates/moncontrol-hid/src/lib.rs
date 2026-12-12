@@ -17,8 +17,10 @@
 //!   in-process mutex in a stable per-user runtime directory ([`default_runtime_dir`]).
 
 use moncontrol_protocol::model::{self, ModelId};
+// The combined-report framing (queries, headers, length, report ID) is shared by every
+// registered model; report validation is per model (`ModelId::check_*`).
 use moncontrol_protocol::models::mpg322ur_x24::codec::{
-    self, PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
+    PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
 };
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use moncontrol_protocol::Plan;
@@ -476,7 +478,7 @@ impl Monitor {
             Duration::from_secs(2),
             "values report",
         )?;
-        codec::check_values_report(&p).map_err(|_| HidError::BadResponse {
+        self.model.check_values_report(&p).map_err(|_| HidError::BadResponse {
             what: "values",
             raw: p.to_vec(),
         })?;
@@ -490,7 +492,7 @@ impl Monitor {
             Duration::from_secs(2),
             "status report",
         )?;
-        codec::check_status_report(&p).map_err(|_| HidError::BadResponse {
+        self.model.check_status_report(&p).map_err(|_| HidError::BadResponse {
             what: "status",
             raw: p.to_vec(),
         })?;
@@ -571,10 +573,7 @@ impl Monitor {
     }
 
     fn write_values_inner_locked(&self, payload: &[u8]) -> Result<WriteAck, HidError> {
-        if payload.len() != PAYLOAD_LEN
-            || &payload[..6] != VALUES_HEADER
-            || payload[codec::VALUES_CR] != b'\r'
-        {
+        if self.model.check_write_payload(payload).is_err() {
             return Err(HidError::BadResponse {
                 what: "outgoing payload",
                 raw: payload.to_vec(),
@@ -725,10 +724,7 @@ impl Monitor {
     /// we never resend automatically — the caller re-reads and verifies instead.
     /// GI combined-report channel; verified on the MPG322UR X24.
     pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
-        if payload.len() != PAYLOAD_LEN
-            || &payload[..6] != VALUES_HEADER
-            || payload[codec::VALUES_CR] != b'\r'
-        {
+        if self.model.check_write_payload(payload).is_err() {
             return Err(HidError::BadResponse {
                 what: "outgoing payload",
                 raw: payload.to_vec(),
@@ -1689,7 +1685,9 @@ mod tests {
     #[test]
     fn model_index_must_match_a_registered_model_with_the_same_usb_identity() {
         assert_eq!(model_for(0x1462, 0x3FA4, 0, 142).unwrap(), ModelId::Mpg322urQdOledX24);
-        // Another GI model on the X24's USB identity is refused, not treated as an X24.
+        // The read-only MPG271QR X50 shares the X24's USB identity; its index selects it.
+        assert_eq!(model_for(0x1462, 0x3FA4, 0, 135).unwrap(), ModelId::Mpg271qrQdOledX50);
+        // An unregistered GI model on the X24's USB identity is refused, not treated as an X24.
         assert!(matches!(model_for(0x1462, 0x3FA4, 0, 137), Err(HidError::UnknownModel { index: 137 })));
         assert!(matches!(model_for(0x1462, 0x3FA4, 0, 0), Err(HidError::UnknownModel { index: 0 })));
         // The X24's index on another USB identity or interface is refused too.

@@ -59,6 +59,7 @@ keys! {
     SettingNotAvailableInHdr => "HDR 开启时“{label}”不可用。", "{label} isn't available while HDR is on.";
     ModeUnavailable => "当前无法切换到该模式", "Can't switch to that mode now";
     WrongModel => "该配置属于其他型号", "That profile is for another model";
+    ReadOnlyModel => "MonControl 目前只能读取此型号的设置，不能更改", "MonControl can only read this model's settings for now";
     Mismatch => "已发送，但读回有 {n} 处与预期不同", "Sent, but {n} values read back differently";
     Reconnecting => "正在重新连接显示器…", "Reconnecting to the monitor…";
     Communicating => "正在与显示器通信", "Talking to the monitor…";

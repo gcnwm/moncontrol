@@ -10,6 +10,8 @@ pub enum CodecError {
     DigitsOverflow { field: &'static str, value: i32, max: i32 },
     /// A report handed to a model has the wrong size.
     BadLength { expected: usize, got: usize },
+    /// The model does not support this operation (e.g. a read-only model has no stored profiles).
+    Unsupported { what: &'static str },
 }
 
 impl std::fmt::Display for CodecError {
@@ -20,6 +22,7 @@ impl std::fmt::Display for CodecError {
             CodecError::ByteOverflow { field, value } => write!(f, "{field}={value} cannot be encoded as value+0x30"),
             CodecError::DigitsOverflow { field, value, max } => write!(f, "{field}={value} outside 0..={max}"),
             CodecError::BadLength { expected, got } => write!(f, "report is {got} bytes, expected {expected}"),
+            CodecError::Unsupported { what } => write!(f, "{what} is not supported on this model"),
         }
     }
 }
