@@ -25,6 +25,51 @@ pub struct Prefs {
     /// Keep running (in the tray) after the main window closes; `None` follows the platform
     /// default ([`keep_running_default`]).
     pub keep_running: Option<bool>,
+    /// How often the app checks for updates on its own (macOS and Windows).
+    pub update_frequency: UpdateFrequency,
+    /// The update feed the user chose; `None` follows the build's channel.
+    #[serde(deserialize_with = "tolerant_channel")]
+    pub update_channel: Option<UpdateChannel>,
+    /// When the last update check started (Unix ms), whoever started it.
+    pub update_last_checked_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateFrequency {
+    Off,
+    #[default]
+    Daily,
+    Weekly,
+}
+
+/// A value this version doesn't know (a later version's) is the default, so it never drops the
+/// rest of the preferences.
+impl<'de> Deserialize<'de> for UpdateFrequency {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match String::deserialize(deserializer)?.as_str() {
+            "off" => Self::Off,
+            "weekly" => Self::Weekly,
+            _ => Self::Daily,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    Stable,
+    Dev,
+}
+
+/// A channel this version doesn't know (a later version's) follows the build's channel, so it
+/// never drops the rest of the preferences.
+fn tolerant_channel<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<UpdateChannel>, D::Error> {
+    Ok(match Option::<String>::deserialize(deserializer)?.as_deref() {
+        Some("stable") => Some(UpdateChannel::Stable),
+        Some("dev") => Some(UpdateChannel::Dev),
+        _ => None,
+    })
 }
 
 /// Whether the app keeps running in the tray once its window closes, unless the user chose:
@@ -57,6 +102,9 @@ impl Default for Prefs {
             page: "dashboard".into(),
             panel_reminders: false,
             keep_running: None,
+            update_frequency: UpdateFrequency::default(),
+            update_channel: None,
+            update_last_checked_ms: None,
         }
     }
 }
@@ -153,6 +201,43 @@ mod tests {
         let p: Prefs = serde_json::from_str(r#"{"keep_running":true}"#).unwrap();
         assert_eq!(p.keep_running, Some(true));
         assert_eq!(Prefs::default().keep_running, None);
+    }
+
+    #[test]
+    fn update_prefs_default_to_daily_on_the_build_channel_and_round_trip() {
+        let p = Prefs::default();
+        assert_eq!((p.update_frequency, p.update_channel, p.update_last_checked_ms), (UpdateFrequency::Daily, None, None));
+        let old: Prefs = serde_json::from_str(r#"{"language":"en"}"#).unwrap();
+        assert_eq!((old.update_frequency, old.update_channel, old.update_last_checked_ms), (UpdateFrequency::Daily, None, None));
+        let p = Prefs { update_frequency: UpdateFrequency::Weekly, update_channel: Some(UpdateChannel::Dev), update_last_checked_ms: Some(1_700_000_000_000), ..Prefs::default() };
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!((&json["update_frequency"], &json["update_channel"]), (&serde_json::json!("weekly"), &serde_json::json!("dev")));
+        assert_eq!(serde_json::from_value::<Prefs>(json).unwrap(), p);
+        for (text, want) in [("off", UpdateFrequency::Off), ("daily", UpdateFrequency::Daily), ("weekly", UpdateFrequency::Weekly)] {
+            assert_eq!(serde_json::from_value::<UpdateFrequency>(serde_json::json!(text)).unwrap(), want);
+        }
+        assert_eq!(serde_json::from_str::<Prefs>(r#"{"update_channel":"stable"}"#).unwrap().update_channel, Some(UpdateChannel::Stable));
+    }
+
+    #[test]
+    fn an_unknown_update_frequency_is_daily_and_keeps_the_other_prefs() {
+        let p: Prefs = serde_json::from_str(r#"{"language":"zh","update_frequency":"hourly","update_channel":"dev","confirm_mode_switch":false}"#).unwrap();
+        assert_eq!(p.update_frequency, UpdateFrequency::Daily);
+        assert_eq!(p.language, "zh");
+        assert_eq!(p.update_channel, Some(UpdateChannel::Dev));
+        assert!(!p.confirm_mode_switch);
+    }
+
+    #[test]
+    fn an_unknown_update_channel_follows_the_build_and_keeps_the_other_prefs() {
+        let p: Prefs = serde_json::from_str(r#"{"language":"zh","update_channel":"beta","quick_controls":["brightness"],"confirm_mode_switch":false,"update_frequency":"weekly"}"#).unwrap();
+        assert_eq!(p.update_channel, None);
+        assert_eq!(p.language, "zh");
+        assert_eq!(p.quick_controls, vec!["brightness"]);
+        assert!(!p.confirm_mode_switch);
+        assert_eq!(p.update_frequency, UpdateFrequency::Weekly);
+        assert_eq!(serde_json::from_str::<Prefs>(r#"{"update_channel":null}"#).unwrap().update_channel, None);
+        assert_eq!(serde_json::from_str::<Prefs>(r#"{"update_channel":"dev"}"#).unwrap().update_channel, Some(UpdateChannel::Dev));
     }
 
     #[test]

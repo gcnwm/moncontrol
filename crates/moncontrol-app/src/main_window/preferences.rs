@@ -1,12 +1,14 @@
 //! Preferences: language, whether the app keeps running after its window closes and opens at
-//! login, confirmations, what the tray panel shows (and how it is laid out), and the optional
-//! command-line tool.
+//! login, updates (macOS and Windows), confirmations, what the tray panel shows (and how it is
+//! laid out), and the optional command-line tool.
 
 use crate::cli_install::{self, CliInstallStatus};
 use crate::i18n::{self, setting_label, t, tf, Key};
 use crate::osd::{self, Category};
+use crate::prefs::{UpdateChannel, UpdateFrequency};
 use crate::quick::{self, QuickItem, Structure};
 use crate::store::store;
+use crate::updates;
 use crate::ui::{self, ArrangeActions, ArrangeItem, ArrangeKind, ArrangeLabels, ArrangeSection, ArrangeSource, BannerVariant, SegOption, Size, Tone, Variant};
 use moncontrol_protocol::catalog::Risk;
 use moncontrol_protocol::model::ModelId;
@@ -194,6 +196,66 @@ fn open_at_login_row() -> impl IntoElement {
             || ui::banner(BannerVariant::Info, || t(Key::OpenAtLoginApproval).into(), None),
         ))
         .test_id("open-at-login")
+}
+
+/// Updates (macOS and Windows): the running version and the last check, Check Now, how often the
+/// app checks on its own, and the channel it follows. Neither choice starts a check.
+fn updates_section() -> impl IntoElement {
+    let s = store();
+    let version = nsh_core::element::app_info().and_then(|info| info.version).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let frequency = ui::segmented(
+        vec![
+            SegOption { value: 0, label: Box::new(|| t(Key::FreqOff).into()) },
+            SegOption { value: 1, label: Box::new(|| t(Key::FreqDaily).into()) },
+            SegOption { value: 2, label: Box::new(|| t(Key::FreqWeekly).into()) },
+        ],
+        move || match s.prefs().update_frequency {
+            UpdateFrequency::Off => 0,
+            UpdateFrequency::Daily => 1,
+            UpdateFrequency::Weekly => 2,
+        },
+        || false,
+        move |v| {
+            s.update_prefs(|p| {
+                p.update_frequency = match v {
+                    0 => UpdateFrequency::Off,
+                    2 => UpdateFrequency::Weekly,
+                    _ => UpdateFrequency::Daily,
+                }
+            })
+        },
+    )
+    .accessibility_label(Prop::bind(|| Some(SharedString::from(t(Key::AutoCheck)))))
+    .test_id("update-frequency");
+    let channel = ui::segmented(
+        vec![
+            SegOption { value: 0, label: Box::new(|| t(Key::ChannelStable).into()) },
+            SegOption { value: 1, label: Box::new(|| t(Key::ChannelDev).into()) },
+        ],
+        move || i32::from(updates::effective_channel(s.prefs().update_channel, updates::CHANNEL).is_some()),
+        || false,
+        move |v| s.update_prefs(|p| p.update_channel = Some(if v == 1 { UpdateChannel::Dev } else { UpdateChannel::Stable })),
+    )
+    .accessibility_label(Prop::bind(|| Some(SharedString::from(t(Key::UpdateChannel)))))
+    .test_id("update-channel");
+    ui::form_group(
+        Some(ui::txt(|| t(Key::GroupUpdates).into())),
+        [
+            ui::row(
+                0,
+                None,
+                move || tf(Key::CurrentVersion, &[("v", &version)]).into(),
+                Some(Box::new(move || updates::last_checked_text(s.prefs().update_last_checked_ms, s.now_ms(), i18n::current()).into())),
+                ui::btn_with(|| SharedString::from(t(Key::CheckNow)), Variant::Secondary, Size::Sm, None, false, updates::check_now).test_id("update-check-now"),
+            )
+            .test_id("update-version")
+            .into_element(),
+            ui::row(0, None, || t(Key::AutoCheck).into(), None, frequency).into_element(),
+            ui::row(0, None, || t(Key::UpdateChannel).into(), Some(Box::new(|| t(Key::ChannelHint).into())), channel).into_element(),
+        ],
+        None,
+    )
+    .test_id("updates")
 }
 
 fn cli_tool_card() -> impl IntoElement {
@@ -426,6 +488,7 @@ pub fn page() -> impl IntoElement {
             None,
         )
         .into_element(),
+        when(updates::supported, updates_section).into_element(),
         ui::form_group(
             Some(ui::txt(|| t(Key::GroupConfirmations).into())),
             [ui::row(
