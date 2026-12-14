@@ -3815,18 +3815,222 @@ fn phase1_color_field_writes_only_changed_channels() -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn choosing_a_tray_control_moves_its_single_switch_between_lists() -> Result<(), String> {
-    let (_guard, backend) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+fn quick_list(storage: &MemoryStorage) -> Vec<String> {
+    serde_json::from_str::<moncontrol_app::prefs::Prefs>(&storage.entries()["prefs_v1"]).unwrap().quick_controls
+}
+
+/// Preferences with `quick_controls` seeded (`None`: the defaults), tall enough to show the
+/// whole arranger.
+fn quick_preferences(quick: Option<&[&str]>) -> Result<(Headless, Arc<MemoryStorage>), String> {
+    let prefs = match quick {
+        Some(q) => serde_json::json!({ "language": "en", "quick_controls": q }).to_string(),
+        None => r#"{"language":"en"}"#.to_owned(),
+    };
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs)]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    app.set_viewport(Size { width: px(1100.0), height: px(1500.0) })?;
     app.press("id:nav-preferences")?;
-    let switch = "role:switch[Brightness]";
-    app.wait_for(switch)?;
-    for expected in [nsh_core::Checked::True, nsh_core::Checked::False, nsh_core::Checked::True] {
-        assert_eq!(app.screen().count(switch)?, 1);
-        assert_eq!(app.screen().accessibility_state(switch)?.checked, Some(expected));
-        app.press(switch)?;
+    app.wait_for("id:quick-chosen >> role:adjustable")?;
+    Ok((app, storage))
+}
+
+fn center(app: &Headless, selector: &str) -> Result<(f32, f32), String> {
+    let b = app.screen().layout(selector)?.ok_or_else(|| format!("no {selector}"))?.bounds;
+    Ok((b.origin.x.0 + b.size.width.0 / 2.0, b.origin.y.0 + b.size.height.0 / 2.0))
+}
+
+/// Drags from the middle of `from` to `to` (page coordinates) and lets go.
+fn drag_to(app: &mut Headless, from: &str, to: (f32, f32)) -> Result<(), String> {
+    let (x, y) = center(app, from)?;
+    app.drag(from, nsh_core::Point { x: px(to.0 - x), y: px(to.1 - y) }, nsh_testing::DragOptions::default())?;
+    app.idle(Duration::from_millis(400)).map(|_| ())
+}
+
+#[test]
+fn adding_and_removing_a_tray_control_moves_it_between_the_panes() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let (mut app, storage) = quick_preferences(Some(&["sdr_brightness_mode", "low_blue_light"]))?;
+    let add = "id:quick-available >> role:button[Add Brightness]";
+    let remove = "id:quick-chosen >> role:button[Remove Brightness]";
+    assert_eq!(app.screen().count(remove)?, 0);
+    app.press(add)?;
+    app.wait_for(remove)?;
+    app.wait_for_gone(add, Duration::from_secs(3))?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "low_blue_light", "brightness"]);
+    app.press(remove)?;
+    app.wait_for(add)?;
+    assert_eq!(app.screen().count(remove)?, 0);
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "low_blue_light"]);
+    // Back in its OSD page's section, in OSD order.
+    let y = |app: &Headless, sel: &str| center(app, sel).map(|c| c.1);
+    let (modes, button, input) = (y(&app, "id:quick-available >> text:Modes")?, y(&app, add)?, y(&app, "id:quick-available >> text:Input Source")?);
+    assert!(modes < button && button < input, "{modes} < {button} < {input}");
+    assert!(y(&app, "id:quick-available >> role:button[Add Contrast]")? > button, "Brightness comes before Contrast");
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn dragging_arranges_the_tray_controls() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let (mut app, storage) = quick_preferences(None)?;
+    let handle = |name: &str| format!("id:quick-chosen >> role:adjustable[Move {name}]");
+
+    // Within the tray pane: Brightness dropped just below Low Blue Light's middle.
+    let (x, lbl) = center(&app, &handle("Low Blue Light"))?;
+    drag_to(&mut app, &handle("Brightness"), (x, lbl + 6.0))?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]);
+
+    // From Available to position 1 of the tray pane.
+    let (_, first) = center(&app, &handle("SDR Brightness"))?;
+    let (_, second) = center(&app, &handle("Low Blue Light"))?;
+    let (pane_x, _) = center(&app, "id:quick-chosen")?;
+    drag_to(&mut app, "id:quick-available >> text:Contrast", (pane_x, (first + second) / 2.0))?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "contrast", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]);
+    app.wait_for_gone("id:quick-available >> role:button[Add Contrast]", Duration::from_secs(3))?;
+
+    // From the tray pane to Available: removed.
+    let available = center(&app, "id:quick-available")?;
+    drag_to(&mut app, &handle("Low Blue Light"), available)?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "contrast", "brightness", "auto_dim", "static_screen_detection"]);
+    app.wait_for("id:quick-available >> role:button[Add Low Blue Light]")?;
+
+    // Onto the Language row: nothing changes, the row is back.
+    let language = center(&app, "text:Language")?;
+    drag_to(&mut app, &handle("Brightness"), language)?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "contrast", "brightness", "auto_dim", "static_screen_detection"]);
+    app.wait_for(&handle("Brightness"))?;
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_focused_handle_moves_its_row_with_the_arrow_keys_and_keeps_the_focus() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let (mut app, storage) = quick_preferences(None)?;
+    app.press("id:quick-chosen >> role:adjustable[Move Brightness]")?;
+    app.press_key("down")?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "brightness", "low_blue_light", "auto_dim", "static_screen_detection"]);
+    // The same handle still has the focus: the next press moves Brightness again.
+    app.press_key("down")?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]);
+    app.press_key("up")?;
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "brightness", "low_blue_light", "auto_dim", "static_screen_detection"]);
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+/// Escape returns a dragged row; Tab reaches a row's ×, Enter presses it, and the focus moves to
+/// the next row's ×.
+#[test]
+fn escape_cancels_a_drag_and_the_keyboard_removes_rows_one_after_another() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let (mut app, storage) = quick_preferences(None)?;
+    let defaults = ["brightness", "sdr_brightness_mode", "low_blue_light", "auto_dim", "static_screen_detection"];
+    let handle = "id:quick-chosen >> role:adjustable[Move Brightness]";
+    let (x, y) = center(&app, handle)?;
+    let (ax, ay) = center(&app, "id:quick-available")?;
+    app.drag_and_hold(handle, nsh_core::Point { x: px(ax - x), y: px(ay - y) }, nsh_testing::DragOptions::default())?;
+    app.press_key("escape")?;
+    app.drop_held()?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(quick_list(&storage), defaults, "over Available, but Escape cancelled");
+
+    app.press(handle)?;
+    app.press_key("tab")?;
+    app.press_key("enter")?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(quick_list(&storage), defaults[1..]);
+    app.press_key("enter")?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(quick_list(&storage), defaults[2..], "the focus moved to the next row's ×");
+    drop(app);
+
+    // The last row removed: the focus goes to its + in Available.
+    let (mut app, storage) = quick_preferences(Some(&["brightness"]))?;
+    app.press("id:quick-chosen >> role:adjustable[Move Brightness]")?;
+    app.press_key("tab")?;
+    app.press_key("enter")?;
+    app.idle(Duration::from_millis(400))?;
+    assert!(quick_list(&storage).is_empty());
+    app.press_key("enter")?;
+    app.idle(Duration::from_millis(400))?;
+    assert_eq!(quick_list(&storage), ["brightness"], "Enter on the focused + adds it back");
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+#[test]
+fn groups_separators_and_spaces_get_distinct_tokens_and_groups_follow_their_first_setting() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let (mut app, storage) = quick_preferences(Some(&["brightness", "low_blue_light"]))?;
+    for name in ["Group", "Separator", "Space"] {
+        for _ in 0..2 {
+            app.press(&format!("id:quick-available >> role:button[Add {name}]"))?;
+            app.idle(Duration::from_millis(100))?;
+        }
     }
+    assert_eq!(quick_list(&storage), ["brightness", "low_blue_light", "@group:1", "@group:2", "@separator:1", "@separator:2", "@spacer:1", "@spacer:2"]);
+    // Nothing below either group but structure: both have the generic title.
+    let handle = |name: &str| format!("id:quick-chosen >> role:adjustable[Move {name}]");
+    assert_eq!(app.screen().count(&handle("Group"))?, 2);
+    // The first group dragged to the top heads Brightness: it takes its OSD page's name.
+    let (pane_x, top) = center(&app, &handle("Brightness"))?;
+    drag_to(&mut app, &format!("{} >> nth=0", handle("Group")), (pane_x, top - 10.0))?;
+    assert_eq!(quick_list(&storage)[..3], ["@group:1", "brightness", "low_blue_light"]);
+    app.wait_for(&handle("Modes"))?;
+    assert_eq!(app.screen().count(&handle("Group"))?, 1);
+    // A setting from another page dropped first under the header renames it.
+    let (_, header) = center(&app, &handle("Modes"))?;
+    let (_, first) = center(&app, &handle("Brightness"))?;
+    drag_to(&mut app, "id:quick-available >> text:Pixel Shift", (pane_x, (header + first) / 2.0))?;
+    assert_eq!(quick_list(&storage)[..3], ["@group:1", "pixel_shift", "brightness"]);
+    app.wait_for(&handle("OLED Care"))?;
+    assert_eq!(app.screen().count(&handle("Modes"))?, 0);
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+/// The tray draws groups (collapsible, named by their first setting), separators and spaces;
+/// a group with no setting is not drawn, and a collapse is remembered.
+#[test]
+fn the_tray_draws_and_collapses_groups() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let prefs = serde_json::json!({
+        "language": "en",
+        "quick_controls": ["brightness", "@separator:1", "low_blue_light", "@group:1", "pixel_shift", "@spacer:1", "auto_dim", "@group:2", "other_model_setting", "@later:1"],
+    })
+    .to_string();
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs)]);
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage.clone(), Clock::system());
+    panel.wait_for("id:pixel_shift")?;
+    assert_eq!(panel.screen().count("id:tray-separator")?, 1);
+    assert_eq!(panel.screen().count("id:tray-spacer")?, 1);
+    let header = "role:button[OLED Care]";
+    assert_eq!(panel.screen().count(header)?, 1, "the group is named after Pixel Shift's menu");
+    assert_eq!(panel.screen().count("role:button[Group]")?, 0, "a group with no setting is not drawn");
+    assert_eq!(panel.screen().accessibility_state(header)?.expanded, Some(true));
+    panel.press(header)?;
+    panel.wait_for_gone("id:pixel_shift", Duration::from_secs(3))?;
+    panel.wait_for_gone("id:auto_dim", Duration::from_secs(3))?;
+    assert_eq!(panel.screen().count("id:brightness")?, 1, "{}", shot(&panel));
+    let saved: moncontrol_app::prefs::Prefs = serde_json::from_str(&storage.entries()["prefs_v1"]).unwrap();
+    assert_eq!(saved.collapsed_groups, ["@group:1"]);
+    assert_eq!(
+        saved.quick_controls,
+        ["brightness", "@separator:1", "low_blue_light", "@group:1", "pixel_shift", "@spacer:1", "auto_dim", "@group:2", "other_model_setting", "@later:1"],
+        "hidden entries keep their place"
+    );
+    drop(panel);
+
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
+    panel.wait_for(header)?;
+    panel.wait_for("id:brightness")?;
+    assert_eq!(panel.screen().accessibility_state(header)?.expanded, Some(false));
+    assert_eq!(panel.screen().count("id:pixel_shift")?, 0, "reopened collapsed");
     assert_eq!(backend.write_count(), 0);
     Ok(())
 }
@@ -4555,9 +4759,9 @@ fn adaptive_dim_is_hidden_with_ai_care_off_and_omitted_from_quick_controls() -> 
     assert_eq!(app.screen().count("id:adaptive_dim")?, 0);
     app.press("id:nav-preferences")?;
     app.wait_for("text:Quick controls")?;
-    app.wait_for("role:switch[AI Brightness]")?;
+    app.wait_for("role:button[Add AI Brightness]")?;
     assert_eq!(app.screen().count("text:Adaptive Dim")?, 0);
-    assert_eq!(app.screen().count("role:switch[Adaptive Dim]")?, 0);
+    assert_eq!(app.screen().count("role:button[Add Adaptive Dim]")?, 0);
     assert_eq!(backend.write_count(), 0);
     Ok(())
 }

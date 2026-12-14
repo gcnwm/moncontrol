@@ -8,11 +8,14 @@ use nsh_core::desktop::{Display, WindowKind, WindowPosition};
 use nsh_core::element::desktop::{displays, open_window, quit, set_tray, tray, window, MenuItem, TrayClickEvent};
 use nsh_core::prelude::*;
 
-/// Panel height for `n` quick controls: header, rows of `ROW` + gap, and room for one banner
-/// line (reminder, cleaning, error or HDR). Fixed before the popup opens, because on Windows it
-/// opens above the taskbar and must not grow past its anchor afterwards.
-pub fn panel_height(n: usize) -> f32 {
-    (124.0 + 44.0 * n as f32).clamp(200.0, 560.0)
+/// The panel's height for the chosen entries as the tray draws them now (`quick::panel_height`).
+/// Before the first read every setting id counts.
+pub fn panel_height() -> f32 {
+    let s = store();
+    let prefs = s.prefs();
+    let model = s.model();
+    let has = |id: &str| model.is_none_or(|m| m.catalog().iter().any(|x| x.id == id));
+    crate::quick::panel_height(&crate::quick::tray_layout(&prefs.quick_controls, has, |token| prefs.group_open(token, true)))
 }
 
 /// Centered on the icon, on the side of its display with more room, kept inside the
@@ -36,8 +39,7 @@ pub fn at_icon(icon: Bounds<Points>, size: Size<Points>, displays: &[Display]) -
 }
 
 fn open_panel(e: &TrayClickEvent) {
-    let n = store().prefs().quick_controls.len();
-    let size = size(px(crate::ui::tokens::PANEL_W), px(panel_height(n)));
+    let size = size(px(crate::ui::tokens::PANEL_W), px(panel_height()));
     let mut w = window()
         .id("tray-panel")
         .kind(WindowKind::Popup)
@@ -94,12 +96,5 @@ mod tests {
         let p = at_icon(icon, size(px(320.0), px(400.0)), &d);
         assert_eq!(p.y, px(1050.0 - 400.0 - 4.0));
         assert_eq!(p.x, px(1700.0 + 12.0 - 160.0));
-    }
-
-    #[test]
-    fn height_tracks_controls() {
-        assert_eq!(panel_height(0), 200.0);
-        assert_eq!(panel_height(5), 344.0);
-        assert_eq!(panel_height(20), 560.0);
     }
 }

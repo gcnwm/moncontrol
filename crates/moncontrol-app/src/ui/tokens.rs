@@ -75,6 +75,8 @@ pub const DOT: f32 = 6.0;
 pub const TAB_MIN_W: f32 = 64.0;
 /// The fade over a scrolling row's edge that hides more of it.
 pub const FADE_W: f32 = 24.0;
+/// The arranger's two panes (Preferences, tray controls): fixed height, scrolling inside.
+pub const ARRANGE_H: f32 = 400.0;
 
 /// Control / row radius (Fluent uses the tighter tier).
 pub fn radius() -> Points {

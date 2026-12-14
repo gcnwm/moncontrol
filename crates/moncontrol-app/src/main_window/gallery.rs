@@ -319,5 +319,5 @@ pub fn page() -> impl IntoElement {
         ))
         .child(disclosures_colors_tabs())
         .child(group("Toast", wrap().child(ui::btn(label("Info"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Info, "Info toast"))).child(ui::btn(label("Success"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Success, "Saved"))).child(ui::btn(label("Danger"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Danger, "Sent, but 1 value read back differently"))).child(ui::btn(label("Long"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Info, "A long message wraps inside the toast, which never grows wider than its maximum width, and stays centered at the bottom of the window.")))))
-        .child(group("Tray panel", view().w(px(ui::tokens::PANEL_W)).h(px(crate::tray::panel_height(5))).border_1().border_color(move || theme().border).rounded(ui::tokens::radius_lg).child(panel::tray_panel())))
+        .child(group("Tray panel", view().w(px(ui::tokens::PANEL_W)).h(move || px(crate::tray::panel_height())).border_1().border_color(move || theme().border).rounded(ui::tokens::radius_lg).child(panel::tray_panel())))
 }

@@ -10,6 +10,7 @@ pub mod osd;
 pub mod panel;
 pub mod prefs;
 pub mod profile_store;
+pub mod quick;
 pub mod store;
 pub mod tray;
 pub mod ui;
@@ -120,7 +121,7 @@ pub fn TrayPanelPreview() -> impl IntoElement {
         .flex_1()
         .bg(move || theme().background)
         .items_center()
-        .child(view().w(px(ui::tokens::PANEL_W)).h(px(tray::panel_height(5))).child(panel::tray_panel()))
+        .child(view().w(px(ui::tokens::PANEL_W)).h(move || px(tray::panel_height())).child(panel::tray_panel()))
 }
 
 /// The main window without tray or window wiring (tests).

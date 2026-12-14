@@ -18,6 +18,19 @@ pub fn icon_btn(
     disabled: impl Into<Prop<bool>>,
     on_press: impl Fn() + 'static,
 ) -> View {
+    icon_btn_ref(name, label, variant, size, disabled, None, on_press)
+}
+
+/// [`icon_btn`] with `handle` on the button, for a caller that moves the focus to it.
+pub fn icon_btn_ref(
+    name: IconName,
+    label: impl Fn() -> SharedString + Clone + 'static,
+    variant: Variant,
+    size: Size,
+    disabled: impl Into<Prop<bool>>,
+    handle: Option<&ElementRef>,
+    on_press: impl Fn() + 'static,
+) -> View {
     let (side, isize) = match size {
         Size::Sm => (H_SM, IconSize::Sm),
         Size::Md => (H_MD, IconSize::Md),
@@ -35,5 +48,9 @@ pub fn icon_btn(
         .rounded(tokens::radius)
         .text_color(move || ink(variant))
         .child(icon(name, isize));
+    let el = match handle {
+        Some(handle) => el.element_ref(handle),
+        None => el,
+    };
     view().tooltip(hint(label)).child(pressable(el, variant, PRESS_ICON))
 }

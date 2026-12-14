@@ -121,7 +121,10 @@ for prerequisites and signing hooks.
   debug Components gallery) sit on the bottom bar. `src/osd.rs` places every catalogued setting
   (`GROUPS`, `DISCLOSURES`, `hidden_in_mode`), and its tests fail when a catalog id has no place.
 - Pages are built from `src/ui/` pieces (`form_group`, `switch_disclosure`, `disclosure`,
-  `color_field`, `tab_strip`, `number_field`, `menu`); `controls.rs` binds them to the store.
+  `color_field`, `tab_strip`, `number_field`, `menu`, `arranger`); `controls.rs` binds them to the store.
+- `src/quick.rs` owns `prefs.quick_controls`: setting ids plus `@group:<n>` / `@separator:<n>` /
+  `@spacer:<n>` tokens (smallest unused `n`); unknown tokens and ids the model lacks stay in place,
+  unshown, so older versions (which skip non-catalog ids) still read the list. No migration.
 - Unavailable settings are greyed with a reason; on the Modes page the per-mode ones are hidden
   instead. Writes work in HDR except the items `ModelId::refused_in_hdr` names (the OSD's
   HDR-disabled items and the picture settings GI's HDR path never sends, plus the custom RGB when the status

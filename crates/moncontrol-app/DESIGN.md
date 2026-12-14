@@ -32,7 +32,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
 | PIP/PBP / 画中画 / 分屏 | PIP/PBP (whole menu ★) | pip (+ size, ratio, position, X/Y), pbp (read-only) |
 | General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
-| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language, Confirmations (confirm before switching picture mode), background behaviour (keep running, open at login), command-line tool, tray panel controls |
+| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language; Startup and background (keep running, open at login); Confirmations (confirm before switching picture mode); Quick controls (the tray arranger, title + hint); command-line tool |
 
 - OSD items without a catalog entry are not shown: OLED Anti-Flicker PRO, OSD Language, Navi Key,
   Service Info., Reset All, PIP Sub Input / Display Swap / Audio Swap (catalog gaps in
@@ -273,10 +273,16 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
   connection or loading state changes).
 - Main window: arrow keys move through the sidebar; `mod+1` … `mod+9` open its pages in order;
   the macOS app menu has About, Settings… (⌘,), Hide, Hide Others, Show All and Quit.
+- Quick controls arranger: Tab reaches each tray row's handle and `×`, then each `+`; Enter or Space
+  presses `+` / `×`. A handle (Adjustable, "Move {name}", hint "Use the up and down arrow keys to
+  move") moves its row with ↑ / ↓ (also the increment / decrement actions) and announces "Moved to
+  position n of m"; the moved row keeps the focus on its handle. After `×` the focus goes to the
+  next row's `×`, else the previous row's, else (an empty pane) the removed item's `+`; after a `+`
+  whose item leaves "Available", to the next `+`, else the previous one. Escape cancels a drag.
 - Dialogs return focus to the control that opened them.
 - Every icon-only button has an accessibility label, also shown as its tooltip.
 
-The tray header stays visible while the quick controls and footer scroll together when they exceed the popup height. The tray's Clean screen confirms in place: the first press turns the icon into a short primary "Confirm" button with no icon or tooltip (anything wider pushes Open and Quit out of the header), the second starts Panel Protect, and an unanswered arm folds back after 4 s. It uses no native dialog, which would be a sheet of the popup and close with it. In Preferences, selected controls appear once in tray order, followed by the remaining choices grouped by OSD page.
+The tray header stays visible while the quick controls and footer scroll together when they exceed the popup height. The tray's Clean screen confirms in place: the first press turns the icon into a short primary "Confirm" button with no icon or tooltip (anything wider pushes Open and Quit out of the header), the second starts Panel Protect, and an unanswered arm folds back after 4 s. It uses no native dialog, which would be a sheet of the popup and close with it. In Preferences, the quick controls are arranged in two panes: "In the tray" (drawn as the tray draws it, in its order) and "Available" (layout items, then the remaining settings by OSD page).
 
 ## Quick controls (default)
 
@@ -288,6 +294,43 @@ The tray header stays visible while the quick controls and footer scroll togethe
 - static screen detection is the care feature most often turned off temporarily;
 - low blue light is the common evening switch;
 - volume is deliberately not a default.
+
+### Layout of the tray list (`src/quick.rs`)
+
+- `prefs.quick_controls` (storage key `prefs_v1`, unchanged) holds setting ids and structural
+  tokens `@group:<n>`, `@separator:<n>`, `@spacer:<n>`; `<n>` is the smallest unused positive
+  number of its kind, so every entry is a unique key (rows, and a group's collapse state in
+  `collapsed_groups` / `expanded_groups`, by its token). There is no migration and the default
+  list is unchanged.
+- Older versions skip every id outside the catalog, so a downgrade shows the settings and drops
+  the structure. Ids the connected model lacks (another monitor's settings) and unknown `@…`
+  tokens are not shown but keep their place; edits map the shown position back to the stored one.
+- A group is named after the OSD menu of the first setting below it (up to the next group;
+  separators and spaces skipped), so its name changes when the list is reordered; with no setting
+  below it, it is "Group" in Preferences and not drawn in the tray. Moving a group header moves only
+  the header: the items it leaves join the group above.
+- The tray draws a group as a disclosure the user collapses (remembered); a collapsed group shows
+  only its header. Separators and spaces at the start or end of the list or of a group are not
+  drawn, and a run of separators is drawn as one. The popup's height (`quick::panel_height`)
+  counts each entry as drawn: setting 44, group header 32, separator 17, space 24, on a 124 base,
+  between 200 and 560.
+
+### The arranger (Preferences)
+
+- Two fixed-height panes (`ARRANGE_H` 400) side by side, each scrolling inside, so both stay in
+  view and a drag from right to left is short. "In the tray" is drawn like the tray (icon + name
+  for a setting, a group title with its chevron, a hairline, a muted "Space" band): it is the
+  preview, there is no other. Each row has a grip handle and `×`; "Available" rows have `+`, its
+  Layout section's Group, Separator and Space can be added again and again.
+- Drag: a row starts dragging after 4pt (so `+` and `×` still press); a ghost follows the pointer
+  above both panes; over "In the tray" an accent line marks the drop, over "Available" a chosen
+  row lights the pane up as "remove". Dropping in "Available" removes the item (it returns to its
+  OSD place: "Available" is always in OSD order). Anywhere else, or Escape, sends the ghost back.
+  Within 24pt of a pane's top or bottom edge the pane scrolls.
+- Removing a group forgets its collapse state.
+- **Preferences stays an in-window page**, not a separate Settings window: the app has one window,
+  the sidebar gear and ⌘, already lead there, and a tray app has no Settings-window convention to
+  follow on Windows and Linux.
 
 ## Motion
 
@@ -329,6 +372,12 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | Main | Edit durations dialog | Rises 10pt from 0.97 while the scrim fades, `SLOW`; leaves `BASE` | Fade, `INSTANT` |
 | Main | Mode switching (tab pressed) | The switch's native confirmation; an overlay spinner before the strip fades in after 150 ms, `FAST`; the selection block slides to the new mode once the monitor reports it, `BASE` ease-in-out | Spinner static; block jumps |
 | Preferences | Confirm-before-switching toggle | Existing `ui::toggle_switch` hover wash and thumb/track `FAST` transition (Windows recolors `CONTROL_FASTER`); persisted state updates immediately, no extra motion | Instant, checked state unchanged |
+| Preferences | Arranger: drag starts | Source row fades to 0.4, `FAST`; ghost appears with the popup shadow, fades in and scales to 1/`PRESS`, `FAST` | No scale, opacity at once |
+| Preferences | Arranger: insertion line, remove highlight | Follow the pointer, no animation (like dragging a slider) | Same |
+| Preferences | Arranger: drop (insert / move / remove), `+` / `×`, keyboard move | `glide()`: layout animation `BASE` ease-in-out; ghost fades `INSTANT` | Instant |
+| Preferences | Arranger: invalid drop, Escape | Ghost springs back to its row with a `BASE` spring, then disappears | Disappears at once |
+| Preferences | Arranger: handle hover, press | Wash `INSTANT`; `+` / `×` are icon buttons (wash, press 0.95 `FAST`) | Wash kept, no scale |
+| Tray | Group collapse / expand | Existing `ui::disclosure`: spring `BASE`, chevron turns `BASE` | Instant |
 | Preferences | Open at login toggle | Existing `ui::toggle_switch` motion; shows the asked value at once, disabled until the system answers; a value the system refused returns with `BASE` (`slow`). The approval banner expands like any banner (`LayoutAnimation`, fade `FAST`) | Instant; banner appears at once |
 | Main | Safe saved switch confirmation | Native 3-button alert (Apply / Apply & don't ask again / Cancel); system focus and presentation. Opt-out skips only safe saved switches; risky effects, offers and changed plans always ask | System reduced-motion behavior |
 | Main | Modes page: a mode's hidden settings leave / return as the mode changes | Rows come and go with the read (no motion: they change with the whole page's data) | Same |
@@ -353,13 +402,14 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | `tab_strip::tab_strip(items, selected, label, on_press)` | `Tab`s (outside `Tabs`) in a named tab-list row, in a horizontal `Scroll` | One sliding selection block (`View::follow`) on `selected`, the device's value, moving only once the device reports it; a press (click, Space, Return) calls `on_press`. **Arrow keys, Home and End are disabled on purpose:** NSH 0.9.0's `Tabs` activates the tab the arrows reach, and a press here is a confirmed monitor write, so each enabled tab is its own Tab stop. Scrolls sideways when the tabs do not fit, with an alpha-mask fade at each edge that hides more (not drawn on Windows); per-tab disabled, status dot and hint (tooltip + accessibility description). |
 | `nav::nav_button(id, icon, label, selected, on_press)` | `Button` | An icon-only sidebar destination (the bottom bar), named, tooltip, selected state. |
 | `material::title_actions(content)` | — | The title band's trailing slot. |
+| `arrange::arranger(id, chosen, sections, labels, actions)` | Core responder views (`TouchClaim::on_pan`), `Scroll`, `each`, `icon_btn_ref` | Two-pane drag editor of an ordered list (see "The arranger"); behavior only, the caller maps its data and applies `insert` / `move_to` / `remove`. Pure `drop_target` decides a drop. |
 
 ## Overlays
 
 - Native `AlertDialog` for confirmations (side effects, mode switch, cleaning, Panel Protect
   reminders); Escape is the native Cancel role and never sends a command.
 - Safe saved switches with confirmation enabled use `ui::show_choices`: Apply, Apply & don't
-  ask again, Cancel. The preference can be re-enabled in Preferences below Language. Other
+  ask again, Cancel. The preference can be re-enabled in Preferences under Confirmations. Other
   switches (non-Safe or unknown effects, import/restore offers, and changed-plan retries) use
   Apply / Cancel only. Empty-effect switches have a title without a setting count.
 - The color field's popover shares the popup surface of selects and menus; Escape, a press
@@ -367,7 +417,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 - In-window dialogs (`ui::dialog::form_dialog`: the timer's durations, the profile previews) are
   centered over a `scrim`, rise 10pt from 0.97, close on Escape / Cancel, and give the focus back
   to the command that opened them.
-- The tray popup's height is fixed before it opens (`tray::panel_height`, 124 + 44 per control):
+- The tray popup's height is fixed before it opens (`quick::panel_height`, per entry as drawn):
   on Windows it opens above the taskbar and must not grow past its anchor. The room below the
   controls holds one banner line.
 
