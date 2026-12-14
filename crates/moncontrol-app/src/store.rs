@@ -476,6 +476,7 @@ pub fn refusal_text(r: &Refusal) -> String {
         Refusal::NotAvailable { id } => tf(Key::SettingNotAvailable, &[("label", &setting_label(id, i18n::current()))]),
         Refusal::ModeUnavailable { .. } => t(Key::ModeUnavailable).into(),
         Refusal::WrongModel { .. } => t(Key::WrongModel).into(),
+        Refusal::ReadOnlyModel { .. } => t(Key::ReadOnlyModel).into(),
         Refusal::ModeChanged { .. } => t(Key::ModeChanged).into(),
         other => other.to_string(),
     }
@@ -831,6 +832,10 @@ impl Store {
     pub fn info(&self) -> Option<&'static ModelInfo> {
         self.model().map(ModelId::info)
     }
+    /// A connected model MonControl only reads: every write and mode switch is refused.
+    pub fn read_only_model(&self) -> bool {
+        self.info().is_some_and(|i| !i.writable)
+    }
     pub fn hdr(&self) -> bool {
         self.read.with(|r| r.as_ref().is_some_and(|r| r.hdr))
     }
@@ -918,6 +923,9 @@ impl Store {
         if self.read.with(|r| r.is_none()) {
             return Some(t(Key::NotConnected).into());
         }
+        if self.read_only_model() {
+            return Some(t(Key::ReadOnlyModel).into());
+        }
         if self.cleaning() {
             return Some(tf(Key::Cleaning, &[("n", &self.cleaning_minutes_left().unwrap_or(0).to_string())]));
         }
@@ -934,6 +942,9 @@ impl Store {
 
     /// Why switching to picture mode `mode` is not possible now, if it is not.
     pub fn mode_block(&self, mode: &str) -> Option<String> {
+        if self.read_only_model() {
+            return Some(t(Key::ReadOnlyModel).into());
+        }
         let blocked = self.model()?.mode_blocked_while_hdr(mode);
         // The monitor drops these modes in HDR too, so HDR is the reason to show.
         if self.hdr() && blocked {

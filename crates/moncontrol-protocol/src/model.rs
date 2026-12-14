@@ -6,7 +6,7 @@
 
 use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
-use crate::models::mpg322ur_x24;
+use crate::models::{mpg271qr_qd_oled_x50, mpg322ur_x24};
 use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
 use crate::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ModelId {
     Mpg322urQdOledX24,
+    Mpg271qrQdOledX50,
 }
 
 #[derive(Debug)]
@@ -34,6 +35,9 @@ pub struct ModelInfo {
     pub hid_interface: i32,
     /// The manual OLED maintenance (Panel Protect) command is known for this model.
     pub panel_protect: bool,
+    /// Writes are evidenced for this model. A model without it is read-only: every planner
+    /// refuses with [`Refusal::ReadOnlyModel`] and no profile is captured from it.
+    pub writable: bool,
 }
 
 pub static MODELS: &[ModelInfo] = &[ModelInfo {
@@ -46,8 +50,27 @@ pub static MODELS: &[ModelInfo] = &[ModelInfo {
     usb_pid: 0x3FA4,
     hid_interface: 0,
     panel_protect: true,
+    writable: true,
+},
+// Read-only until an owner provides an OSD read-back and a verified write (#66). Same USB
+// identity as the MPG 322UR QD-OLED X24 (owner report, storkme/msi-mpg-271qr-control); the device-reported
+// model index tells them apart.
+ModelInfo {
+    id: ModelId::Mpg271qrQdOledX50,
+    key: "mpg271qr_qd_oled_x50",
+    name: "MSI MPG 271QR QD-OLED X50",
+    short_name: "MPG 271QR QD-OLED X50",
+    gi_model_index: 135,
+    usb_vid: 0x1462,
+    usb_pid: 0x3FA4,
+    hid_interface: 0,
+    panel_protect: false,
+    writable: false,
 }];
 
+/// The first registered model with this USB identity. Several models share one (GI uses four
+/// IDs for all its models), so this is only a candidate until the device reports its model
+/// index; `moncontrol-hid` decides the model from that index when it opens the device.
 pub fn by_usb(vid: u16, pid: u16, interface: i32) -> Option<&'static ModelInfo> {
     MODELS.iter().find(|m| m.usb_vid == vid && m.usb_pid == pid && m.hid_interface == interface)
 }
@@ -70,6 +93,7 @@ pub struct Snapshot {
     pub settings: Vec<SettingView>,
 }
 
+/// The models share the MPG 322UR QD-OLED X24's 256-byte report type.
 fn mpg322ur_x24_report(b: &[u8]) -> Result<&mpg322ur_x24::Payload, CodecError> {
     <&mpg322ur_x24::Payload>::try_from(b).map_err(|_| CodecError::BadLength { expected: mpg322ur_x24::PAYLOAD_LEN, got: b.len() })
 }
@@ -82,27 +106,28 @@ impl ModelId {
     pub fn catalog(self) -> &'static [SettingInfo] {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::SETTINGS,
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::settings(),
         }
     }
 
     /// Picture-mode keys in protocol index order.
     pub fn picture_modes(self) -> &'static [&'static str] {
         match self {
-            ModelId::Mpg322urQdOledX24 => &mpg322ur_x24::Mode::KEYS,
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => &mpg322ur_x24::Mode::KEYS,
         }
     }
 
     /// Resolve case-insensitive user input to a canonical picture-mode key.
     pub fn resolve_mode_key(self, input: &str) -> Option<&'static str> {
         match self {
-            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key()),
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key()),
         }
     }
 
     /// Exact lowercase legacy keys accepted on profile/backup/storage load.
     pub fn mode_aliases(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::KEY_ALIASES,
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => mpg322ur_x24::Mode::KEY_ALIASES,
         }
     }
 
@@ -110,7 +135,7 @@ impl ModelId {
     /// profile (everything else is global and keeps the device's value).
     pub fn mode_scoped_settings(self) -> &'static [&'static str] {
         match self {
-            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::MODE_SCOPED,
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => mpg322ur_x24::settings::MODE_SCOPED,
         }
     }
 
@@ -118,20 +143,24 @@ impl ModelId {
     pub fn protected_offsets(self) -> &'static [(usize, &'static str)] {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::plan::PROTECTED_OFFSETS,
+            // Nothing is written to a read-only model.
+            ModelId::Mpg271qrQdOledX50 => &[],
         }
     }
 
     /// Picture modes that may not be applied while HDR is on.
     pub fn mode_blocked_while_hdr(self, mode: &str) -> bool {
         match self {
-            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr()),
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => {
+                mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr())
+            }
         }
     }
 
     /// Settings the monitor's OSD greys out while HDR is on; the planners refuse them in HDR.
     pub fn disabled_in_hdr(self, id: &str) -> bool {
         match self {
-            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::disabled_in_hdr(id),
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => mpg322ur_x24::settings::disabled_in_hdr(id),
         }
     }
 
@@ -139,7 +168,7 @@ impl ModelId {
     /// settings Gaming Intelligence's HDR path never sends).
     pub fn refused_in_hdr(self, id: &str) -> bool {
         match self {
-            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::refused_in_hdr(id),
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => mpg322ur_x24::settings::refused_in_hdr(id),
         }
     }
 
@@ -147,7 +176,7 @@ impl ModelId {
     /// `id` to be active; empty when it has none.
     pub fn parent_gates(self, id: &str) -> &'static [(&'static str, i32)] {
         match self {
-            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::settings::parent_gates(id),
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg271qrQdOledX50 => mpg322ur_x24::settings::parent_gates(id),
         }
     }
 
@@ -166,13 +195,50 @@ impl ModelId {
                     .ok_or_else(|| ImportError::BadField("mode".into()))?;
                 mpg322ur_x24::profiles::from_data(mode, &profile.data)?;
             }
+            ModelId::Mpg271qrQdOledX50 => return Err(ImportError::UnknownModel(self.info().gi_model_index)),
         }
         Ok(())
+    }
+
+    /// Validate a values report (`5800<00` reply) for this model: length, header, CR.
+    pub fn check_values_report(self, values: &[u8]) -> Result<(), CodecError> {
+        let v = mpg322ur_x24_report(values)?;
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_values_report(v),
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_values_report(v),
+        }
+    }
+
+    /// Validate a status report (`5800<10` reply) for this model.
+    pub fn check_status_report(self, status: &[u8]) -> Result<(), CodecError> {
+        let s = mpg322ur_x24_report(status)?;
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_status_report(s),
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_status_report(s),
+        }
+    }
+
+    /// Validate an outgoing combined write for this model. A read-only model accepts none.
+    pub fn check_write_payload(self, payload: &[u8]) -> Result<(), CodecError> {
+        if !self.info().writable {
+            return Err(CodecError::Unsupported { what: "writing" });
+        }
+        let p = mpg322ur_x24_report(payload)?;
+        match self {
+            ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_values_report(p),
+            ModelId::Mpg271qrQdOledX50 => Err(CodecError::Unsupported { what: "writing" }),
+        }
     }
 
     pub fn hdr_from_status(self, status: &[u8]) -> Result<Option<bool>, CodecError> {
         match self {
             ModelId::Mpg322urQdOledX24 => Ok(mpg322ur_x24::plan::hdr_from_status(mpg322ur_x24_report(status)?)),
+            // No evidence links this model's status bytes to HDR (it has no HDR Brightness
+            // item at 115), so the status gives no second opinion.
+            ModelId::Mpg271qrQdOledX50 => {
+                mpg322ur_x24_report(status)?;
+                Ok(None)
+            }
         }
     }
 
@@ -187,19 +253,31 @@ impl ModelId {
                     settings: mpg322ur_x24::plan::snapshot(v, s)?,
                 })
             }
+            ModelId::Mpg271qrQdOledX50 => {
+                let (v, s) = (mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?);
+                let (p, modes) = mpg271qr_qd_oled_x50::load_state(v, s)?;
+                Ok(Snapshot {
+                    mode: p.mode.key(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
+                    settings: mpg271qr_qd_oled_x50::snapshot(v, s)?,
+                })
+            }
         }
     }
 
     pub fn plan_set(self, values: &[u8], status: &[u8], ctx: Context, id: &str, value: i32, confirm: bool) -> Result<Plan, Refusal> {
+        self.check_writable()?;
         match self {
             ModelId::Mpg322urQdOledX24 => {
                 mpg322ur_x24::plan::plan_set(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?, ctx, id, value, confirm)
             }
+            ModelId::Mpg271qrQdOledX50 => Err(Refusal::ReadOnlyModel { model: self }),
         }
     }
 
     /// Switch picture mode and restore `target`'s stored settings. Always needs `confirm`.
     pub fn plan_switch_mode(self, values: &[u8], status: &[u8], ctx: Context, target: &ModeProfile, confirm: bool) -> Result<Plan, Refusal> {
+        self.check_writable()?;
         if target.model != self {
             return Err(Refusal::WrongModel { expected: self, got: target.model });
         }
@@ -210,7 +288,13 @@ impl ModelId {
                 let p = mpg322ur_x24::profiles::from_data(mode, &target.data).map_err(|e| Refusal::Codec { message: e.to_string() })?;
                 mpg322ur_x24::plan::plan_switch_mode(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?, ctx, &p, confirm)
             }
+            ModelId::Mpg271qrQdOledX50 => Err(Refusal::ReadOnlyModel { model: self }),
         }
+    }
+
+    /// [`Refusal::ReadOnlyModel`] for a model without evidenced writes, before anything else.
+    fn check_writable(self) -> Result<(), Refusal> {
+        if self.info().writable { Ok(()) } else { Err(Refusal::ReadOnlyModel { model: self }) }
     }
 
     /// Set `id` to `value` under `c`: a confirmed send carries exactly the reviewed plan or nothing.
@@ -230,6 +314,7 @@ impl ModelId {
         is_switch: bool,
         mut plan: impl FnMut(bool) -> Result<Plan, Refusal>,
     ) -> Result<Plan, Refusal> {
+        self.check_writable()?;
         match c {
             Confirmation::Preview => {
                 self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
@@ -315,6 +400,8 @@ impl ModelId {
     pub fn verify(self, plan: &Plan, after_values: &[u8]) -> Vec<usize> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::plan::verify(plan, after_values),
+            // Nothing is ever applied to a read-only model, so nothing can verify.
+            ModelId::Mpg271qrQdOledX50 => (0..after_values.len()).collect(),
         }
     }
 
@@ -324,6 +411,7 @@ impl ModelId {
     pub fn recognized_mode(self, values: &[u8]) -> Option<&'static str> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
+            ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
         }
     }
 
@@ -333,6 +421,7 @@ impl ModelId {
     pub fn profile_value_pointer(self, id: &str) -> Option<String> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::profiles::value_pointer(id),
+            ModelId::Mpg271qrQdOledX50 => None,
         }
     }
 
@@ -341,6 +430,7 @@ impl ModelId {
     pub fn profile_field_pointer(self, id: &str) -> Option<String> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::profiles::field_pointer(id),
+            ModelId::Mpg271qrQdOledX50 => None,
         }
     }
 
@@ -351,6 +441,8 @@ impl ModelId {
                 let (p, _) = mpg322ur_x24::load_state(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?)?;
                 Ok(ModeProfile { model: self, mode: p.mode.key(), data: mpg322ur_x24::profiles::to_data(&p) })
             }
+            // A stored profile only feeds a mode switch, which a read-only model refuses.
+            ModelId::Mpg271qrQdOledX50 => Err(CodecError::Unsupported { what: "profile capture" }),
         }
     }
 
@@ -358,6 +450,7 @@ impl ModelId {
     pub fn reminder_poll_command(self) -> Option<&'static [u8]> {
         match self {
             ModelId::Mpg322urQdOledX24 => Some(mpg322ur_x24::reminder::POLL_CMD),
+            ModelId::Mpg271qrQdOledX50 => None,
         }
     }
 
@@ -365,6 +458,7 @@ impl ModelId {
     pub fn decode_reminder(self, raw: &[u8]) -> Option<ReminderPoll> {
         match self {
             ModelId::Mpg322urQdOledX24 => Some(mpg322ur_x24::reminder::decode(raw)),
+            ModelId::Mpg271qrQdOledX50 => None,
         }
     }
 
@@ -376,6 +470,7 @@ impl ModelId {
     ) -> Result<&'static [u8], ReminderReplyError> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::reminder::encode_reply(event, reply),
+            ModelId::Mpg271qrQdOledX50 => Err(ReminderReplyError::UnsupportedModel { model: self }),
         }
     }
 
@@ -383,6 +478,7 @@ impl ModelId {
     pub fn is_reminder_ack(self, raw: &[u8]) -> bool {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::reminder::is_ack(raw),
+            ModelId::Mpg271qrQdOledX50 => false,
         }
     }
 }

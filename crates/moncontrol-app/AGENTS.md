@@ -20,7 +20,7 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
   CLI shares the monitor connection and pushes `DeviceUpdated` back to the UI.
 - Never bypass planners or add raw-byte writes from the UI.
 - `nsh.json` enables `singleInstance`; the bare binary also sets a stable app ID and forwards
-  IPC v6 `Activate` before starting the platform (v6 uses the canonical `srgb` mode key;
+  IPC v7 `Activate` before starting the platform (since v6 the canonical `srgb` mode key;
   legacy `hdr` is a load/CLI alias). `App()` claims endpoint ownership before any
   storage access, store startup, tray or window work. A secondary exits even if activation fails;
   only non-contention IPC I/O errors permit a daemon without IPC/reminder polling.

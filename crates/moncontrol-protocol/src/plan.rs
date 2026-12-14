@@ -47,6 +47,8 @@ pub enum Refusal {
     ModeUnavailable { mode: &'static str },
     /// A stored profile belongs to a different model than the connected device.
     WrongModel { expected: ModelId, got: ModelId },
+    /// The connected model is supported read-only: nothing is planned or sent to it.
+    ReadOnlyModel { model: ModelId },
 }
 
 impl std::fmt::Display for Refusal {
@@ -84,6 +86,9 @@ impl std::fmt::Display for Refusal {
             Refusal::Codec { message } => write!(f, "encoding error: {message}"),
             Refusal::ModeUnavailable { mode } => write!(f, "picture mode {mode} is not available now"),
             Refusal::WrongModel { expected, got } => write!(f, "profile is for {got:?}, device is {expected:?}"),
+            Refusal::ReadOnlyModel { model } => {
+                write!(f, "the {} is supported read-only; nothing was planned or sent", model.info().name)
+            }
         }
     }
 }

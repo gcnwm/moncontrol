@@ -53,10 +53,10 @@ pub fn check_status_report(p: &Payload) -> Result<(), CodecError> {
 pub fn undef(b: u8) -> i32 {
     (b as i32 - 0x30).max(0)
 }
-fn undef_min(b: u8) -> i32 {
+pub(crate) fn undef_min(b: u8) -> i32 {
     undef(b).min(99)
 }
-fn undef_sec(b: u8) -> i32 {
+pub(crate) fn undef_sec(b: u8) -> i32 {
     undef(b).min(59)
 }
 
@@ -66,7 +66,7 @@ pub fn status_item_enabled(b: u8) -> bool {
 }
 
 /// `ConvertStatusToBaseCmd`.
-fn apply_status(p: &mut Profile, c: Cmd, b: u8) {
+pub(crate) fn apply_status(p: &mut Profile, c: Cmd, b: u8) {
     match undef(b) {
         0 => {
             p.set_enabled(c, false);
@@ -90,10 +90,10 @@ fn sync(p: &mut Profile, c: Cmd, v: i32) {
     }
 }
 
-fn digits4(v: &Payload, at: usize) -> i32 {
+pub(crate) fn digits4(v: &Payload, at: usize) -> i32 {
     undef(v[at]) * 1000 + undef(v[at + 1]) * 100 + undef(v[at + 2]) * 10 + undef(v[at + 3])
 }
-fn digits3(v: &Payload, at: usize) -> i32 {
+pub(crate) fn digits3(v: &Payload, at: usize) -> i32 {
     undef(v[at]) * 100 + undef(v[at + 1]) * 10 + undef(v[at + 2])
 }
 
@@ -246,6 +246,20 @@ pub fn parse_values(p: &mut Profile, v: &Payload) -> Result<(), CodecError> {
 
 /// `SyncStatusToProfile(profile, modeList, status)`.
 pub fn parse_status(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Result<(), CodecError> {
+    parse_status_shared(p, modes, st)?;
+    // The MPG 322UR QD-OLED X24's status items that the MPG 271QR QD-OLED X50's
+    // `SyncStatusToProfile` does not read. Each sets only its own field's flags, so running them
+    // after the shared part is the same as the app's order.
+    apply_status(p, GAMING_OPTIX_SCOPE_RATIO, st[25]);
+    apply_status(p, IMAGE_HDRBRIGHTNESS, st[115]);
+    apply_status(p, GAMING_SDRBRIGHTNESS, st[99]);
+    Ok(())
+}
+
+/// The part of `SyncStatusToProfile` the MPG 322UR QD-OLED X24 shares with the MPG 271QR QD-OLED
+/// X50 (GI 0.1.4.9 IL: identical statements, minus the MPG 322UR QD-OLED X24's Optix Scope Ratio
+/// (25), HDR Brightness (115) and SDR Brightness (99) items).
+pub(crate) fn parse_status_shared(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Result<(), CodecError> {
     if &st[..6] != STATUS_HEADER {
         return Err(CodecError::BadHeader { expected: "5b00<1" });
     }
@@ -273,7 +287,6 @@ pub fn parse_status(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Resu
     apply_status(p, GAMING_AILIGHT_SENSOR, st[21]);
     apply_status(p, PERFESSIONAL_IMAGE_ANTI_BLUR, st[24]);
     apply_status(p, GAMING_OPTIX_SCOPE, st[25]);
-    apply_status(p, GAMING_OPTIX_SCOPE_RATIO, st[25]);
     apply_status(p, IMAGE_DISPLAY_HDR, st[26]);
     apply_status(p, GAMING_DSC, st[27]);
     apply_status(p, GAMING_ADAPTIVE_SYNC, st[29]);
@@ -339,8 +352,6 @@ pub fn parse_status(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Resu
     apply_status(p, GLOBAL_ULTRA_LOW_POWER, st[94]);
     apply_status(p, GLOBAL_INFORMATION, st[97]);
     p.set_flag(IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE, status_item_enabled(st[98]));
-    apply_status(p, IMAGE_HDRBRIGHTNESS, st[115]);
-    apply_status(p, GAMING_SDRBRIGHTNESS, st[99]);
     p.set_flag(IMAGE_GAMMA_NATIVE, true);
     p.set_flag(GLOBAL_SPECTRUM_BAR_ECHO_VISION_ENABLE, true);
     p.set_flag(GLOBAL_SPECTRUM_BAR_MYSTIC_LIGHT_ENABLE, true);

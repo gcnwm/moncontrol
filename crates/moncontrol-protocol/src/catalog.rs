@@ -58,7 +58,7 @@ impl Domain {
 }
 
 /// One catalogued setting of a model.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SettingInfo {
     /// Stable API identifier, shared across models when the meaning is the same.
     pub id: &'static str,
