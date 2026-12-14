@@ -79,7 +79,7 @@ pub fn App() -> impl IntoElement {
     if policy.show_window {
         show_main_window();
     }
-    updates::check_in_background();
+    updates::start();
     view()
 }
 

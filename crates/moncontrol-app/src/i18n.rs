@@ -253,6 +253,24 @@ keys! {
     PreferencesMenu => "偏好设置…", "Preferences…";
     AboutApp => "关于 MonControl", "About MonControl";
     CheckForUpdates => "检查更新…", "Check for Updates…";
+    // Preferences: Updates (#75).
+    GroupUpdates => "更新", "Updates";
+    CurrentVersion => "版本 {v}", "Version {v}";
+    LastChecked => "上次检查：{when}", "Last checked {when}";
+    NeverChecked => "尚未检查", "Not checked yet";
+    JustNow => "刚刚", "just now";
+    MinutesAgo => "{n} 分钟前", "{n} min ago";
+    HoursAgo => "{n} 小时前", "{n} h ago";
+    DaysAgo => "{n} 天前", "{n} d ago";
+    CheckNow => "立即检查", "Check Now";
+    AutoCheck => "自动检查更新", "Check automatically";
+    FreqOff => "关闭", "Off";
+    FreqDaily => "每天", "Daily";
+    FreqWeekly => "每周", "Weekly";
+    UpdateChannel => "更新通道", "Update channel";
+    ChannelStable => "稳定版", "Stable";
+    ChannelDev => "开发版", "Development";
+    ChannelHint => "开发版每天发布。切回稳定版不会降级，将在下一个稳定版发布时更新。", "Development builds are published daily. Switching back to Stable doesn't downgrade: you get the next stable release.";
     // Modes: saved-copy sync status (`store::ModeSync`, #12).
     ModeSynced => "已同步", "Synced";
     ModeSaved => "已保存", "Saved";

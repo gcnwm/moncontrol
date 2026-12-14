@@ -103,13 +103,20 @@ for prerequisites and signing hooks.
 
 ## Updates (`src/updates.rs`)
 
-- **When it checks:** on macOS and Windows, the primary instance runs a quiet
-  `prompt_for_update` at launch. "Check for Updates…" sits in the app menu and the tray menu
-  and reports every outcome.
+- **When it checks:** on macOS and Windows, the primary instance (`updates::start()` from
+  `App()`) runs a quiet `prompt_for_update` at launch, then a detached 15-minute interval runs
+  another quiet check when `prefs.update_frequency` (Off / Daily / Weekly, default Daily) says
+  one is due. "Check Now" (Preferences), and "Check for Updates…" in the app menu and the tray
+  menu, report every outcome. Every check, launch, scheduled or manual, writes
+  `prefs.update_last_checked_ms` from the store's clock (`Store::now_ms`); Preferences shows it
+  as relative time. Changing the frequency or channel starts no check.
 - **Never checks:** Linux, demo launches, previews, and the second instance, which exits before
-  `App()` gets this far.
-- **Which feed:** the channel is fixed at build time (`MONCONTROL_UPDATE_CHANNEL`, from
-  `package.sh --channel dev`). It must name a channel in `nsh.json`'s `updater.channels`.
+  `App()` gets this far. Linux also hides Preferences' Updates section (`updates::supported()`).
+- **Which feed:** chosen at run time: `prefs.update_channel` (Stable / Development), else the
+  build's channel (`MONCONTROL_UPDATE_CHANNEL`, from `package.sh --channel dev`), via
+  `updates::effective_channel`. A channel must be declared in `nsh.json`'s `updater.channels`.
+  Switching back to Stable doesn't downgrade: the updater compares semver, so the next stable
+  release is offered.
 - **Features:** the platform crates need the `updater` feature, and Windows also `net`.
 - **Development runs:** bare `cargo run` and `nsh run` have no packaged updater config, so the
   check finds nothing.

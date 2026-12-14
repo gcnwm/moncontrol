@@ -4058,6 +4058,78 @@ fn phase1_preferences_opens_from_the_gear() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn start_preferences_updates(storage: Arc<MemoryStorage>, clock: Clock) -> Result<Headless, String> {
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, clock);
+    app.press("role:button[Preferences]")?;
+    app.wait_for("id:update-version")?;
+    Ok(app)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn stored_prefs(storage: &MemoryStorage) -> serde_json::Value {
+    serde_json::from_str(&storage.entries()["prefs_v1"]).unwrap()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[test]
+fn preferences_shows_updates_not_checked_yet() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_preferences_updates(en_storage(None), Clock::system())?;
+    app.wait_for("text:Updates")?;
+    app.wait_for("id:update-version >> text:Not checked yet")?;
+    app.wait_for("id:update-check-now >> text:Check Now")?;
+    app.wait_for("id:update-frequency")?;
+    app.wait_for("id:update-channel")?;
+    assert!(app.screen().accessibility_state("id:update-frequency >> role:tab[Daily]")?.selected, "Daily by default");
+    let build_dev = moncontrol_app::updates::CHANNEL.is_some();
+    assert_eq!(app.screen().accessibility_state("id:update-channel >> role:tab[Development]")?.selected, build_dev, "the build's channel");
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[test]
+fn update_frequency_and_channel_persist_in_prefs() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let storage = en_storage(None);
+    let mut app = start_preferences_updates(storage.clone(), Clock::system())?;
+    app.press("id:update-frequency >> role:tab[Weekly]")?;
+    app.press("id:update-channel >> role:tab[Development]")?;
+    app.idle(Duration::from_millis(100))?;
+    let prefs = stored_prefs(&storage);
+    assert_eq!(prefs["update_frequency"], "weekly");
+    assert_eq!(prefs["update_channel"], "dev");
+    assert!(prefs["update_last_checked_ms"].is_null(), "a choice starts no check");
+    assert!(app.screen().accessibility_state("id:update-frequency >> role:tab[Weekly]")?.selected);
+    assert!(app.screen().accessibility_state("id:update-channel >> role:tab[Development]")?.selected);
+    app.press("id:update-channel >> role:tab[Stable]")?;
+    app.idle(Duration::from_millis(100))?;
+    assert_eq!(stored_prefs(&storage)["update_channel"], "stable");
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[test]
+fn check_now_records_the_check_time_on_the_stores_clock() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let storage = en_storage(None);
+    let clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+    let mut app = start_preferences_updates(storage.clone(), clock)?;
+    app.wait_for("id:update-version >> text:Not checked yet")?;
+    app.press("id:update-check-now")?;
+    app.wait_for("id:update-version >> text:Last checked just now")?;
+    app.idle(Duration::from_millis(200))?;
+    assert_eq!(stored_prefs(&storage)["update_last_checked_ms"], 1_700_000_000_000u64);
+    assert!(app.screen().dialogs().is_empty(), "no updater config headless: nothing to show");
+    // The line follows the store's minute tick.
+    app.fast_forward(Duration::from_secs(120))?;
+    app.wait_for("id:update-version >> text:Last checked 2 min ago")?;
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
 fn start_preferences_with_cli(status: CliInstallStatus) -> Result<(Headless, Arc<FakeInstaller>), String> {
     let installer = Arc::new(FakeInstaller::new(status));
     set_installer(installer.clone());
