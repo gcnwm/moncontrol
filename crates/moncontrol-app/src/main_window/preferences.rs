@@ -1,114 +1,140 @@
-//! Preferences: language, which settings the tray panel shows (and their order), whether the app
-//! keeps running after its window closes, whether it opens at login, and the optional
+//! Preferences: language, whether the app keeps running after its window closes and opens at
+//! login, confirmations, what the tray panel shows (and how it is laid out), and the optional
 //! command-line tool.
 
 use crate::cli_install::{self, CliInstallStatus};
 use crate::i18n::{self, setting_label, t, tf, Key};
 use crate::osd::{self, Category};
+use crate::quick::{self, QuickItem, Structure};
 use crate::store::store;
-use crate::ui::{self, BannerVariant, IconName, SegOption, Size, Tone, Variant};
+use crate::ui::{self, ArrangeActions, ArrangeItem, ArrangeKind, ArrangeLabels, ArrangeSection, ArrangeSource, BannerVariant, SegOption, Size, Tone, Variant};
 use moncontrol_protocol::catalog::Risk;
-use nsh_base::theme;
+use moncontrol_protocol::model::ModelId;
 use nsh_core::desktop::LaunchAtLoginError;
 use nsh_core::element::desktop::{launch_at_login, set_launch_at_login};
 use nsh_core::prelude::*;
+use std::rc::Rc;
 
-fn set_quick(id: &'static str, on: bool) {
-    store().update_prefs(|p| {
-        let has = p.quick_controls.iter().position(|x| x == id);
-        match (on, has) {
-            (true, None) => p.quick_controls.push(id.to_string()),
-            (false, Some(i)) => {
-                p.quick_controls.remove(i);
-            }
-            _ => {}
-        }
-    });
+/// Whether the connected model has setting `id` (no model: nothing is shown).
+fn has_in(model: Option<ModelId>) -> impl Fn(&str) -> bool + Copy {
+    move |id| model.is_some_and(|m| m.catalog().iter().any(|x| x.id == id))
 }
 
-fn move_quick(id: &str, delta: isize) {
-    store().update_prefs(|p| {
-        if let Some(i) = p.quick_controls.iter().position(|x| x == id) {
-            let j = i as isize + delta;
-            if j >= 0 && (j as usize) < p.quick_controls.len() {
-                p.quick_controls.swap(i, j as usize);
-            }
-        }
-    });
-}
-
-fn chosen_list() -> impl IntoElement {
+/// The tray's entries as the arranger's left pane shows them (`quick` decides which are shown).
+fn chosen_items() -> Vec<ArrangeItem> {
     let s = store();
-    let chosen = computed(move || s.prefs().quick_controls);
-    let current = computed(move || s.model());
-    dynamic(move || {
-        let ids = chosen.get();
-        let model = current.get();
-        untracked(|| {
-            let n = ids.len();
-            view()
-                .children(ids.into_iter().enumerate().filter_map(|(i, id)| {
-                    let id: &'static str = model?.catalog().iter().find(|x| x.id == id)?.id;
-                    Some(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(ui::tokens::S2))
-                            .min_h(px(ui::tokens::ROW))
-                            .child(text(move || setting_label(id, i18n::current())).flex_1().text_size(ui::tokens::body_size()))
-                            .child(ui::icon_btn(IconName::ArrowUp, || t(Key::MoveUp).into(), Variant::Ghost, Size::Sm, i == 0, move || move_quick(id, -1)))
-                            .child(ui::icon_btn(IconName::ArrowDown, || t(Key::MoveDown).into(), Variant::Ghost, Size::Sm, i + 1 == n, move || move_quick(id, 1)))
-                            .child(ui::toggle_switch(true, move || setting_label(id, i18n::current()).into(), false, move |on| set_quick(id, on))),
-                    )
-                }))
-                .into_element()
+    let list = s.prefs().quick_controls;
+    let Some(model) = s.model() else { return Vec::new() };
+    let fixed = |key: &str, kind, text: Key| ArrangeItem { key: key.to_string(), kind, label: Rc::new(move || t(text).into()) };
+    list.iter()
+        .filter_map(|token| match quick::parse(token) {
+            QuickItem::Setting(id) => {
+                let id: &'static str = model.catalog().iter().find(|x| x.id == id)?.id;
+                Some(ArrangeItem { key: id.to_string(), kind: ArrangeKind::Row(Some(quick::icon_for(id))), label: Rc::new(move || setting_label(id, i18n::current()).into()) })
+            }
+            QuickItem::Group(token) => {
+                let key = token.to_string();
+                let label = {
+                    let key = key.clone();
+                    Rc::new(move || {
+                        let list = s.prefs().quick_controls;
+                        let title = list.iter().position(|t| *t == key).and_then(|at| quick::group_title(&list, at, has_in(s.model())));
+                        t(title.map_or(Key::QuickGroup, |c| c.label())).into()
+                    })
+                };
+                Some(ArrangeItem { key, kind: ArrangeKind::Header, label })
+            }
+            QuickItem::Separator(token) => Some(fixed(token, ArrangeKind::Separator, Key::QuickSeparator)),
+            QuickItem::Spacer(token) => Some(fixed(token, ArrangeKind::Spacer, Key::QuickSpacer)),
+            QuickItem::Unknown => None,
         })
-    })
+        .collect()
 }
 
-/// Settings available to add, grouped by OSD page. Chosen controls already have a row above.
-fn available_settings() -> impl IntoElement {
+/// Sources of the structural entries (each can be added again and again), by the key `insert`
+/// turns into a new token.
+const LAYOUT: [(&str, Structure, ArrangeKind, Key); 3] = [
+    ("@group", Structure::Group, ArrangeKind::Header, Key::QuickGroup),
+    ("@separator", Structure::Separator, ArrangeKind::Separator, Key::QuickSeparator),
+    ("@spacer", Structure::Spacer, ArrangeKind::Spacer, Key::QuickSpacer),
+];
+
+/// The arranger's right pane: the layout entries, then the settings not in the tray by OSD page,
+/// in OSD order (read-only and elsewhere-edited settings are left out).
+fn available_sections() -> Vec<ArrangeSection> {
     let s = store();
-    let current = computed(move || s.model());
-    let chosen = computed(move || s.prefs().quick_controls);
-    dynamic(move || {
-        let model = current.get();
-        let chosen = chosen.get();
-        untracked(|| {
-            let Some(model) = model else { return view().into_element() };
-            view()
-                .gap(px(ui::tokens::S2))
-                .children(Category::ALL.into_iter().filter_map(move |c| {
-                    let ids: Vec<&'static str> = osd::groups(c)
-                        .flat_map(|g| g.ids.iter().copied())
-                        .filter(|id| !osd::drawn_elsewhere(id) && !chosen.iter().any(|v| v == id))
-                        .filter(|id| model.catalog().iter().any(|x| x.id == *id && x.risk != Risk::Blocked))
-                        .collect();
-                    if ids.is_empty() {
-                        return None;
-                    }
-                    Some(view()
-                        .child(
-                            text(move || t(c.label()))
-                                .text_size(ui::tokens::caption_size())
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().muted_foreground)
-                                .py(px(ui::tokens::S1))
-                                .role(AccessibilityRole::Header),
-                        )
-                        .children(ids.into_iter().map(move |id| {
-                            ui::row(
-                                0,
-                                None,
-                                move || setting_label(id, i18n::current()).into(),
-                                None,
-                                ui::toggle_switch(false, move || setting_label(id, i18n::current()).into(), false, move |v| set_quick(id, v)),
-                            )
-                        })))
-                }))
-                .into_element()
+    let Some(model) = s.model() else { return Vec::new() };
+    let chosen = s.prefs().quick_controls;
+    let layout = ArrangeSection {
+        key: "layout".into(),
+        title: Rc::new(|| t(Key::QuickLayout).into()),
+        items: LAYOUT.iter().map(|&(key, _, kind, text)| ArrangeSource { key: key.into(), kind, label: Rc::new(move || t(text).into()) }).collect(),
+    };
+    let pages = Category::ALL.into_iter().map(move |c| ArrangeSection {
+        key: format!("{c:?}"),
+        title: Rc::new(move || t(c.label()).into()),
+        items: osd::groups(c)
+            .flat_map(|g| g.ids.iter().copied())
+            .filter(|id| !osd::drawn_elsewhere(id) && !chosen.iter().any(|v| v == id))
+            .filter(|id| model.catalog().iter().any(|x| x.id == *id && x.risk != Risk::Blocked))
+            .map(|id| ArrangeSource { key: id.to_string(), kind: ArrangeKind::Row(Some(quick::icon_for(id))), label: Rc::new(move || setting_label(id, i18n::current()).into()) })
+            .collect(),
+    });
+    std::iter::once(layout).chain(pages).collect()
+}
+
+/// Which settings the tray panel shows, and how: the two-pane arranger over `prefs.quick_controls`.
+fn quick_controls_section() -> impl IntoElement {
+    let s = store();
+    let insert = move |source: &str, index: usize| {
+        let has = has_in(s.model());
+        s.update_prefs(|p| {
+            let token = match LAYOUT.iter().find(|(key, ..)| *key == source) {
+                Some(&(_, kind, ..)) => quick::new_token(kind, &p.quick_controls),
+                None if p.quick_controls.iter().any(|t| t == source) => return,
+                None => source.to_string(),
+            };
+            quick::insert(&mut p.quick_controls, token, index, has);
         })
-    })
+    };
+    let move_to = move |from: usize, to: usize| {
+        let has = has_in(s.model());
+        s.update_prefs(|p| quick::move_to(&mut p.quick_controls, from, to, has));
+    };
+    let remove = move |index: usize| {
+        let has = has_in(s.model());
+        s.update_prefs(|p| {
+            if let Some(group) = quick::remove(&mut p.quick_controls, index, has) {
+                p.collapsed_groups.retain(|g| *g != group);
+                p.expanded_groups.retain(|g| *g != group);
+            }
+        });
+    };
+    let named = |key: Key| -> Box<dyn Fn(&str) -> SharedString> { Box::new(move |name| tf(key, &[("name", name)]).into()) };
+    view()
+        .gap(px(ui::tokens::S2))
+        .child(ui::group_title(|| t(Key::QuickControls).into()))
+        .child(
+            view()
+                .gap(px(ui::tokens::S1))
+                .child(ui::arranger(
+                    "quick",
+                    chosen_items,
+                    available_sections,
+                    ArrangeLabels {
+                        chosen_title: ui::txt(|| t(Key::QuickChosen).into()),
+                        available_title: ui::txt(|| t(Key::QuickAvailable).into()),
+                        empty: ui::txt(|| t(Key::QuickEmpty).into()),
+                        add: named(Key::AddItem),
+                        remove: named(Key::RemoveItem),
+                        move_handle: named(Key::MoveItem),
+                        move_hint: ui::txt(|| t(Key::MoveHint).into()),
+                        moved_to: Box::new(|n, total| tf(Key::MovedTo, &[("n", &n.to_string()), ("total", &total.to_string())]).into()),
+                    },
+                    ArrangeActions { insert: Box::new(insert), move_to: Box::new(move_to), remove: Box::new(remove) },
+                ))
+                .child(ui::group_footer(|| t(Key::QuickControlsHint).into())),
+        )
 }
 
 /// Open at login. The system owns this setting (the user may change it in the system's settings),
@@ -384,23 +410,7 @@ pub fn page() -> impl IntoElement {
     ui::form_page([
         ui::form_group(None, [ui::row(0, None, || t(Key::Language).into(), None, language).into_element()], None).into_element(),
         ui::form_group(
-            Some(ui::txt(|| t(Key::GroupConfirmations).into())),
-            [ui::row(
-                0,
-                None,
-                || t(Key::ConfirmModeSwitch).into(),
-                Some(Box::new(|| t(Key::ConfirmModeSwitchHint).into())),
-                ui::toggle_switch(
-                    Prop::bind(move || s.prefs().confirm_mode_switch),
-                    || t(Key::ConfirmModeSwitch).into(),
-                    false,
-                    move |on| s.update_prefs(|p| p.confirm_mode_switch = on),
-                ),
-            ).test_id("confirm-mode-switch").into_element()],
-            None,
-        ).into_element(),
-        ui::form_group(
-            Some(ui::txt(|| t(Key::GroupBackground).into())),
+            Some(ui::txt(|| t(Key::GroupStartup).into())),
             [ui::row(
                 0,
                 None,
@@ -416,12 +426,23 @@ pub fn page() -> impl IntoElement {
             None,
         )
         .into_element(),
-        cli_tool_card().into_element(),
         ui::form_group(
-            Some(ui::txt(|| t(Key::QuickControls).into())),
-            [view().py(px(ui::tokens::S2)).gap(px(ui::tokens::S2)).child(chosen_list()).child(ui::separator()).child(available_settings()).into_element()],
-            Some(ui::txt(|| t(Key::QuickControlsHint).into())),
-        )
-        .into_element(),
+            Some(ui::txt(|| t(Key::GroupConfirmations).into())),
+            [ui::row(
+                0,
+                None,
+                || t(Key::ConfirmModeSwitch).into(),
+                Some(Box::new(|| t(Key::ConfirmModeSwitchHint).into())),
+                ui::toggle_switch(
+                    Prop::bind(move || s.prefs().confirm_mode_switch),
+                    || t(Key::ConfirmModeSwitch).into(),
+                    false,
+                    move |on| s.update_prefs(|p| p.confirm_mode_switch = on),
+                ),
+            ).test_id("confirm-mode-switch").into_element()],
+            None,
+        ).into_element(),
+        quick_controls_section().into_element(),
+        cli_tool_card().into_element(),
     ])
 }

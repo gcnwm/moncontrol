@@ -36,6 +36,8 @@ pub enum IconName {
     Monitor,
     More,
     Input,
+    Plus,
+    Grip,
     Crosshair(u8),
 }
 
@@ -66,6 +68,8 @@ impl IconName {
             IconName::Monitor => asset!("monitor.svg"),
             IconName::More => asset!("more.svg"),
             IconName::Input => asset!("input.svg"),
+            IconName::Plus => asset!("plus.svg"),
+            IconName::Grip => asset!("grip.svg"),
             IconName::Crosshair(0) => asset!("crosshair-1.svg"),
             IconName::Crosshair(1) => asset!("crosshair-2.svg"),
             IconName::Crosshair(2) => asset!("crosshair-3.svg"),

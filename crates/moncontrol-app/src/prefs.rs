@@ -131,6 +131,15 @@ mod tests {
     }
 
     #[test]
+    fn structural_quick_control_tokens_round_trip_with_their_collapse_state() {
+        let json = r#"{"quick_controls":["@group:1","brightness","@separator:2","@spacer:1","@later:1","other_model_id"],"collapsed_groups":["@group:1"]}"#;
+        let p: Prefs = serde_json::from_str(json).unwrap();
+        assert_eq!(p.quick_controls, vec!["@group:1", "brightness", "@separator:2", "@spacer:1", "@later:1", "other_model_id"]);
+        assert!(!p.group_open("@group:1", true));
+        assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
+    }
+
+    #[test]
     fn linux_without_a_chosen_background_opens_its_window_and_quits_on_close() {
         use nsh_core::platform::Os;
         assert!(keep_running_default(Os::MacOs));

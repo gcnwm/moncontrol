@@ -124,6 +124,52 @@ for (const shot of matrix) {
     expect(app.texts().length).toBeGreaterThan(0);
   }, 240000);
 }
+// The tray-controls arranger with a group, a separator and a space (Preferences), a drag in
+// progress, and the gallery's tray panel drawing the same list. The prefs are seeded, so the
+// window is asked to open at launch ("keep_running": false); storage is the test's, and the
+// drop only reorders it (nothing here touches the monitor). Pictures land in
+// .nsh/out/<config>/quick-layout*.png.
+const quickPrefs = JSON.stringify({
+  keep_running: false,
+  quick_controls: ["@group:1", "brightness", "sdr_brightness_mode", "@separator:1", "low_blue_light", "@group:2", "auto_dim", "@spacer:1", "static_screen_detection"],
+});
+for (const shot of matrix.filter((s) => s.width !== 1440)) {
+  const name = `${shot.platform}-${shot.locale}-${shot.scheme}-${shot.width}`;
+  const run = hostPlatform() === shot.platform ? test : test.skip;
+  run(`quick-layout ${name}`, async () => {
+    const app = await open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height, storage: { prefs_v1: quickPrefs, __moncontrol_ephemeral_profiles: "1" } });
+    await app.setViewport(shot.width, shot.height);
+    await app.waitFor("id:nav-dashboard");
+    await app.press("id:nav-preferences");
+    await app.waitFor("id:quick-chosen >> role:adjustable");
+    const arranger = app.layout("id:quick-arranger");
+    if (!arranger) throw new Error("no arranger");
+    await app.scroll("id:page-scroll", arranger.y - 80);
+    await app.hover("id:quick-arranger");
+    await app.wait(600);
+    await capture(app, `.nsh/out/${name}/quick-layout.png`);
+    // Mid-drag: Brightness held over the tray pane, its ghost and the insertion line showing.
+    // Only some agents can hold a drag (`dragAndHold`); where this one can't, say so.
+    let held = false;
+    try {
+      await app.dragAndHold("id:quick-chosen >> role:adjustable >> nth=1", { x: 40, y: 110 });
+      held = true;
+    } catch (e) {
+      console.log(`quick-layout ${name}: no mid-drag picture, this agent cannot hold a drag (${e})`);
+    }
+    if (held) {
+      await app.wait(300);
+      await capture(app, `.nsh/out/${name}/quick-layout-drag.png`);
+      await app.drop();
+    }
+    await app.press("id:nav-gallery");
+    await app.waitFor("text:IconButton");
+    await app.scroll("id:page-scroll", 8000);
+    await app.wait(600);
+    await capture(app, `.nsh/out/${name}/quick-layout-tray.png`);
+  }, 240000);
+}
+
 test.skip("pages windows (needs a Windows host: Mica, Acrylic and caption buttons are drawn by Windows)", () => {});
 test.skip("pages linux (needs a Linux desktop: GTK chrome and a tray-less session)", () => {});
 

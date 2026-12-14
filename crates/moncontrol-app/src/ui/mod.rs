@@ -1,6 +1,7 @@
 //! The app's styled component layer. Features compose these; they never import controls from
 //! `nsh_base` or write colors, radii, paddings or font sizes.
 
+pub mod arrange;
 pub mod busy;
 pub mod button;
 pub mod checkbox;
@@ -28,6 +29,7 @@ pub mod tokens;
 pub mod tooltip;
 pub mod value_entry;
 
+pub use arrange::{arranger, ArrangeActions, ArrangeItem, ArrangeKind, ArrangeLabels, ArrangeSection, ArrangeSource};
 pub use busy::{busy_overlay, spinner_slot};
 pub use button::{btn, btn_with, Size, Variant};
 pub use color_field::{color_field, ColorLabels};
@@ -36,7 +38,7 @@ pub use disclosure::{disclosure, switch_disclosure};
 pub use field::field;
 pub use form::{divided, form_card, form_group, form_page, group_footer, group_title, txt, FormItem, TextFn};
 pub use icon::{icon, IconName, IconSize};
-pub use icon_button::icon_btn;
+pub use icon_button::{icon_btn, icon_btn_ref};
 pub use icon_choice::{icon_choice, IconOption};
 pub use menu::{more_menu, MenuEntry};
 pub use nav::{nav, nav_button, NavEntry};
