@@ -221,6 +221,7 @@ jobs:
           gh release create "$TAG" --verify-tag --draft --title "MonControl $VERSION" --notes-file notes.md release/*
           gh release edit "$TAG" --draft=false --latest
       - name: Publish dev prerelease
+        id: publish-dev
         if: env.CHANNEL == 'dev'
         run: |
           set -euo pipefail
@@ -245,3 +246,18 @@ jobs:
             [[ -e release/$name ]] || gh release delete-asset dev "$name" -y
           done
           gh release edit dev --prerelease --title "MonControl $VERSION" --notes-file page.md
+          echo "published=true" >> "$GITHUB_OUTPUT"
+      - name: Trigger scoop-bucket sync
+        if: env.CHANNEL == 'dev' && steps.publish-dev.outputs.published == 'true'
+        env:
+          SCOOP_BUCKET_DISPATCH_TOKEN: ${{ secrets.SCOOP_BUCKET_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z $SCOOP_BUCKET_DISPATCH_TOKEN ]]; then
+            echo "::notice::SCOOP_BUCKET_DISPATCH_TOKEN is not set; skipping scoop-bucket sync"
+            exit 0
+          fi
+          GH_TOKEN="$SCOOP_BUCKET_DISPATCH_TOKEN" gh api -X POST repos/gcnwm/scoop-bucket/dispatches \
+            -f event_type=sync-moncontrol-dev \
+            -f "client_payload[version]=$VERSION" \
+            -f "client_payload[sha]=$GITHUB_SHA"
