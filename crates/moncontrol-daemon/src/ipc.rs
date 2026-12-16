@@ -689,24 +689,14 @@ mod unix_impl {
     }
 
     #[cfg(test)]
-    pub(super) fn resolve_unix_socket_path(xdg_runtime_dir: Option<&OsStr>, uid: u32) -> PathBuf {
-        if let Some(xdg) = xdg_runtime_dir
-            && !xdg.is_empty()
-        {
-            let xdg_dir = PathBuf::from(xdg);
-            if xdg_dir.is_absolute()
-                && let Ok(meta) = std::fs::symlink_metadata(&xdg_dir)
-                && !meta.file_type().is_symlink()
-                && meta.file_type().is_dir()
-                && meta.uid() == uid
-            {
-                let candidate = xdg_dir.join("moncontrol").join("daemon.sock");
-                if candidate.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES {
-                    return candidate;
-                }
-            }
-        }
-        PathBuf::from(format!("/tmp/moncontrol-{uid}/daemon.sock"))
+    pub(super) fn resolve_unix_socket_path(
+        xdg_runtime_dir: Option<&OsStr>,
+        xdg_cache_home: Option<&OsStr>,
+        home: Option<&OsStr>,
+        uid: u32,
+    ) -> PathBuf {
+        moncontrol_hid::resolve_runtime_dir(xdg_runtime_dir, xdg_cache_home, home, uid)
+            .join("daemon.sock")
     }
 
     fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
@@ -792,10 +782,55 @@ mod unix_impl {
         Ok((read_fd, write_fd))
     }
 
+    /// Create any missing intermediate ancestor directories with mode `0o700` and verify
+    /// every newly created directory is a non-symlink directory owned by `uid` without
+    /// group/world write bits. Existing ancestors are left untouched.
+    fn ensure_missing_ancestors(parent: &Path, uid: u32) -> io::Result<()> {
+        let mut missing = Vec::new();
+        for ancestor in parent.ancestors() {
+            if ancestor.as_os_str().is_empty() {
+                break;
+            }
+            match std::fs::symlink_metadata(ancestor) {
+                Ok(_) => break,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => missing.push(ancestor),
+                Err(e) => return Err(e),
+            }
+        }
+        for ancestor in missing.into_iter().rev() {
+            match DirBuilder::new().mode(0o700).create(ancestor) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+            let meta = std::fs::symlink_metadata(ancestor)?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "IPC socket ancestor path must be a directory and not a symlink",
+                ));
+            }
+            if meta.uid() != uid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "IPC socket ancestor directory is not owned by the current user",
+                ));
+            }
+            if meta.mode() & 0o022 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "IPC socket ancestor directory has unsafe group/world write permissions",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Prepare the socket parent directory safely.
     ///
     /// * If we create the directory ourselves (or it is our dedicated default runtime dir),
-    ///   enforce mode `0o700`.
+    ///   enforce mode `0o700`. Missing intermediate parent directories are created safely with
+    ///   mode `0o700` and verified to be non-symlink directories owned by `uid`.
     /// * If the directory already existed and is NOT our dedicated runtime directory (e.g.
     ///   an override via `MONCONTROL_IPC_ENDPOINT`), NEVER silently `chmod` it; instead verify
     ///   it is a non-symlink directory owned by `uid` and not group/world-writable
@@ -805,6 +840,17 @@ mod unix_impl {
         let created = match DirBuilder::new().mode(0o700).create(parent) {
             Ok(()) => true,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let Some(grandparent) = parent.parent() else {
+                    return Err(e);
+                };
+                ensure_missing_ancestors(grandparent, uid)?;
+                match DirBuilder::new().mode(0o700).create(parent) {
+                    Ok(()) => true,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
+                    Err(e) => return Err(e),
+                }
+            }
             Err(e) => return Err(e),
         };
         let meta = std::fs::symlink_metadata(parent)?;
@@ -2039,36 +2085,151 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn unix_endpoint_prefers_valid_xdg_ignores_tmpdir_and_enforces_sun_path_limit() {
+    fn unix_endpoint_prefers_valid_xdg_then_home_cache_and_enforces_sun_path_limit() {
         let uid = unix_impl::current_uid();
-        let xdg = PathBuf::from(format!("/tmp/mc-xdg-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&xdg);
+        let base = PathBuf::from(format!("/tmp/mc-xdg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let xdg = base.join("xdg");
+        let home = base.join("h");
         std::fs::create_dir_all(&xdg).expect("create xdg dir");
+        std::fs::create_dir_all(&home).expect("create home dir");
 
-        let p = resolve_unix_socket_path(Some(xdg.as_os_str()), uid);
+        let p = resolve_unix_socket_path(Some(xdg.as_os_str()), None, Some(home.as_os_str()), uid);
         assert_eq!(p, xdg.join("moncontrol").join("daemon.sock"));
         assert!(p.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES);
 
-        // Symlink XDG_RUNTIME_DIR must be rejected in favor of stable /tmp/moncontrol-<uid>/daemon.sock.
-        let link = PathBuf::from(format!("/tmp/mc-xdg-link-{}", std::process::id()));
-        let _ = std::fs::remove_file(&link);
-        symlink(&xdg, &link).expect("create symlink");
-        let p_link = resolve_unix_socket_path(Some(link.as_os_str()), uid);
-        assert_eq!(
-            p_link,
-            PathBuf::from(format!("/tmp/moncontrol-{uid}/daemon.sock"))
-        );
+        #[cfg(target_os = "macos")]
+        let expected_home_cache = home
+            .join("Library")
+            .join("Caches")
+            .join("moncontrol")
+            .join("daemon.sock");
+        #[cfg(not(target_os = "macos"))]
+        let expected_home_cache = home.join(".cache").join("moncontrol").join("daemon.sock");
 
-        // Unset XDG_RUNTIME_DIR always uses /tmp/moncontrol-<uid>/daemon.sock.
-        let p_none = resolve_unix_socket_path(None, uid);
-        assert_eq!(
-            p_none,
-            PathBuf::from(format!("/tmp/moncontrol-{uid}/daemon.sock"))
-        );
+        // Symlink XDG_RUNTIME_DIR must be rejected in favor of user-owned home cache.
+        let link = base.join("xdg-link");
+        symlink(&xdg, &link).expect("create symlink");
+        let p_link =
+            resolve_unix_socket_path(Some(link.as_os_str()), None, Some(home.as_os_str()), uid);
+        assert_eq!(p_link, expected_home_cache);
+
+        // Unset XDG_RUNTIME_DIR uses user-owned home cache (never $TMPDIR or /tmp when HOME is valid).
+        let p_none = resolve_unix_socket_path(None, None, Some(home.as_os_str()), uid);
+        assert_eq!(p_none, expected_home_cache);
         assert!(p_none.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES);
 
-        let _ = std::fs::remove_file(&link);
-        let _ = std::fs::remove_dir_all(&xdg);
+        // Unset XDG_RUNTIME_DIR with no valid HOME falls back to /tmp/moncontrol-<uid>/daemon.sock.
+        let p_no_home = resolve_unix_socket_path(None, None, None, uid);
+        assert_eq!(
+            p_no_home,
+            PathBuf::from(format!("/tmp/moncontrol-{uid}/daemon.sock"))
+        );
+        assert!(p_no_home.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unix_ipc_server_starts_and_connects_in_home_cache_fallback_with_0700() {
+        use crate::service::ServiceWorker;
+        use crate::transport::{
+            HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead,
+        };
+        use crate::DaemonConfig;
+        use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
+        use moncontrol_protocol::model::ModelId;
+        use moncontrol_protocol::plan::{Plan, Refusal};
+        use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
+        use std::os::unix::fs::MetadataExt;
+
+        struct StubTransport;
+
+        impl HardwareTransport for StubTransport {
+            type ReminderHandle = ();
+
+            fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
+                Ok(Vec::new())
+            }
+
+            fn read_device(&self, _path: &str) -> Result<RawDeviceRead, HidError> {
+                Err(HidError::Unsupported)
+            }
+
+            fn read_reports(&self, _path: &str) -> Result<RawReportsRead, HidError> {
+                Err(HidError::Unsupported)
+            }
+
+            fn execute_plan_tx<F>(
+                &self,
+                _path: &str,
+                _expected_serial: Option<&str>,
+                _apply: bool,
+                _deadline: Option<Instant>,
+                _plan_fn: F,
+            ) -> Result<PlanTxOutcome, PlanTxError>
+            where
+                F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+            {
+                Err(PlanTxError::Hid(HidError::Unsupported))
+            }
+
+            fn panel_protect_short(
+                &self,
+                _path: &str,
+                _expected_serial: Option<&str>,
+            ) -> Result<Option<Vec<u8>>, HidError> {
+                Err(HidError::Unsupported)
+            }
+
+            fn poll_reminder(
+                &self,
+                _path: &str,
+            ) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
+                Err(HidError::Unsupported)
+            }
+
+            fn send_reminder_reply_on(
+                &self,
+                _handle: Self::ReminderHandle,
+                _event: ReminderEvent,
+                _reply: ReminderReply,
+            ) -> Result<ReminderReplyOutcome, HidError> {
+                Err(HidError::Unsupported)
+            }
+        }
+
+        let uid = unix_impl::current_uid();
+        let home = PathBuf::from(format!("/tmp/mc-ipc-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("create temp home");
+
+        let socket_path = resolve_unix_socket_path(None, None, Some(home.as_os_str()), uid);
+        assert!(
+            socket_path.starts_with(&home),
+            "fallback socket must reside under HOME, got {socket_path:?}"
+        );
+        let runtime_dir = socket_path.parent().expect("socket parent").to_path_buf();
+        let endpoint = IpcEndpoint::unix_socket(&socket_path);
+
+        let (mut worker, sender) =
+            ServiceWorker::spawn(StubTransport, &DaemonConfig::default(), |_| {})
+                .expect("spawn stub worker");
+        let mut server = IpcServer::start(endpoint.clone(), sender)
+            .expect("start IPC server in nested home cache fallback");
+
+        let dir_meta = std::fs::symlink_metadata(&runtime_dir).expect("runtime dir metadata");
+        assert_eq!(dir_meta.mode() & 0o777, 0o700);
+        assert_eq!(dir_meta.uid(), uid);
+
+        let mut client = IpcClient::connect(&endpoint).expect("connect to fallback sock");
+        let resp = client.request(Request::Ping).expect("ping roundtrip");
+        assert!(matches!(resp, Response::Pong), "expected Pong, got {resp:?}");
+
+        drop(client);
+        server.shutdown();
+        worker.shutdown();
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
