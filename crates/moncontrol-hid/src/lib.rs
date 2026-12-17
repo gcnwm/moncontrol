@@ -27,7 +27,7 @@ use moncontrol_protocol::Plan;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-pub use lock::default_runtime_dir;
+pub use lock::{default_runtime_dir, resolve_runtime_dir};
 
 const FEATURE_LEN: usize = 1 + PAYLOAD_LEN;
 const SHORT_LEN: usize = 64;
@@ -925,32 +925,158 @@ mod lock {
             lock
         }
 
+        fn is_valid_owned_dir(path: &Path, uid: u32) -> bool {
+            path.is_absolute()
+                && std::fs::symlink_metadata(path).is_ok_and(|meta| {
+                    !meta.file_type().is_symlink()
+                        && meta.file_type().is_dir()
+                        && meta.uid() == uid
+                })
+        }
+
+        fn is_absent_or_valid_owned_dir(path: &Path, uid: u32) -> bool {
+            match std::fs::symlink_metadata(path) {
+                Ok(meta) => {
+                    !meta.file_type().is_symlink()
+                        && meta.file_type().is_dir()
+                        && meta.uid() == uid
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+                Err(_) => false,
+            }
+        }
+
+        fn fits_unix_socket_limit(runtime_dir: &Path) -> bool {
+            runtime_dir
+                .join("daemon.sock")
+                .as_os_str()
+                .as_bytes()
+                .len()
+                < MAX_UNIX_SOCKET_PATH_BYTES
+        }
+
+        pub(crate) fn home_dir_from_passwd(uid: u32) -> Option<PathBuf> {
+            use std::ffi::{CStr, OsStr};
+
+            // SAFETY: `sysconf(_SC_GETPW_R_SIZE_MAX)` has no preconditions.
+            let initial_size = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
+                n if n > 0 => (n as usize).clamp(1024, 16 * 1024),
+                _ => 1024,
+            };
+            let mut buf_len = initial_size;
+            const MAX_BUF_LEN: usize = 1024 * 1024;
+
+            loop {
+                let mut buf = vec![0u8; buf_len];
+                let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+                let mut result: *mut libc::passwd = std::ptr::null_mut();
+                // SAFETY: `pwd` and `result` are valid out-pointers and `buf` is valid for `buf.len()` bytes.
+                let rc = unsafe {
+                    libc::getpwuid_r(
+                        uid,
+                        pwd.as_mut_ptr(),
+                        buf.as_mut_ptr().cast::<libc::c_char>(),
+                        buf.len(),
+                        &mut result,
+                    )
+                };
+                if rc == 0 {
+                    if result.is_null() {
+                        return None;
+                    }
+                    // SAFETY: `getpwuid_r` succeeded with non-null `result`; `pwd` is initialized
+                    // and any non-null string pointers reference `buf`.
+                    let pwd = unsafe { pwd.assume_init() };
+                    if pwd.pw_dir.is_null() {
+                        return None;
+                    }
+                    // SAFETY: `pw_dir` is a valid NUL-terminated C string inside `buf`.
+                    let bytes = unsafe { CStr::from_ptr(pwd.pw_dir) }.to_bytes();
+                    if bytes.is_empty() {
+                        return None;
+                    }
+                    return Some(PathBuf::from(OsStr::from_bytes(bytes)));
+                }
+                if rc == libc::ERANGE && buf_len < MAX_BUF_LEN {
+                    buf_len = (buf_len * 2).min(MAX_BUF_LEN);
+                    continue;
+                }
+                return None;
+            }
+        }
+
+        fn resolve_home_dir(uid: u32) -> Option<PathBuf> {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| home_dir_from_passwd(uid))
+        }
+
         /// Resolve the stable per-user runtime directory shared by `moncontrol-hid` (`hid.lock`)
         /// and `moncontrol-daemon` (`daemon.sock`).
         ///
-        /// Uses `$XDG_RUNTIME_DIR/moncontrol` when `$XDG_RUNTIME_DIR` is set, absolute, points
-        /// to a non-symlink directory owned by `uid`, and keeps `daemon.sock` within `sun_path`
-        /// limits; otherwise falls back to `/tmp/moncontrol-<uid>`. Deliberately ignores
-        /// `$TMPDIR` because macOS LaunchServices GUI apps and Terminal shells receive
-        /// different `$TMPDIR` directories.
-        pub(crate) fn resolve_runtime_dir(
+        /// Resolution order:
+        /// 1. `$XDG_RUNTIME_DIR/moncontrol` when `$XDG_RUNTIME_DIR` is set, absolute, points to a
+        ///    non-symlink directory owned by `uid`, and keeps `daemon.sock` within `sun_path` limits.
+        /// 2. Under a validated user-owned `$HOME` (absolute, non-symlink directory owned by `uid`):
+        ///    - On macOS: `$HOME/Library/Caches/moncontrol`.
+        ///    - On other Unix platforms: `$HOME/.cache/moncontrol`.
+        ///    - If the preferred cache directory cannot be used or overflows `sun_path`,
+        ///      `$HOME/.moncontrol` when it fits `sun_path`.
+        /// 3. Last resort: `/tmp/moncontrol-<uid>`.
+        ///
+        /// Deliberately ignores `$TMPDIR` (macOS LaunchServices GUI apps and Terminal shells
+        /// receive different ones) and `$XDG_CACHE_HOME` (often set only in shell rc files, not
+        /// in the desktop session), so the app and the CLI always pick the same directory.
+        pub fn resolve_runtime_dir(
             xdg_runtime_dir: Option<&std::ffi::OsStr>,
+            home: Option<&std::ffi::OsStr>,
             uid: u32,
         ) -> PathBuf {
             if let Some(xdg) = xdg_runtime_dir
                 && !xdg.is_empty()
             {
                 let xdg_dir = PathBuf::from(xdg);
-                if xdg_dir.is_absolute()
-                    && let Ok(meta) = std::fs::symlink_metadata(&xdg_dir)
-                    && !meta.file_type().is_symlink()
-                    && meta.file_type().is_dir()
-                    && meta.uid() == uid
-                {
+                if is_valid_owned_dir(&xdg_dir, uid) {
                     let runtime_dir = xdg_dir.join("moncontrol");
-                    let sock_candidate = runtime_dir.join("daemon.sock");
-                    if sock_candidate.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES {
+                    if fits_unix_socket_limit(&runtime_dir) {
                         return runtime_dir;
+                    }
+                }
+            }
+
+            if let Some(home_raw) = home
+                && !home_raw.is_empty()
+            {
+                let home_dir = PathBuf::from(home_raw);
+                if is_valid_owned_dir(&home_dir, uid) {
+                    #[cfg(target_os = "macos")]
+                    {
+                        let library = home_dir.join("Library");
+                        let caches = library.join("Caches");
+                        let preferred = caches.join("moncontrol");
+                        if is_absent_or_valid_owned_dir(&library, uid)
+                            && is_absent_or_valid_owned_dir(&caches, uid)
+                            && fits_unix_socket_limit(&preferred)
+                        {
+                            return preferred;
+                        }
+                    }
+
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        let cache = home_dir.join(".cache");
+                        let preferred = cache.join("moncontrol");
+                        if is_absent_or_valid_owned_dir(&cache, uid)
+                            && fits_unix_socket_limit(&preferred)
+                        {
+                            return preferred;
+                        }
+                    }
+
+                    let short_fallback = home_dir.join(".moncontrol");
+                    if fits_unix_socket_limit(&short_fallback) {
+                        return short_fallback;
                     }
                 }
             }
@@ -960,24 +1086,93 @@ mod lock {
 
         /// Return the default owner-private per-user runtime directory on Unix.
         pub fn default_runtime_dir() -> PathBuf {
-            resolve_runtime_dir(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), current_uid())
+            let uid = current_uid();
+            let home = resolve_home_dir(uid);
+            resolve_runtime_dir(
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+                home.as_deref().map(Path::as_os_str),
+                uid,
+            )
         }
 
+        #[cfg(test)]
         pub(crate) fn resolve_lock_path(
             xdg_runtime_dir: Option<&std::ffi::OsStr>,
+            home: Option<&std::ffi::OsStr>,
             uid: u32,
         ) -> PathBuf {
-            resolve_runtime_dir(xdg_runtime_dir, uid).join("hid.lock")
+            resolve_runtime_dir(xdg_runtime_dir, home, uid).join("hid.lock")
         }
 
         fn default_lock_path(uid: u32) -> PathBuf {
-            resolve_lock_path(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), uid)
+            let home = resolve_home_dir(uid);
+            resolve_runtime_dir(
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+                home.as_deref().map(Path::as_os_str),
+                uid,
+            )
+            .join("hid.lock")
+        }
+
+        /// Create any missing intermediate parent directories with mode `0o700` and verify
+        /// every newly created directory is a non-symlink directory owned by `uid` without
+        /// group/world write bits. Existing ancestors are left untouched.
+        fn ensure_missing_ancestors(parent: &Path, uid: u32) -> io::Result<()> {
+            let mut missing = Vec::new();
+            for ancestor in parent.ancestors() {
+                if ancestor.as_os_str().is_empty() {
+                    break;
+                }
+                match std::fs::symlink_metadata(ancestor) {
+                    Ok(_) => break,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => missing.push(ancestor),
+                    Err(e) => return Err(e),
+                }
+            }
+            for ancestor in missing.into_iter().rev() {
+                match DirBuilder::new().mode(0o700).create(ancestor) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
+                let meta = std::fs::symlink_metadata(ancestor)?;
+                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "HID lock ancestor path must be a directory and not a symlink",
+                    ));
+                }
+                if meta.uid() != uid {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "HID lock ancestor directory is not owned by the current user",
+                    ));
+                }
+                if meta.mode() & 0o022 != 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "HID lock ancestor directory has unsafe group/world write permissions",
+                    ));
+                }
+            }
+            Ok(())
         }
 
         fn ensure_private_dir(dir: &Path, uid: u32) -> io::Result<()> {
             match DirBuilder::new().mode(0o700).create(dir) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let Some(parent) = dir.parent() else {
+                        return Err(e);
+                    };
+                    ensure_missing_ancestors(parent, uid)?;
+                    match DirBuilder::new().mode(0o700).create(dir) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(e),
+                    }
+                }
                 Err(e) => return Err(e),
             }
             let meta = std::fs::symlink_metadata(dir)?;
@@ -1111,9 +1306,9 @@ mod lock {
     }
 
     #[cfg(unix)]
-    pub use unix_impl::{default_runtime_dir, Guard, NamedLock};
+    pub use unix_impl::{default_runtime_dir, resolve_runtime_dir, Guard, NamedLock};
     #[cfg(all(unix, test))]
-    pub(crate) use unix_impl::resolve_lock_path;
+    pub(crate) use unix_impl::{home_dir_from_passwd, resolve_lock_path};
 
     #[cfg(all(not(windows), not(unix)))]
     pub type Guard<'a> = std::sync::MutexGuard<'a, ()>;
@@ -1603,51 +1798,145 @@ mod tests {
         }
 
         #[test]
-        fn unix_lock_path_resolution_uses_owned_xdg_or_stable_tmp_ignoring_tmpdir() {
-            use super::super::lock::resolve_lock_path;
+        fn unix_lock_path_resolution_prefers_xdg_then_home_cache_then_short_home_ignoring_tmpdir() {
+            use super::super::lock::{home_dir_from_passwd, resolve_lock_path, resolve_runtime_dir};
             let base = PathBuf::from(format!("/tmp/mc-hid-res-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&base);
             let xdg = base.join("xdg");
+            let home = base.join("h");
+            let cache = base.join("c");
             std::fs::create_dir_all(&xdg).expect("create xdg");
+            std::fs::create_dir_all(&home).expect("create home");
+            std::fs::create_dir_all(&cache).expect("create cache");
             let uid = std::fs::symlink_metadata(&xdg).unwrap().uid();
 
-            // Valid owned XDG_RUNTIME_DIR -> $XDG_RUNTIME_DIR/moncontrol/hid.lock
+            // 1. Valid owned XDG_RUNTIME_DIR -> $XDG_RUNTIME_DIR/moncontrol/hid.lock
             assert_eq!(
-                resolve_lock_path(Some(xdg.as_os_str()), uid),
+                resolve_lock_path(Some(xdg.as_os_str()), Some(home.as_os_str()), uid),
                 xdg.join("moncontrol").join("hid.lock")
             );
 
-            // Unset XDG_RUNTIME_DIR -> /tmp/moncontrol-<uid>/hid.lock (never $TMPDIR!)
+            // 2. Unset XDG_RUNTIME_DIR with valid HOME:
+            //    macOS -> $HOME/Library/Caches/moncontrol/hid.lock
+            //    other Unix -> $HOME/.cache/moncontrol/hid.lock
+            #[cfg(target_os = "macos")]
+            let expected_home_cache = home.join("Library").join("Caches").join("moncontrol");
+            #[cfg(not(target_os = "macos"))]
+            let expected_home_cache = home.join(".cache").join("moncontrol");
             assert_eq!(
-                resolve_lock_path(None, uid),
-                PathBuf::from(format!("/tmp/moncontrol-{uid}/hid.lock"))
+                resolve_lock_path(None, Some(home.as_os_str()), uid),
+                expected_home_cache.join("hid.lock")
             );
 
-            // Symlink XDG_RUNTIME_DIR -> rejected, falls back to /tmp/moncontrol-<uid>/hid.lock
+            // 3. Symlinked $HOME/.cache (or $HOME/Library on macOS) -> rejected, falls back to
+            //    $HOME/.moncontrol.
+            #[cfg(target_os = "macos")]
+            let sym_cache_parent = home.join("Library");
+            #[cfg(not(target_os = "macos"))]
+            let sym_cache_parent = home.join(".cache");
+            symlink(&cache, &sym_cache_parent).expect("create cache symlink");
+            assert_eq!(
+                resolve_lock_path(None, Some(home.as_os_str()), uid),
+                home.join(".moncontrol").join("hid.lock")
+            );
+            let _ = std::fs::remove_file(&sym_cache_parent);
+
+            // 4. Symlink XDG_RUNTIME_DIR -> rejected, falls back to user-owned home cache.
             let sym_xdg = base.join("sym_xdg");
             symlink(&xdg, &sym_xdg).expect("create xdg symlink");
             assert_eq!(
-                resolve_lock_path(Some(sym_xdg.as_os_str()), uid),
+                resolve_lock_path(Some(sym_xdg.as_os_str()), Some(home.as_os_str()), uid),
+                expected_home_cache.join("hid.lock")
+            );
+
+            // 5. Symlink HOME -> rejected, falls back to /tmp/moncontrol-<uid>/hid.lock.
+            let sym_home = base.join("sym_home");
+            symlink(&home, &sym_home).expect("create home symlink");
+            assert_eq!(
+                resolve_lock_path(None, Some(sym_home.as_os_str()), uid),
                 PathBuf::from(format!("/tmp/moncontrol-{uid}/hid.lock"))
             );
 
-            // Wrong UID on XDG_RUNTIME_DIR -> rejected, falls back to /tmp/moncontrol-<uid>/hid.lock
+            // 6. Wrong UID on XDG_RUNTIME_DIR and HOME -> rejected, falls back to /tmp.
             let wrong_uid = uid.wrapping_add(1);
             assert_eq!(
-                resolve_lock_path(Some(xdg.as_os_str()), wrong_uid),
+                resolve_lock_path(Some(xdg.as_os_str()), Some(home.as_os_str()), wrong_uid),
                 PathBuf::from(format!("/tmp/moncontrol-{wrong_uid}/hid.lock"))
             );
 
-            // Excessively long XDG_RUNTIME_DIR -> falls back to /tmp/moncontrol-<uid>/hid.lock
-            // so `hid.lock` and `daemon.sock` always share the same directory.
+            // 7. Excessively long XDG_RUNTIME_DIR -> falls back to user-owned home cache.
             let long_xdg = base.join("a".repeat(90));
             std::fs::create_dir_all(&long_xdg).expect("create long xdg");
             assert_eq!(
-                resolve_lock_path(Some(long_xdg.as_os_str()), uid),
-                PathBuf::from(format!("/tmp/moncontrol-{uid}/hid.lock"))
+                resolve_lock_path(Some(long_xdg.as_os_str()), Some(home.as_os_str()), uid),
+                expected_home_cache.join("hid.lock")
             );
 
+            // 8. Long HOME where preferred cache + /daemon.sock >= 100 bytes,
+            //    but $HOME/.moncontrol/daemon.sock < 100 bytes -> selects $HOME/.moncontrol.
+            //    Target home length: e.g. 72 bytes so:
+            //      Linux: 72 + "/.cache/moncontrol/daemon.sock"(30) = 102 >= 100
+            //      macOS: 72 + "/Library/Caches/moncontrol/daemon.sock"(38) = 110 >= 100
+            //      short: 72 + "/.moncontrol/daemon.sock"(24) = 96 < 100
+            let prefix_len = base.as_os_str().len() + 1;
+            let pad_len = 72usize.saturating_sub(prefix_len);
+            let long_home = base.join("h".repeat(pad_len));
+            std::fs::create_dir_all(&long_home).expect("create long home");
+            assert_eq!(
+                resolve_runtime_dir(None, Some(long_home.as_os_str()), uid),
+                long_home.join(".moncontrol")
+            );
+
+            // 9. Extremely long HOME where even $HOME/.moncontrol/daemon.sock >= 100 -> /tmp fallback.
+            let very_long_home = base.join("z".repeat(85));
+            std::fs::create_dir_all(&very_long_home).expect("create very long home");
+            assert_eq!(
+                resolve_runtime_dir(None, Some(very_long_home.as_os_str()), uid),
+                PathBuf::from(format!("/tmp/moncontrol-{uid}"))
+            );
+
+            // 10. getpwuid_r lookup returns an absolute path for the current user when present.
+            if let Some(pw_home) = home_dir_from_passwd(uid) {
+                assert!(pw_home.is_absolute(), "passwd home dir must be absolute");
+            }
+
             let _ = std::fs::remove_dir_all(&base);
+        }
+
+        #[test]
+        fn unix_lock_creates_missing_intermediate_home_cache_dirs_with_0700() {
+            use super::super::lock::resolve_runtime_dir;
+            // A short `/tmp` home, not `std::env::temp_dir()`: macOS's `$TMPDIR` is long enough
+            // that the socket path would overflow `sun_path` and resolve to `/tmp` instead.
+            let tmp = TempLockDir(PathBuf::from(format!(
+                "/tmp/mc-hid-nest-{}",
+                std::process::id()
+            )));
+            let _ = std::fs::remove_dir_all(&tmp.0);
+            std::fs::create_dir_all(&tmp.0).expect("create temp home");
+            let uid = std::fs::symlink_metadata(&tmp.0).unwrap().uid();
+
+            // Intermediate `.cache` (Linux) or `Library/Caches` (macOS) does not exist yet.
+            let runtime_dir = resolve_runtime_dir(None, Some(tmp.0.as_os_str()), uid);
+            assert!(
+                runtime_dir.starts_with(&tmp.0),
+                "expected fallback under temp home, got {runtime_dir:?}"
+            );
+            let lock_path = runtime_dir.join("hid.lock");
+            let lock = NamedLock::at_path(lock_path.clone()).expect("create lock with nested dirs");
+            let _guard = lock
+                .acquire(Duration::from_millis(200))
+                .expect("acquire lock");
+
+            let dir_meta = std::fs::symlink_metadata(&runtime_dir).expect("runtime dir meta");
+            assert_eq!(dir_meta.mode() & 0o777, 0o700);
+            assert_eq!(dir_meta.uid(), uid);
+            let parent_meta =
+                std::fs::symlink_metadata(runtime_dir.parent().unwrap()).expect("cache dir meta");
+            assert_eq!(parent_meta.mode() & 0o777, 0o700);
+            assert_eq!(parent_meta.uid(), uid);
+            let file_meta = std::fs::symlink_metadata(&lock_path).expect("lock file meta");
+            assert_eq!(file_meta.mode() & 0o777, 0o600);
         }
     }
 
