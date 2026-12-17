@@ -691,12 +691,10 @@ mod unix_impl {
     #[cfg(test)]
     pub(super) fn resolve_unix_socket_path(
         xdg_runtime_dir: Option<&OsStr>,
-        xdg_cache_home: Option<&OsStr>,
         home: Option<&OsStr>,
         uid: u32,
     ) -> PathBuf {
-        moncontrol_hid::resolve_runtime_dir(xdg_runtime_dir, xdg_cache_home, home, uid)
-            .join("daemon.sock")
+        moncontrol_hid::resolve_runtime_dir(xdg_runtime_dir, home, uid).join("daemon.sock")
     }
 
     fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
@@ -2094,7 +2092,7 @@ mod tests {
         std::fs::create_dir_all(&xdg).expect("create xdg dir");
         std::fs::create_dir_all(&home).expect("create home dir");
 
-        let p = resolve_unix_socket_path(Some(xdg.as_os_str()), None, Some(home.as_os_str()), uid);
+        let p = resolve_unix_socket_path(Some(xdg.as_os_str()), Some(home.as_os_str()), uid);
         assert_eq!(p, xdg.join("moncontrol").join("daemon.sock"));
         assert!(p.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES);
 
@@ -2110,17 +2108,16 @@ mod tests {
         // Symlink XDG_RUNTIME_DIR must be rejected in favor of user-owned home cache.
         let link = base.join("xdg-link");
         symlink(&xdg, &link).expect("create symlink");
-        let p_link =
-            resolve_unix_socket_path(Some(link.as_os_str()), None, Some(home.as_os_str()), uid);
+        let p_link = resolve_unix_socket_path(Some(link.as_os_str()), Some(home.as_os_str()), uid);
         assert_eq!(p_link, expected_home_cache);
 
         // Unset XDG_RUNTIME_DIR uses user-owned home cache (never $TMPDIR or /tmp when HOME is valid).
-        let p_none = resolve_unix_socket_path(None, None, Some(home.as_os_str()), uid);
+        let p_none = resolve_unix_socket_path(None, Some(home.as_os_str()), uid);
         assert_eq!(p_none, expected_home_cache);
         assert!(p_none.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES);
 
         // Unset XDG_RUNTIME_DIR with no valid HOME falls back to /tmp/moncontrol-<uid>/daemon.sock.
-        let p_no_home = resolve_unix_socket_path(None, None, None, uid);
+        let p_no_home = resolve_unix_socket_path(None, None, uid);
         assert_eq!(
             p_no_home,
             PathBuf::from(format!("/tmp/moncontrol-{uid}/daemon.sock"))
@@ -2204,7 +2201,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("create temp home");
 
-        let socket_path = resolve_unix_socket_path(None, None, Some(home.as_os_str()), uid);
+        let socket_path = resolve_unix_socket_path(None, Some(home.as_os_str()), uid);
         assert!(
             socket_path.starts_with(&home),
             "fallback socket must reside under HOME, got {socket_path:?}"

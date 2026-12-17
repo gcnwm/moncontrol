@@ -1018,21 +1018,18 @@ mod lock {
         /// Resolution order:
         /// 1. `$XDG_RUNTIME_DIR/moncontrol` when `$XDG_RUNTIME_DIR` is set, absolute, points to a
         ///    non-symlink directory owned by `uid`, and keeps `daemon.sock` within `sun_path` limits.
-        /// 2. On non-macOS Unix: `$XDG_CACHE_HOME/moncontrol` when `$XDG_CACHE_HOME` is set,
-        ///    absolute, points to a non-symlink directory owned by `uid`, and fits `sun_path`.
-        /// 3. Under a validated user-owned `$HOME` (absolute, non-symlink directory owned by `uid`):
-        ///    - On macOS: `$HOME/Library/Caches/moncontrol` (ignoring `$XDG_CACHE_HOME` so
-        ///      LaunchServices GUI apps and Terminal shells always agree).
+        /// 2. Under a validated user-owned `$HOME` (absolute, non-symlink directory owned by `uid`):
+        ///    - On macOS: `$HOME/Library/Caches/moncontrol`.
         ///    - On other Unix platforms: `$HOME/.cache/moncontrol`.
         ///    - If the preferred cache directory cannot be used or overflows `sun_path`,
         ///      `$HOME/.moncontrol` when it fits `sun_path`.
-        /// 4. Last resort: `/tmp/moncontrol-<uid>`.
+        /// 3. Last resort: `/tmp/moncontrol-<uid>`.
         ///
-        /// Deliberately ignores `$TMPDIR` because macOS LaunchServices GUI apps and Terminal
-        /// shells receive different `$TMPDIR` directories.
+        /// Deliberately ignores `$TMPDIR` (macOS LaunchServices GUI apps and Terminal shells
+        /// receive different ones) and `$XDG_CACHE_HOME` (often set only in shell rc files, not
+        /// in the desktop session), so the app and the CLI always pick the same directory.
         pub fn resolve_runtime_dir(
             xdg_runtime_dir: Option<&std::ffi::OsStr>,
-            xdg_cache_home: Option<&std::ffi::OsStr>,
             home: Option<&std::ffi::OsStr>,
             uid: u32,
         ) -> PathBuf {
@@ -1047,21 +1044,6 @@ mod lock {
                     }
                 }
             }
-
-            #[cfg(not(target_os = "macos"))]
-            if let Some(xdg_cache) = xdg_cache_home
-                && !xdg_cache.is_empty()
-            {
-                let cache_dir = PathBuf::from(xdg_cache);
-                if is_valid_owned_dir(&cache_dir, uid) {
-                    let runtime_dir = cache_dir.join("moncontrol");
-                    if fits_unix_socket_limit(&runtime_dir) {
-                        return runtime_dir;
-                    }
-                }
-            }
-            #[cfg(target_os = "macos")]
-            let _ = xdg_cache_home;
 
             if let Some(home_raw) = home
                 && !home_raw.is_empty()
@@ -1108,7 +1090,6 @@ mod lock {
             let home = resolve_home_dir(uid);
             resolve_runtime_dir(
                 std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-                std::env::var_os("XDG_CACHE_HOME").as_deref(),
                 home.as_deref().map(Path::as_os_str),
                 uid,
             )
@@ -1117,18 +1098,16 @@ mod lock {
         #[cfg(test)]
         pub(crate) fn resolve_lock_path(
             xdg_runtime_dir: Option<&std::ffi::OsStr>,
-            xdg_cache_home: Option<&std::ffi::OsStr>,
             home: Option<&std::ffi::OsStr>,
             uid: u32,
         ) -> PathBuf {
-            resolve_runtime_dir(xdg_runtime_dir, xdg_cache_home, home, uid).join("hid.lock")
+            resolve_runtime_dir(xdg_runtime_dir, home, uid).join("hid.lock")
         }
 
         fn default_lock_path(uid: u32) -> PathBuf {
             let home = resolve_home_dir(uid);
             resolve_runtime_dir(
                 std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-                std::env::var_os("XDG_CACHE_HOME").as_deref(),
                 home.as_deref().map(Path::as_os_str),
                 uid,
             )
@@ -1833,16 +1812,11 @@ mod tests {
 
             // 1. Valid owned XDG_RUNTIME_DIR -> $XDG_RUNTIME_DIR/moncontrol/hid.lock
             assert_eq!(
-                resolve_lock_path(
-                    Some(xdg.as_os_str()),
-                    Some(cache.as_os_str()),
-                    Some(home.as_os_str()),
-                    uid
-                ),
+                resolve_lock_path(Some(xdg.as_os_str()), Some(home.as_os_str()), uid),
                 xdg.join("moncontrol").join("hid.lock")
             );
 
-            // 2. Unset XDG_RUNTIME_DIR with valid HOME (and no XDG_CACHE_HOME):
+            // 2. Unset XDG_RUNTIME_DIR with valid HOME:
             //    macOS -> $HOME/Library/Caches/moncontrol/hid.lock
             //    other Unix -> $HOME/.cache/moncontrol/hid.lock
             #[cfg(target_os = "macos")]
@@ -1850,70 +1824,28 @@ mod tests {
             #[cfg(not(target_os = "macos"))]
             let expected_home_cache = home.join(".cache").join("moncontrol");
             assert_eq!(
-                resolve_lock_path(None, None, Some(home.as_os_str()), uid),
+                resolve_lock_path(None, Some(home.as_os_str()), uid),
                 expected_home_cache.join("hid.lock")
             );
 
-            // 3. Platform-specific XDG_CACHE_HOME behavior when XDG_RUNTIME_DIR is unset:
-            #[cfg(not(target_os = "macos"))]
-            {
-                assert_eq!(
-                    resolve_lock_path(None, Some(cache.as_os_str()), Some(home.as_os_str()), uid),
-                    cache.join("moncontrol").join("hid.lock")
-                );
-
-                // Symlink XDG_CACHE_HOME -> rejected, falls back to $HOME/.cache/moncontrol
-                let sym_cache = base.join("sym_cache");
-                symlink(&cache, &sym_cache).expect("create cache symlink");
-                assert_eq!(
-                    resolve_lock_path(
-                        None,
-                        Some(sym_cache.as_os_str()),
-                        Some(home.as_os_str()),
-                        uid
-                    ),
-                    home.join(".cache").join("moncontrol").join("hid.lock")
-                );
-
-                // Foreign-owned XDG_CACHE_HOME -> rejected, falls back to $HOME/.cache/moncontrol
-                if uid != 0 {
-                    assert_eq!(
-                        resolve_lock_path(
-                            None,
-                            Some(std::ffi::OsStr::new("/")),
-                            Some(home.as_os_str()),
-                            uid
-                        ),
-                        home.join(".cache").join("moncontrol").join("hid.lock")
-                    );
-                }
-
-                // Symlinked $HOME/.cache -> rejected, falls back to $HOME/.moncontrol
-                let sym_dot_cache = home.join(".cache");
-                symlink(&cache, &sym_dot_cache).expect("create .cache symlink");
-                assert_eq!(
-                    resolve_lock_path(None, None, Some(home.as_os_str()), uid),
-                    home.join(".moncontrol").join("hid.lock")
-                );
-                let _ = std::fs::remove_file(&sym_dot_cache);
-            }
+            // 3. Symlinked $HOME/.cache (or $HOME/Library on macOS) -> rejected, falls back to
+            //    $HOME/.moncontrol.
             #[cfg(target_os = "macos")]
-            {
-                // macOS deliberately ignores XDG_CACHE_HOME so GUI and Terminal agree.
-                assert_eq!(
-                    resolve_lock_path(None, Some(cache.as_os_str()), Some(home.as_os_str()), uid),
-                    home.join("Library")
-                        .join("Caches")
-                        .join("moncontrol")
-                        .join("hid.lock")
-                );
-            }
+            let sym_cache_parent = home.join("Library");
+            #[cfg(not(target_os = "macos"))]
+            let sym_cache_parent = home.join(".cache");
+            symlink(&cache, &sym_cache_parent).expect("create cache symlink");
+            assert_eq!(
+                resolve_lock_path(None, Some(home.as_os_str()), uid),
+                home.join(".moncontrol").join("hid.lock")
+            );
+            let _ = std::fs::remove_file(&sym_cache_parent);
 
             // 4. Symlink XDG_RUNTIME_DIR -> rejected, falls back to user-owned home cache.
             let sym_xdg = base.join("sym_xdg");
             symlink(&xdg, &sym_xdg).expect("create xdg symlink");
             assert_eq!(
-                resolve_lock_path(Some(sym_xdg.as_os_str()), None, Some(home.as_os_str()), uid),
+                resolve_lock_path(Some(sym_xdg.as_os_str()), Some(home.as_os_str()), uid),
                 expected_home_cache.join("hid.lock")
             );
 
@@ -1921,19 +1853,14 @@ mod tests {
             let sym_home = base.join("sym_home");
             symlink(&home, &sym_home).expect("create home symlink");
             assert_eq!(
-                resolve_lock_path(None, None, Some(sym_home.as_os_str()), uid),
+                resolve_lock_path(None, Some(sym_home.as_os_str()), uid),
                 PathBuf::from(format!("/tmp/moncontrol-{uid}/hid.lock"))
             );
 
-            // 6. Wrong UID on XDG_RUNTIME_DIR, XDG_CACHE_HOME, and HOME -> rejected, falls back to /tmp.
+            // 6. Wrong UID on XDG_RUNTIME_DIR and HOME -> rejected, falls back to /tmp.
             let wrong_uid = uid.wrapping_add(1);
             assert_eq!(
-                resolve_lock_path(
-                    Some(xdg.as_os_str()),
-                    Some(cache.as_os_str()),
-                    Some(home.as_os_str()),
-                    wrong_uid
-                ),
+                resolve_lock_path(Some(xdg.as_os_str()), Some(home.as_os_str()), wrong_uid),
                 PathBuf::from(format!("/tmp/moncontrol-{wrong_uid}/hid.lock"))
             );
 
@@ -1941,12 +1868,7 @@ mod tests {
             let long_xdg = base.join("a".repeat(90));
             std::fs::create_dir_all(&long_xdg).expect("create long xdg");
             assert_eq!(
-                resolve_lock_path(
-                    Some(long_xdg.as_os_str()),
-                    None,
-                    Some(home.as_os_str()),
-                    uid
-                ),
+                resolve_lock_path(Some(long_xdg.as_os_str()), Some(home.as_os_str()), uid),
                 expected_home_cache.join("hid.lock")
             );
 
@@ -1961,7 +1883,7 @@ mod tests {
             let long_home = base.join("h".repeat(pad_len));
             std::fs::create_dir_all(&long_home).expect("create long home");
             assert_eq!(
-                resolve_runtime_dir(None, None, Some(long_home.as_os_str()), uid),
+                resolve_runtime_dir(None, Some(long_home.as_os_str()), uid),
                 long_home.join(".moncontrol")
             );
 
@@ -1969,7 +1891,7 @@ mod tests {
             let very_long_home = base.join("z".repeat(85));
             std::fs::create_dir_all(&very_long_home).expect("create very long home");
             assert_eq!(
-                resolve_runtime_dir(None, None, Some(very_long_home.as_os_str()), uid),
+                resolve_runtime_dir(None, Some(very_long_home.as_os_str()), uid),
                 PathBuf::from(format!("/tmp/moncontrol-{uid}"))
             );
 
@@ -1984,12 +1906,18 @@ mod tests {
         #[test]
         fn unix_lock_creates_missing_intermediate_home_cache_dirs_with_0700() {
             use super::super::lock::resolve_runtime_dir;
-            let tmp = TempLockDir::new("nested_home");
+            // A short `/tmp` home, not `std::env::temp_dir()`: macOS's `$TMPDIR` is long enough
+            // that the socket path would overflow `sun_path` and resolve to `/tmp` instead.
+            let tmp = TempLockDir(PathBuf::from(format!(
+                "/tmp/mc-hid-nest-{}",
+                std::process::id()
+            )));
+            let _ = std::fs::remove_dir_all(&tmp.0);
             std::fs::create_dir_all(&tmp.0).expect("create temp home");
             let uid = std::fs::symlink_metadata(&tmp.0).unwrap().uid();
 
             // Intermediate `.cache` (Linux) or `Library/Caches` (macOS) does not exist yet.
-            let runtime_dir = resolve_runtime_dir(None, None, Some(tmp.0.as_os_str()), uid);
+            let runtime_dir = resolve_runtime_dir(None, Some(tmp.0.as_os_str()), uid);
             assert!(
                 runtime_dir.starts_with(&tmp.0),
                 "expected fallback under temp home, got {runtime_dir:?}"
