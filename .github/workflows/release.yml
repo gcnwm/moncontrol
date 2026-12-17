@@ -261,3 +261,18 @@ jobs:
             -f event_type=sync-moncontrol-dev \
             -f "client_payload[version]=$VERSION" \
             -f "client_payload[sha]=$GITHUB_SHA"
+
+      - name: Trigger Homebrew tap sync
+        if: ${{ !cancelled() && env.CHANNEL == 'dev' && steps.publish-dev.outputs.published == 'true' }}
+        env:
+          HOMEBREW_TAP_DISPATCH_TOKEN: ${{ secrets.HOMEBREW_TAP_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z $HOMEBREW_TAP_DISPATCH_TOKEN ]]; then
+            echo "::notice::HOMEBREW_TAP_DISPATCH_TOKEN is not set; skipping Homebrew tap sync"
+            exit 0
+          fi
+          GH_TOKEN="$HOMEBREW_TAP_DISPATCH_TOKEN" gh api -X POST repos/gcnwm/homebrew-tap/dispatches \
+            -f event_type=sync-moncontrol-dev \
+            -f "client_payload[version]=$VERSION" \
+            -f "client_payload[sha]=$GITHUB_SHA"
