@@ -3,8 +3,9 @@
 use crate::args::{ParseError, HELP_TEXT, USAGE_LINE};
 use moncontrol_daemon::{DaemonError, IpcClientError};
 use moncontrol_hid::{DeviceInfo, HidError};
+use moncontrol_protocol::catalog::{Domain, Risk, SettingInfo};
 use moncontrol_protocol::error::CodecError;
-use moncontrol_protocol::model::ModelId;
+use moncontrol_protocol::model::{ModelId, MODELS};
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal};
 use moncontrol_protocol::profiles::ImportError;
 use serde_json::{json, Value};
@@ -43,10 +44,23 @@ pub enum CliError {
     MultipleDevices {
         devices: Vec<DeviceInfo>,
     },
-    Refusal(Refusal),
+    Refusal {
+        refusal: Refusal,
+        model: Option<ModelId>,
+    },
 }
 
 impl CliError {
+    pub fn refusal(refusal: Refusal) -> Self {
+        Self::Refusal { refusal, model: None }
+    }
+
+    pub fn refusal_for(model: ModelId, refusal: Refusal) -> Self {
+        Self::Refusal {
+            refusal,
+            model: Some(model),
+        }
+    }
     pub fn from_parse(err: ParseError) -> Self {
         Self::Simple {
             code: 2,
@@ -82,7 +96,7 @@ impl CliError {
             DaemonError::MultipleDevices { devices } => Self::MultipleDevices {
                 devices: devices.into_iter().map(DeviceInfo::from).collect(),
             },
-            DaemonError::Refused(refusal) => Self::Refusal(refusal),
+            DaemonError::Refused(refusal) => Self::refusal(refusal),
             DaemonError::VersionMismatch { .. } => Self::Simple {
                 code: 1,
                 kind: "daemon_version_mismatch",
@@ -249,27 +263,147 @@ pub fn device_json(d: &DeviceInfo) -> Value {
     })
 }
 
-pub fn format_plan_human(p: &Plan) -> String {
-    let mut out = format!("plan: {} = {}\n", p.id, p.value);
-    for e in &p.effects {
-        let _ = writeln!(out, "  side effect: {} {} -> {}", e.id, e.from, e.to);
+pub fn format_risk(risk: Risk) -> &'static str {
+    match risk {
+        Risk::Safe => "safe",
+        Risk::SideEffects => "side effects",
+        Risk::Blocked => "blocked",
     }
-    for c in &p.wire_changes {
-        let _ = writeln!(out, "  byte {:>3}: {:02X} -> {:02X}", c.offset, c.from, c.to);
+}
+
+pub fn format_domain(domain: Domain, ui_offset: i32) -> String {
+    let offset_note = || match ui_offset.cmp(&0) {
+        std::cmp::Ordering::Greater => Some(format!("set = UI - {ui_offset}")),
+        std::cmp::Ordering::Less => Some(format!("set = UI + {}", -ui_offset)),
+        std::cmp::Ordering::Equal => None,
+    };
+    match domain {
+        Domain::Bool => "on/off (0=Off, 1=On)".to_owned(),
+        Domain::Range { min, max } => {
+            if let Some(note) = offset_note() {
+                format!("{min}..{max} (UI {}..{}, {note})", min + ui_offset, max + ui_offset)
+            } else {
+                format!("{min}..{max}")
+            }
+        }
+        Domain::Enum { options } => {
+            let opts = options
+                .iter()
+                .map(|(v, label)| format!("{v}={label}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if let Some(note) = offset_note() {
+                format!("{opts} ({note})")
+            } else {
+                opts
+            }
+        }
+        Domain::Position { max } => format!("0..{max} (position)"),
+        Domain::Color => "0..255 (color)".to_owned(),
+    }
+}
+
+pub fn format_setting_value(domain: Domain, value: i32, ui_value: i32) -> String {
+    let has_offset = ui_value != value;
+    match domain {
+        Domain::Bool => match value {
+            0 => "Off (0)".to_owned(),
+            1 => "On (1)".to_owned(),
+            _ if has_offset => format!("{ui_value} (set: {value})"),
+            _ => value.to_string(),
+        },
+        Domain::Enum { options } => {
+            if let Some((_, label)) = options.iter().find(|(v, _)| *v == value) {
+                if has_offset {
+                    format!("{label} (set: {value})")
+                } else {
+                    format!("{label} ({value})")
+                }
+            } else if has_offset {
+                format!("{ui_value} (set: {value})")
+            } else {
+                value.to_string()
+            }
+        }
+        Domain::Range { .. } | Domain::Position { .. } | Domain::Color => {
+            if has_offset {
+                format!("{ui_value} (set: {value})")
+            } else {
+                value.to_string()
+            }
+        }
+    }
+}
+
+fn find_setting_info(model: Option<ModelId>, id: &str) -> Option<&'static SettingInfo> {
+    if let Some(m) = model {
+        m.catalog().iter().find(|s| s.id == id)
+    } else {
+        MODELS.iter().find_map(|m| m.id.catalog().iter().find(|s| s.id == id))
+    }
+}
+
+fn setting_display_name(model: Option<ModelId>, id: &str) -> &str {
+    find_setting_info(model, id).map_or(id, |info| info.label)
+}
+
+fn format_catalog_value(model: Option<ModelId>, id: &str, value: i32) -> String {
+    match find_setting_info(model, id) {
+        Some(info) => format_setting_value(info.domain, value, value + info.ui_offset),
+        None => value.to_string(),
+    }
+}
+
+pub fn format_plan_human(p: &Plan) -> String {
+    let model = Some(p.model);
+    let mut out = match &p.change {
+        Change::Setting { id, from, to } => format!(
+            "plan: {}: {} -> {}\n",
+            setting_display_name(model, id),
+            format_catalog_value(model, id, *from),
+            format_catalog_value(model, id, *to),
+        ),
+        Change::Mode { from, to } => format!("plan: Picture Mode: {from} -> {to}\n"),
+    };
+    for e in &p.effects {
+        let _ = writeln!(
+            out,
+            "  side effect: {}: {} -> {}",
+            setting_display_name(model, e.id),
+            format_catalog_value(model, e.id, e.from),
+            format_catalog_value(model, e.id, e.to),
+        );
+    }
+    if !p.wire_changes.is_empty() {
+        let n = p.wire_changes.len();
+        let noun = if n == 1 { "byte" } else { "bytes" };
+        let _ = writeln!(out, "  changes: {n} wire {noun}");
     }
     out
 }
 
-fn write_effects(out: &mut String, effects: &[Effect]) {
+fn write_effects(out: &mut String, model: Option<ModelId>, effects: &[Effect]) {
     for e in effects {
-        let _ = writeln!(out, "  {}: {} -> {}", e.id, e.from, e.to);
+        let _ = writeln!(
+            out,
+            "  {}: {} -> {}",
+            setting_display_name(model, e.id),
+            format_catalog_value(model, e.id, e.from),
+            format_catalog_value(model, e.id, e.to),
+        );
     }
 }
 
-fn write_change(out: &mut String, change: &Change) {
+fn write_change(out: &mut String, model: Option<ModelId>, change: &Change) {
     match change {
         Change::Setting { id, from, to } => {
-            let _ = writeln!(out, "  {id}: {from} -> {to}");
+            let _ = writeln!(
+                out,
+                "  {}: {} -> {}",
+                setting_display_name(model, id),
+                format_catalog_value(model, id, *from),
+                format_catalog_value(model, id, *to),
+            );
         }
         Change::Mode { from, to } => {
             let _ = writeln!(out, "  mode: {from} -> {to}");
@@ -345,7 +479,7 @@ pub fn render_error(err: CliError, json_mode: bool) -> CommandOutcome {
                 CommandOutcome { code: 2, stdout: String::new(), stderr }
             }
         }
-        CliError::Refusal(refusal) => {
+        CliError::Refusal { refusal, model } => {
             if json_mode {
                 let error_obj = match &refusal {
                     Refusal::NeedsConfirmation { effects, change, from_mode, fingerprint, .. } => json!({
@@ -386,11 +520,11 @@ pub fn render_error(err: CliError, json_mode: bool) -> CommandOutcome {
                         from_mode: Some(mode),
                         fingerprint: Some(fp),
                     } => {
-                        let mut s = format!("{id} needs confirmation:\n");
+                        let mut s = format!("{} needs confirmation:\n", setting_display_name(model, id));
                         if let Some(change) = &change {
-                            write_change(&mut s, change);
+                            write_change(&mut s, model, change);
                         }
-                        write_effects(&mut s, &effects);
+                        write_effects(&mut s, model, &effects);
                         let _ = writeln!(s, "{}", rerun_command(fp, mode));
                         s
                     }
@@ -398,8 +532,8 @@ pub fn render_error(err: CliError, json_mode: bool) -> CommandOutcome {
                         let mut s = String::from(
                             "the monitor changed since the plan was reviewed; nothing was sent. New plan:\n",
                         );
-                        write_change(&mut s, &change);
-                        write_effects(&mut s, &effects);
+                        write_change(&mut s, model, &change);
+                        write_effects(&mut s, model, &effects);
                         let _ = writeln!(s, "{}", rerun_command(fingerprint, from_mode));
                         s
                     }

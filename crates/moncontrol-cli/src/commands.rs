@@ -3,9 +3,9 @@
 use crate::args::{has_json_flag, parse_args, Command, ReviewedArg};
 use crate::backend::{CliBackend, CliMonitor, CliMonitorTx, HidBackend};
 use crate::output::{
-    device_json, format_plan_human, render_error, rerun_command, render_help, render_verification_mismatch,
-    render_verification_read_failed, render_verification_read_failed_message, CliError,
-    CommandOutcome,
+    device_json, format_domain, format_plan_human, format_risk, format_setting_value,
+    render_error, render_help, render_verification_mismatch, render_verification_read_failed,
+    render_verification_read_failed_message, rerun_command, CliError, CommandOutcome,
 };
 use moncontrol_daemon::{
     default_endpoint, DaemonError, DaemonPlanOutcome, IpcClient, IpcClientError, IpcConnectError,
@@ -236,6 +236,9 @@ fn render_list(devices: &[DeviceInfo], json_mode: bool) -> Result<CommandOutcome
         let items: Vec<_> = devices.iter().map(device_json).collect();
         return Ok(CommandOutcome::json_ok(&json!({ "devices": items })));
     }
+    if devices.is_empty() {
+        return Ok(CommandOutcome::ok("No supported MSI monitors found.\n".to_owned()));
+    }
     let mut out = String::new();
     for d in devices {
         let _ = writeln!(
@@ -267,14 +270,13 @@ fn cmd_settings(model: ModelId, json_mode: bool) -> Result<CommandOutcome, CliEr
     }
     let mut out = format!("model: {}\n", info.name);
     for s in info.id.catalog() {
-        let _ = writeln!(
-            out,
-            "{:<26} {:<11} {:?}  {}",
-            s.id,
-            format!("{:?}", s.risk),
-            s.domain,
-            s.notes
-        );
+        let risk = format_risk(s.risk);
+        let domain = format_domain(s.domain, s.ui_offset);
+        if s.notes.is_empty() {
+            let _ = writeln!(out, "{:<26} {:<12} {}", s.id, risk, domain);
+        } else {
+            let _ = writeln!(out, "{:<26} {:<12} {}  {}", s.id, risk, domain, s.notes);
+        }
     }
     Ok(CommandOutcome::ok(out))
 }
@@ -312,7 +314,8 @@ fn render_show(
         } else {
             ""
         };
-        let _ = writeln!(out, "  {:<26} {:>5}{}", x.id, x.ui_value, state);
+        let formatted = format_setting_value(x.domain, x.value, x.ui_value);
+        let _ = writeln!(out, "  {:<26} {}{}", x.id, formatted, state);
     }
     Ok(CommandOutcome::ok(out))
 }
@@ -363,17 +366,12 @@ fn render_get(
     } else {
         ""
     };
-    let proto_note = if view.value != view.ui_value {
-        format!("  (protocol={})", view.value)
-    } else {
-        String::new()
-    };
+    let formatted = format_setting_value(view.domain, view.value, view.ui_value);
     let out = format!(
-        "model: {}\nHDR active: {hdr}\npicture mode: {mode}\n  {:<26} {:>5}{}{}\n",
+        "model: {}\nHDR active: {hdr}\npicture mode: {mode}\n  {:<26} {}{}\n",
         model.info().name,
         view.id,
-        view.ui_value,
-        proto_note,
+        formatted,
         state,
     );
     Ok(CommandOutcome::ok(out))
@@ -437,7 +435,7 @@ struct PlanRequest {
 
 fn confirmation(confirm: bool, reviewed: Option<ReviewedArg>, apply: bool) -> Result<PlanRequest, CliError> {
     let reviewed = reviewed.map(|r| Reviewed { fingerprint: r.fingerprint, from_mode: r.from_mode });
-    let confirmation = Confirmation::for_request(confirm, reviewed, apply).map_err(CliError::Refusal)?;
+    let confirmation = Confirmation::for_request(confirm, reviewed, apply).map_err(CliError::refusal)?;
     Ok(PlanRequest { confirmation, apply })
 }
 
@@ -582,7 +580,7 @@ fn finish_plan_on_tx(
     let p = match planned {
         Ok(p) => p,
         Err(Refusal::UnknownSetting { id }) => return Err(unknown_setting_error(&id, model)),
-        Err(r) => return Err(CliError::Refusal(r)),
+        Err(r) => return Err(CliError::refusal_for(model, r)),
     };
     let mut human_out = format_plan_human(&p);
     let fingerprint = model.plan_fingerprint(pre_values, &p);
