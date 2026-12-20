@@ -24,6 +24,26 @@ fn offline_settings_json() {
 }
 
 #[test]
+fn offline_settings_human_is_plain_language_without_debug_tokens() {
+    let out = Command::new(bin())
+        .args(["settings", "--model", "mpg322ur_qd_oled_x24"])
+        .output()
+        .expect("spawn moncontrol");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+    let stdout = String::from_utf8(out.stdout).expect("valid utf-8");
+    for forbidden in ["Enum {", "Range {", "Position {", "SideEffects"] {
+        assert!(!stdout.contains(forbidden), "leaked Debug token {forbidden:?}:\n{stdout}");
+    }
+    assert!(stdout.contains("safe"), "{stdout}");
+    assert!(stdout.contains("side effects"), "{stdout}");
+    assert!(stdout.contains("blocked"), "{stdout}");
+    assert!(stdout.contains("on/off (0=Off, 1=On)"), "{stdout}");
+    assert!(stdout.contains("0=5000K, 1=6500K"), "{stdout}");
+    assert!(stdout.contains("0..6 (UI 1..7, set = UI - 1)"), "{stdout}");
+}
+
+#[test]
 fn typo_flag_exits_2_with_single_json_object() {
     let out = Command::new(bin())
         .args(["set", "brightness", "69", "--aply", "--json"])

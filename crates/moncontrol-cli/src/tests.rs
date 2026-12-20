@@ -329,7 +329,7 @@ fn set_mprt_requires_confirmation_with_effects() {
     assert_eq!(human.code, 3);
     let fp = v["error"]["fingerprint"].as_str().unwrap();
     assert!(human.stderr.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")), "{}", human.stderr);
-    assert!(human.stderr.contains("  mprt: 0 -> 1\n  adaptive_sync: 1 -> 0\n"), "{}", human.stderr);
+    assert!(human.stderr.contains("  MPRT: Off (0) -> On (1)\n  Adaptive-Sync: On (1) -> Off (0)\n"), "{}", human.stderr);
 }
 
 #[test]
@@ -367,8 +367,8 @@ fn adaptive_dim_is_read_only_and_ai_brightness_names_its_effect() {
     let fp = json["error"]["fingerprint"].as_str().unwrap();
     let text = run(&backend, &["set", "ai_brightness", "1"]);
     assert_eq!(text.code, 3);
-    assert!(text.stderr.contains("ai_brightness: 0 -> 1"), "{}", text.stderr);
-    assert!(text.stderr.contains("adaptive_dim: 1 -> 0"), "{}", text.stderr);
+    assert!(text.stderr.contains("AI Brightness: Off (0) -> Auto (1)"), "{}", text.stderr);
+    assert!(text.stderr.contains("Adaptive Dim: On (1) -> Off (0)"), "{}", text.stderr);
     assert!(text.stderr.contains(&format!("--confirm-plan {fp} --from-mode user --apply")), "{}", text.stderr);
 
     let preview = run(&backend, &["set", "ai_brightness", "1", "--confirm", "--json"]);
@@ -449,7 +449,7 @@ fn a_moved_value_shows_the_new_change_in_the_second_prompt() {
 
     let human = run(&backend, &["set", "brightness", "69", "--confirm-plan", &fp, "--from-mode", "user", "--apply"]);
     assert_eq!(human.code, 3);
-    assert!(human.stderr.contains("  brightness: 20 -> 69\n"), "{}", human.stderr);
+    assert!(human.stderr.contains("  Brightness: 20 -> 69\n"), "{}", human.stderr);
     assert!(human.stderr.contains(&format!("re-run with --confirm-plan {new_fp} --from-mode user --apply")), "{}", human.stderr);
     assert_eq!(backend.calls().5, 0);
 }
@@ -523,7 +523,7 @@ fn confirm_plan_applies_only_the_reviewed_plan() {
     let human = run(&backend, &["set", "mprt", "1", "--confirm-plan", &old_fp, "--from-mode", "user", "--apply"]);
     assert_eq!(human.code, 3);
     assert!(
-        human.stderr.starts_with("the monitor changed since the plan was reviewed; nothing was sent. New plan:\n  mprt: 0 -> 1\n"),
+        human.stderr.starts_with("the monitor changed since the plan was reviewed; nothing was sent. New plan:\n  MPRT: Off (0) -> On (1)\n"),
         "{}",
         human.stderr
     );
@@ -874,7 +874,7 @@ fn human_output_and_help_paths() {
     let get_corner = run(&backend, &["get", "corner_uniformity"]);
     assert_eq!(get_corner.code, 0);
     assert!(get_corner.stdout.contains("corner_uniformity"));
-    assert!(get_corner.stdout.contains("protocol="));
+    assert!(get_corner.stdout.contains("(set: "), "{}", get_corner.stdout);
 
     let dry_human = run(&backend, &["set", "brightness", "69"]);
     assert_eq!(dry_human.code, 0);
@@ -905,7 +905,7 @@ fn set_brightness_69_apply_post_write_read_exits_4_and_never_resends() {
 
     let human = run(&backend, &["set", "brightness", "69", "--apply"]);
     assert_eq!(human.code, 4);
-    assert!(human.stdout.contains("plan: brightness = 69"));
+    assert!(human.stdout.contains("plan: Brightness: 70 -> 69"), "{}", human.stdout);
     assert!(human.stderr.contains("write was sent, but post-write read-back failed"));
     assert_eq!(backend.calls().5, 2, "must apply once per command and never resend");
 
@@ -1753,5 +1753,238 @@ mod ipc_routing_tests {
             "daemon_version_mismatch"
         );
         assert_fallback_untouched(&fallback);
+    }
+}
+
+mod human_formatting_tests {
+    use super::*;
+
+    fn synthetic_x24_backend() -> FakeCliBackend {
+        let mut values = vec![b'0'; 256];
+        values[..6].copy_from_slice(b"5b001q");
+        values[197] = b'\r';
+        values[34] = b'0'; // mprt = 0 (Off)
+        values[40] = b'1'; // adaptive_sync = 1 (On)
+        values[71] = b'0' + 1; // mode = User
+        values[72] = b'0' + 70; // brightness = 70
+        values[76] = b'0' + 1; // color_temperature = 1 (6500K)
+        values[80] = b'0'; // low_blue_light = 0 (Off)
+        values[115] = b'1'; // static_screen_detection = On
+        values[118] = b'0' + 6; // static_screen_level = 6 (UI 7)
+        values[119] = b'1'; // multi_logo_detection = On
+        values[120] = b'0' + 2; // multi_logo_level = 2 (Level 3)
+        values[121] = b'1'; // taskbar_detection = On
+        values[122] = b'0' + 1; // taskbar_level = 1 (Level 2)
+        values[123] = b'1'; // boundary_detection = On
+        values[124] = b'0' + 3; // boundary_level = 3 (Level 4)
+        values[125] = b'1'; // v_split_detection = On
+        values[126] = b'0'; // v_split_level = 0 (Level 1)
+        values[127] = b'1'; // auto_dim = On
+        values[130] = b'0' + 5; // auto_dim_level = 5 (UI 6)
+        values[178] = b'1'; // multi_icon_detection = On
+        values[179] = b'0' + 2; // multi_icon_level = 2 (Level 3)
+        values[193] = b'0'; // corner_uniformity = 0 (Level 1)
+
+        let mut status = vec![b'1'; 256];
+        status[..6].copy_from_slice(b"5b00<1");
+        status[138] = b'\r';
+        status[26] = b'0'; // HDR off in status
+        status[115] = b'0'; // HDR off in status
+
+        let backend = FakeCliBackend::empty();
+        let path = "/fake/synth-x24";
+        let info = DeviceInfo {
+            path: path.to_owned(),
+            serial: Some("SYNTH01".to_owned()),
+            product: Some("MPG 322UR X24".to_owned()),
+            model: ModelId::Mpg322urQdOledX24,
+        };
+        let mut st = backend.state.lock().unwrap();
+        st.order.push(path.to_owned());
+        st.devices.insert(
+            path.to_owned(),
+            FakeDevice {
+                info,
+                values,
+                status,
+                hdr: false,
+                fail_hdr: false,
+                bad_hdr: false,
+                mismatch_offsets: Vec::new(),
+                fail_apply_timeout: false,
+                fail_apply_post_write_read: false,
+            },
+        );
+        drop(st);
+        backend
+    }
+
+    #[test]
+    fn empty_list_prints_friendly_message_and_preserves_json_parity() {
+        let backend = FakeCliBackend::empty();
+
+        let human = run(&backend, &["list"]);
+        assert_eq!(human.code, 0);
+        assert_eq!(human.stderr, "");
+        assert_eq!(human.stdout, "No supported MSI monitors found.\n");
+
+        let json_out = run(&backend, &["list", "--json"]);
+        assert_eq!(json_out.code, 0);
+        assert_eq!(parse_single_json(&json_out), serde_json::json!({ "devices": [] }));
+    }
+
+    #[test]
+    fn settings_human_output_has_no_debug_tokens_and_includes_offset_notes() {
+        let backend = FakeCliBackend::empty();
+        for model_key in ["mpg322ur_qd_oled_x24", "mpg271qr_qd_oled_x50"] {
+            let human = run(&backend, &["settings", "--model", model_key]);
+            assert_eq!(human.code, 0);
+            assert_eq!(human.stderr, "");
+            for forbidden in [
+                "Enum {",
+                "Range {",
+                "Position {",
+                "SideEffects",
+                "Domain::",
+                "Risk::",
+            ] {
+                assert!(
+                    !human.stdout.contains(forbidden),
+                    "settings for {model_key} leaked Debug token {forbidden:?}:\n{}",
+                    human.stdout
+                );
+            }
+            assert!(human.stdout.contains("on/off (0=Off, 1=On)"), "{}", human.stdout);
+            assert!(human.stdout.contains("0..100"), "{}", human.stdout);
+            assert!(human.stdout.contains("0=5000K, 1=6500K"), "{}", human.stdout);
+            assert!(human.stdout.contains("0..6 (UI 1..7, set = UI - 1)"), "{}", human.stdout);
+            assert!(human.stdout.contains("0..5 (UI 1..6, set = UI - 1)"), "{}", human.stdout);
+
+            let json_out = run(&backend, &["settings", "--model", model_key, "--json"]);
+            assert_eq!(json_out.code, 0);
+            let v = parse_single_json(&json_out);
+            assert_eq!(v["model_key"], model_key);
+            assert!(v["settings"].is_array());
+        }
+
+        let x24 = run(&backend, &["settings", "--model", "mpg322ur_qd_oled_x24"]);
+        assert!(x24.stdout.contains("safe"), "{}", x24.stdout);
+        assert!(x24.stdout.contains("side effects"), "{}", x24.stdout);
+        assert!(x24.stdout.contains("blocked"), "{}", x24.stdout);
+    }
+
+    #[test]
+    fn show_and_get_format_booleans_enums_and_all_offset_settings() {
+        let backend = synthetic_x24_backend();
+
+        let show_human = run(&backend, &["show"]);
+        assert_eq!(show_human.code, 0);
+        assert_eq!(show_human.stderr, "");
+        assert!(show_human.stdout.contains("low_blue_light             Off (0)"), "{}", show_human.stdout);
+        assert!(show_human.stdout.contains("adaptive_sync              On (1)"), "{}", show_human.stdout);
+        assert!(show_human.stdout.contains("color_temperature          6500K (1)"), "{}", show_human.stdout);
+        assert!(show_human.stdout.contains("brightness                 70"), "{}", show_human.stdout);
+
+        let offset_expectations = [
+            ("corner_uniformity", "Level 1 (set: 0)", 0, 1),
+            ("static_screen_level", "7 (set: 6)", 6, 7),
+            ("multi_logo_level", "Level 3 (set: 2)", 2, 3),
+            ("taskbar_level", "Level 2 (set: 1)", 1, 2),
+            ("boundary_level", "Level 4 (set: 3)", 3, 4),
+            ("v_split_level", "Level 1 (set: 0)", 0, 1),
+            ("multi_icon_level", "Level 3 (set: 2)", 2, 3),
+            ("auto_dim_level", "6 (set: 5)", 5, 6),
+        ];
+
+        for (id, expected_value, proto_val, ui_val) in offset_expectations {
+            assert!(
+                show_human.stdout.contains(&format!("  {id:<26} {expected_value}")),
+                "show missing formatted offset setting {id}: expected {expected_value:?}\n{}",
+                show_human.stdout
+            );
+
+            let get_human = run(&backend, &["get", id]);
+            assert_eq!(get_human.code, 0);
+            assert!(
+                get_human.stdout.contains(&format!("  {id:<26} {expected_value}")),
+                "get {id} expected {expected_value:?}, got:\n{}",
+                get_human.stdout
+            );
+            assert!(!get_human.stdout.contains("protocol="), "{}", get_human.stdout);
+
+            let get_json = run(&backend, &["get", id, "--json"]);
+            assert_eq!(get_json.code, 0);
+            let v = parse_single_json(&get_json);
+            assert_eq!(v["setting"]["id"], id);
+            assert_eq!(v["setting"]["value"], proto_val);
+            assert_eq!(v["setting"]["ui_value"], ui_val);
+        }
+
+        let show_json = run(&backend, &["show", "--json"]);
+        assert_eq!(show_json.code, 0);
+        let vs = parse_single_json(&show_json);
+        assert_eq!(vs["model"], "mpg322ur_qd_oled_x24");
+        assert_eq!(vs["snapshot"]["mode"], "user");
+    }
+
+    #[test]
+    fn set_dry_run_and_confirmation_refusal_show_labels_and_hide_raw_wire_bytes() {
+        let backend = synthetic_x24_backend();
+
+        // Confirmation refusal for side-effect setting
+        let ref_json = parse_single_json(&run(&backend, &["set", "mprt", "1", "--json"]));
+        assert_eq!(ref_json["error"]["refusal"]["code"], "needs_confirmation");
+        let fp = ref_json["error"]["fingerprint"].as_str().unwrap().to_owned();
+
+        let ref_human = run(&backend, &["set", "mprt", "1"]);
+        assert_eq!(ref_human.code, 3);
+        assert!(ref_human.stderr.contains("MPRT needs confirmation:\n"), "{}", ref_human.stderr);
+        assert!(ref_human.stderr.contains("  MPRT: Off (0) -> On (1)\n"), "{}", ref_human.stderr);
+        assert!(
+            ref_human.stderr.contains("  Adaptive-Sync: On (1) -> Off (0)\n"),
+            "{}",
+            ref_human.stderr
+        );
+        assert!(
+            ref_human.stderr.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")),
+            "{}",
+            ref_human.stderr
+        );
+
+        // Confirmed dry-run preview
+        let dry_human = run(&backend, &["set", "mprt", "1", "--confirm"]);
+        assert_eq!(dry_human.code, 0);
+        assert!(dry_human.stdout.contains("plan: MPRT: Off (0) -> On (1)\n"), "{}", dry_human.stdout);
+        assert!(
+            dry_human.stdout.contains("  side effect: Adaptive-Sync: On (1) -> Off (0)\n"),
+            "{}",
+            dry_human.stdout
+        );
+        assert!(dry_human.stdout.contains("  changes: "), "{}", dry_human.stdout);
+        assert!(!dry_human.stdout.contains("  byte "), "raw wire byte lines should be hidden:\n{}", dry_human.stdout);
+        assert!(
+            dry_human.stdout.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")),
+            "{}",
+            dry_human.stdout
+        );
+
+        // JSON dry-run still carries full wire_changes
+        let dry_json = parse_single_json(&run(&backend, &["set", "mprt", "1", "--confirm", "--json"]));
+        assert_eq!(dry_json["result"], "dry_run");
+        assert!(!dry_json["plan"]["wire_changes"].as_array().unwrap().is_empty());
+
+        // PlanChanged refusal also uses labels
+        backend.set_value_byte("/fake/synth-x24", 40, b'0');
+        let changed_human = run(
+            &backend,
+            &["set", "mprt", "1", "--confirm-plan", &fp, "--from-mode", "user", "--apply"],
+        );
+        assert_eq!(changed_human.code, 3);
+        assert!(
+            changed_human.stderr.contains("  MPRT: Off (0) -> On (1)\n"),
+            "{}",
+            changed_human.stderr
+        );
+        assert!(!changed_human.stderr.contains("  byte "), "{}", changed_human.stderr);
     }
 }
