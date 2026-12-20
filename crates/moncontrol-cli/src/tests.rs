@@ -1836,13 +1836,14 @@ mod human_formatting_tests {
     #[test]
     fn settings_human_output_has_no_debug_tokens_and_includes_offset_notes() {
         let backend = FakeCliBackend::empty();
-        for (model_key, oled_care) in [
+        for (model_key, oled_care_levels) in [
             ("mpg322ur_qd_oled_x24", true),
             ("mpg271qr_qd_oled_x50", true),
             ("mpg341cqr_qd_oled_x36", true),
             ("mag271kpd7", false),
             ("mag322urd16", false),
             ("meg_x", true),
+            ("mpgoled322urdy24", false),
         ] {
             let human = run(&backend, &["settings", "--model", model_key]);
             assert_eq!(human.code, 0);
@@ -1864,7 +1865,7 @@ mod human_formatting_tests {
             assert!(human.stdout.contains("on/off (0=Off, 1=On)"), "{}", human.stdout);
             assert!(human.stdout.contains("0..100"), "{}", human.stdout);
             assert!(human.stdout.contains("0=5000K, 1=6500K"), "{}", human.stdout);
-            if oled_care {
+            if oled_care_levels {
                 assert!(human.stdout.contains("0..6 (UI 1..7, set = UI - 1)"), "{}", human.stdout);
                 assert!(human.stdout.contains("0..5 (UI 1..6, set = UI - 1)"), "{}", human.stdout);
             }
