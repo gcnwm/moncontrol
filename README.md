@@ -36,7 +36,7 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 | --- | --- | --- | --- | --- |
 | **MSI MPG 322UR QD-OLED X24** (`322UR X24`) | `mpg322ur_qd_oled_x24` | `1462:3FA4` | HID 0 | Supported & verified (Windows, macOS) |
 | **MSI MPG 271QR QD-OLED X50** | `mpg271qr_qd_oled_x50` | `1462:3FA4` | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
-| **MSI MPG 341CQR QD-OLED X36** | `mpg341cqr_qd_oled_x36` | `0416:5020`, `1038:1126`, `1462:3FA3`, `1462:3FA4` (not yet reported; every ID Gaming Intelligence accepts) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
+| **MSI MPG 341CQR QD-OLED X36** | `mpg341cqr_qd_oled_x36` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 
 Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.
 

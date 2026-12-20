@@ -1,6 +1,7 @@
 //! MSI MPG 341CQR QD-OLED X36 (GI ModelType 137): read-only.
 //!
-//! No owner has reported its USB ID, so the registry lists all `GI_USB_IDS` candidates.
+//! No owner has reported its USB ID, so the registry uses only `MSI_GI_USB_IDS`:
+//! `1462:3FA3` and `1462:3FA4`, interface 0.
 //! Only the device-reported model index identifies it. HDMI 2.1 (39) is read into the GI
 //! profile but not catalogued: there is no evidenced domain or OSD placement.
 

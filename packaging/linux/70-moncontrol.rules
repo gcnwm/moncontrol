@@ -1,8 +1,7 @@
 # 70-moncontrol.rules must run before 73-seat-late.rules applies uaccess ACLs.
 # 1462:3fa4 serves the MPG 322UR QD-OLED X24 and MPG 271QR QD-OLED X50.
-# GI accepts all four IDs for any model; the MPG 341CQR QD-OLED X36's ID is unreported.
+# The MPG 341CQR QD-OLED X36's ID is unreported. Its candidates are 1462:3fa4
+# and 1462:3fa3, MSI's other GI USB ID.
 # Grant the active local seat access, not all users.
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="5020", TAG+="uaccess"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1038", ATTRS{idProduct}=="1126", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa3", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"

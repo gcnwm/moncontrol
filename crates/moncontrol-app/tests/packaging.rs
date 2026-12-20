@@ -10,7 +10,9 @@ fn packaging_pins_unix_payloads_to_lf() {
     let attributes = include_str!("../../../.gitattributes");
     for pattern in ["/scripts/*.sh", "/packaging/linux/*"] {
         assert!(
-            attributes.lines().any(|line| line.split_whitespace().eq([pattern, "text", "eol=lf"])),
+            attributes
+                .lines()
+                .any(|line| line.split_whitespace().eq([pattern, "text", "eol=lf"])),
             "{pattern} must stay LF even with core.autocrlf=true"
         );
     }
@@ -27,48 +29,102 @@ fn native_windows_packager_is_shipped() {
 #[test]
 fn windows_uninstaller_removes_only_its_own_login_item() {
     let iss = include_str!("../../../packaging/windows/moncontrol.iss.in");
-    let body = iss.split("procedure RemoveLoginItem;").nth(1).expect("RemoveLoginItem").split("\nend;").next().unwrap();
-    let guard = body.find("ExpandConstant('{app}\\@NAME@.exe')").expect("compares with this install's exe");
-    let delete = body.find("RegDeleteValue(HKCU, RunKey, '@ID@')").expect("deletes the Run value");
+    let body = iss
+        .split("procedure RemoveLoginItem;")
+        .nth(1)
+        .expect("RemoveLoginItem")
+        .split("\nend;")
+        .next()
+        .unwrap();
+    let guard = body
+        .find("ExpandConstant('{app}\\@NAME@.exe')")
+        .expect("compares with this install's exe");
+    let delete = body
+        .find("RegDeleteValue(HKCU, RunKey, '@ID@')")
+        .expect("deletes the Run value");
     assert!(guard < delete, "the path check comes before the delete");
-    let uninstall = iss.split("procedure CurUninstallStepChanged").nth(1).expect("uninstall step");
-    let call = uninstall.find("RemoveLoginItem;").expect("uninstall removes the login item");
-    let path_exit = uninstall.find("'PathEntry', Entry) then Exit;").expect("PATH cleanup");
-    assert!(call < path_exit, "login item cleanup must not depend on the CLI PATH task");
+    let uninstall = iss
+        .split("procedure CurUninstallStepChanged")
+        .nth(1)
+        .expect("uninstall step");
+    let call = uninstall
+        .find("RemoveLoginItem;")
+        .expect("uninstall removes the login item");
+    let path_exit = uninstall
+        .find("'PathEntry', Entry) then Exit;")
+        .expect("PATH cleanup");
+    assert!(
+        call < path_exit,
+        "login item cleanup must not depend on the CLI PATH task"
+    );
 }
 
 #[test]
 fn udev_rules_cover_every_registered_usb_id() {
-    let pairs: std::collections::BTreeSet<_> = MODELS.iter()
+    let pairs: std::collections::BTreeSet<_> = MODELS
+        .iter()
         .flat_map(|model| model.usb_ids)
         .map(|id| (id.vid, id.pid))
         .collect();
-    let active: Vec<_> = UDEV_RULES.lines()
+    let active: Vec<_> = UDEV_RULES
+        .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
-    assert_eq!(active.len(), pairs.len(), "one active rule per registered USB ID");
-    for (vid, pid) in pairs {
-        let rule = format!(
+    assert_eq!(
+        active.len(),
+        pairs.len(),
+        "one active rule per registered USB ID"
+    );
+    let rule_for = |vid: u16, pid: u16| {
+        format!(
             r#"SUBSYSTEM=="hidraw", ATTRS{{idVendor}}=="{vid:04x}", ATTRS{{idProduct}}=="{pid:04x}", TAG+="uaccess""#
+        )
+    };
+    for (vid, pid) in pairs {
+        let rule = rule_for(vid, pid);
+        assert!(
+            active.contains(&rule.as_str()),
+            "missing active rule: {rule}"
         );
-        assert!(active.contains(&rule.as_str()), "missing active rule: {rule}");
     }
-    assert!(!UDEV_RULES.contains("MODE="), "do not grant world-writable HID access");
+    for (vid, pid) in [(0x0416, 0x5020), (0x1038, 0x1126)] {
+        let rule = rule_for(vid, pid);
+        assert!(
+            !active.contains(&rule.as_str()),
+            "unexpected non-MSI rule: {rule}"
+        );
+    }
+    assert!(
+        !UDEV_RULES.contains("MODE="),
+        "do not grant world-writable HID access"
+    );
 }
 
 #[test]
 fn udev_rule_references_run_before_seat_late() {
     for (path, contents) in [
-        ("scripts/package.sh", include_str!("../../../scripts/package.sh")),
-        ("packaging/linux/AppRun", include_str!("../../../packaging/linux/AppRun")),
-        ("packaging/linux/README-udev.txt", include_str!("../../../packaging/linux/README-udev.txt")),
+        (
+            "scripts/package.sh",
+            include_str!("../../../scripts/package.sh"),
+        ),
+        (
+            "packaging/linux/AppRun",
+            include_str!("../../../packaging/linux/AppRun"),
+        ),
+        (
+            "packaging/linux/README-udev.txt",
+            include_str!("../../../packaging/linux/README-udev.txt"),
+        ),
     ] {
         let filenames: Vec<_> = contents
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
             .filter(|name| name.ends_with("-moncontrol.rules"))
             .collect();
-        assert!(!filenames.is_empty(), "{path} must reference the bundled udev rule");
+        assert!(
+            !filenames.is_empty(),
+            "{path} must reference the bundled udev rule"
+        );
         for filename in filenames {
             let prefix: u32 = filename
                 .split_once('-')
@@ -103,7 +159,10 @@ fn package_versions_match_across_manifests() {
     let nsh: Value = serde_json::from_str(NSH).unwrap();
     let version = nsh["version"].as_str().unwrap();
     assert_eq!(version, package_version(include_str!("../Cargo.toml")));
-    assert_eq!(version, package_version(include_str!("../../moncontrol-cli/Cargo.toml")));
+    assert_eq!(
+        version,
+        package_version(include_str!("../../moncontrol-cli/Cargo.toml"))
+    );
     assert!(nsh["build"].as_u64().is_some_and(|build| build > 0));
 }
 
@@ -111,7 +170,10 @@ fn package_versions_match_across_manifests() {
 #[test]
 fn windows_file_version_is_numeric() {
     let iss = include_str!("../../../packaging/windows/moncontrol.iss.in");
-    assert!(iss.lines().any(|line| line == "VersionInfoVersion=@CORE_VERSION@.@BUILD@"));
+    assert!(
+        iss.lines()
+            .any(|line| line == "VersionInfoVersion=@CORE_VERSION@.@BUILD@")
+    );
     assert!(iss.lines().any(|line| line == "AppVersion=@VERSION@"));
     let script = include_str!("../../../scripts/package.ps1");
     assert!(script.contains("Replace('@CORE_VERSION@', $coreVersion)"));
@@ -122,7 +184,10 @@ fn windows_file_version_is_numeric() {
 #[test]
 fn windows_installs_into_a_directory_of_its_own() {
     let iss = include_str!("../../../packaging/windows/moncontrol.iss.in");
-    assert!(iss.lines().any(|line| line == r"DefaultDirName={localappdata}\Programs\@NAME@"));
+    assert!(
+        iss.lines()
+            .any(|line| line == r"DefaultDirName={localappdata}\Programs\@NAME@")
+    );
     assert!(iss.lines().any(|line| line == "DisableDirPage=yes"));
 }
 
@@ -131,9 +196,16 @@ fn windows_installs_into_a_directory_of_its_own() {
 #[test]
 fn windows_build_override_is_read_before_nsh_json() {
     let script = include_str!("../../../scripts/package.ps1");
-    let saved = script.find("$buildOverride = $Build").expect("saves -Build");
-    let metadata = script.find("$build = [string]$metadata.build").expect("reads nsh.json's build");
-    assert!(saved < metadata, "-Build must be saved before $build is assigned");
+    let saved = script
+        .find("$buildOverride = $Build")
+        .expect("saves -Build");
+    let metadata = script
+        .find("$build = [string]$metadata.build")
+        .expect("reads nsh.json's build");
+    assert!(
+        saved < metadata,
+        "-Build must be saved before $build is assigned"
+    );
     assert!(script.contains("$build = $buildOverride"));
 }
 
@@ -147,23 +219,50 @@ mod release {
     }
 
     fn text(output: &Output) -> String {
-        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
     }
 
     fn package(args: &[&str]) -> Output {
-        Command::new("bash").arg(root().join("scripts/package.sh")).args(["macos", "--dry-run"]).args(args).output().unwrap()
+        Command::new("bash")
+            .arg(root().join("scripts/package.sh"))
+            .args(["macos", "--dry-run"])
+            .args(args)
+            .output()
+            .unwrap()
     }
 
     #[test]
     fn dev_packages_follow_the_dev_channel_with_a_dev_version() {
-        let out = package(&["--channel", "dev", "--app-version", "0.1.1-dev.3", "--build", "3"]);
+        let out = package(&[
+            "--channel",
+            "dev",
+            "--app-version",
+            "0.1.1-dev.3",
+            "--build",
+            "3",
+        ]);
         let log = text(&out);
         assert!(out.status.success(), "{log}");
         assert!(log.contains("env MONCONTROL_UPDATE_CHANNEL=dev nsh package --target macos --app-version 0.1.1-dev.3 --build 3"), "{log}");
-        assert!(log.contains("tar -C") && log.contains("/MonControl-0.1.1-dev.3-macos-"), "{log}");
-        for args in [&["--channel", "dev"][..], &["--channel", "dev", "--app-version", "0.1.1"], &["--app-version", "9.9.9"]] {
+        assert!(
+            log.contains("tar -C") && log.contains("/MonControl-0.1.1-dev.3-macos-"),
+            "{log}"
+        );
+        for args in [
+            &["--channel", "dev"][..],
+            &["--channel", "dev", "--app-version", "0.1.1"],
+            &["--app-version", "9.9.9"],
+        ] {
             let out = package(args);
-            assert!(!out.status.success(), "{args:?} must be refused: {}", text(&out));
+            assert!(
+                !out.status.success(),
+                "{args:?} must be refused: {}",
+                text(&out)
+            );
         }
     }
 
@@ -174,27 +273,55 @@ mod release {
         assert!(out.status.success(), "{log}");
         let nsh: serde_json::Value = serde_json::from_str(super::NSH).unwrap();
         let version = nsh["version"].as_str().unwrap();
-        assert!(log.contains(&format!("env MONCONTROL_UPDATE_CHANNEL= nsh package --target macos --app-version {version} ")), "{log}");
-        assert!(log.lines().any(|line| line.contains("nsh package") && line.contains("--sign -")), "{log}");
-        assert!(log.contains(&format!("/MonControl-{version}-macos-")), "{log}");
+        assert!(
+            log.contains(&format!(
+                "env MONCONTROL_UPDATE_CHANNEL= nsh package --target macos --app-version {version} "
+            )),
+            "{log}"
+        );
+        assert!(
+            log.lines()
+                .any(|line| line.contains("nsh package") && line.contains("--sign -")),
+            "{log}"
+        );
+        assert!(
+            log.contains(&format!("/MonControl-{version}-macos-")),
+            "{log}"
+        );
     }
 
     /// CI runs the scripts directly, so git must record them as executable (checkouts with
     /// `core.fileMode=false` don't record a `chmod`).
     #[test]
     fn shell_scripts_are_executable_in_git() {
-        let out = Command::new("git").current_dir(root()).args(["ls-files", "-s", "--", "scripts/*.sh"]).output().unwrap();
+        let out = Command::new("git")
+            .current_dir(root())
+            .args(["ls-files", "-s", "--", "scripts/*.sh"])
+            .output()
+            .unwrap();
         let listing = String::from_utf8(out.stdout).unwrap();
         assert!(listing.contains("scripts/release-version.sh"), "{listing}");
         for line in listing.lines() {
-            assert!(line.starts_with("100755 "), "not executable in git: {line} (git update-index --chmod=+x)");
+            assert!(
+                line.starts_with("100755 "),
+                "not executable in git: {line} (git update-index --chmod=+x)"
+            );
         }
     }
 
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "tag.gpgsign=false",
+            ])
             .args(args)
             .output()
             .unwrap();
@@ -202,31 +329,61 @@ mod release {
     }
 
     fn version(dir: &Path, reference: &str) -> Result<String, String> {
-        let out = Command::new("bash").arg(dir.join("scripts/release-version.sh")).arg(reference).output().unwrap();
-        if out.status.success() { Ok(String::from_utf8(out.stdout).unwrap()) } else { Err(text(&out)) }
+        let out = Command::new("bash")
+            .arg(dir.join("scripts/release-version.sh"))
+            .arg(reference)
+            .output()
+            .unwrap();
+        if out.status.success() {
+            Ok(String::from_utf8(out.stdout).unwrap())
+        } else {
+            Err(text(&out))
+        }
     }
 
     #[test]
     fn dev_versions_sort_above_the_release_they_follow() {
-        let dir = std::env::temp_dir().join(format!("moncontrol-release-version-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("moncontrol-release-version-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("scripts")).unwrap();
         std::fs::create_dir_all(dir.join("crates/moncontrol-app")).unwrap();
-        std::fs::copy(root().join("scripts/release-version.sh"), dir.join("scripts/release-version.sh")).unwrap();
-        std::fs::write(dir.join("crates/moncontrol-app/nsh.json"), "{\n  \"version\": \"0.3.0\",\n  \"build\": 1\n}\n").unwrap();
+        std::fs::copy(
+            root().join("scripts/release-version.sh"),
+            dir.join("scripts/release-version.sh"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("crates/moncontrol-app/nsh.json"),
+            "{\n  \"version\": \"0.3.0\",\n  \"build\": 1\n}\n",
+        )
+        .unwrap();
         git(&dir, &["init", "-q"]);
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "-q", "-m", "one"]);
         git(&dir, &["commit", "-q", "--allow-empty", "-m", "two"]);
 
-        assert_eq!(version(&dir, "refs/heads/main").unwrap(), "channel=dev\nversion=0.3.0-dev.2\nbuild=2\ntag=dev\n");
-        assert_eq!(version(&dir, "refs/tags/v0.3.0").unwrap(), "channel=stable\nversion=0.3.0\nbuild=2\ntag=v0.3.0\n");
-        assert!(version(&dir, "refs/tags/v0.3.1").unwrap_err().contains("does not match"));
+        assert_eq!(
+            version(&dir, "refs/heads/main").unwrap(),
+            "channel=dev\nversion=0.3.0-dev.2\nbuild=2\ntag=dev\n"
+        );
+        assert_eq!(
+            version(&dir, "refs/tags/v0.3.0").unwrap(),
+            "channel=stable\nversion=0.3.0\nbuild=2\ntag=v0.3.0\n"
+        );
+        assert!(
+            version(&dir, "refs/tags/v0.3.1")
+                .unwrap_err()
+                .contains("does not match")
+        );
         assert!(version(&dir, "refs/heads/feature").is_err());
 
         git(&dir, &["tag", "v0.3.0"]);
         git(&dir, &["commit", "-q", "--allow-empty", "-m", "three"]);
-        assert_eq!(version(&dir, "refs/heads/main").unwrap(), "channel=dev\nversion=0.3.1-dev.3\nbuild=3\ntag=dev\n");
+        assert_eq!(
+            version(&dir, "refs/heads/main").unwrap(),
+            "channel=dev\nversion=0.3.1-dev.3\nbuild=3\ntag=dev\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -235,10 +392,13 @@ mod release {
 fn linux_desktop_entry_matches_nsh_metadata() {
     let nsh: Value = serde_json::from_str(NSH).unwrap();
     let entry = |key: &str| {
-        DESKTOP.lines().find_map(|line| {
-            let (name, value) = line.split_once('=')?;
-            (name == key).then_some(value)
-        }).unwrap_or_else(|| panic!("missing desktop entry {key}"))
+        DESKTOP
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once('=')?;
+                (name == key).then_some(value)
+            })
+            .unwrap_or_else(|| panic!("missing desktop entry {key}"))
     };
     assert!(DESKTOP.starts_with("[Desktop Entry]\n"));
     assert_eq!(entry("Type"), "Application");
@@ -264,7 +424,10 @@ fn default_app_icons_are_square_1024_pngs() {
         assert_eq!((width, height), (1024, 1024));
     }
     let sh = include_str!("../../../scripts/package.sh");
-    assert!(sh.contains("packaging/icon/app-icon-macos.png") && sh.contains("packaging/icon/app-icon-square.png"));
+    assert!(
+        sh.contains("packaging/icon/app-icon-macos.png")
+            && sh.contains("packaging/icon/app-icon-square.png")
+    );
     let ps1 = include_str!("../../../scripts/package.ps1");
     assert!(ps1.contains(r"packaging\icon\app-icon-square.png"));
 }

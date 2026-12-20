@@ -8,11 +8,11 @@ For desktop app / NSH specifics, also read `crates/moncontrol-app/AGENTS.md` and
 Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence.
 Supported now: **MSI MPG 322UR QD-OLED X24** (USB `1462:3FA4`, HID interface 0).
 Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `models::mpg271qr_qd_oled_x50`, #66)
-and **MSI MPG 341CQR QD-OLED X36** (GI model 137, USB ID unreported, so all four GI IDs, interface 0;
-`models::mpg341cqr_qd_oled_x36`, #67).
+and **MSI MPG 341CQR QD-OLED X36** (GI model 137, USB ID unreported, so MSI's two GI IDs
+`1462:3FA3` and `1462:3FA4`, interface 0; `models::mpg341cqr_qd_oled_x36`, #67).
 A model whose `ModelInfo::writable` is false is only read: every planner refuses (`ReadOnlyModel`), no profile
 is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`).
-`ModelInfo::usb_ids` lists candidates only (GI uses four IDs for all its models). `Monitor::open` reads the
+`ModelInfo::usb_ids` lists candidates only. `Monitor::open` reads the
 device-reported GI model index (`5800140\r`) and refuses (`UnknownModel`) one not registered for that USB ID.
 The monitor exposes one 256-byte combined Feature report (`0x11`) that Gaming Intelligence rewrites
 whole on almost every setting change. We reproduce that byte for byte and enforce safety checks

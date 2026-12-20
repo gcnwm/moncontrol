@@ -3,7 +3,7 @@
 
 use moncontrol_protocol::catalog::{Evidence, Risk};
 use moncontrol_protocol::error::CodecError;
-use moncontrol_protocol::model::{ModelId, UsbId, by_gi_index, by_usb};
+use moncontrol_protocol::model::{MODELS, ModelId, UsbId, by_gi_index, by_usb};
 use moncontrol_protocol::models::mpg322ur_x24::settings::{SETTINGS, TARGETS, wire_span};
 use moncontrol_protocol::models::mpg322ur_x24::{Mode, Payload, Profile};
 use moncontrol_protocol::models::mpg341cqr_qd_oled_x36::{codec, load_state};
@@ -397,16 +397,6 @@ fn registry_identifies_the_mpg341cqr_by_its_reported_index_only() {
         info.usb_ids,
         [
             UsbId {
-                vid: 0x0416,
-                pid: 0x5020,
-                interface: 0
-            },
-            UsbId {
-                vid: 0x1038,
-                pid: 0x1126,
-                interface: 0
-            },
-            UsbId {
                 vid: 0x1462,
                 pid: 0x3FA3,
                 interface: 0
@@ -416,10 +406,8 @@ fn registry_identifies_the_mpg341cqr_by_its_reported_index_only() {
     );
     assert!(!info.writable && !info.panel_protect);
     assert_eq!(by_gi_index(137).map(|m| m.id), Some(id));
-    for usb in &info.usb_ids[..3] {
-        assert_eq!(by_usb(usb.vid, usb.pid, 0).map(|m| m.id), Some(id));
-        assert!(by_usb(usb.vid, usb.pid, 1).is_none());
-    }
+    assert_eq!(by_usb(0x1462, 0x3FA3, 0).map(|m| m.id), Some(id));
+    assert!(by_usb(0x1462, 0x3FA3, 1).is_none());
     assert_eq!(
         by_usb(0x1462, 0x3FA4, 0).map(|m| m.id),
         Some(ModelId::Mpg322urQdOledX24)
@@ -434,6 +422,18 @@ fn registry_identifies_the_mpg341cqr_by_its_reported_index_only() {
         Err(ReminderReplyError::UnsupportedModel { model: id })
     );
     assert!(!id.is_reminder_ack(b"5600+\r"));
+}
+
+#[test]
+fn non_msi_gi_usb_ids_are_not_candidates_for_any_model() {
+    for (vid, pid) in [(0x0416, 0x5020), (0x1038, 0x1126)] {
+        for interface in [0, 1] {
+            assert!(by_usb(vid, pid, interface).is_none());
+            for model in MODELS {
+                assert!(!model.matches_usb(vid, pid, interface), "{}", model.name);
+            }
+        }
+    }
 }
 
 #[test]
