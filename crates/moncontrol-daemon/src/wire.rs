@@ -12,9 +12,9 @@ use moncontrol_protocol::profiles::ModeProfile;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Current local IPC wire protocol version. v7 adds the read-only MPG 271QR QD-OLED X50 model key and
-/// the `read_only_model` refusal.
-pub const PROTOCOL_VERSION: u32 = 7;
+/// Current local IPC wire protocol version. v7 added the read-only MPG 271QR QD-OLED X50 model key
+/// and the `read_only_model` refusal; v8 adds the read-only MPG 341CQR QD-OLED X36 model key.
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -653,7 +653,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 7);
+        assert_eq!(decoded.protocol_version, 8);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {
@@ -817,6 +817,9 @@ mod tests {
             },
             Refusal::ReadOnlyModel {
                 model: ModelId::Mpg271qrQdOledX50,
+            },
+            Refusal::ReadOnlyModel {
+                model: ModelId::Mpg341cqrQdOledX36,
             },
         ];
 

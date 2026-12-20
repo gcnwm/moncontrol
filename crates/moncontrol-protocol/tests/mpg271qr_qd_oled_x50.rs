@@ -4,7 +4,7 @@
 //! Needs no research data: fixtures are built from the documented layout.
 
 use moncontrol_protocol::error::CodecError;
-use moncontrol_protocol::model::{by_gi_index, by_usb, ModelId};
+use moncontrol_protocol::model::{by_gi_index, by_usb, ModelId, UsbId};
 use moncontrol_protocol::models::mpg271qr_qd_oled_x50::codec;
 use moncontrol_protocol::models::mpg322ur_x24::settings::{wire_span, SETTINGS, TARGETS};
 use moncontrol_protocol::models::mpg322ur_x24::{self as mpg322ur, Mode, ModeList, Profile};
@@ -287,7 +287,7 @@ fn catalog_is_the_mpg322ur_catalog_on_fields_the_mpg271qr_reads_and_all_blocked(
 fn registry_identifies_the_mpg271qr_by_its_reported_index_only() {
     let info = MPG271QR_QD_OLED_X50.info();
     assert_eq!((info.key, info.gi_model_index), ("mpg271qr_qd_oled_x50", 135));
-    assert_eq!((info.usb_vid, info.usb_pid, info.hid_interface), (0x1462, 0x3FA4, 0));
+    assert_eq!(info.usb_ids, [UsbId { vid: 0x1462, pid: 0x3FA4, interface: 0 }]);
     assert!(!info.writable && !info.panel_protect);
     assert_eq!(by_gi_index(135).map(|m| m.id), Some(MPG271QR_QD_OLED_X50));
     // Same USB identity as the MPG 322UR QD-OLED X24: the USB ID alone still yields the MPG 322UR

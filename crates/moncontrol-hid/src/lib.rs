@@ -1,8 +1,8 @@
-//! HID transport for supported MSI monitors (vendor 0x1462).
+//! HID transport for supported MSI monitors (the USB IDs in the model registry).
 //!
 //! Devices are discovered through the protocol crate's model registry
 //! ([`moncontrol_protocol::model::by_usb`]). Two exchanges are used, both the Gaming
-//! Intelligence channels verified on the MPG322UR X24:
+//! Intelligence channels verified on the MPG 322UR QD-OLED X24:
 //! * Feature report 0x11, 257 bytes: combined values/status reads and the combined write.
 //! * Output/Input report 0x01, 64 bytes: standard single commands (model read, HDR read,
 //!   Panel Protect manual trigger, Panel Protect reminder poll and reply).
@@ -19,11 +19,13 @@
 use moncontrol_protocol::model::{self, ModelId};
 // The combined-report framing (queries, headers, length, report ID) is shared by every
 // registered model; report validation is per model (`ModelId::check_*`).
+use moncontrol_protocol::Plan;
 use moncontrol_protocol::models::mpg322ur_x24::codec::{
     PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
 };
-use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
-use moncontrol_protocol::Plan;
+use moncontrol_protocol::reminder::{
+    ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError,
+};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -54,8 +56,13 @@ pub enum HidError {
     NotFound,
     Hid(hidapi::HidError),
     /// No matching response within the deadline.
-    Timeout { what: &'static str },
-    BadResponse { what: &'static str, raw: Vec<u8> },
+    Timeout {
+        what: &'static str,
+    },
+    BadResponse {
+        what: &'static str,
+        raw: Vec<u8>,
+    },
     /// Another process (normally Gaming Intelligence or another MonControl instance) holds the device lock.
     Busy,
     /// A plan computed for one model was handed to a monitor of another model.
@@ -64,7 +71,9 @@ pub enum HidError {
     Unsupported,
     /// The monitor reports a Gaming Intelligence model index that is not registered for its
     /// USB identity, so it is not opened (no reads, no writes).
-    UnknownModel { index: u8 },
+    UnknownModel {
+        index: u8,
+    },
     /// The write was sent, but post-write read-back verification failed.
     PostWriteRead(Box<HidError>),
     /// The requested Panel Protect reminder reply is not valid for this model or event.
@@ -78,16 +87,30 @@ impl std::fmt::Display for HidError {
             HidError::Hid(e) => write!(f, "HID error: {e}"),
             HidError::Timeout { what } => write!(f, "timed out waiting for {what}"),
             HidError::BadResponse { what, raw } => {
-                write!(f, "unexpected {what} response: {:02X?}", &raw[..raw.len().min(16)])
+                write!(
+                    f,
+                    "unexpected {what} response: {:02X?}",
+                    &raw[..raw.len().min(16)]
+                )
             }
-            HidError::Busy => write!(f, "device is in use by another program (close MSI Gaming Intelligence)"),
+            HidError::Busy => write!(
+                f,
+                "device is in use by another program (close MSI Gaming Intelligence)"
+            ),
             HidError::ModelMismatch => write!(f, "plan was made for another monitor model"),
             HidError::Unsupported => write!(f, "this monitor model does not support the operation"),
             HidError::UnknownModel { index } => {
-                write!(f, "the connected MSI monitor reports model index {index}, which MonControl does not support yet")
+                write!(
+                    f,
+                    "the connected MSI monitor reports model index {index}, which MonControl does not support yet"
+                )
             }
-            HidError::PostWriteRead(e) => write!(f, "write was sent, but post-write read-back failed: {e}"),
-            HidError::InvalidReminderReply(e) => write!(f, "invalid panel protect reminder reply: {e}"),
+            HidError::PostWriteRead(e) => {
+                write!(f, "write was sent, but post-write read-back failed: {e}")
+            }
+            HidError::InvalidReminderReply(e) => {
+                write!(f, "invalid panel protect reminder reply: {e}")
+            }
         }
     }
 }
@@ -207,7 +230,11 @@ pub(crate) fn parse_model_response(raw: &[u8]) -> Result<u8, HidError> {
     };
     let rest = body.strip_prefix(MODEL_ANSWER_PREFIX).ok_or_else(bad)?;
     match rest {
-        [b'0', b'0', value @ 0x30..=0xFF, b'\r', trailing @ ..] if trailing.iter().all(|&b| b == 0) => Ok(value - 0x30),
+        [b'0', b'0', value @ 0x30..=0xFF, b'\r', trailing @ ..]
+            if trailing.iter().all(|&b| b == 0) =>
+        {
+            Ok(value - 0x30)
+        }
         _ => Err(bad()),
     }
 }
@@ -215,7 +242,7 @@ pub(crate) fn parse_model_response(raw: &[u8]) -> Result<u8, HidError> {
 /// The registered model a device with this USB identity is, given the model index it reports.
 fn model_for(vid: u16, pid: u16, interface: i32, index: u8) -> Result<ModelId, HidError> {
     model::by_gi_index(i64::from(index))
-        .filter(|m| m.usb_vid == vid && m.usb_pid == pid && m.hid_interface == interface)
+        .filter(|m| m.matches_usb(vid, pid, interface))
         .map(|m| m.id)
         .ok_or(HidError::UnknownModel { index })
 }
@@ -224,7 +251,11 @@ const POST_WRITE_SETTLE: Duration = Duration::from_millis(500);
 /// Waits before each post-write read retry. With the settle and each failed read's 2 s timeout
 /// the last read starts about 13 s after the write (the blank lasts 6-10 s), and the whole apply
 /// stays under the IPC client's 20 s reply timeout.
-const POST_WRITE_RETRIES: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+const POST_WRITE_RETRIES: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 
 /// Core apply-and-verify state machine shared by [`Monitor::apply_locked`] and unit tests.
 ///
@@ -267,7 +298,10 @@ where
     wait_settle(POST_WRITE_SETTLE);
     let mut read = read_stable();
     for &wait in POST_WRITE_RETRIES {
-        if !matches!(read, Err(HidError::Timeout { .. } | HidError::BadResponse { .. })) {
+        if !matches!(
+            read,
+            Err(HidError::Timeout { .. } | HidError::BadResponse { .. })
+        ) {
             break;
         }
         wait_settle(wait);
@@ -307,7 +341,10 @@ where
         if raw.is_empty() {
             continue;
         }
-        if !matches!(model.decode_reminder(&raw), None | Some(ReminderPoll::Malformed)) {
+        if !matches!(
+            model.decode_reminder(&raw),
+            None | Some(ReminderPoll::Malformed)
+        ) {
             return Ok(raw);
         }
         last_non_empty = Some(raw);
@@ -478,10 +515,12 @@ impl Monitor {
             Duration::from_secs(2),
             "values report",
         )?;
-        self.model.check_values_report(&p).map_err(|_| HidError::BadResponse {
-            what: "values",
-            raw: p.to_vec(),
-        })?;
+        self.model
+            .check_values_report(&p)
+            .map_err(|_| HidError::BadResponse {
+                what: "values",
+                raw: p.to_vec(),
+            })?;
         Ok(p)
     }
 
@@ -492,10 +531,12 @@ impl Monitor {
             Duration::from_secs(2),
             "status report",
         )?;
-        self.model.check_status_report(&p).map_err(|_| HidError::BadResponse {
-            what: "status",
-            raw: p.to_vec(),
-        })?;
+        self.model
+            .check_status_report(&p)
+            .map_err(|_| HidError::BadResponse {
+                what: "status",
+                raw: p.to_vec(),
+            })?;
         Ok(p)
     }
 
@@ -548,7 +589,9 @@ impl Monitor {
                 return parse_model_response(&raw);
             }
         }
-        Err(HidError::Timeout { what: "model index" })
+        Err(HidError::Timeout {
+            what: "model index",
+        })
     }
 
     fn read_hdr_locked(&self) -> Result<bool, HidError> {
@@ -928,18 +971,14 @@ mod lock {
         fn is_valid_owned_dir(path: &Path, uid: u32) -> bool {
             path.is_absolute()
                 && std::fs::symlink_metadata(path).is_ok_and(|meta| {
-                    !meta.file_type().is_symlink()
-                        && meta.file_type().is_dir()
-                        && meta.uid() == uid
+                    !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid
                 })
         }
 
         fn is_absent_or_valid_owned_dir(path: &Path, uid: u32) -> bool {
             match std::fs::symlink_metadata(path) {
                 Ok(meta) => {
-                    !meta.file_type().is_symlink()
-                        && meta.file_type().is_dir()
-                        && meta.uid() == uid
+                    !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid
                 }
                 Err(e) if e.kind() == io::ErrorKind::NotFound => true,
                 Err(_) => false,
@@ -947,11 +986,7 @@ mod lock {
         }
 
         fn fits_unix_socket_limit(runtime_dir: &Path) -> bool {
-            runtime_dir
-                .join("daemon.sock")
-                .as_os_str()
-                .as_bytes()
-                .len()
+            runtime_dir.join("daemon.sock").as_os_str().as_bytes().len()
                 < MAX_UNIX_SOCKET_PATH_BYTES
         }
 
@@ -1306,7 +1341,7 @@ mod lock {
     }
 
     #[cfg(unix)]
-    pub use unix_impl::{default_runtime_dir, resolve_runtime_dir, Guard, NamedLock};
+    pub use unix_impl::{Guard, NamedLock, default_runtime_dir, resolve_runtime_dir};
     #[cfg(all(unix, test))]
     pub(crate) use unix_impl::{home_dir_from_passwd, resolve_lock_path};
 
@@ -1329,10 +1364,15 @@ mod lock {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_plan_with, model_for, parse_hdr_response, parse_model_response, poll_reminder_with, HidError, Report, WriteAck};
+    use super::{
+        HidError, Report, WriteAck, apply_plan_with, model_for, parse_hdr_response,
+        parse_model_response, poll_reminder_with,
+    };
     use moncontrol_protocol::models::mpg322ur_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
     use moncontrol_protocol::plan::ByteChange;
-    use moncontrol_protocol::{ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
+    use moncontrol_protocol::{
+        ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError,
+    };
     use std::collections::VecDeque;
     use std::time::Duration;
 
@@ -1351,7 +1391,11 @@ mod tests {
             model: ModelId::Mpg322urQdOledX24,
             id: "brightness",
             value: (to_byte - 0x30) as i32,
-            change: moncontrol_protocol::plan::Change::Setting { id: "brightness", from: 0, to: (to_byte - 0x30) as i32 },
+            change: moncontrol_protocol::plan::Change::Setting {
+                id: "brightness",
+                from: 0,
+                to: (to_byte - 0x30) as i32,
+            },
             payload: payload.to_vec(),
             expected_values: expected_values.to_vec(),
             verify_mirrored: Vec::new(),
@@ -1513,7 +1557,11 @@ mod tests {
                 sends += 1;
                 Ok(WriteAck::TimedOut)
             },
-            || Err(HidError::Timeout { what: "a stable snapshot" }),
+            || {
+                Err(HidError::Timeout {
+                    what: "a stable snapshot",
+                })
+            },
             |_| {},
         )
         .expect_err("failed read-back after ACK timeout must return PostWriteRead");
@@ -1534,7 +1582,9 @@ mod tests {
             || {
                 reads += 1;
                 if reads < 4 {
-                    Err(HidError::Timeout { what: "values report" })
+                    Err(HidError::Timeout {
+                        what: "values report",
+                    })
                 } else {
                     Ok((make_valid_report(0x30 + 69), status))
                 }
@@ -1544,7 +1594,15 @@ mod tests {
         .expect("a read-back that recovers within the retries verifies");
         assert!(ok.mismatched.is_empty());
         assert_eq!((sends, reads), (1, 4));
-        assert_eq!(waits, [Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]);
+        assert_eq!(
+            waits,
+            [
+                Duration::from_millis(500),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                Duration::from_secs(4)
+            ]
+        );
 
         // 3c. A monitor that never answers again uses every retry, then reports PostWriteRead.
         let mut reads = 0usize;
@@ -1555,7 +1613,9 @@ mod tests {
             |_| Ok(WriteAck::Acked),
             || {
                 reads += 1;
-                Err(HidError::Timeout { what: "values report" })
+                Err(HidError::Timeout {
+                    what: "values report",
+                })
             },
             |d| waits.push(d),
         )
@@ -1630,7 +1690,10 @@ mod tests {
             Ok(bad_only.pop_front().unwrap_or_default())
         })
         .expect("returns last non-empty malformed frame at deadline");
-        assert_eq!(model.decode_reminder(&raw_bad), Some(ReminderPoll::Malformed));
+        assert_eq!(
+            model.decode_reminder(&raw_bad),
+            Some(ReminderPoll::Malformed)
+        );
 
         // Double-ID ACK is strictly rejected by single-normalization model check.
         assert!(!model.is_reminder_ack(&pad64(b"\x01\x015600+\r")));
@@ -1639,10 +1702,10 @@ mod tests {
 
     #[cfg(unix)]
     mod unix_lock_tests {
-        use super::super::lock::NamedLock;
         use super::super::HidError;
+        use super::super::lock::NamedLock;
         use std::fs::{OpenOptions, TryLockError};
-        use std::os::unix::fs::{symlink, MetadataExt};
+        use std::os::unix::fs::{MetadataExt, symlink};
         use std::path::PathBuf;
         use std::sync::atomic::{AtomicU64, Ordering};
         use std::sync::mpsc;
@@ -1799,7 +1862,9 @@ mod tests {
 
         #[test]
         fn unix_lock_path_resolution_prefers_xdg_then_home_cache_then_short_home_ignoring_tmpdir() {
-            use super::super::lock::{home_dir_from_passwd, resolve_lock_path, resolve_runtime_dir};
+            use super::super::lock::{
+                home_dir_from_passwd, resolve_lock_path, resolve_runtime_dir,
+            };
             let base = PathBuf::from(format!("/tmp/mc-hid-res-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&base);
             let xdg = base.join("xdg");
@@ -1942,7 +2007,9 @@ mod tests {
 
     /// The X24's live reply to `5800140\r` (research/data/read-probes-all.csv), padded to 64 bytes.
     fn x24_model_reply() -> Vec<u8> {
-        let mut raw = vec![0x01, b'5', b'b', b'0', b'0', b'1', b'4', b'0', b'0', b'0', 0xBE, b'\r'];
+        let mut raw = vec![
+            0x01, b'5', b'b', b'0', b'0', b'1', b'4', b'0', b'0', b'0', 0xBE, b'\r',
+        ];
         raw.resize(64, 0);
         raw
     }
@@ -1959,7 +2026,10 @@ mod tests {
         let bad = |mutate: &dyn Fn(&mut Vec<u8>)| {
             let mut raw = x24_model_reply();
             mutate(&mut raw);
-            matches!(parse_model_response(&raw), Err(HidError::BadResponse { what: "model", .. }))
+            matches!(
+                parse_model_response(&raw),
+                Err(HidError::BadResponse { what: "model", .. })
+            )
         };
         assert!(bad(&|r| r[7] = b'1'), "non-zero high digit");
         assert!(bad(&|r| r[2] = b'8'), "query echo, not an answer");
@@ -1973,14 +2043,49 @@ mod tests {
 
     #[test]
     fn model_index_must_match_a_registered_model_with_the_same_usb_identity() {
-        assert_eq!(model_for(0x1462, 0x3FA4, 0, 142).unwrap(), ModelId::Mpg322urQdOledX24);
+        assert_eq!(
+            model_for(0x1462, 0x3FA4, 0, 142).unwrap(),
+            ModelId::Mpg322urQdOledX24
+        );
         // The read-only MPG 271QR QD-OLED X50 shares the MPG 322UR QD-OLED X24's USB identity; its index selects it.
-        assert_eq!(model_for(0x1462, 0x3FA4, 0, 135).unwrap(), ModelId::Mpg271qrQdOledX50);
-        // An unregistered GI model on that USB identity is refused, not treated as the MPG 322UR QD-OLED X24.
-        assert!(matches!(model_for(0x1462, 0x3FA4, 0, 137), Err(HidError::UnknownModel { index: 137 })));
-        assert!(matches!(model_for(0x1462, 0x3FA4, 0, 0), Err(HidError::UnknownModel { index: 0 })));
-        // The X24's index on another USB identity or interface is refused too.
-        assert!(matches!(model_for(0x1462, 0x3FA3, 0, 142), Err(HidError::UnknownModel { .. })));
-        assert!(matches!(model_for(0x1462, 0x3FA4, 1, 142), Err(HidError::UnknownModel { .. })));
+        assert_eq!(
+            model_for(0x1462, 0x3FA4, 0, 135).unwrap(),
+            ModelId::Mpg271qrQdOledX50
+        );
+        for pid in [0x3FA3, 0x3FA4] {
+            assert_eq!(
+                model_for(0x1462, pid, 0, 137).unwrap(),
+                ModelId::Mpg341cqrQdOledX36
+            );
+            assert!(matches!(
+                model_for(0x1462, pid, 1, 137),
+                Err(HidError::UnknownModel { index: 137 })
+            ));
+            assert!(matches!(
+                model_for(0x1462, pid, 0, 0),
+                Err(HidError::UnknownModel { index: 0 })
+            ));
+        }
+        for (vid, pid) in [(0x0416, 0x5020), (0x1038, 0x1126)] {
+            assert!(matches!(
+                model_for(vid, pid, 1, 137),
+                Err(HidError::UnknownModel { index: 137 })
+            ));
+            for index in [137, 142, 135, 0] {
+                assert!(
+                    matches!(model_for(vid, pid, 0, index), Err(HidError::UnknownModel { index: got }) if got == index)
+                );
+            }
+        }
+        for (pid, interface) in [(0x3FA3, 0), (0x3FA4, 1)] {
+            assert!(matches!(
+                model_for(0x1462, pid, interface, 142),
+                Err(HidError::UnknownModel { index: 142 })
+            ));
+            assert!(matches!(
+                model_for(0x1462, pid, interface, 135),
+                Err(HidError::UnknownModel { index: 135 })
+            ));
+        }
     }
 }

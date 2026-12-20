@@ -70,7 +70,7 @@ pub fn import_gi_export(json: &str) -> Result<Vec<ImportedProfile>, ImportError>
     match info.id {
         ModelId::Mpg322urQdOledX24 => crate::models::mpg322ur_x24::profiles::import(items),
         // Profiles only feed mode switches, which a read-only model refuses.
-        ModelId::Mpg271qrQdOledX50 => Err(ImportError::UnknownModel(idx)),
+        ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 => Err(ImportError::UnknownModel(idx)),
     }
 }
 

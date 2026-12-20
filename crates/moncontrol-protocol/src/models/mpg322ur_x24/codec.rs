@@ -84,7 +84,7 @@ pub(crate) fn apply_status(p: &mut Profile, c: Cmd, b: u8) {
 }
 
 /// `CheckDataStatusForSync`: only enabled fields take the device value.
-fn sync(p: &mut Profile, c: Cmd, v: i32) {
+pub(crate) fn sync(p: &mut Profile, c: Cmd, v: i32) {
     if p.enabled(c) {
         p.set_value(c, v);
     }

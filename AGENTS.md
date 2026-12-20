@@ -6,11 +6,13 @@ For desktop app / NSH specifics, also read `crates/moncontrol-app/AGENTS.md` and
 ## What this is
 
 Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence.
-Supported now: **MSI MPG322UR X24** (MPG 322UR QD-OLED X24; USB `1462:3FA4`, HID interface 0).
-Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `models::mpg271qr_qd_oled_x50`, #66). A model
-whose `ModelInfo::writable` is false is only read: every planner refuses (`ReadOnlyModel`), no profile
+Supported now: **MSI MPG 322UR QD-OLED X24** (USB `1462:3FA4`, HID interface 0).
+Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `models::mpg271qr_qd_oled_x50`, #66)
+and **MSI MPG 341CQR QD-OLED X36** (GI model 137, USB ID unreported, so MSI's two GI IDs
+`1462:3FA3` and `1462:3FA4`, interface 0; `models::mpg341cqr_qd_oled_x36`, #67).
+A model whose `ModelInfo::writable` is false is only read: every planner refuses (`ReadOnlyModel`), no profile
 is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`).
-A USB ID does not identify the model (GI uses four IDs for all its models): `Monitor::open` reads the
+`ModelInfo::usb_ids` lists candidates only. `Monitor::open` reads the
 device-reported GI model index (`5800140\r`) and refuses (`UnknownModel`) one not registered for that USB ID.
 The monitor exposes one 256-byte combined Feature report (`0x11`) that Gaming Intelligence rewrites
 whole on almost every setting change. We reproduce that byte for byte and enforce safety checks
@@ -163,8 +165,9 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
-- **App ownership / IPC v7** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
-  v7 adds the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal):
+- **App ownership / IPC v8** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
+  v7 added the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal;
+  v8 adds the read-only MPG 341CQR QD-OLED X36 model key):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.
@@ -172,7 +175,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   single-instance forwarding, keeping them separate from the installed app.
 
 - **Windows**: stock HidUsb driver; `moncontrol-hid` acquires the vendor `USB_HID` named mutex. Close Gaming Intelligence anyway (it polls in the background).
-- **Linux**: needs a udev rule for hidraw (`SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1462", ATTRS{idProduct}=="3fa4", TAG+="uaccess"`). Linux and macOS serialize HID access with a process mutex and an owner-private per-user lock file.
+- **Linux**: needs one hidraw udev rule per registered USB ID (see `packaging/linux/70-moncontrol.rules`). Linux and macOS serialize HID access with a process mutex and an owner-private per-user lock file.
 - **macOS**: works over USB-C; `hidapi` lists the interface once per HID usage and `list()` dedupes by path. OS display name is `MPG 322U X24`.
 
 ## Conventions
