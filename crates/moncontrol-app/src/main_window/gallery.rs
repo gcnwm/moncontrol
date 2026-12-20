@@ -52,7 +52,7 @@ fn editable_slider(name: &'static str, disabled: bool) -> impl IntoElement {
         .items_center()
         .gap(px(ui::tokens::S2))
         .w(px(ui::tokens::SLIDER_W))
-        .child(ui::value_slider(committed, draft, 0, 100, label(name), disabled, move |v| {
+        .child(ui::value_slider(committed, draft, 0, 100, label(name), disabled, || {}, move |v| {
             value.set(v);
             draft.set(None);
         }))
@@ -265,7 +265,7 @@ pub fn page() -> impl IntoElement {
                     false,
                     move |v| pick.set(v),
                 ))
-                .child(view().w(px(240.0)).child(ui::value_slider(level, draft, 0, 100, label("Brightness"), false, |_| {})))
+                .child(view().w(px(240.0)).child(ui::value_slider(level, draft, 0, 100, label("Brightness"), false, || {}, |_| {})))
                 .child(editable_slider("Brightness", false))
                 .child(editable_slider("Brightness (disabled)", true)),
         ))

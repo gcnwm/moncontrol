@@ -256,7 +256,7 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
 - Tray panel Tab order: Clean → Open app → Quit → Mode → each control. Escape closes the panel.
   On macOS the panel takes the keyboard without activating the app (a non-activating panel),
   so an open main window stays behind the app the user is in; Open app activates it.
-- Slider: arrows ±1, PageUp / PageDown ±10. A held key previews each step and commits once on release or focus loss.
+- Slider: arrows ±1, PageUp / PageDown ±10. A held key previews each step and commits once on release or focus loss; a drag or held key keeps the monitor and mode of its first preview, and a commit after either changed is dropped with a toast.
 - Crosshair position preview: one Adjustable focus stop. Arrows move ±1 pixel;
   Shift+Arrow moves ±100, PageUp / PageDown moves Y −100 / +100. Screen coordinates use a
   top-left origin (Y increases down). Escape cancels a drag without writing. X/Y precision

@@ -159,6 +159,8 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
 fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
     let s = store();
     let draft = signal(None::<i32>);
+    // The aim of the drag or held key under way, from its first preview to its commit.
+    let started = stored(None::<Option<(DeviceTarget, Option<&'static str>)>>);
     let committed = computed(move || s.shown_value(id).unwrap_or(min));
     // A device value arriving (after a write or a refresh) ends the draft: on a failed write
     // the thumb moves back to the device value.
@@ -205,8 +207,20 @@ fn slider_control(id: &'static str, min: i32, max: i32) -> AnyElement {
             max,
             move || SharedString::from(label(id)),
             Prop::bind(disabled(id)),
+            // A drag or a held key previews before it commits: pin its aim at the first preview,
+            // as a typed value does, so a mode change meanwhile never retargets the commit.
+            move || {
+                if started.with(|a| a.is_none()) {
+                    started.replace(Some(edit_aim(id)));
+                }
+            },
             move |v| {
-                s.set_setting(id, v);
+                let opened = started.replace(None).unwrap_or_else(|| edit_aim(id));
+                if edit_aim(id) != opened {
+                    ui::toast(ui::Tone::Info, t(Key::WriteTargetChanged));
+                } else {
+                    s.set_setting(id, v);
+                }
                 // An accepted request shows through `shown_value`; a dropped one leaves no draft.
                 draft.set(None);
             },

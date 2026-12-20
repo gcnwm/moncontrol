@@ -1,5 +1,5 @@
-//! `Slider`: dragging and key repeats update the local display (`on_change`); releasing
-//! commits once (`on_change_end`). Arrows step by 1, PageUp / PageDown by 10. A failed write moves
+//! `Slider`: dragging and key repeats update the local display (`on_change`, each preview also
+//! calls `on_preview`); releasing commits once (`on_change_end`). Arrows step by 1, PageUp / PageDown by 10. A failed write moves
 //! the thumb back to the device value, `BASE` ease-in-out.
 
 use super::motion::{self, BASE};
@@ -21,6 +21,7 @@ fn single(v: &SliderValue) -> f64 {
 }
 
 /// `value` is the committed (device) value; `draft` follows the drag and is what the row shows.
+#[allow(clippy::too_many_arguments)]
 pub fn value_slider(
     value: Memo<i32>,
     draft: Signal<Option<i32>>,
@@ -28,6 +29,7 @@ pub fn value_slider(
     max: i32,
     label: impl Fn() -> SharedString + 'static,
     disabled: impl Into<Prop<bool>>,
+    on_preview: impl Fn() + 'static,
     on_commit: impl Fn(i32) + 'static,
 ) -> nsh_base::SliderElement {
     slider()
@@ -37,7 +39,10 @@ pub fn value_slider(
         .value(move || Some(SliderValue::Single(f64::from(draft.get().unwrap_or_else(|| value.get())))))
         .disabled(disabled.into())
         .accessibility_label(Prop::bind(move || Some(label())))
-        .on_change(move |v: &SliderValue| draft.set(Some(single(v).round() as i32)))
+        .on_change(move |v: &SliderValue| {
+            on_preview();
+            draft.set(Some(single(v).round() as i32));
+        })
         .on_change_end(move |v: &SliderValue| {
             let v = single(v).round() as i32;
             draft.set(Some(v));

@@ -5142,6 +5142,41 @@ fn value_entry_drops_a_draft_when_the_mode_changes() -> Result<(), String> {
     Ok(())
 }
 
+/// A slider commits when the drag (or held key) ends, so its aim is pinned at the first preview:
+/// a picture mode changed meanwhile drops the commit instead of writing the new mode.
+#[test]
+fn slider_drops_a_drag_when_the_mode_changes_before_release() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.wait_for(BRIGHTNESS_READOUT)?;
+    let thumb = "role:adjustable[Brightness]";
+    let left = nsh_core::Point { x: px(-40.0), y: px(0.0) };
+    let before = backend.write_count();
+
+    // Control: a drag in one mode writes once, on release.
+    panel.drag_and_hold(thumb, left, nsh_testing::DragOptions::default())?;
+    panel.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.write_count(), before, "a held drag only previews");
+    panel.drop_held()?;
+    panel.wait_until("the drag is written", Duration::from_secs(3), |_| backend.write_count() == before + 1)?;
+    panel.idle(Duration::from_millis(300))?;
+    let written = device_value(&backend, "brightness");
+    assert!(written < 70, "the drag lowered brightness: {written}");
+
+    // The monitor's menu switches mode while the next drag is held: its release sends nothing.
+    panel.drag_and_hold(thumb, left, nsh_testing::DragOptions::default())?;
+    backend.set_raw_value_byte(71, 0x35);
+    backend.set_raw_value_byte(72, 0x30 + 42);
+    refresh_device(&mut panel, &backend)?;
+    panel.drop_held()?;
+    panel.idle(Duration::from_millis(400))?;
+    assert_eq!(backend.write_count(), before + 1, "a drag begun in another mode is not sent");
+    assert_eq!(device_value(&backend, "brightness"), 42);
+    assert_eq!(backend.snapshot().values[71], 0x35);
+    assert!(panel.shows(TARGET_CHANGED), "{}", shot(&panel));
+    Ok(())
+}
+
 #[test]
 fn value_entry_untouched_text_never_overwrites_a_fresh_value() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
