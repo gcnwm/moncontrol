@@ -1836,7 +1836,7 @@ mod human_formatting_tests {
     #[test]
     fn settings_human_output_has_no_debug_tokens_and_includes_offset_notes() {
         let backend = FakeCliBackend::empty();
-        for model_key in ["mpg322ur_qd_oled_x24", "mpg271qr_qd_oled_x50"] {
+        for model_key in ["mpg322ur_qd_oled_x24", "mpg271qr_qd_oled_x50", "mpg341cqr_qd_oled_x36"] {
             let human = run(&backend, &["settings", "--model", model_key]);
             assert_eq!(human.code, 0);
             assert_eq!(human.stderr, "");

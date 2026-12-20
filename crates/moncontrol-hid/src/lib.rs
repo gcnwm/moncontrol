@@ -1,8 +1,8 @@
-//! HID transport for supported MSI monitors (vendor 0x1462).
+//! HID transport for supported MSI monitors (the USB IDs in the model registry).
 //!
 //! Devices are discovered through the protocol crate's model registry
 //! ([`moncontrol_protocol::model::by_usb`]). Two exchanges are used, both the Gaming
-//! Intelligence channels verified on the MPG322UR X24:
+//! Intelligence channels verified on the MPG 322UR QD-OLED X24:
 //! * Feature report 0x11, 257 bytes: combined values/status reads and the combined write.
 //! * Output/Input report 0x01, 64 bytes: standard single commands (model read, HDR read,
 //!   Panel Protect manual trigger, Panel Protect reminder poll and reply).
@@ -215,7 +215,7 @@ pub(crate) fn parse_model_response(raw: &[u8]) -> Result<u8, HidError> {
 /// The registered model a device with this USB identity is, given the model index it reports.
 fn model_for(vid: u16, pid: u16, interface: i32, index: u8) -> Result<ModelId, HidError> {
     model::by_gi_index(i64::from(index))
-        .filter(|m| m.usb_vid == vid && m.usb_pid == pid && m.hid_interface == interface)
+        .filter(|m| m.matches_usb(vid, pid, interface))
         .map(|m| m.id)
         .ok_or(HidError::UnknownModel { index })
 }
@@ -1976,11 +1976,15 @@ mod tests {
         assert_eq!(model_for(0x1462, 0x3FA4, 0, 142).unwrap(), ModelId::Mpg322urQdOledX24);
         // The read-only MPG 271QR QD-OLED X50 shares the MPG 322UR QD-OLED X24's USB identity; its index selects it.
         assert_eq!(model_for(0x1462, 0x3FA4, 0, 135).unwrap(), ModelId::Mpg271qrQdOledX50);
-        // An unregistered GI model on that USB identity is refused, not treated as the MPG 322UR QD-OLED X24.
-        assert!(matches!(model_for(0x1462, 0x3FA4, 0, 137), Err(HidError::UnknownModel { index: 137 })));
-        assert!(matches!(model_for(0x1462, 0x3FA4, 0, 0), Err(HidError::UnknownModel { index: 0 })));
-        // The X24's index on another USB identity or interface is refused too.
-        assert!(matches!(model_for(0x1462, 0x3FA3, 0, 142), Err(HidError::UnknownModel { .. })));
+        for (vid, pid) in [(0x0416, 0x5020), (0x1038, 0x1126), (0x1462, 0x3FA3), (0x1462, 0x3FA4)] {
+            assert_eq!(model_for(vid, pid, 0, 137).unwrap(), ModelId::Mpg341cqrQdOledX36);
+            assert!(matches!(model_for(vid, pid, 1, 137), Err(HidError::UnknownModel { index: 137 })));
+            assert!(matches!(model_for(vid, pid, 0, 0), Err(HidError::UnknownModel { index: 0 })));
+            if (vid, pid) != (0x1462, 0x3FA4) {
+                assert!(matches!(model_for(vid, pid, 0, 142), Err(HidError::UnknownModel { index: 142 })));
+                assert!(matches!(model_for(vid, pid, 0, 135), Err(HidError::UnknownModel { index: 135 })));
+            }
+        }
         assert!(matches!(model_for(0x1462, 0x3FA4, 1, 142), Err(HidError::UnknownModel { .. })));
     }
 }

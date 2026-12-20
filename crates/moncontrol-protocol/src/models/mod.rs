@@ -3,3 +3,4 @@
 
 pub mod mpg271qr_qd_oled_x50;
 pub mod mpg322ur_x24;
+pub mod mpg341cqr_qd_oled_x36;

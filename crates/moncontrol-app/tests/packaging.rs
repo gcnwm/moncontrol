@@ -38,20 +38,21 @@ fn windows_uninstaller_removes_only_its_own_login_item() {
 }
 
 #[test]
-fn udev_rules_cover_every_registered_model() {
-    for model in MODELS {
-        let vid = format!(r#"ATTRS{{idVendor}}=="{:04x}""#, model.usb_vid);
-        let pid = format!(r#"ATTRS{{idProduct}}=="{:04x}""#, model.usb_pid);
-        assert!(
-            UDEV_RULES.lines().filter(|line| !line.trim_start().starts_with('#')).any(|line| {
-                line.contains(r#"SUBSYSTEM=="hidraw""#)
-                    && line.contains(&vid)
-                    && line.contains(&pid)
-                    && line.contains(r#"TAG+="uaccess""#)
-            }),
-            "missing active uaccess hidraw rule for {}",
-            model.key
+fn udev_rules_cover_every_registered_usb_id() {
+    let pairs: std::collections::BTreeSet<_> = MODELS.iter()
+        .flat_map(|model| model.usb_ids)
+        .map(|id| (id.vid, id.pid))
+        .collect();
+    let active: Vec<_> = UDEV_RULES.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert_eq!(active.len(), pairs.len(), "one active rule per registered USB ID");
+    for (vid, pid) in pairs {
+        let rule = format!(
+            r#"SUBSYSTEM=="hidraw", ATTRS{{idVendor}}=="{vid:04x}", ATTRS{{idProduct}}=="{pid:04x}", TAG+="uaccess""#
         );
+        assert!(active.contains(&rule.as_str()), "missing active rule: {rule}");
     }
     assert!(!UDEV_RULES.contains("MODE="), "do not grant world-writable HID access");
 }
