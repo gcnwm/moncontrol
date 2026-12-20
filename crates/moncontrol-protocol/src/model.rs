@@ -6,7 +6,7 @@
 
 use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
-use crate::models::{mag271kpd7, mpg271qr_qd_oled_x50, mpg322ur_x24, mpg341cqr_qd_oled_x36};
+use crate::models::{mag271kpd7, mag322urd16, mpg271qr_qd_oled_x50, mpg322ur_x24, mpg341cqr_qd_oled_x36};
 use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
 use crate::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
@@ -19,6 +19,7 @@ pub enum ModelId {
     Mpg271qrQdOledX50,
     Mpg341cqrQdOledX36,
     Mag271kpd7,
+    Mag322urd16,
 }
 
 /// A USB HID identity: vendor/product ID and hidapi's `interface_number` (0 also for a single-interface device).
@@ -129,6 +130,17 @@ pub static MODELS: &[ModelInfo] = &[
         panel_protect: false,
         writable: false,
     },
+    // No owner-reported USB ID yet (#70). Require index 147 on one of MSI's two GI IDs.
+    ModelInfo {
+        id: ModelId::Mag322urd16,
+        key: "mag322urd16",
+        name: "MSI MAG322URD16",
+        short_name: "MAG322URD16",
+        gi_model_index: 147,
+        usb_ids: MSI_GI_USB_IDS,
+        panel_protect: false,
+        writable: false,
+    },
 ];
 
 /// The first registered model listing this USB ID. Several models can share one, so this is
@@ -177,6 +189,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::settings(),
             ModelId::Mpg341cqrQdOledX36 => mpg341cqr_qd_oled_x36::settings(),
             ModelId::Mag271kpd7 => mag271kpd7::settings(),
+            ModelId::Mag322urd16 => mag322urd16::settings(),
         }
     }
 
@@ -187,6 +200,7 @@ impl ModelId {
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36 => &mpg322ur_x24::Mode::KEYS,
             ModelId::Mag271kpd7 => &mag271kpd7::MODE_KEYS,
+            ModelId::Mag322urd16 => &mag322urd16::MODE_KEYS,
         }
     }
 
@@ -201,6 +215,9 @@ impl ModelId {
             ModelId::Mag271kpd7 => mpg322ur_x24::Mode::resolve_key(input)
                 .map(|m| m.key())
                 .filter(|k| mag271kpd7::MODE_KEYS.contains(k)),
+            ModelId::Mag322urd16 => mpg322ur_x24::Mode::resolve_key(input)
+                .map(|m| m.key())
+                .filter(|k| mag322urd16::MODE_KEYS.contains(k)),
         }
     }
 
@@ -210,7 +227,8 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mag271kpd7 => mpg322ur_x24::Mode::KEY_ALIASES,
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => mpg322ur_x24::Mode::KEY_ALIASES,
         }
     }
 
@@ -221,7 +239,8 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mag271kpd7 => mpg322ur_x24::settings::MODE_SCOPED,
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => mpg322ur_x24::settings::MODE_SCOPED,
         }
     }
 
@@ -230,7 +249,10 @@ impl ModelId {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::plan::PROTECTED_OFFSETS,
             // Nothing is written to a read-only model.
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => &[],
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => &[],
         }
     }
 
@@ -240,7 +262,8 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mag271kpd7 => {
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr())
             }
         }
@@ -252,7 +275,8 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mag271kpd7 => mpg322ur_x24::settings::disabled_in_hdr(id),
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => mpg322ur_x24::settings::disabled_in_hdr(id),
         }
     }
 
@@ -263,7 +287,8 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mag271kpd7 => mpg322ur_x24::settings::refused_in_hdr(id),
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => mpg322ur_x24::settings::refused_in_hdr(id),
         }
     }
 
@@ -274,7 +299,8 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mag271kpd7 => mpg322ur_x24::settings::parent_gates(id),
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => mpg322ur_x24::settings::parent_gates(id),
         }
     }
 
@@ -293,7 +319,10 @@ impl ModelId {
                     .ok_or_else(|| ImportError::BadField("mode".into()))?;
                 mpg322ur_x24::profiles::from_data(mode, &profile.data)?;
             }
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 return Err(ImportError::UnknownModel(self.info().gi_model_index));
             }
         }
@@ -308,6 +337,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_values_report(v),
             ModelId::Mpg341cqrQdOledX36 => mpg341cqr_qd_oled_x36::codec::check_values_report(v),
             ModelId::Mag271kpd7 => mag271kpd7::codec::check_values_report(v),
+            ModelId::Mag322urd16 => mag322urd16::codec::check_values_report(v),
         }
     }
 
@@ -319,6 +349,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_status_report(s),
             ModelId::Mpg341cqrQdOledX36 => mpg341cqr_qd_oled_x36::codec::check_status_report(s),
             ModelId::Mag271kpd7 => mag271kpd7::codec::check_status_report(s),
+            ModelId::Mag322urd16 => mag322urd16::codec::check_status_report(s),
         }
     }
 
@@ -330,7 +361,10 @@ impl ModelId {
         let p = mpg322ur_x24_report(payload)?;
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_values_report(p),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 Err(CodecError::Unsupported { what: "writing" })
             }
         }
@@ -341,9 +375,12 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24 => Ok(mpg322ur_x24::plan::hdr_from_status(
                 mpg322ur_x24_report(status)?,
             )),
-            // None of these status parsers reads 115; the MAG271KPD7 reads neither 26 nor
+            // None of these status parsers reads 115; neither MAG model reads 26 or
             // 115. No evidence links their status bytes to HDR.
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 mpg322ur_x24_report(status)?;
                 Ok(None)
             }
@@ -404,6 +441,19 @@ impl ModelId {
                     settings: mag271kpd7::snapshot(v, s)?,
                 })
             }
+            ModelId::Mag322urd16 => {
+                let (v, s) = (mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?);
+                let (p, modes) = mag322urd16::load_state(v, s)?;
+                Ok(Snapshot {
+                    mode: p.mode.key(),
+                    available_modes: modes
+                        .iter()
+                        .filter(|(_, on)| *on)
+                        .map(|(m, _)| m.key())
+                        .collect(),
+                    settings: mag322urd16::snapshot(v, s)?,
+                })
+            }
         }
     }
 
@@ -426,7 +476,10 @@ impl ModelId {
                 value,
                 confirm,
             ),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 Err(Refusal::ReadOnlyModel { model: self })
             }
         }
@@ -467,7 +520,10 @@ impl ModelId {
                     confirm,
                 )
             }
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 Err(Refusal::ReadOnlyModel { model: self })
             }
         }
@@ -622,7 +678,10 @@ impl ModelId {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::plan::verify(plan, after_values),
             // Nothing is ever applied to a read-only model, so nothing can verify.
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 (0..after_values.len()).collect()
             }
         }
@@ -641,9 +700,12 @@ impl ModelId {
                 mpg271qr_qd_oled_x50::recognized_mode(mpg322ur_x24_report(values).ok()?)
                     .map(|m| m.key())
             }
-            // 144 decodes byte 71 like 142, but its list has no Premium Color or Adobe RGB.
+            // 144 and 147 decode byte 71 like 142, but their list has no Premium Color or Adobe RGB.
             ModelId::Mag271kpd7 => {
                 mag271kpd7::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
+            }
+            ModelId::Mag322urd16 => {
+                mag322urd16::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
             }
         }
     }
@@ -654,7 +716,10 @@ impl ModelId {
     pub fn profile_value_pointer(self, id: &str) -> Option<String> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::profiles::value_pointer(id),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => None,
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => None,
         }
     }
 
@@ -663,7 +728,10 @@ impl ModelId {
     pub fn profile_field_pointer(self, id: &str) -> Option<String> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::profiles::field_pointer(id),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => None,
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => None,
         }
     }
 
@@ -682,7 +750,10 @@ impl ModelId {
                 })
             }
             // A stored profile only feeds a mode switch, which a read-only model refuses.
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 Err(CodecError::Unsupported {
                     what: "profile capture",
                 })
@@ -694,7 +765,10 @@ impl ModelId {
     pub fn reminder_poll_command(self) -> Option<&'static [u8]> {
         match self {
             ModelId::Mpg322urQdOledX24 => Some(mpg322ur_x24::reminder::POLL_CMD),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => None,
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => None,
         }
     }
 
@@ -702,7 +776,10 @@ impl ModelId {
     pub fn decode_reminder(self, raw: &[u8]) -> Option<ReminderPoll> {
         match self {
             ModelId::Mpg322urQdOledX24 => Some(mpg322ur_x24::reminder::decode(raw)),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => None,
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => None,
         }
     }
 
@@ -714,7 +791,10 @@ impl ModelId {
     ) -> Result<&'static [u8], ReminderReplyError> {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::reminder::encode_reply(event, reply),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => {
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => {
                 Err(ReminderReplyError::UnsupportedModel { model: self })
             }
         }
@@ -724,7 +804,10 @@ impl ModelId {
     pub fn is_reminder_ack(self, raw: &[u8]) -> bool {
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::reminder::is_ack(raw),
-            ModelId::Mpg271qrQdOledX50 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mag271kpd7 => false,
+            ModelId::Mpg271qrQdOledX50
+            | ModelId::Mpg341cqrQdOledX36
+            | ModelId::Mag271kpd7
+            | ModelId::Mag322urd16 => false,
         }
     }
 }
