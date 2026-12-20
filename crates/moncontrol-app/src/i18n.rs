@@ -458,6 +458,10 @@ const MODES: &[(&str, &str, &str)] = &[
     ("srgb", "sRGB", "sRGB"),
     ("adobe_rgb", "Adobe RGB", "Adobe RGB"),
     ("display_p3", "Display-P3", "Display-P3"),
+    // GI uses these names for model 145 in every language.
+    ("moba", "MOBA", "MOBA"),
+    ("arpg", "ARPG", "ARPG"),
+    ("brg", "BRG", "BRG"),
 ];
 
 fn english_label(id: &str) -> Option<&'static str> {

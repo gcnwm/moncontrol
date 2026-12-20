@@ -15,8 +15,9 @@ use std::fmt;
 /// Current local IPC wire protocol version. v7 added the read-only MPG 271QR QD-OLED X50 model key
 /// and the `read_only_model` refusal; v8 added the MPG 341CQR QD-OLED X36 model key;
 /// v9 added the read-only MAG271KPD7 model key.
-/// v10 adds the read-only MAG322URD16 model key.
-pub const PROTOCOL_VERSION: u32 = 10;
+/// v10 added the MAG322URD16 model key; v11 adds the read-only MEG X model key and its MOBA,
+/// ARPG and BRG picture-mode keys.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -655,7 +656,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 10);
+        assert_eq!(decoded.protocol_version, 11);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {
@@ -828,6 +829,9 @@ mod tests {
             },
             Refusal::ReadOnlyModel {
                 model: ModelId::Mag322urd16,
+            },
+            Refusal::ReadOnlyModel {
+                model: ModelId::MegX,
             },
         ];
 

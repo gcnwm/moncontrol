@@ -73,7 +73,8 @@ pub fn import_gi_export(json: &str) -> Result<Vec<ImportedProfile>, ImportError>
         ModelId::Mpg271qrQdOledX50
         | ModelId::Mpg341cqrQdOledX36
         | ModelId::Mag271kpd7
-        | ModelId::Mag322urd16 => {
+        | ModelId::Mag322urd16
+        | ModelId::MegX => {
             Err(ImportError::UnknownModel(idx))
         }
     }
