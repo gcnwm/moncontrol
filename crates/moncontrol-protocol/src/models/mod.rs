@@ -1,6 +1,7 @@
 //! Per-model protocol implementations. Callers outside this crate should go through
 //! [`crate::model::ModelId`] instead of using a model module directly.
 
+pub mod mag271kpd7;
 pub mod mpg271qr_qd_oled_x50;
 pub mod mpg322ur_x24;
 pub mod mpg341cqr_qd_oled_x36;

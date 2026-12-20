@@ -330,7 +330,21 @@ pub(crate) fn parse_status_shared(p: &mut Profile, modes: &mut ModeList, st: &Pa
     apply_status(p, GLOBAL_TYPE_CPDCHARGE, st[64]);
     apply_status(p, PIPPBP_PIPSWITCH, st[66]);
     apply_status(p, PIPPBP_PBPSWITCH, st[66]);
+    pip_action_buttons(p);
 
+    apply_status(p, GLOBAL_POWER_LED, st[88]);
+    apply_status(p, GLOBAL_MYSTIC_LIGHT, st[89]);
+    apply_status(p, GLOBAL_OSDROTATE, st[91]);
+    apply_status(p, GLOBAL_ULTRA_LOW_POWER, st[94]);
+    apply_status(p, GLOBAL_INFORMATION, st[97]);
+    p.set_flag(IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE, status_item_enabled(st[98]));
+    p.set_flag(IMAGE_GAMMA_NATIVE, true);
+    p.set_flag(GLOBAL_SPECTRUM_BAR_ECHO_VISION_ENABLE, true);
+    p.set_flag(GLOBAL_SPECTRUM_BAR_MYSTIC_LIGHT_ENABLE, true);
+    Ok(())
+}
+
+pub(crate) fn pip_action_buttons(p: &mut Profile) {
     let input = p.value(GLOBAL_INPUT_SOURCE);
     let actions = if p.value(PIPPBP_PIPSWITCH) == 1 {
         Some(input != p.value(PIPPBP_PIPSOURCE))
@@ -345,17 +359,6 @@ pub(crate) fn parse_status_shared(p: &mut Profile, modes: &mut ModeList, st: &Pa
         p.set_enabled(PIPPBP_DISPLAY_SWITCH, on);
         p.set_enabled(PIPPBP_AUDIO_SWITCH, on);
     }
-
-    apply_status(p, GLOBAL_POWER_LED, st[88]);
-    apply_status(p, GLOBAL_MYSTIC_LIGHT, st[89]);
-    apply_status(p, GLOBAL_OSDROTATE, st[91]);
-    apply_status(p, GLOBAL_ULTRA_LOW_POWER, st[94]);
-    apply_status(p, GLOBAL_INFORMATION, st[97]);
-    p.set_flag(IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE, status_item_enabled(st[98]));
-    p.set_flag(IMAGE_GAMMA_NATIVE, true);
-    p.set_flag(GLOBAL_SPECTRUM_BAR_ECHO_VISION_ENABLE, true);
-    p.set_flag(GLOBAL_SPECTRUM_BAR_MYSTIC_LIGHT_ENABLE, true);
-    Ok(())
 }
 
 /// `ConvertToByte`: `Convert.ToByte(value + 0x30)`.
