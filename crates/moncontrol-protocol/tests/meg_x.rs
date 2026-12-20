@@ -249,6 +249,17 @@ fn snapshot_value(v: &Payload, id: &str) -> i32 {
         .value
 }
 
+fn snapshot_available(v: &Payload, s: &Payload, id: &str) -> bool {
+    MEG_X
+        .snapshot(v, s)
+        .unwrap()
+        .settings
+        .iter()
+        .find(|x| x.id == id)
+        .unwrap()
+        .available
+}
+
 #[test]
 fn crosshair_is_read_one_below_the_device_index() {
     for (byte, index) in [(b'3', 2), (b'0', -1)] {
@@ -259,7 +270,25 @@ fn crosshair_is_read_one_below_the_device_index() {
             index
         );
         assert_eq!(snapshot_value(&v, "crosshair_icon"), index);
+        assert_eq!(
+            snapshot_available(&v, &status(), "crosshair_icon"),
+            index >= 0
+        );
     }
+}
+
+#[test]
+fn hdr_brightness_is_unavailable_when_its_status_disables_it_even_under_eotf_boost() {
+    let mut v = values();
+    v[37] = b'2'; // DisplayHDR: EOTF Boost
+    v[180] = b'0' + 65; // never read while disabled
+    let mut s = status();
+    s[26] = b'1';
+    s[115] = b'0';
+    assert!(!snapshot_available(&v, &s, "hdr_brightness"));
+    s[115] = b'1';
+    assert!(snapshot_available(&v, &s, "hdr_brightness"));
+    assert_eq!(snapshot_value(&v, "hdr_brightness"), 65);
 }
 
 #[test]

@@ -5,6 +5,7 @@ pub mod codec;
 
 use crate::catalog::{Domain, Evidence, Risk, SettingInfo, SettingView};
 use crate::error::CodecError;
+use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
 use crate::models::mpg322ur_x24::plan::{read_setting, setting_available};
 use crate::models::mpg322ur_x24::settings::{self, Target};
 use crate::models::mpg322ur_x24::{Mode, Payload, Profile};
@@ -121,13 +122,20 @@ pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, 
         .zip(targets)
         .map(|(s, &t)| {
             let v = read_setting(t, &p);
+            // The shared rule makes HDR Brightness available under EOTF Boost whatever its
+            // status says, on OSD evidence from the MPG 322UR QD-OLED X24 only, and only that
+            // model reads byte 180 there. Here a disabled field was never read, so it stays
+            // unavailable. GI reads crosshair selector 0 as icon -1: no icon, not a reading.
+            let available = setting_available(s.id, t, &p)
+                && (s.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS))
+                && (s.id != "crosshair_icon" || s.domain.contains(v));
             SettingView {
                 id: s.id,
                 label: s.label,
                 group: s.group,
                 value: v,
                 ui_value: v + s.ui_offset,
-                available: setting_available(s.id, t, &p),
+                available,
                 writable: false,
                 risk: s.risk,
                 domain: s.domain,
