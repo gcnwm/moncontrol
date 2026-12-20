@@ -1,6 +1,6 @@
 ---
 name: fix-issue
-description: Take one moncontrol GitHub issue from plan to merged PR. The main session (Gemini 4 Neon High) only coordinates; the planner (Claude Opus 5.5 XHigh) plans; the implementer (Claude Opus 5.5 Medium) writes code; the reviewer (GPT-6.2 Astra High) reviews backend code.
+description: Take one moncontrol GitHub issue from plan to merged PR. The main session (Gemini 4 Neon High) only coordinates; the planner (Claude Opus 5.5 XHigh) plans; the implementer (GPT-6.3 Astra High) writes code; the reviewer (GPT-6.2 Astra High) reviews backend code.
 argument-hint: "<issue number>"
 ---
 
@@ -9,7 +9,7 @@ You coordinate issue #$ARGUMENTS end to end, in a session on Gemini 4 Neon High.
 | Subagent | Model | Job |
 | --- | --- | --- |
 | **planner** | Claude Opus 5.5 XHigh | Reads the issue and code and writes the plan. Checks disputed review findings against the code. Reviews UI changes. Read-only. |
-| **implementer** | Claude Opus 5.5 Medium | Writes the code and runs the checks. Never commits. |
+| **implementer** | GPT-6.3 Astra High | Writes the code and runs the checks. Never commits. |
 | **reviewer** | GPT-6.2 Astra High | Reviews backend code only. Read-only. |
 
 ## Constraints

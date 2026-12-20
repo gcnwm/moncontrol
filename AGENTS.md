@@ -194,7 +194,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 
 ## Working on issues (agents)
 
-Open work is tracked as GitHub issues. In Devin, `/fix-issue <n>` (`.devin/skills/fix-issue/`) runs this whole workflow. Run the main session on Gemini 4 Neon High: it only coordinates and decides, and doesn't plan or write code. Its subagents, defined in `.devin/agents/`, are `planner` (Claude Opus 5.5 XHigh), which plans, checks disputed findings and reviews UI changes; `implementer` (Claude Opus 5.5 Medium), which writes the code; and `reviewer` (GPT-6.2 Astra High), which reviews backend code only. Each runs in its own context.
+Open work is tracked as GitHub issues. In Devin, `/fix-issue <n>` (`.devin/skills/fix-issue/`) runs this whole workflow. Run the main session on Gemini 4 Neon High: it only coordinates and decides, and doesn't plan or write code. Its subagents, defined in `.devin/agents/`, are `planner` (Claude Opus 5.5 XHigh), which plans, checks disputed findings and reviews UI changes; `implementer` (GPT-6.3 Astra High), which writes the code; and `reviewer` (GPT-6.2 Astra High), which reviews backend code only. Each runs in its own context.
 
 Labels:
 - `ready`: can be built offline with fakes or the demo backend.
