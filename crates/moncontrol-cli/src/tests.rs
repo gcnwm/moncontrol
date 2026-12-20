@@ -1841,6 +1841,7 @@ mod human_formatting_tests {
             ("mpg271qr_qd_oled_x50", true),
             ("mpg341cqr_qd_oled_x36", true),
             ("mag271kpd7", false),
+            ("mag322urd16", false),
         ] {
             let human = run(&backend, &["settings", "--model", model_key]);
             assert_eq!(human.code, 0);

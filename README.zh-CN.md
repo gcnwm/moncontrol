@@ -38,6 +38,7 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 | **MSI MPG 271QR QD-OLED X50** | `mpg271qr_qd_oled_x50` | `1462:3FA4` | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
 | **MSI MPG 341CQR QD-OLED X36** | `mpg341cqr_qd_oled_x36` | `1462:3FA3`、`1462:3FA4`（尚无用户报告实际 ID，仅列出 Gaming Intelligence 中 MSI 自有的两个 ID） | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
 | **MSI MAG271KPD7** | `mag271kpd7` | `1462:3FA3`、`1462:3FA4`（尚无用户报告实际 ID，仅列出 Gaming Intelligence 中 MSI 自有的两个 ID） | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
+| **MSI MAG322URD16** | `mag322urd16` | `1462:3FA3`、`1462:3FA4`（尚无用户报告实际 ID，仅列出 Gaming Intelligence 中 MSI 自有的两个 ID） | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
 
 多个型号共用同一个 USB ID，MonControl 依据显示器上报的型号编号来识别型号。
 
