@@ -355,7 +355,10 @@ mod tests {
         for m in MODELS {
             let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
             for (parent, children) in HDR_DISCLOSURES {
-                assert!(has(parent));
+                if !has(parent) {
+                    assert!(children.iter().all(|child| !has(child)), "{} lacks {parent}", m.key);
+                    continue;
+                }
                 let card = GROUPS.iter().find(|g| g.ids.contains(parent)).expect("placed");
                 // A model may lack a child (the MPG 271QR QD-OLED X50 has no HDR Brightness); one it has sits here.
                 for child in children.iter().filter(|c| has(c)) {
@@ -408,11 +411,16 @@ mod tests {
 
     #[test]
     fn mode_hiding_names_catalogued_settings_and_modes() {
+        assert!(MODELS[0].id.catalog().iter().any(|s| s.id == "ai_light_sensor"));
+        for (mode, _) in MODE_HIDDEN {
+            assert!(MODELS[0].id.picture_modes().contains(mode), "{mode}");
+        }
         for m in MODELS {
             let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
-            assert!(has("ai_light_sensor"));
             for (mode, ids) in MODE_HIDDEN {
-                assert!(m.id.picture_modes().contains(mode), "{mode} is not a {} picture mode", m.key);
+                if !m.id.picture_modes().contains(mode) {
+                    continue;
+                }
                 for id in *ids {
                     assert!(has(id), "{id}");
                     assert_eq!(category_of(id), Some(Category::Modes), "{id} lives on the Modes page");

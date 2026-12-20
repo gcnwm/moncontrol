@@ -2061,6 +2061,14 @@ mod tests {
                 model_for(0x1462, pid, 1, 137),
                 Err(HidError::UnknownModel { index: 137 })
             ));
+            assert_eq!(
+                model_for(0x1462, pid, 0, 144).unwrap(),
+                ModelId::Mag271kpd7
+            );
+            assert!(matches!(
+                model_for(0x1462, pid, 1, 144),
+                Err(HidError::UnknownModel { index: 144 })
+            ));
             assert!(matches!(
                 model_for(0x1462, pid, 0, 0),
                 Err(HidError::UnknownModel { index: 0 })
@@ -2071,7 +2079,7 @@ mod tests {
                 model_for(vid, pid, 1, 137),
                 Err(HidError::UnknownModel { index: 137 })
             ));
-            for index in [137, 142, 135, 0] {
+            for index in [137, 142, 135, 144, 0] {
                 assert!(
                     matches!(model_for(vid, pid, 0, index), Err(HidError::UnknownModel { index: got }) if got == index)
                 );
