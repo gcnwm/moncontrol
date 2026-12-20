@@ -649,8 +649,7 @@ fn flows() -> Result<(), String> {
     panel.wait_for("label:亮度")?;
     assert!(!panel.shows("HDR"), "{}", shot(&panel));
 
-    // A step on the brightness slider (a screen reader's increment, the same path as an arrow
-    // key) commits one write: 70 → 71.
+    // A screen reader's increment commits immediately: 70 → 71.
     let thumb = panel.screen().press_target("role:adjustable[亮度]")?.ok_or("no brightness thumb")?;
     panel.engine().control().dispatch_event(
         thumb,
@@ -659,7 +658,7 @@ fn flows() -> Result<(), String> {
     );
     panel.wait_for("text:71")?;
     // The keyboard, in the panel's Tab order (Clean → Open → Quit → Mode → Brightness):
-    // Left on the brightness thumb steps back to 70.
+    // Left previews 70. The release that commits it is tested on headless Linux below.
     for _ in 0..5 {
         panel.press_key("tab")?;
     }
@@ -5318,23 +5317,24 @@ fn value_entry_keeps_focus_across_its_write_in_the_panel() -> Result<(), String>
 #[test]
 fn slider_keeps_focus_across_its_write() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    // NSH 0.10 commits on key-up. Only the Linux headless driver delivers raw releases.
+    let mut panel = start_on(Os::Linux, windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
     panel.wait_for(BRIGHTNESS_READOUT)?;
     let before = backend.write_count();
     // Clean → Open → Quit → Mode → the brightness thumb.
     for _ in 0..5 {
         panel.press_key("tab")?;
     }
-    for step in 1..=2 {
-        panel.press_key("right")?;
+    for (step, repeats) in [(1, 0), (2, 2)] {
+        panel.hold_key("right", repeats)?;
         panel.wait_until("the step is written", Duration::from_secs(3), |_| backend.write_count() == before + step)?;
         panel.idle(Duration::from_millis(300))?;
     }
     assert_eq!(backend.write_count(), before + 2, "both steps were written: the thumb kept the focus");
     let offsets = backend.written_offsets();
     assert_eq!(offsets[offsets.len() - 2], brightness_offsets(71)?);
-    assert_eq!(offsets[offsets.len() - 1], brightness_offsets(72)?);
-    panel.wait_for("label:Brightness, 72, edit")?;
+    assert_eq!(offsets[offsets.len() - 1], brightness_offsets(74)?);
+    panel.wait_for("label:Brightness, 74, edit")?;
     Ok(())
 }
 

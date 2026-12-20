@@ -1,14 +1,14 @@
 //! `TabStrip`: a row of exclusive views (`nsh_base::Tab`s) with one selection block sliding
 //! between them: the block follows the selected tab natively (`View::follow`, `BASE`
 //! ease-in-out; at once under reduced motion). When the tabs do not fit, the row scrolls sideways:
-//! an edge that hides more tabs fades out (an alpha mask), and the selected tab is scrolled into
+//! an edge that hides more tabs fades out, and the selected tab is scrolled into
 //! view when it changes.
 //!
 //! The strip never selects by itself: a press (click, Space or Return) calls `on_press`, and the
 //! tab shown selected is the one `selected` returns (the device's value), so the block moves only
 //! once the device reports the change.
 //!
-//! Arrow keys, Home and End do nothing here, on purpose. NSH 0.8.1's `Tabs` moves the focus with
+//! Arrow keys, Home and End do nothing here, on purpose. NSH's `Tabs` moves the focus with
 //! them and activates the tab it reaches (automatic activation); a press here is a confirmed
 //! monitor write, so the tabs are `Tab`s outside a `Tabs` list: each enabled tab is its own Tab
 //! stop, with the tab role, its selected and disabled states, and its hint as its description.
@@ -22,7 +22,7 @@ use super::motion::{self, BASE, INSTANT};
 use super::tokens::{self, DOT, FADE_W, H_SM, S0, S1, S3, TAB_MIN_W};
 use super::tooltip::hint_if;
 use nsh_base::{tab, theme};
-use nsh_core::ColorStop;
+use nsh_core::FadingEdge;
 use nsh_core::prelude::*;
 use std::rc::Rc;
 
@@ -72,11 +72,9 @@ pub fn tab_strip<T: Copy + PartialEq + 'static>(
     on_press: impl Fn(T) + Copy + 'static,
 ) -> View {
     let refs: Rc<Vec<(T, ElementRef)>> = Rc::new(items.iter().map(|i| (i.value, element_ref())).collect());
-    // Each tab's frame along the row, the viewport's and the content's widths and the scrolled
-    // offset: enough to bring a tab into view and to know which edges hide more.
+    // Bring the selected tab into view clear of the scroll's fading edges.
     let frames = signal(vec![None::<(f32, f32)>; items.len()]);
     let viewport = signal(0.0_f32);
-    let content = signal(0.0_f32);
     let offset = signal(0.0_f32);
     let shown_for = stored(None::<usize>);
     let scroller = element_ref();
@@ -102,8 +100,6 @@ pub fn tab_strip<T: Copy + PartialEq + 'static>(
             }
         });
     });
-    let more_before = move || offset.get() > 0.5;
-    let more_after = move || offset.get() + viewport.get() < content.get() - 0.5;
     // One selection block, behind the tabs, following the selected one.
     let follow = refs.clone();
     let block = view()
@@ -187,22 +183,6 @@ pub fn tab_strip<T: Copy + PartialEq + 'static>(
                         })),
                 )
         }));
-    // An edge that hides more tabs fades out over `FADE_W`: an alpha mask over the viewport, so
-    // it works on any surface behind the strip (NSH draws masks on macOS and Linux; Windows keeps
-    // the plain clip).
-    let mask = move || {
-        let w = viewport.get();
-        if w <= 2.0 * FADE_W {
-            return Vec::new();
-        }
-        let edge = |more: bool| if more { transparent_black() } else { black() };
-        vec![
-            ColorStop::from((edge(more_before()), px(0.0))),
-            ColorStop::from((black(), px(FADE_W))),
-            ColorStop::from((black(), px(w - FADE_W))),
-            ColorStop::from((edge(more_after()), px(w))),
-        ]
-    };
     // The scrolled content keeps `S1` of room around the row for focus rings; the strip takes it
     // back outside so the row itself sits on the page's spines.
     view().m(px(-S1)).child(
@@ -210,20 +190,10 @@ pub fn tab_strip<T: Copy + PartialEq + 'static>(
             .horizontal()
             .scrollbar(nsh_core::ScrollbarSetting::Hidden)
             .element_ref(&scroller)
-            .mask_linear(deg(90.0), mask)
+            .fading_edge_length(|| FadingEdge::both(px(FADE_W)))
             .on_layout(move |frame: &Bounds<Points>| viewport.set(frame.size.width.0))
-            .on_scroll(move |e: &ScrollEvent| {
-                offset.set(e.offset.x.0);
-                content.set(e.content_size.width.0);
-            })
+            .on_scroll(move |e: &ScrollEvent| offset.set(e.offset.x.0))
             // Room for the focus ring of a tab at either end, inside the scroll's clip.
-            .child(
-                view()
-                    .flex_row()
-                    .self_start()
-                    .p(px(S1))
-                    .on_layout(move |frame: &Bounds<Points>| content.set(frame.size.width.0))
-                    .child(row),
-            ),
+            .child(view().flex_row().self_start().p(px(S1)).child(row)),
     )
 }

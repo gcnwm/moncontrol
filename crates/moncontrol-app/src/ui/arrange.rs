@@ -774,7 +774,7 @@ fn chosen_row(arr: &Rc<Arranger>, item: ReadSignal<ArrangeItem>, index: ReadSign
             min: Some(1.0),
             max: Some(count.get().len() as f32),
             now: Some(index.get() as f32 + 1.0),
-            text: None,
+            ..Default::default()
         })
         .accessibility_actions(vec![
             AccessibilityActionDef {

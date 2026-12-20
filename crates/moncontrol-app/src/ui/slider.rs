@@ -1,5 +1,5 @@
-//! `Slider`: dragging updates only the local display (`on_change`); releasing or a key step
-//! commits (`on_change_end`). Arrows step by 1, PageUp / PageDown by 10. A failed write moves
+//! `Slider`: dragging and key repeats update the local display (`on_change`); releasing
+//! commits once (`on_change_end`). Arrows step by 1, PageUp / PageDown by 10. A failed write moves
 //! the thumb back to the device value, `BASE` ease-in-out.
 
 use super::motion::{self, BASE};

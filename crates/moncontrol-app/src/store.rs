@@ -338,19 +338,18 @@ impl Store {
     }
 }
 
-/// Holder for the one store of the surface.
-#[derive(Default, Clone, Copy)]
-struct Slot(Option<Store>);
+/// NSH creates global defaults under the surface's detached owner.
+struct Slot(Store);
+
+impl Default for Slot {
+    fn default() -> Self {
+        Self(Store::new())
+    }
+}
 
 /// The app's store, made on first use (storage is read then).
 pub fn store() -> Store {
-    let slot = global::<Slot>();
-    if let Some(s) = slot.with_untracked(|s| s.0) {
-        return s;
-    }
-    let s = Owner::detached().run(Store::new);
-    slot.set(Slot(Some(s)));
-    s
+    global::<Slot>().with_untracked(|slot| slot.0)
 }
 
 fn load<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
@@ -723,12 +722,13 @@ impl Store {
         let visible = self.visible_windows;
         effect(move || {
             let shown = win.state().is_none_or(|state| state.visible);
-            visible.update(|windows| {
+            // Only the window state drives this effect, not the shared visibility set.
+            untracked(|| visible.update(|windows| {
                 if shown { windows.insert(id); } else { windows.remove(id); }
-            });
+            }));
         });
         cleanup(move || {
-            // NSH 0.8.1 keeps Signal::is_live private; try_get is its public liveness guard.
+            // NSH 0.10.1 keeps Signal::is_live private; try_get is its public liveness guard.
             if let Some(mut windows) = visible.try_get() {
                 windows.remove(id);
                 visible.try_set(windows);
@@ -963,9 +963,12 @@ impl Store {
 
     pub fn update_prefs(&self, f: impl FnOnce(&mut Prefs)) {
         self.prefs.update(f);
-        let p = self.prefs.get_untracked();
-        i18n::set_current(i18n::resolve(&p.language, Some(locale().as_str())));
-        save(PREFS_KEY, &p);
+        self.apply_language();
+        self.save_prefs();
+    }
+
+    pub(crate) fn save_prefs(&self) {
+        self.prefs.with_untracked(|p| save(PREFS_KEY, p));
     }
 
     pub fn apply_language(&self) {
@@ -2419,8 +2422,11 @@ pub fn start() {
 /// Previews deliberately do not claim the app endpoint or perform app-launch maintenance.
 pub(crate) fn start_preview() {
     let s = store();
-    s.apply_language();
-    s.refresh();
+    // Initialize surface-wide state before mounting any localized window content.
+    Owner::detached().run(|| {
+        s.apply_language();
+        s.refresh();
+    });
 
     effect(move || {
         let visible = s.visible_windows.with(|windows| !windows.is_empty());

@@ -97,13 +97,13 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
   `window_drag(true)`, its controls `window_drag(false)`.
 - Sidebar selection is one sliding fill (`sidebar-accent`). Windows' NavigationView draws an
   extra leading pill; the design guide forbids leading-edge selection bars, so it is left out.
-- NSH 0.9.0 exposes no system accent colour; the accents above are the platforms' defaults.
+- NSH 0.10 exposes the system accent colour; we keep the theme's platform defaults paired with their foreground tokens.
 - `control-thumb` stays white in both appearances; `control-border`, `selected-control` and
   `switch-off` separate control parts from the window background.
 
 ### Switch
 
-NSH 0.9.0 has no native desktop switch (the mobile `nsh/switch` moved to the nsh-system-controls nshm), so desktop keeps the drawn
+NSH has no native desktop switch (the mobile `nsh/switch` moved to the nsh-system-controls nshm), so desktop keeps the drawn
 switch (`ui::toggle_switch` on `nsh_base::Switch`, which owns accessibility, focus and keyboard
 activation; a native `NSSwitch` embedded in it would be a second focus owner), retuned to each
 platform's metrics below. `ui::toggle_switch_with` takes `slow`: while true the thumb and track move
@@ -256,7 +256,7 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
 - Tray panel Tab order: Clean → Open app → Quit → Mode → each control. Escape closes the panel.
   On macOS the panel takes the keyboard without activating the app (a non-activating panel),
   so an open main window stays behind the app the user is in; Open app activates it.
-- Slider: arrows ±1, PageUp / PageDown ±10.
+- Slider: arrows ±1, PageUp / PageDown ±10. A held key previews each step and commits once on release or focus loss.
 - Crosshair position preview: one Adjustable focus stop. Arrows move ±1 pixel;
   Shift+Arrow moves ±100, PageUp / PageDown moves Y −100 / +100. Screen coordinates use a
   top-left origin (Y increases down). Escape cancels a drag without writing. X/Y precision
@@ -368,7 +368,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | All | Switch disclosure: children appear / leave with their switch | `Collapsible` reveal: the clipped height springs open and shut (response `BASE`, critically damped); what follows moves with it; content leaves once closed | Instant |
 | All | Disclosure opened / closed by the user | Same reveal; the chevron turns right → down, `BASE` ease-in-out; the header (a group title, no fill at rest) washes faintly on hover, `INSTANT` | Instant |
 | All | Tab strip selection moves (once the device reports the new value) | One selection block slides to the tab (`View::follow`, `BASE` ease-in-out); the row scrolls the selected tab into view, animated | Instant; scroll jumps |
-| All | Tab strip overflow edge fades | An alpha mask fades out the edge that hides more tabs (`FADE_W` 24); follows the scroll offset, no motion of its own (drawn on macOS and Linux; Windows keeps the plain clip) | Same |
+| All | Tab strip overflow edge fades | Native `Scroll` fading edges (`FADE_W` 24) grow with the content beyond each edge on all three desktops; no motion of their own | Same |
 | All | Color popover opens / closes | Grows from the swatch sliding 8pt from 0.97, `SLOW` ease-out; leaves `BASE` ease-in (Done, a press outside or the swatch commit; Escape drops the draft); focus returns to the swatch | Appears at once |
 | Main | Sidebar selection changes | One selection background slides, `BASE` ease-in-out | Instant |
 | Main | Bottom-bar gear / grid hover, press, selected | Wash `INSTANT`; press 0.95 `FAST` soft settle; selected takes the sidebar fill | Wash kept, no scale |
@@ -406,7 +406,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | `disclosure::switch_disclosure(row, open, rows)` | `Collapsible` (`reveal`) | A switch row whose child rows exist only while its setting is on; each child draws the card's inset divider. Screen readers hear the switch's checked state; the closed region is hidden and takes no presses. `controls::switch_disclosure(id, rows)` binds a Bool setting; `controls::hdr_disclosure(id, rows)` opens with HDR instead (DisplayHDR's HDR Brightness). |
 | `disclosure::disclosure(title, open, on_toggle, content)` | `Collapsible` (`reveal`) | A user-toggled header styled as a group title (`group_title`'s type and inset, no fill at rest, faint hover wash, focus ring; button role, `expanded` state, Space / Return) with a small chevron at the end of the title row, as macOS's disclosure groups. `controls::disclosure(id, title, default_open, content)` keeps the choice in `prefs.collapsed_groups` / `expanded_groups`, so a group may start collapsed. |
 | `color_field::color_field(rgb, labels, disabled, on_commit)` | `Popover`, `ColorPicker` (`ColorArea`, `ColorSlider`, `ColorField`, `ColorSwatch`), `Button` | A swatch button with the hex value; the popover is a draft: Done, a press outside or the swatch commit it once, Escape drops it; R / G / B typed as numbers. `controls::color_setting(ids, name)` writes only the changed channels in R, G, B order through `Store::set_settings` (each planned, confirmed and verified alone), deferring while another write runs. |
-| `tab_strip::tab_strip(items, selected, label, on_press)` | `Tab`s (outside `Tabs`) in a named tab-list row, in a horizontal `Scroll` | One sliding selection block (`View::follow`) on `selected`, the device's value, moving only once the device reports it; a press (click, Space, Return) calls `on_press`. **Arrow keys, Home and End are disabled on purpose:** NSH 0.9.0's `Tabs` activates the tab the arrows reach, and a press here is a confirmed monitor write, so each enabled tab is its own Tab stop. Scrolls sideways when the tabs do not fit, with an alpha-mask fade at each edge that hides more (not drawn on Windows); per-tab disabled, status dot and hint (tooltip + accessibility description). |
+| `tab_strip::tab_strip(items, selected, label, on_press)` | `Tab`s (outside `Tabs`) in a named tab-list row, in a horizontal `Scroll` | One sliding selection block (`View::follow`) on `selected`, the device's value, moving only once the device reports it; a press (click, Space, Return) calls `on_press`. **Arrow keys, Home and End are disabled on purpose:** NSH's `Tabs` activates the tab the arrows reach, and a press here is a confirmed monitor write, so each enabled tab is its own Tab stop. Scrolls sideways when the tabs do not fit, with a native fade at each edge that hides more; per-tab disabled, status dot and hint (tooltip + accessibility description). |
 | `nav::nav_button(id, icon, label, selected, on_press)` | `Button` | An icon-only sidebar destination (the bottom bar), named, tooltip, selected state. |
 | `material::title_actions(content)` | — | The title band's trailing slot. |
 | `arrange::arranger(id, chosen, sections, labels, actions)` | Core responder views (`TouchClaim::on_pan`), `Scroll`, `each`, `icon_btn_ref` | Two-pane drag editor of an ordered list (see "The arranger"); behavior only, the caller maps its data and applies `insert` / `move_to` / `remove`. Pure `drop_target` decides a drop. |

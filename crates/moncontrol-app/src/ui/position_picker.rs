@@ -60,6 +60,7 @@ fn accessibility_value_for(bounds: PositionBounds, pos: [i32; 2], text: SharedSt
         max: Some(bounds.max_x as f32),
         now: Some(pos[0] as f32),
         text: Some(Arc::from(text.as_ref())),
+        ..Default::default()
     }
 }
 
