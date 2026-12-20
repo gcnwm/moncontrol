@@ -35,8 +35,6 @@ for (const scheme of ["light", "dark"] as const) {
   matrix.push({ platform: "macos", locale: "zh-CN", scheme, width: 760, height: 520 });
   // A wide window: the page stays at most CONTENT_MAX_W wide, centered in the pane.
   matrix.push({ platform: "macos", locale: "en-US", scheme, width: 1440, height: 900 });
-  // A wide window: the page stays at most CONTENT_MAX_W wide, centered in the pane.
-  matrix.push({ platform: "macos", locale: "en-US", scheme, width: 1440, height: 900 });
 }
 
 async function capture(app: Awaited<ReturnType<typeof open>>, path: string) {
@@ -99,15 +97,18 @@ for (const shot of matrix) {
     await app.hover("id:gallery-disclosed-row");
     await app.wait(800);
     await capture(app, `.nsh/out/${name}/gallery-disclosure-open.png`);
-    // The opened disclosure pushes the color field below the window; NSH 0.9 presses only where a
-    // view is on screen, so bring it up and let the scroll settle first.
-    await app.scroll("id:page-scroll", 400);
+    // Bring the swatch into view and target it after the disclosure has shifted the layout.
+    await app.scroll("id:page-scroll", 320);
+    const swatch = "label:/^Crosshair color, #/";
     await app.wait(400);
-    await app.press("label:/^Crosshair color, #/");
-    await app.waitFor("label:Red");
+    await app.press(swatch);
     await app.wait(800);
+    await app.waitFor("label:Red");
     await capture(app, `.nsh/out/${name}/gallery-color-popover.png`);
-    await app.keyboard.press("escape");
+    // Target the popup itself rather than sending Escape to whichever window has the keyboard.
+    await app.press("role:button[Done]");
+    await app.waitFor("label:Red", { state: "gone" });
+    await app.waitFor("id:tab-rts");
     await app.press("id:tab-rts");
     await app.waitFor("text:/^Selected: RTS/");
     await app.wait(800);

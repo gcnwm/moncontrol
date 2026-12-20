@@ -174,6 +174,7 @@ mod release {
         let nsh: serde_json::Value = serde_json::from_str(super::NSH).unwrap();
         let version = nsh["version"].as_str().unwrap();
         assert!(log.contains(&format!("env MONCONTROL_UPDATE_CHANNEL= nsh package --target macos --app-version {version} ")), "{log}");
+        assert!(log.lines().any(|line| line.contains("nsh package") && line.contains("--sign -")), "{log}");
         assert!(log.contains(&format!("/MonControl-{version}-macos-")), "{log}");
     }
 

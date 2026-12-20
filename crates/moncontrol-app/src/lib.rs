@@ -74,7 +74,7 @@ pub fn App() -> impl IntoElement {
     app_menu();
     on_reopen(show_main_window);
     if first_launch {
-        s.update_prefs(|_| {});
+        s.save_prefs();
     }
     if policy.show_window {
         show_main_window();
