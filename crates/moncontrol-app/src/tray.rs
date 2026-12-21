@@ -48,6 +48,28 @@ fn open_panel(e: &TrayClickEvent) {
         .default_size(size)
         .content(|| {
             store().track_window("tray-panel", nsh_core::element::desktop::current_window());
+            // NSH 0.10.1 builds content before creating the HWND (element/desktop.rs:849).
+            // Queue the first attempt now so it runs on the UI thread after mount,
+            // while the popup is hidden pending its first frame (app_window.rs:510,574-597).
+            #[cfg(windows)]
+            {
+                let first = nsh_core::element::run_on_main_thread(round_panel);
+                // NSH cancels the fallback with the panel content.
+                spawn(async move {
+                    use std::time::{Duration, Instant};
+
+                    if matches!(first.await, Ok(true)) {
+                        return;
+                    }
+                    let deadline = Instant::now() + Duration::from_secs(1);
+                    loop {
+                        timer(Duration::from_millis(32)).await;
+                        if Instant::now() >= deadline || round_panel() {
+                            break;
+                        }
+                    }
+                });
+            }
             panel::tray_panel()
         });
     if let Some(bounds) = e.bounds {
@@ -57,6 +79,78 @@ fn open_panel(e: &TrayClickEvent) {
         win.focus();
     }
     store().refresh();
+}
+
+// NSH 0.10.1 shell.rs:255-279 gives Popup the tool style and Normal (the
+// identically titled main window) none. Match the exact title even before show.
+#[cfg(any(windows, test))]
+fn is_panel(tool: bool, title: &[u16]) -> bool {
+    tool && title.iter().copied().eq("MonControl".encode_utf16())
+}
+
+#[test]
+fn only_tool_with_exact_panel_title_matches() {
+    let title = "MonControl".encode_utf16().collect::<Vec<_>>();
+    assert!(is_panel(true, &title));
+    assert!(!is_panel(false, &title));
+    assert!(!is_panel(true, &"MonControl settings".encode_utf16().collect::<Vec<_>>()));
+    assert!(!is_panel(true, &[]));
+}
+
+#[cfg(windows)]
+// NSH runs the engine and native windows on different threads. Search
+// top-level windows across threads, filtering by process before reading titles.
+fn round_panel() -> bool {
+    use nsh_platform_windows::windows::{
+        core::BOOL,
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
+            System::Threading::GetCurrentProcessId,
+            UI::WindowsAndMessaging::{
+                EnumWindows, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
+                GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+            },
+        },
+    };
+
+    unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: enumeration supplies a top-level HWND. The
+        // title buffer has room for an extra character to reject longer names.
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != GetCurrentProcessId() {
+                return true.into();
+            }
+            let mut title = [0; 12];
+            let len = GetWindowTextW(hwnd, &mut title) as usize;
+            let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+            if !is_panel(tool, &title[..len]) {
+                return true.into();
+            }
+            // NSH 0.10.1 shell.rs:737-747,924-972 resets DEFAULT only on material,
+            // frame or zoom changes. This popup stays fixed. Ignore unsupported DWM.
+            let preference = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const preference).cast(),
+                std::mem::size_of_val(&preference) as u32,
+            );
+            // Stop even if this Windows version ignores the preference.
+            *(found.0 as *mut bool) = true;
+        }
+        false.into()
+    }
+
+    let mut found = false;
+    // SAFETY: EnumWindows calls visit synchronously, so found stays live
+    // and exclusively available to the callback until enumeration returns.
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM((&raw mut found) as isize));
+    }
+    found
 }
 
 /// Install the tray icon; its menu follows the language.

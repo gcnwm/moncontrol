@@ -89,7 +89,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | Main window | transparent, `Backdrop::Window`, hidden 40pt title bar | Mica (`Backdrop::Window`), hidden title bar, system caption buttons | system title bar, opaque |
 | Sidebar | NSVisualEffectView `Sidebar`, follows window activation | Mica shows through | opaque `sidebar` |
 | Cards | `card` over the window surface | `card-fluent` + `card-stroke-fluent` layer over Mica | opaque `card` |
-| Floating (tray, select, tooltip, toast) | Liquid Glass (macOS 26+), tinted blur before | Acrylic window (tray), tinted blur in-window | opaque `popover` |
+| Floating (tray, select, tooltip, toast) | Liquid Glass (macOS 26+), tinted blur before | Acrylic window (tray, Windows 11 DWM corners match the 8 px fill), tinted blur in-window | opaque `popover` |
 | Separators | 0.5pt | 1pt | 1pt |
 
 - The title bar band (40pt) is the app's own on macOS and Windows: the sidebar half carries the
