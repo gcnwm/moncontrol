@@ -48,9 +48,20 @@ fn open_panel(e: &TrayClickEvent) {
         .default_size(size)
         .content(|| {
             store().track_window("tray-panel", nsh_core::element::desktop::current_window());
-            // open_window queues the content. Wait for the native popup to be shown.
+            // The popup may still be hidden on the first frame. NSH cancels
+            // this task when the panel content is disposed.
             #[cfg(windows)]
-            request_animation_frame(|_| round_panel());
+            spawn(async {
+                use std::time::{Duration, Instant};
+
+                let deadline = Instant::now() + Duration::from_secs(1);
+                loop {
+                    timer(Duration::from_millis(32)).await;
+                    if Instant::now() >= deadline || round_panel() {
+                        break;
+                    }
+                }
+            });
             panel::tray_panel()
         });
     if let Some(bounds) = e.bounds {
@@ -79,23 +90,31 @@ fn only_visible_panel_matches() {
 }
 
 #[cfg(windows)]
-fn round_panel() {
+// NSH runs the engine and native windows on different threads. Search
+// top-level windows across threads, filtering by process before reading titles.
+fn round_panel() -> bool {
     use nsh_platform_windows::windows::{
         core::BOOL,
         Win32::{
             Foundation::{HWND, LPARAM},
             Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
-            System::Threading::GetCurrentThreadId,
+            System::Threading::GetCurrentProcessId,
             UI::WindowsAndMessaging::{
-                EnumThreadWindows, GetWindowLongW, GetWindowTextW, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+                EnumWindows, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+                GWL_EXSTYLE, WS_EX_TOOLWINDOW,
             },
         },
     };
 
-    unsafe extern "system" fn visit(hwnd: HWND, _: LPARAM) -> BOOL {
-        // SAFETY: enumeration supplies a top-level HWND on this thread. The
+    unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: enumeration supplies a top-level HWND. The
         // title buffer has room for an extra character to reject longer names.
         unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != GetCurrentProcessId() {
+                return true.into();
+            }
             let mut title = [0; 12];
             let len = GetWindowTextW(hwnd, &mut title) as usize;
             let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
@@ -111,14 +130,19 @@ fn round_panel() {
                 (&raw const preference).cast(),
                 std::mem::size_of_val(&preference) as u32,
             );
+            // Stop even if this Windows version ignores the preference.
+            *(found.0 as *mut bool) = true;
         }
         false.into()
     }
 
-    // SAFETY: synchronous UI-thread enumeration, no borrowed callback data.
+    let mut found = false;
+    // SAFETY: EnumWindows calls visit synchronously, so found stays live
+    // and exclusively available to the callback until enumeration returns.
     unsafe {
-        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(visit), LPARAM(0));
+        let _ = EnumWindows(Some(visit), LPARAM((&raw mut found) as isize));
     }
+    found
 }
 
 /// Install the tray icon; its menu follows the language.
