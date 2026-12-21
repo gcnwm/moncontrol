@@ -2378,6 +2378,88 @@ fn app_window_model_v2_lifecycle() -> Result<(), String> {
     Ok(())
 }
 
+/// Visible texts that stick out of a view around them, up to the nearest scroll view.
+fn clipped_texts(app: &Headless) -> Vec<String> {
+    let nodes = app.screen().layout_nodes();
+    let by_id: std::collections::HashMap<_, _> = nodes.iter().map(|n| (n.id, n)).collect();
+    let mut out = Vec::new();
+    for (node, text) in nodes.iter().filter(|n| !n.hidden).filter_map(|n| Some((n, &n.text.as_ref()?.text.text))) {
+        let (top, bottom) = (node.bounds.origin.y.0, node.bounds.origin.y.0 + node.bounds.size.height.0);
+        let mut parent = by_id.get(&node.parent);
+        while let Some(p) = parent.filter(|p| p.scroll.is_none()) {
+            let (p_top, p_bottom) = (p.bounds.origin.y.0, p.bounds.origin.y.0 + p.bounds.size.height.0);
+            if top < p_top - 0.5 || bottom > p_bottom + 0.5 {
+                out.push(format!("{text:?} {top}..{bottom} in {:?} {p_top}..{p_bottom}", p.test_id));
+                break;
+            }
+            parent = by_id.get(&p.parent);
+        }
+    }
+    out
+}
+
+/// Windows' largest text size (225%) at the window's minimum size: controls grow with their
+/// labels on every page and in the tray panel, so no text is cut.
+#[test]
+fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let mut app = start_on(Os::Windows, windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.set_viewport(Size::new(px(760.0), px(520.0)))?;
+    app.wait_for("id:pixel_shift")?;
+    let height = |app: &Headless, sel: &str| app.screen().layout(sel).unwrap().unwrap().bounds.size.height.0;
+    app.press("id:nav-modes")?;
+    app.wait_for("id:tab-user")?;
+    assert_eq!(height(&app, "id:tab-user"), 24.0, "the default size keeps its height");
+    app.set_environment("text at 225%", |e| e.font_scale = 2.25)?;
+    app.idle(Duration::from_millis(200))?;
+    assert!(height(&app, "id:tab-user") > 24.0, "the tab grew");
+    for (page, marker) in [
+        ("dashboard", "id:pixel_shift"),
+        ("ai", "id:crosshair"),
+        ("gaming", "id:alarm_clock_preset"),
+        ("modes", "id:tab-user"),
+        ("input", "id:input-2"),
+        ("pip", "id:pbp"),
+        ("general", "id:info_on_screen"),
+        ("preferences", "id:keep-running"),
+    ] {
+        app.press(&format!("id:nav-{page}"))?;
+        app.wait_for(marker)?;
+        app.idle(Duration::from_millis(300))?;
+        assert_eq!(clipped_texts(&app), Vec::<String>::new(), "{page}");
+    }
+
+    let mut panel = start_on(Os::Windows, windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.wait_for("label:Brightness")?;
+    panel.set_environment("text at 225%", |e| e.font_scale = 2.25)?;
+    panel.idle(Duration::from_millis(300))?;
+    assert_eq!(clipped_texts(&panel), Vec::<String>::new(), "tray panel");
+    Ok(())
+}
+
+/// The arrow keys show which item of a menu they are on.
+#[test]
+fn a_menu_highlights_the_item_the_arrow_keys_are_on() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-modes")?;
+    app.press("label:More profile actions")?;
+    let fill = |app: &Headless, item: &str| {
+        app.screen().view_style(&format!("role:menuitem[{item}]")).unwrap().unwrap().background_color
+    };
+    let (import, restore) = ("Import Gaming Intelligence profiles…", "Restore profiles…");
+    app.wait_for(&format!("text:{import}"))?;
+    app.press_key("down")?;
+    app.idle(Duration::from_millis(200))?;
+    assert_ne!(fill(&app, import), fill(&app, restore), "the first item is highlighted");
+    let highlighted = fill(&app, import);
+    app.press_key("down")?;
+    app.idle(Duration::from_millis(200))?;
+    assert_eq!(fill(&app, restore), highlighted, "the highlight moved to the second");
+    assert_ne!(fill(&app, import), highlighted);
+    Ok(())
+}
+
 /// Every page renders and shows its content on each desktop's platform tokens (Fluent on
 /// Windows, GTK fallbacks on Linux) — a headless check of the shared layout, not a visual one.
 #[test]

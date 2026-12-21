@@ -687,7 +687,7 @@ fn content(kind: ArrangeKind, label: impl Fn() -> SharedString + 'static) -> Vie
         ArrangeKind::Spacer => body.child(
             view()
                 .flex_1()
-                .h(px(H_SM))
+                .min_h(px(H_SM))
                 .rounded(tokens::radius_sm())
                 .bg(move || theme().muted)
                 .items_center()

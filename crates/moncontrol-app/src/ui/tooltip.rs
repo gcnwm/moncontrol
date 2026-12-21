@@ -27,6 +27,6 @@ pub fn hint_if(label: impl Fn() -> SharedString + 'static, shown: impl Fn() -> b
         .transition_transform()
         .duration(move || motion::ms(FAST))
         .ease_out()
-        .child(text(label).text_xs().text_color(move || nsh_base::theme().popover_foreground))
+        .child(text(label).text_size(tokens::caption_size()).text_color(move || nsh_base::theme().popover_foreground))
         .into_element()
 }

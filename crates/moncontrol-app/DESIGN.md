@@ -67,7 +67,10 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 ## Platforms and density
 
 - Desktop only: macOS (reference), Windows, Linux. Pointer and keyboard; compact density.
-- Control height 32 (md), 24 (sm), 20 (xs); icons 16 (14 in sm controls); rows 36.
+- Control height 32 (md), 24 (sm), 20 (xs); icons 16 (14 in sm controls); rows 36. These are
+  minimums: controls grow with the user's text size (Windows scales text up to 225%), fields that
+  hold digits widen with it (`tokens::with_text`), and the sidebar's list scrolls once it no
+  longer fits.
 - On macOS, the Dock icon and application menu are available while the main window is open, including when minimized or hidden. Closing it returns to tray-only mode when the app keeps running.
 - Tray panel width 320; main window 960 × 680 (minimum 760 × 520), sidebar 200, content ≤ 760.
 - Spacing scale 2 / 4 / 8 / 12 / 16 / 24 (`S0`…`S6` in `tokens.rs`).
@@ -98,6 +101,8 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
   `window_drag(true)`, its controls `window_drag(false)`.
 - Sidebar selection is one sliding fill (`sidebar-accent`). Windows' NavigationView draws an
   extra leading pill; the design guide forbids leading-edge selection bars, so it is left out.
+- A menu's item under the pointer or the arrow keys takes the platform's highlight
+  (`menu_highlight`: the accent on macOS, a quiet wash on Windows), as a select's option does.
 - NSH 0.10 exposes the system accent colour; we keep the theme's platform defaults paired with their foreground tokens.
 - `control-thumb` stays white in both appearances; `control-border`, `selected-control` and
   `switch-off` separate control parts from the window background.

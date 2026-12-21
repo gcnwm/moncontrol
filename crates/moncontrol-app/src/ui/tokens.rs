@@ -98,6 +98,12 @@ pub fn radius_sm() -> Points {
     px((radius().0 / 2.0).max(2.0).ceil())
 }
 
+/// The width of a field that holds a few digits: `at_100` at the default text size, wider as the
+/// user's text grows (Windows scales text up to 225%), so the digits never clip.
+pub fn with_text(at_100: f32) -> impl Fn() -> Points + Copy + 'static {
+    move || px(at_100 * font_scale().max(1.0))
+}
+
 // ---- Type scale (the backend supplies SF, Segoe UI or the desktop's font) ----------------
 
 /// Body text and control labels.
@@ -192,6 +198,24 @@ pub fn content_fill() -> AdaptiveColor {
 /// The window's own fill behind sidebar and content: clear where a system material shows.
 pub fn window_fill() -> AdaptiveColor {
     theme().background.opacity(if matches!(os(), Os::MacOs | Os::Windows) { 0.0 } else { 1.0 })
+}
+
+/// The highlighted item of a menu, under the pointer or the arrow keys.
+pub fn menu_highlight() -> AdaptiveColor {
+    match os() {
+        Os::MacOs => named("accent-mac"),
+        Os::Windows => theme().accent,
+        _ => theme().primary,
+    }
+}
+
+/// Text on [`menu_highlight`].
+pub fn menu_highlight_foreground() -> AdaptiveColor {
+    match os() {
+        Os::MacOs => named("accent-mac-foreground"),
+        Os::Windows => theme().popover_foreground,
+        _ => theme().primary_foreground,
+    }
 }
 
 pub fn control_thumb() -> AdaptiveColor {

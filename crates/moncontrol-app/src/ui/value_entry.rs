@@ -50,7 +50,7 @@ pub fn static_readout(
     let number = fade(busy, 0.0, 1.0);
     // The same inset as the editable readout's button, so plain and editable numbers align.
     view()
-        .w(px(VALUE_W))
+        .w(tokens::with_text(VALUE_W))
         .px(px(S1))
         .child(
             text(move || value().to_string())
@@ -168,7 +168,7 @@ pub fn value_readout_with<C: FnOnce(i32) + 'static>(
             .on_press(move |_: &()| open())
             .accessibility_label(Prop::bind(move || Some(edit_label())))
             .w_full()
-            .h_full()
+            .flex_1()
             .px(px(S1))
             .flex_row()
             .items_center()
@@ -203,13 +203,13 @@ pub fn value_readout_with<C: FnOnce(i32) + 'static>(
 
     let shown_readout = view()
         .w_full()
-        .h_full()
+        .flex_1()
         .opacity(move || if editing.get() { 0.0_f32 } else { 1.0 })
         .accessibility_elements_hidden(move || editing.get())
         .child(readout_button);
 
     let name = Rc::new(name);
-    view().w(px(width)).h(px(height)).child(shown_readout).child(when(move || editing.get(), move || {
+    view().w(tokens::with_text(width)).min_h(px(height)).child(shown_readout).child(when(move || editing.get(), move || {
         let name = name.clone();
         let typed = move |typed: &str| {
             if filtered(typed, signed) == typed {

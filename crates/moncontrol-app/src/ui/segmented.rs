@@ -45,7 +45,7 @@ pub fn segmented(
                 .selected(is)
                 .disabled(Prop::bind(disabled))
                 .on_press(move |_: &()| on_select(value))
-                .h(px(H_XS))
+                .min_h(px(H_XS))
                 .px(px(S2))
                 .justify_center()
                 .rounded(tokens::radius_inset)
@@ -55,7 +55,7 @@ pub fn segmented(
                 .active(|s| s.bg(move || theme().foreground.opacity(0.1)))
                 .focus_visible(tokens::focus_ring)
                 .disabled_style(|s| s.opacity(0.5))
-                .child(text(label).text_xs().text_color(move || {
+                .child(text(label).text_size(tokens::caption_size()).text_color(move || {
                     if is() { theme().foreground } else { theme().muted_foreground }
                 }))
         }))

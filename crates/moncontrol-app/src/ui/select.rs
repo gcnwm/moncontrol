@@ -49,7 +49,7 @@ pub fn choice_select(
     let h = if small { H_SM } else { H_MD };
     let trigger = pressable(
         nsh_base::button()
-            .h(px(h))
+            .min_h(px(h))
             .px(px(S2))
             .flex_row()
             .items_center()
@@ -82,7 +82,7 @@ pub fn choice_select(
         .item_class(item_class())
         .render_item(|item: &SelectEntry| {
             view()
-                .h(px(OPTION_H))
+                .min_h(px(OPTION_H))
                 .px(px(S2))
                 .justify_center()
                 .child(text(item.title.clone()).text_size(tokens::body_size()).number_of_lines(1))

@@ -166,9 +166,16 @@ pub fn shell() -> impl IntoElement {
                                 .number_of_lines(1),
                         ),
                 )
-                // The list is as tall as its destinations and never scrolls (it fits the
-                // window's minimum height); the bar stays at the bottom.
-                .child(view().flex_1().child(ui::nav(sidebar_entries(), move || page.get(), go)))
+                // The list fits the window's minimum height at the default text size and scrolls
+                // only when larger text makes it taller; the bar stays at the bottom. The scroll
+                // reaches the sidebar's edges, so it does not clip the items' focus rings.
+                .child(
+                    scroll()
+                        .flex_1()
+                        .mx(px(-ui::tokens::S2))
+                        .my(px(-ui::tokens::S1))
+                        .child(view().px(px(ui::tokens::S2)).py(px(ui::tokens::S1)).child(ui::nav(sidebar_entries(), move || page.get(), go))),
+                )
                 .child(sidebar_bar(page)),
         )
         .child(

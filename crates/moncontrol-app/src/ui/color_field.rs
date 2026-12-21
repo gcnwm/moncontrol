@@ -68,8 +68,8 @@ fn channel(letter: &'static str, ch: ColorChannel, name: TextFn, disabled: impl 
                 .color_space(ColorSpace::Rgb)
                 .disabled(Prop::bind(disabled))
                 .accessibility_label(Prop::bind(move || Some(name())))
-                .w(px(CHANNEL_W))
-                .h(px(H_SM))
+                .w(tokens::with_text(CHANNEL_W))
+                .min_h(px(H_SM))
                 .px(px(S2))
                 .rounded(tokens::radius)
                 .border(tokens::separator_width())
@@ -126,7 +126,7 @@ pub fn color_field(
         nsh_base::button()
             .disabled(Prop::bind(disabled))
             .accessibility_label(Prop::bind(move || Some(SharedString::from(format!("{}, {}", label(), hex_of(shown()))))))
-            .h(px(H_SM))
+            .min_h(px(H_SM))
             .px(px(S1))
             .pr(px(S2))
             .flex_row()
@@ -167,7 +167,7 @@ pub fn color_field(
                     draft.set(Some(c));
                 }
             })
-            .w(px(COLOR_POPOVER_W))
+            .w(tokens::with_text(COLOR_POPOVER_W))
             .gap(px(S3))
             .child(
                 color_area()
