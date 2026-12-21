@@ -272,8 +272,14 @@ as group footers ("Reducing effect depends on Brightness or DisplayHDR."), else 
   the setting.
 - A control keeps focus across its own write (pages rebuild only when the connected model,
   connection or loading state changes).
-- Main window: arrow keys move through the sidebar; `mod+1` … `mod+9` open its pages in order;
-  the macOS app menu has About, Settings… (⌘,), Hide, Hide Others, Show All and Quit.
+- Main window: arrow keys move through the sidebar; `mod+1` … `mod+9` open its pages in order.
+- Application menu (`src/app_menu.rs`; macOS's menu bar), every item in the app's own language:
+  - MonControl: About, Check for Updates…, Preferences… (⌘,), Hide, Hide Others, Show All, Quit.
+  - File: Import Gaming Intelligence profiles…, Back up profiles… (disabled while there are
+    none), Restore profiles…; each opens Modes and starts there.
+  - Edit: the standard editing items. View: Toggle Full Screen.
+  - Go: the sidebar's pages with `mod+1` …, the one shown checked.
+  - Window: Minimize, Zoom, Close. Help: website, Report an Issue….
 - Quick controls arranger: Tab reaches each tray row's handle and `×`, then each `+`; Enter or Space
   presses `+` / `×`. A handle (Adjustable, "Move {name}", hint "Use the up and down arrow keys to
   move") moves its row with ↑ / ↓ (also the increment / decrement actions) and announces "Moved to

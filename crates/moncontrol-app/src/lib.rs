@@ -1,5 +1,6 @@
 //! MonControl: tray panel and main window for supported MSI monitors.
 
+mod app_menu;
 pub mod cli_install;
 pub mod controls;
 pub mod device;
@@ -20,8 +21,8 @@ pub mod updates;
 pub mod usage;
 
 use nsh_base::theme;
-use nsh_core::desktop::{MenuRole, QuitMode};
-use nsh_core::element::desktop::{current_window, on_reopen, open_window, set_application_menu, set_quit_mode, window, MenuItem};
+use nsh_core::desktop::QuitMode;
+use nsh_core::element::desktop::{current_window, on_reopen, open_window, set_quit_mode, window};
 use nsh_core::prelude::*;
 
 #[native_module("moncontrol/native")]
@@ -77,7 +78,7 @@ pub fn App() -> impl IntoElement {
     #[cfg(target_os = "macos")]
     dock::install(s.main_open);
     tray::install();
-    app_menu();
+    app_menu::install();
     on_reopen(show_main_window);
     if first_launch {
         s.save_prefs();
@@ -87,36 +88,6 @@ pub fn App() -> impl IntoElement {
     }
     updates::start();
     view()
-}
-
-/// The application menu (macOS's menu bar; elsewhere only its shortcuts): About, Check for
-/// Updates… (macOS and Windows), Preferences… (mod+,), Hide, Quit, and the Window menu. It follows
-/// the language.
-fn app_menu() {
-    effect(|| {
-        let prefs_label = i18n::t(i18n::Key::PreferencesMenu).to_string();
-        let mut items = vec![MenuItem::role(MenuRole::About).label(i18n::t(i18n::Key::AboutApp))];
-        if updates::supported() {
-            items.push(MenuItem::new(i18n::t(i18n::Key::CheckForUpdates)).on_select(updates::check_now));
-        }
-        items.extend([
-            MenuItem::separator(),
-            MenuItem::new(prefs_label).shortcut("mod+,").on_select(|| {
-                main_window::go(main_window::Page::Preferences);
-                show_main_window();
-            }),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Hide),
-            MenuItem::role(MenuRole::HideOthers),
-            MenuItem::role(MenuRole::ShowAll),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Quit),
-        ]);
-        set_application_menu(vec![
-            MenuItem::submenu("MonControl", items),
-            MenuItem::submenu("Window", [MenuItem::role(MenuRole::Minimize), MenuItem::role(MenuRole::Zoom), MenuItem::role(MenuRole::Close)]),
-        ]);
-    });
 }
 
 /// The tray panel alone at its size (tests and the component gallery).

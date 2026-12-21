@@ -533,6 +533,22 @@ fn confirm(
     }
 }
 
+/// A profile command chosen in the application menu, for the Modes page to start.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ProfileCommand {
+    ImportGi,
+    BackUp,
+    Restore,
+}
+
+#[derive(Copy, Clone, Default, PartialEq)]
+struct Requested(Option<ProfileCommand>);
+
+/// Leaves `command` for the page's title bar, which takes it once it is mounted.
+pub fn request(command: ProfileCommand) {
+    global::<Requested>().set(Requested(Some(command)));
+}
+
 /// The title-bar commands of the Modes page: Back up profiles… and a "⋯" menu with Import Gaming
 /// Intelligence profiles… and Restore profiles…, and the previews they open (in-window dialogs,
 /// over the page). The Backup button gets the focus back when its preview closes; the menu gives
@@ -544,6 +560,24 @@ pub fn title_actions() -> AnyElement {
     let request_id = stored(0_u64);
     let backup_ref = element_ref();
     let opener = stored(None::<ElementRef>);
+    let requested = global::<Requested>();
+    effect(move || {
+        let Some(command) = requested.get().0 else { return };
+        requested.set(Requested(None));
+        // A preview already open keeps its place.
+        if pending.with_untracked(Option::is_some) {
+            return;
+        }
+        opener.replace(None);
+        // The page's, not the effect's: the effect runs again as the request is taken.
+        page_owner.run(|| {
+            untracked(|| match command {
+                ProfileCommand::ImportGi => pick_gi_file(pending, request_id),
+                ProfileCommand::BackUp => open_backup(pending, request_id),
+                ProfileCommand::Restore => pick_backup_file(pending, request_id),
+            })
+        });
+    });
     view()
         .flex_row()
         .items_center()
@@ -554,7 +588,7 @@ pub fn title_actions() -> AnyElement {
                 Variant::Secondary,
                 Size::Sm,
                 None,
-                Prop::bind(move || s.model().is_none_or(|m| s.stored_profiles_for_model(m).is_empty())),
+                Prop::bind(move || !s.has_stored_profiles()),
                 move || {
                     opener.replace(Some(backup_ref));
                     open_backup(pending, request_id)

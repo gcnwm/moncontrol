@@ -890,6 +890,10 @@ impl Store {
                 .collect()
         })
     }
+    /// Whether the connected model has saved copies to back up (reactive).
+    pub fn has_stored_profiles(&self) -> bool {
+        self.model().is_some_and(|m| !self.stored_profiles_for_model(m).is_empty())
+    }
     pub fn profile(&self, model: ModelId, mode: &str) -> Option<StoredProfile> {
         self.profiles.with(|p| p.iter().find(|((m, k), _)| *m == model && *k == mode).map(|(_, v)| v.clone()))
     }

@@ -253,6 +253,29 @@ keys! {
     PreferencesMenu => "偏好设置…", "Preferences…";
     AboutApp => "关于 MonControl", "About MonControl";
     CheckForUpdates => "检查更新…", "Check for Updates…";
+    // The application menu; the standard items in the words macOS uses.
+    MenuHide => "隐藏 MonControl", "Hide MonControl";
+    MenuHideOthers => "隐藏其他", "Hide Others";
+    MenuShowAll => "全部显示", "Show All";
+    MenuQuit => "退出 MonControl", "Quit MonControl";
+    MenuFile => "文件", "File";
+    MenuEdit => "编辑", "Edit";
+    MenuUndo => "撤销", "Undo";
+    MenuRedo => "重做", "Redo";
+    MenuCut => "剪切", "Cut";
+    MenuCopy => "拷贝", "Copy";
+    MenuPaste => "粘贴", "Paste";
+    MenuSelectAll => "全选", "Select All";
+    MenuView => "显示", "View";
+    MenuFullScreen => "切换全屏幕", "Toggle Full Screen";
+    MenuGo => "前往", "Go";
+    MenuWindow => "窗口", "Window";
+    MenuMinimize => "最小化", "Minimize";
+    MenuZoom => "缩放", "Zoom";
+    MenuClose => "关闭", "Close";
+    MenuHelp => "帮助", "Help";
+    MenuWebsite => "MonControl 网站", "MonControl Website";
+    MenuReportIssue => "报告问题…", "Report an Issue…";
     // Preferences: Updates (#75).
     GroupUpdates => "更新", "Updates";
     CurrentVersion => "版本 {v}", "Version {v}";
