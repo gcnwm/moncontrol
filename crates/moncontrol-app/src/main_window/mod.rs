@@ -9,6 +9,8 @@ mod modes;
 mod overview;
 mod preferences;
 
+pub use modes::ProfileCommand;
+
 use crate::i18n::{t, Key};
 use crate::osd::Category;
 use crate::store::store;
@@ -69,7 +71,8 @@ impl Page {
         Page::all().into_iter().find(|p| p.key() == k).unwrap_or(Page::Overview)
     }
 
-    fn label(self) -> Key {
+    /// Its name in the sidebar, the title bar and the application menu.
+    pub fn label(self) -> Key {
         match self {
             Page::Overview => Key::Overview,
             Page::Monitor(c) => c.label(),
@@ -106,6 +109,17 @@ pub fn go(page: Page) {
     store().update_prefs(|p| p.page = page.key().to_string());
 }
 
+/// The first nine pages with the shortcut that opens each (`mod+1` … `mod+9`, sidebar order).
+pub fn page_shortcuts() -> impl Iterator<Item = (String, Page)> {
+    Page::all().into_iter().take(9).enumerate().map(|(i, p)| (format!("mod+{}", i + 1), p))
+}
+
+/// Opens the Modes page and starts `command` there (the application menu's File items).
+pub fn request_profile_command(command: ProfileCommand) {
+    modes::request(command);
+    go(Page::Monitor(Category::Modes));
+}
+
 fn sidebar_entries() -> Vec<NavEntry<Page>> {
     let item = |p: Page| NavEntry::Item { page: p, id: p.key(), icon: p.icon(), label: ui::txt(move || t(p.label()).into()) };
     let mut v = vec![item(Page::Overview), NavEntry::Section(ui::txt(|| t(Key::NavMonitor).into()))];
@@ -136,9 +150,9 @@ fn page_actions(p: Page) -> Option<AnyElement> {
 pub fn shell() -> impl IntoElement {
     let s = store();
     let page = computed(current_page);
-    // mod+1 … mod+9 open the sidebar's pages in order.
-    for (i, p) in Page::all().into_iter().take(9).enumerate() {
-        on_key(&format!("mod+{}", i + 1), move |_| go(p));
+    // Also in the application menu's Go, which Linux doesn't show.
+    for (keys, p) in page_shortcuts() {
+        on_key(&keys, move |_| go(p));
     }
     view()
         .flex_1()

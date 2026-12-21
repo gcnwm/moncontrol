@@ -5551,3 +5551,112 @@ fn open_at_login_unavailable_explains_and_stays_off() -> Result<(), String> {
     wait_open_at_login(&mut app, nsh_core::Checked::False)?;
     Ok(())
 }
+
+/// The application menu last set.
+fn app_menu(app: &Headless) -> Vec<nsh_core::desktop::MenuItem> {
+    use nsh_core::{desktop::DesktopCommand, Command};
+    app.screen()
+        .commands()
+        .iter()
+        .rev()
+        .find_map(|(_, c)| match c {
+            Command::Desktop(d) => match &**d {
+                DesktopCommand::SetMenu(Some(items)) => Some(items.to_vec()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("an application menu")
+}
+
+/// Its actions as (menu, action).
+fn app_menu_actions(app: &Headless) -> Vec<(String, nsh_core::desktop::MenuAction)> {
+    use nsh_core::desktop::MenuItem;
+    app_menu(app)
+        .into_iter()
+        .flat_map(|menu| {
+            let MenuItem::Submenu { label, items, .. } = menu else { panic!("a top-level item that is no menu") };
+            items
+                .iter()
+                .filter_map(|i| if let MenuItem::Action(a) = i { Some((label.clone(), a.clone())) } else { None })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn choose_app_menu(app: &mut Headless, label: &str) {
+    let (_, action) = app_menu_actions(app).into_iter().find(|(_, a)| a.label == label).expect(label);
+    assert!(action.enabled, "{label} is disabled");
+    app.engine().control().dispatch_event(
+        nsh_core::ROOT_ID,
+        nsh_core::EventKind::Menu,
+        nsh_core::EventPayload::Map(vec![("id", nsh_core::PayloadValue::Number(f64::from(action.id)))]),
+    );
+}
+
+#[test]
+fn the_application_menu_is_complete_in_the_apps_language() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    for (language, menus) in [
+        ("en", ["MonControl", "File", "Edit", "View", "Go", "Window", "Help"]),
+        ("zh", ["MonControl", "文件", "编辑", "显示", "前往", "窗口", "帮助"]),
+    ] {
+        let storage = MemoryStorage::new([("prefs_v1".to_owned(), format!(r#"{{"language":"{language}"}}"#))]);
+        let mut app = start_with_storage(Root::of::<App>(), storage, Clock::system());
+        app.idle(Duration::from_millis(100))?;
+        let actions = app_menu_actions(&app);
+        let mut titles: Vec<&str> = actions.iter().map(|(m, _)| m.as_str()).collect();
+        titles.dedup();
+        assert_eq!(titles, menus);
+        for (menu, a) in &actions {
+            assert!(!a.label.is_empty(), "an item of {menu} has no label of the app's: {a:?}");
+            if language == "zh" {
+                assert!(!a.label.is_ascii(), "{menu} > {} is not translated", a.label);
+            }
+        }
+        let go: Vec<_> = actions.iter().filter(|(m, _)| m == menus[4]).map(|(_, a)| a).collect();
+        assert!(go.len() >= 8 && go.iter().all(|a| a.shortcut.is_some()), "every page has its shortcut");
+        assert_eq!(go.iter().filter(|a| a.checked == Some(true)).count(), 1, "the page shown is checked");
+    }
+    Ok(())
+}
+
+#[test]
+fn application_menu_commands_open_the_window_on_their_page() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    // Existing preferences: the app starts in the tray, with no window.
+    let mut app = start_with_storage(Root::of::<App>(), en_storage(None), Clock::system());
+    assert!(app.window_ids()?.is_empty());
+    choose_app_menu(&mut app, "Gaming Features");
+    app.wait_for("id:alarm_clock_preset")?;
+    assert_eq!(app.window_ids()?, vec!["main".to_owned()]);
+    let checked = |app: &Headless| {
+        app_menu_actions(app).into_iter().find(|(_, a)| a.checked == Some(true)).map(|(_, a)| a.label)
+    };
+    app.idle(Duration::from_millis(100))?;
+    assert_eq!(checked(&app).as_deref(), Some("Gaming Features"));
+
+    // User's own copy was saved by the first read: Back up opens its preview on Modes, once.
+    choose_app_menu(&mut app, "Back up profiles…");
+    app.wait_for("text:Choose modes to back up")?;
+    assert_eq!(checked(&app).as_deref(), Some("Modes"));
+    app.press("role:button[Cancel]")?;
+    app.wait_for_gone("text:Choose modes to back up", Duration::from_secs(3))?;
+    choose_app_menu(&mut app, "Overview");
+    app.wait_for("id:pixel_shift")?;
+    choose_app_menu(&mut app, "Modes");
+    app.wait_for("id:tab-user")?;
+    app.idle(Duration::from_millis(200))?;
+    assert!(!app.shows("Choose modes to back up"), "a command taken once does not come back");
+
+    app.on_pick_paths(vec![research().join("backup/current_config.txt")])?;
+    choose_app_menu(&mut app, "Import Gaming Intelligence profiles…");
+    app.wait_for("text:Choose modes to import")?;
+
+    choose_app_menu(&mut app, "MonControl Website");
+    app.wait_until("the website opened", Duration::from_secs(3), |s| {
+        s.opened_urls() == ["https://github.com/gcnwm/moncontrol"]
+    })?;
+    assert_eq!(backend.write_count(), 0, "the menu writes nothing to the monitor");
+    Ok(())
+}
