@@ -236,6 +236,8 @@ pub struct Store {
     /// A stable read succeeded since the last minute tick.
     ok_this_minute: Stored<bool>,
     ticks: Stored<u32>,
+    #[cfg(target_os = "macos")]
+    pub(crate) main_open: Signal<bool>,
     visible_windows: Signal<BTreeSet<&'static str>>,
     desired_watch_mode: Stored<WatchMode>,
     sent_watch_mode: Stored<WatchMode>,
@@ -328,6 +330,8 @@ impl Store {
             last_settled_ms: stored(None),
             ok_this_minute: stored(false),
             ticks: stored(0),
+            #[cfg(target_os = "macos")]
+            main_open: signal(false),
             visible_windows: signal(BTreeSet::new()),
             desired_watch_mode: stored(WatchMode::Off),
             sent_watch_mode: stored(WatchMode::Off),
@@ -851,6 +855,11 @@ impl Store {
     pub fn prefs(&self) -> Prefs {
         self.prefs.get()
     }
+    #[cfg(target_os = "macos")]
+    pub fn main_window_open(&self) -> bool {
+        self.main_open.get()
+    }
+
     /// Whether the app keeps running in the tray after its window closes (the user's choice, else
     /// the platform default).
     pub fn keep_running(&self) -> bool {
