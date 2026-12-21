@@ -5649,9 +5649,14 @@ fn application_menu_commands_open_the_window_on_their_page() -> Result<(), Strin
     app.idle(Duration::from_millis(200))?;
     assert!(!app.shows("Choose modes to back up"), "a command taken once does not come back");
 
-    app.on_pick_paths(vec![research().join("backup/current_config.txt")])?;
-    choose_app_menu(&mut app, "Import Gaming Intelligence profiles…");
-    app.wait_for("text:Choose modes to import")?;
+    // Import and Restore each ask for their file once (nothing is picked).
+    app.on_pick_paths(vec![])?;
+    for (asked, item) in ["Import Gaming Intelligence profiles…", "Restore profiles…"].into_iter().enumerate() {
+        choose_app_menu(&mut app, item);
+        app.wait_until("the file dialog", Duration::from_secs(3), |s| s.file_requests().len() == asked + 1)?;
+        app.idle(Duration::from_millis(200))?;
+        assert_eq!(app.screen().file_requests().len(), asked + 1, "{item} asks once");
+    }
 
     choose_app_menu(&mut app, "MonControl Website");
     app.wait_until("the website opened", Duration::from_secs(3), |s| {
