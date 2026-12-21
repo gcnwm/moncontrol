@@ -3,6 +3,8 @@
 pub mod cli_install;
 pub mod controls;
 pub mod device;
+#[cfg(any(target_os = "macos", test))]
+mod dock;
 pub mod i18n;
 pub mod main_window;
 pub mod notifications;
@@ -38,6 +40,8 @@ pub fn show_main_window() {
         .default_size(size(px(960.0), px(680.0)))
         .attributes(ui::material::main_window_attributes())
         .content(|| {
+            #[cfg(target_os = "macos")]
+            dock::mounted();
             let win = current_window();
             store::store().track_window("main", win.clone());
             win.on_focus_change(|focused| {
@@ -70,6 +74,8 @@ pub fn App() -> impl IntoElement {
         let quit_on_close = !s.keep_running();
         set_quit_mode(if quit_on_close { QuitMode::LastWindowClosed } else { QuitMode::Explicit });
     });
+    #[cfg(target_os = "macos")]
+    dock::install(s.main_open);
     tray::install();
     app_menu();
     on_reopen(show_main_window);

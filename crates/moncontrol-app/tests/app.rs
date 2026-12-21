@@ -2306,6 +2306,35 @@ fn pinned_monitor_ignores_other_device_updates_and_reprompts_on_changed_effects(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+static MAIN_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+#[nsh_core::prelude::component]
+fn DockProbe() -> impl nsh_core::prelude::IntoElement {
+    nsh_core::prelude::effect(|| {
+        MAIN_OPEN.store(moncontrol_app::store::store().main_window_open(), std::sync::atomic::Ordering::SeqCst);
+    });
+    App::element(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn dock_follows_main_window_lifetime() -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (_guard, _backend) = acquire_backend();
+    let storage = MemoryStorage::new(std::iter::empty::<(String, String)>());
+    let mut app = start_with_storage(Root::of::<DockProbe>(), storage, Clock::system());
+    app.wait_for("text:322UR X24")?;
+    assert!(MAIN_OPEN.load(SeqCst));
+    app.press_window_close("main")?;
+    assert!(!MAIN_OPEN.load(SeqCst));
+    app.reopen()?;
+    app.wait_for("text:322UR X24")?;
+    assert!(MAIN_OPEN.load(SeqCst));
+    Ok(())
+}
+
 #[test]
 fn app_window_model_v2_lifecycle() -> Result<(), String> {
     let (_guard, _backend) = acquire_backend();

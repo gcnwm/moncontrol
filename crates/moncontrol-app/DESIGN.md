@@ -68,6 +68,7 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 
 - Desktop only: macOS (reference), Windows, Linux. Pointer and keyboard; compact density.
 - Control height 32 (md), 24 (sm), 20 (xs); icons 16 (14 in sm controls); rows 36.
+- On macOS, the Dock icon and application menu are available while the main window is open, including when minimized or hidden. Closing it returns to tray-only mode when the app keeps running.
 - Tray panel width 320; main window 960 × 680 (minimum 760 × 520), sidebar 200, content ≤ 760.
 - Spacing scale 2 / 4 / 8 / 12 / 16 / 24 (`S0`…`S6` in `tokens.rs`).
 - One icon family: 16 px, 1.5 stroke, round caps, `currentColor` (`assets/*.svg`); the eight

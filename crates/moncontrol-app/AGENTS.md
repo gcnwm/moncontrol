@@ -29,6 +29,8 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
   Non-demo launches keep `dev.zois.moncontrol` and single-instance enforcement.
 - `MainPreview` and `TrayPanelPreview` stay ungated and omit app-launch CLI maintenance.
 
+On macOS, `dock.rs` follows main window mount and cleanup. Visibility also changes on minimize and hide, so keep it separate from Dock policy.
+
 ## Commands & Verification
 
 From `crates/moncontrol-app/`:

@@ -37,6 +37,8 @@ fn main() -> std::process::ExitCode {
             app_id: app_id.to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             single_instance: !demo,
+            #[cfg(target_os = "macos")]
+            activation_policy: platform::ActivationPolicy::Accessory,
             size: (960, 680),
             ..Default::default()
         },
