@@ -48,20 +48,28 @@ fn open_panel(e: &TrayClickEvent) {
         .default_size(size)
         .content(|| {
             store().track_window("tray-panel", nsh_core::element::desktop::current_window());
-            // The popup may still be hidden on the first frame. NSH cancels
-            // this task when the panel content is disposed.
+            // NSH 0.10.1 builds content before creating the HWND (element/desktop.rs:849).
+            // Queue the first attempt now so it runs on the UI thread after mount,
+            // while the popup is hidden pending its first frame (app_window.rs:510,574-597).
             #[cfg(windows)]
-            spawn(async {
-                use std::time::{Duration, Instant};
+            {
+                let first = nsh_core::element::run_on_main_thread(round_panel);
+                // NSH cancels the fallback with the panel content.
+                spawn(async move {
+                    use std::time::{Duration, Instant};
 
-                let deadline = Instant::now() + Duration::from_secs(1);
-                loop {
-                    timer(Duration::from_millis(32)).await;
-                    if Instant::now() >= deadline || round_panel() {
-                        break;
+                    if matches!(first.await, Ok(true)) {
+                        return;
                     }
-                }
-            });
+                    let deadline = Instant::now() + Duration::from_secs(1);
+                    loop {
+                        timer(Duration::from_millis(32)).await;
+                        if Instant::now() >= deadline || round_panel() {
+                            break;
+                        }
+                    }
+                });
+            }
             panel::tray_panel()
         });
     if let Some(bounds) = e.bounds {
@@ -74,19 +82,19 @@ fn open_panel(e: &TrayClickEvent) {
 }
 
 // NSH 0.10.1 shell.rs:255-279 gives Popup the tool style and Normal (the
-// identically titled main window) none. Exclude hidden windows and other tools.
+// identically titled main window) none. Match the exact title even before show.
 #[cfg(any(windows, test))]
-fn is_panel(visible: bool, tool: bool, title: &[u16]) -> bool {
-    visible && tool && title.iter().copied().eq("MonControl".encode_utf16())
+fn is_panel(tool: bool, title: &[u16]) -> bool {
+    tool && title.iter().copied().eq("MonControl".encode_utf16())
 }
 
 #[test]
-fn only_visible_panel_matches() {
+fn only_tool_with_exact_panel_title_matches() {
     let title = "MonControl".encode_utf16().collect::<Vec<_>>();
-    assert!(is_panel(true, true, &title));
-    assert!(!is_panel(true, false, &title));
-    assert!(!is_panel(false, true, &title));
-    assert!(!is_panel(true, true, &[]));
+    assert!(is_panel(true, &title));
+    assert!(!is_panel(false, &title));
+    assert!(!is_panel(true, &"MonControl settings".encode_utf16().collect::<Vec<_>>()));
+    assert!(!is_panel(true, &[]));
 }
 
 #[cfg(windows)]
@@ -100,7 +108,7 @@ fn round_panel() -> bool {
             Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
             System::Threading::GetCurrentProcessId,
             UI::WindowsAndMessaging::{
-                EnumWindows, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+                EnumWindows, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
                 GWL_EXSTYLE, WS_EX_TOOLWINDOW,
             },
         },
@@ -118,7 +126,7 @@ fn round_panel() -> bool {
             let mut title = [0; 12];
             let len = GetWindowTextW(hwnd, &mut title) as usize;
             let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
-            if !is_panel(IsWindowVisible(hwnd).as_bool(), tool, &title[..len]) {
+            if !is_panel(tool, &title[..len]) {
                 return true.into();
             }
             // NSH 0.10.1 shell.rs:737-747,924-972 resets DEFAULT only on material,
