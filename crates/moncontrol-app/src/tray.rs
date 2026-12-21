@@ -48,6 +48,9 @@ fn open_panel(e: &TrayClickEvent) {
         .default_size(size)
         .content(|| {
             store().track_window("tray-panel", nsh_core::element::desktop::current_window());
+            // open_window queues the content. Wait for the native popup to be shown.
+            #[cfg(windows)]
+            request_animation_frame(|_| round_panel());
             panel::tray_panel()
         });
     if let Some(bounds) = e.bounds {
@@ -57,6 +60,65 @@ fn open_panel(e: &TrayClickEvent) {
         win.focus();
     }
     store().refresh();
+}
+
+// NSH 0.10.1 shell.rs:255-279 gives Popup the tool style and Normal (the
+// identically titled main window) none. Exclude hidden windows and other tools.
+#[cfg(any(windows, test))]
+fn is_panel(visible: bool, tool: bool, title: &[u16]) -> bool {
+    visible && tool && title.iter().copied().eq("MonControl".encode_utf16())
+}
+
+#[test]
+fn only_visible_panel_matches() {
+    let title = "MonControl".encode_utf16().collect::<Vec<_>>();
+    assert!(is_panel(true, true, &title));
+    assert!(!is_panel(true, false, &title));
+    assert!(!is_panel(false, true, &title));
+    assert!(!is_panel(true, true, &[]));
+}
+
+#[cfg(windows)]
+fn round_panel() {
+    use nsh_platform_windows::windows::{
+        core::BOOL,
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
+            System::Threading::GetCurrentThreadId,
+            UI::WindowsAndMessaging::{
+                EnumThreadWindows, GetWindowLongW, GetWindowTextW, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+            },
+        },
+    };
+
+    unsafe extern "system" fn visit(hwnd: HWND, _: LPARAM) -> BOOL {
+        // SAFETY: enumeration supplies a top-level HWND on this thread. The
+        // title buffer has room for an extra character to reject longer names.
+        unsafe {
+            let mut title = [0; 12];
+            let len = GetWindowTextW(hwnd, &mut title) as usize;
+            let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+            if !is_panel(IsWindowVisible(hwnd).as_bool(), tool, &title[..len]) {
+                return true.into();
+            }
+            // NSH 0.10.1 shell.rs:737-747,924-972 resets DEFAULT only on material,
+            // frame or zoom changes. This popup stays fixed. Ignore unsupported DWM.
+            let preference = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const preference).cast(),
+                std::mem::size_of_val(&preference) as u32,
+            );
+        }
+        false.into()
+    }
+
+    // SAFETY: synchronous UI-thread enumeration, no borrowed callback data.
+    unsafe {
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(visit), LPARAM(0));
+    }
 }
 
 /// Install the tray icon; its menu follows the language.
