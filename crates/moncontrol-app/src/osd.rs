@@ -342,7 +342,11 @@ mod tests {
                 assert_eq!(domain(parent), Some(moncontrol_protocol::catalog::Domain::Bool), "{parent} is a switch");
                 let card = GROUPS.iter().find(|g| g.ids.contains(parent)).expect("placed");
                 for child in *children {
-                    assert!(domain(child).is_some(), "{child}");
+                    // GI 149 reports these switches without their X24 timing or level controls.
+                    let switch_only = m.id == moncontrol_protocol::model::ModelId::Mpgoled322urdy24
+                        && matches!(*parent, "static_screen_detection" | "multi_logo_detection"
+                            | "taskbar_detection" | "boundary_detection" | "auto_dim");
+                    assert_eq!(domain(child).is_some(), !switch_only, "{}: {child}", m.key);
                     assert!(card.ids.contains(child), "{child} shares {parent}'s card");
                     assert_eq!(disclosure_parent(child), Some(*parent));
                 }

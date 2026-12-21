@@ -10,9 +10,10 @@ Supported now: **MSI MPG 322UR QD-OLED X24** (USB `1462:3FA4`, HID interface 0).
 Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `models::mpg271qr_qd_oled_x50`, #66),
 **MSI MPG 341CQR QD-OLED X36** (GI model 137; `models::mpg341cqr_qd_oled_x36`, #67),
 **MSI MAG271KPD7** (GI model 144; `models::mag271kpd7`, #68),
-**MSI MEG X** (GI model 145; `models::meg_x`, #69)
-and **MSI MAG322URD16** (GI model 147; `models::mag322urd16`, #70).
-The last four have no owner-reported USB ID, so their candidates are MSI's two GI IDs
+**MSI MEG X** (GI model 145; `models::meg_x`, #69),
+**MSI MAG322URD16** (GI model 147; `models::mag322urd16`, #70)
+and **MSI MPGOLED322URDY24** (GI model 149; `models::mpgoled322urdy24`, #71).
+The last five have no owner-reported USB ID, so their candidates are MSI's two GI IDs
 `1462:3FA3` and `1462:3FA4`, interface 0.
 A model whose `ModelInfo::writable` is false is only read: every planner refuses (`ReadOnlyModel`), no profile
 is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`).
@@ -169,12 +170,13 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
-- **App ownership / IPC v11** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
+- **App ownership / IPC v12** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
   v7 added the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal;
   v8 added the read-only MPG 341CQR QD-OLED X36 model key;
   v9 added the read-only MAG271KPD7 model key;
   v10 added the read-only MAG322URD16 model key;
-  v11 adds the read-only MEG X model key and its `moba` / `arpg` / `brg` picture-mode keys):
+  v11 added the read-only MEG X model key and its `moba` / `arpg` / `brg` picture-mode keys;
+  v12 adds the read-only MPGOLED322URDY24 model key):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.
