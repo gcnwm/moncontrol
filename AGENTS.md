@@ -163,8 +163,9 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Publishing:** the publish job signs `latest.json` with the `NSH_UPDATE_KEY` Actions secret,
   `nsh keygen`'s `.secret` for `updater.publicKey`. Never commit it. It also writes patches from
   the channel's previous archives.
-- **CI tests:** CI has no `research/`, so it runs clippy, `nsh check` and only the tests that need
-  no research data. The full `cargo test --workspace` stays a local check before merging.
+- **CI tests:** CI has no `research/`, so it runs clippy, `nsh check` and offline tests including
+  synthetic headless app flows and single-instance IPC. The full `cargo test --workspace` stays a local
+  check before merging.
 - **Pull requests:** no automatic runs. `gh workflow run release.yml --ref <branch>` runs the
   checks and builds the dev packages as workflow artifacts, without publishing.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then

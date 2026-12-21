@@ -1,5 +1,5 @@
-//! The app's flows on the real engine, headless, against a fake device built from a captured
-//! MPG322UR X24 state. Writes go through the protocol planner exactly as on the device.
+//! The app's flows on the real engine, headless, against a fake device built from a synthetic
+//! MPG 322UR QD-OLED X24 state. Writes go through the protocol planner exactly as on the device.
 
 use moncontrol_app::cli_install::{set_installer, CliInstallError, CliInstallStatus, CliInstaller};
 use moncontrol_app::device::{
@@ -24,17 +24,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
-fn research() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
-}
-
-fn report(name: &str) -> Vec<u8> {
-    let text = std::fs::read_to_string(research().join("snapshots").join(name)).unwrap();
-    let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
-    let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
-    assert_eq!(bytes.len(), 257);
-    bytes[1..].to_vec()
-}
+#[path = "support/fixtures.rs"]
+mod fixtures;
 
 struct EventQueue {
     events: VecDeque<DaemonEvent>,
@@ -148,8 +139,7 @@ const SDR: Context = Context { hdr_active: Some(false) };
 
 impl FakeBackend {
     fn new() -> Self {
-        let values = report("x24-presence-all-restored-values.txt");
-        let status = report("x24-presence-all-restored-status.txt");
+        let (values, status) = fixtures::sdr();
         FakeBackend {
             state: Mutex::new((values, status)),
             writes: AtomicUsize::new(0),
@@ -192,17 +182,16 @@ impl FakeBackend {
     fn set_hdr(&self, on: bool) {
         self.hdr.store(on, Ordering::SeqCst);
     }
-    /// HDR as the monitor reports it: the captured HDR-on reports (an SDR status with HDR true
+    /// HDR as the monitor reports it: the synthetic HDR-on reports (an SDR status with HDR true
     /// would disagree, and every write would refuse as HDR-unknown); off restores the SDR ones.
     fn set_hdr_reports(&self, on: bool) {
-        self.set_hdr_fixture(on, "x24-hdr-on");
+        self.set_hdr_fixture(on.then(|| fixtures::hdr(false)));
     }
-    /// Like `set_hdr_reports`, with the captured HDR state `base` (e.g. `x24-hdr-eotf-boost`).
-    fn set_hdr_fixture(&self, on: bool, base: &str) {
+    fn set_hdr_fixture(&self, reports: Option<(Vec<u8>, Vec<u8>)>) {
+        let on = reports.is_some();
         let mut saved = self.sdr_saved.lock().unwrap();
         let mut state = self.state.lock().unwrap();
-        if on {
-            let hdr = (report(&format!("{base}-values.txt")), report(&format!("{base}-status.txt")));
+        if let Some(hdr) = reports {
             saved.get_or_insert_with(|| std::mem::replace(&mut *state, hdr));
         } else if let Some(sdr) = saved.take() {
             *state = sdr;
@@ -705,8 +694,8 @@ fn flows() -> Result<(), String> {
     assert_eq!(app.screen().count("id:hdr_brightness")?, 0, "{}", shot(&app));
 
     // 5. Importing the GI export stores a profile for all 11 modes.
-    let export = research().join("backup/current_config.txt");
-    let gi_user = moncontrol_protocol::profiles::import_gi_export(&std::fs::read_to_string(&export).unwrap())
+    let export = fixtures::export_file();
+    let gi_user = moncontrol_protocol::profiles::import_gi_export(&std::fs::read_to_string(&export.0).unwrap())
         .unwrap()
         .into_iter()
         .find(|i| i.profile.mode == "user")
@@ -725,7 +714,7 @@ fn flows() -> Result<(), String> {
     assert_eq!(expected.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>(), vec![72], "only Brightness: {:?}", expected.wire_changes);
     let writes_before = backend.write_count();
     app.press("label:模式")?;
-    app.on_pick_paths(vec![export])?;
+    app.on_pick_paths(vec![export.0.clone()])?;
     profile_menu(&mut app, "导入 Gaming Intelligence 配置…")?;
     app.wait_for("text:选择要导入的模式")?;
     app.press("text:应用")?;
@@ -897,8 +886,8 @@ fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> 
     app.wait_for_gone("text:Choose modes to back up", Duration::from_secs(3))?;
 
     // Import all 11 modes from GI export.
-    let export = research().join("backup/current_config.txt");
-    app.on_pick_paths(vec![export])?;
+    let export = fixtures::export_file();
+    app.on_pick_paths(vec![export.0.clone()])?;
     profile_menu(&mut app, "Import Gaming Intelligence profiles…")?;
     app.wait_for("text:Choose modes to import")?;
     app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
@@ -1100,7 +1089,8 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
     assert_eq!(backend.write_count(), writes_before);
 
     // Feeding a GI export into Restore profiles… tells the user to use GI import instead.
-    app.on_pick_paths(vec![research().join("backup/current_config.txt")])?;
+    let export = fixtures::export_file();
+    app.on_pick_paths(vec![export.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:This looks like a Gaming Intelligence export — use “Import Gaming Intelligence profiles…” instead")?;
     assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
@@ -2506,8 +2496,8 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     Ok(())
 }
 
-fn start_gaming_in_hdr(backend: &FakeBackend, base: &str) -> Result<Headless, String> {
-    backend.set_hdr_fixture(true, base);
+fn start_gaming_in_hdr(backend: &FakeBackend) -> Result<Headless, String> {
+    backend.set_hdr_reports(true);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
     app.press("id:nav-gaming")?;
     app.wait_for("id:display_hdr")?;
@@ -2527,7 +2517,7 @@ const DISPLAY_HDR_CONTROL: &str = "label:DisplayHDR";
 #[test]
 fn a_mismatch_on_display_hdr_keeps_the_row_enabled_and_shows_the_new_value() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    let mut app = start_gaming_in_hdr(&backend)?;
     *backend.mismatch_once.lock().unwrap() = Some(vec![72]);
     pick_peak_1000(&mut app)?;
     app.wait_for(&format!("id:display_hdr >> text:{MISMATCH_ONE}"))?;
@@ -2542,7 +2532,7 @@ fn a_mismatch_on_display_hdr_keeps_the_row_enabled_and_shows_the_new_value() -> 
 #[test]
 fn a_write_whose_monitor_reconnects_recovers_without_a_focus_change() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    let mut app = start_gaming_in_hdr(&backend)?;
     backend.unverified_once.store(true, Ordering::SeqCst);
     backend.read_failures.store(2, Ordering::SeqCst);
     let reads_before = backend.read_count();
@@ -2563,7 +2553,7 @@ fn a_write_whose_monitor_reconnects_recovers_without_a_focus_change() -> Result<
 #[test]
 fn the_recovery_schedule_stops_after_a_success_and_does_not_stack() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    let mut app = start_gaming_in_hdr(&backend)?;
     backend.emit_updates.store(true, Ordering::SeqCst);
     backend.unverified_once.store(true, Ordering::SeqCst);
     backend.read_failures.store(1, Ordering::SeqCst);
@@ -2581,7 +2571,7 @@ fn the_recovery_schedule_stops_after_a_success_and_does_not_stack() -> Result<()
 #[test]
 fn a_mismatch_reads_the_monitor_again_so_a_transient_status_does_not_leave_the_row_greyed() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_gaming_in_hdr(&backend, "x24-hdr-on")?;
+    let mut app = start_gaming_in_hdr(&backend)?;
     *backend.mismatch_once.lock().unwrap() = Some(vec![72]);
     backend.transient_status_once.store(true, Ordering::SeqCst);
     pick_peak_1000(&mut app)?;
@@ -2595,7 +2585,7 @@ fn a_mismatch_reads_the_monitor_again_so_a_transient_status_does_not_leave_the_r
 #[test]
 fn hdr_brightness_is_writable_on_the_gaming_page_under_eotf_boost() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    backend.set_hdr_fixture(true, "x24-hdr-eotf-boost");
+    backend.set_hdr_fixture(Some(fixtures::hdr(true)));
     backend.set_raw_status_byte(115, b'0');
     let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
     app.press("id:nav-gaming")?;
@@ -2716,7 +2706,7 @@ fn ModeSyncProbe() -> impl nsh_core::prelude::IntoElement {
         .child(probe(
             "probe-import-gi",
             Box::new(move || {
-                let text = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
+                let text = fixtures::export();
                 let items = moncontrol_protocol::profiles::import_gi_export(&text).unwrap();
                 *MODE_SYNC_RESULT.lock().unwrap() = Some(s.save_imported(items));
             }),
@@ -3083,7 +3073,7 @@ fn hdr_reads_back_up_nothing_even_when_only_the_status_says_hdr() -> Result<(), 
     // The transport says SDR but the status report (read apart from it) says HDR: Synced ends,
     // and even with Brightness changed nothing is backed up.
     let sdr_status = backend.state.lock().unwrap().1.clone();
-    let hdr_status = report("x24-hdr-on-status.txt");
+    let hdr_status = fixtures::hdr(false).1;
     assert_eq!(MODEL.hdr_from_status(&hdr_status), Ok(Some(true)), "the fixture reports HDR");
     let changed = values_with_brightness(&backend, 42);
     backend.state.lock().unwrap().0 = changed;
@@ -3140,7 +3130,7 @@ fn unavailable_settings_keep_the_saved_value_instead_of_a_decoder_default() -> R
     let (_guard, backend) = acquire_backend();
     // AI Brightness on (auto): the wire keeps manual Brightness 70, but the field is disabled
     // and decodes as its default 80.
-    *backend.state.lock().unwrap() = (report("x24-ai-brightness-auto-values.txt"), report("x24-ai-brightness-auto-status.txt"));
+    *backend.state.lock().unwrap() = fixtures::auto();
     let r = backend.snapshot();
     let mode = MODEL.recognized_mode(&r.values).ok_or("fixture mode")?;
     let snap = MODEL.snapshot(&r.values, &r.status).unwrap();
@@ -3170,7 +3160,7 @@ fn unavailable_settings_keep_the_saved_value_instead_of_a_decoder_default() -> R
     let f = field(&storage).ok_or("no copy")?;
     assert_eq!((f[0].clone(), f[1].clone()), (serde_json::json!(80), serde_json::json!(false)));
     let saved = ModeProfile::from_json(&stored_copy(&storage, mode).unwrap()["profile"]).map_err(|e| e.to_string())?;
-    let (v, st) = (report("x24-presence-all-restored-values.txt"), report("x24-presence-all-restored-status.txt"));
+    let (v, st) = fixtures::sdr();
     assert_eq!(v[72], 0x30 + 70);
     let plan = MODEL.plan_switch_mode(&v, &st, SDR, &saved, true).map_err(|e| e.to_string())?;
     assert_eq!(plan.payload[72], v[72], "the unobserved 80 is never applied");
@@ -4389,7 +4379,8 @@ fn phase2_mode_tab_press_switches_after_the_confirmation() -> Result<(), String>
     app.press("id:nav-modes")?;
     wait_selected(&mut app, "user")?;
     // Give RTS a saved copy by importing the GI export (User's copy is offered: cancel it).
-    app.on_pick_paths(vec![research().join("backup/current_config.txt")])?;
+    let export = fixtures::export_file();
+    app.on_pick_paths(vec![export.0.clone()])?;
     profile_menu(&mut app, "Import Gaming Intelligence profiles…")?;
     app.wait_for("text:Choose modes to import")?;
     app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
@@ -4419,7 +4410,8 @@ fn modes_with_rts_saved() -> Result<Headless, String> {
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
     app.press("id:nav-modes")?;
     wait_selected(&mut app, "user")?;
-    app.on_pick_paths(vec![research().join("backup/current_config.txt")])?;
+    let export = fixtures::export_file();
+    app.on_pick_paths(vec![export.0.clone()])?;
     profile_menu(&mut app, "Import Gaming Intelligence profiles…")?;
     app.wait_for("text:Choose modes to import")?;
     app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
@@ -4810,10 +4802,7 @@ fn adaptive_dim_is_read_only_and_its_side_effect_is_reviewed_in_both_languages()
         ("en", "On", "Off", "Auto", "Apply", "AI Brightness: Off → Auto\nAdaptive Dim: On → Off", "AI Brightness: Off → Auto", "Change this on the monitor."),
         ("zh", "开", "关", "自动", "应用", "AI 亮度: 关 → 自动\n自适应调暗: 开 → 关", "AI 亮度: 关 → 自动", "请在显示器上更改。"),
     ] {
-        *backend.state.lock().unwrap() = (
-            report("x24-presence-adaptive-dim-on-values.txt"),
-            report("x24-presence-adaptive-dim-on-status.txt"),
-        );
+        *backend.state.lock().unwrap() = fixtures::adaptive_dim();
         let storage = MemoryStorage::new([("prefs_v1".to_owned(), serde_json::json!({ "language": lang }).to_string())]);
         let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
         app.press("id:nav-ai")?;
