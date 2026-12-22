@@ -43,6 +43,10 @@ When the MonControl desktop app is running, `moncontrol` automatically routes de
   ```sh
   moncontrol show --json
   ```
+- Report a monitor MonControl doesn't support yet (`error.kind == "unknown_model"`), for a GitHub issue. It only reads, takes about 20 seconds, and leaves out serial numbers:
+  ```sh
+  moncontrol probe
+  ```
 - Preview a change without writing anything to hardware (**"preview" means omit `--apply` — no monitor settings are changed**):
   ```sh
   moncontrol set gamma 4 --json

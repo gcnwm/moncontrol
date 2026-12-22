@@ -1,14 +1,16 @@
 use crate::commands::{execute, load_mode_profile};
 use crate::backend::{CliBackend, CliMonitor, CliMonitorTx};
 use crate::output::{render_error, CliError, CommandOutcome};
-use moncontrol_hid::{Applied, DeviceInfo, HidError};
+use moncontrol_hid::{Applied, DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply, PROBE_BATCH};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Plan;
+use moncontrol_protocol::short::READS;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 fn research() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
@@ -55,6 +57,9 @@ struct FakeState {
     devices: HashMap<String, FakeDevice>,
     calls: FakeCalls,
     open_results: HashMap<String, Option<ModelId>>,
+    candidates: Vec<ProbeCandidate>,
+    probe_replies: HashMap<u16, Vec<u8>>,
+    probed: Vec<(String, Vec<u16>, bool)>,
 }
 
 #[derive(Clone)]
@@ -76,6 +81,9 @@ impl FakeCliBackend {
                 devices: HashMap::new(),
                 calls: FakeCalls::default(),
                 open_results: HashMap::new(),
+                candidates: Vec::new(),
+                probe_replies: HashMap::new(),
+                probed: Vec::new(),
             })),
         }
     }
@@ -186,6 +194,22 @@ impl CliBackend for FakeCliBackend {
             state: Arc::clone(&self.state),
         })
     }
+
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, HidError> {
+        Ok(self.state.lock().unwrap().candidates.clone())
+    }
+
+    fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, HidError> {
+        let mut st = self.state.lock().unwrap();
+        st.probed.push((path.to_owned(), ids.to_vec(), pause));
+        let replies = ids
+            .iter()
+            .map(|id| ProbeReply { id: *id, raw: st.probe_replies.get(id).cloned().unwrap_or_default() })
+            .collect();
+        // With no replies at all the monitor is gone, so it doesn't answer the model query either.
+        let model_index = (!st.probe_replies.is_empty()).then_some(110);
+        Ok(ProbeBatch { model_index, uart_version: Some(21), replies, elapsed: Duration::from_millis(10) })
+    }
 }
 
 struct FakeCliMonitorTx<'a>(&'a FakeCliMonitor);
@@ -284,6 +308,115 @@ fn parse_single_json(outcome: &CommandOutcome) -> Value {
     let trimmed = outcome.stdout.trim_end_matches('\n');
     assert_eq!(trimmed.lines().count(), 1, "expected strictly one JSON line on stdout, got: {:?}", outcome.stdout);
     serde_json::from_str(trimmed).expect("stdout must be valid JSON")
+}
+
+fn candidate(path: &str, vendor_id: u16, product_id: u16, msi: bool) -> ProbeCandidate {
+    ProbeCandidate { path: path.to_owned(), product: Some("MSI Monitor".to_owned()), vendor_id, product_id, interface: 0, msi }
+}
+
+/// An MPG 271QRX QD-OLED (index 110), which has no `ModelId`. It refuses what it has no value for.
+fn unsupported_monitor() -> FakeCliBackend {
+    let backend = FakeCliBackend::empty();
+    let mut st = backend.state.lock().unwrap();
+    st.candidates = vec![candidate("/fake/secret-path", 0x1462, 0x3FA4, true)];
+    st.probe_replies = READS.iter().map(|r| (r.id, b"6b00;30000\r".to_vec())).collect();
+    st.probe_replies.insert(16, b"5b00400070\r".to_vec());
+    st.probe_replies.insert(17, b"garbage".to_vec());
+    st.probe_replies.insert(18, Vec::new());
+    st.probe_replies.insert(40, b"5b00434\x90\x91\x94\r".to_vec());
+    st.probe_replies.insert(50, b"5b00120011\r".to_vec());
+    drop(st);
+    backend
+}
+
+#[test]
+fn probe_reports_an_unsupported_monitor_without_identifying_it() {
+    let backend = unsupported_monitor();
+    let out = run(&backend, &["probe", "--json"]);
+    assert_eq!(out.code, 0);
+    let v = parse_single_json(&out);
+    assert_eq!(v["usb"], serde_json::json!({ "vendor_id": "1462", "product_id": "3FA4", "interface": 0 }));
+    assert_eq!((&v["model_index"], &v["model"], &v["uart_version"]), (&110.into(), &Value::Null, &21.into()));
+    assert_eq!(v["pause"], true);
+    assert_eq!(v["elapsed_ms"], 330, "33 batches of 10 ms");
+    assert_eq!(v["replies"].as_array().unwrap().len(), READS.len());
+    let reply = |id: u16| v["replies"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!(reply(16), serde_json::json!({
+        "id": 16, "name": "Brightness", "status": "value", "value": 70, "raw": "5b00400070\\r",
+    }));
+    assert_eq!(reply(40)["value"], serde_json::json!([96, 97, 100]));
+    assert_eq!(reply(50)["value"], "11");
+    assert_eq!(reply(1)["status"], "refused");
+    assert_eq!(reply(17)["status"], "malformed");
+    assert_eq!(reply(18)["status"], "no_reply");
+
+    let human = run(&backend, &["probe", "--fast"]);
+    assert_eq!(human.code, 0);
+    for line in ["1462:3FA4 interface 0", "Model index:  110", "Supported:    no", "UART version: 21", "98 commands in 330 ms (no pause)"] {
+        assert!(human.stdout.contains(line), "{line}: {}", human.stdout);
+    }
+    for text in [&out.stdout, &human.stdout] {
+        assert!(!text.contains("secret-path"), "{text}");
+    }
+    let st = backend.state.lock().unwrap();
+    assert!(st.probed.iter().all(|(_, ids, _)| ids.len() <= PROBE_BATCH));
+    assert_eq!((st.probed[0].2, st.probed.last().unwrap().2), (true, false), "--fast skips the pause");
+    assert_eq!(st.calls.open_calls, 0, "opening refuses this model");
+}
+
+#[test]
+fn probe_picks_only_an_msi_usb_id_by_itself() {
+    let backend = unsupported_monitor();
+    let other = candidate("/fake/other", 0x0416, 0x5020, false);
+    let set = |c: Vec<ProbeCandidate>| backend.state.lock().unwrap().candidates = c;
+    let probed = || std::mem::take(&mut backend.state.lock().unwrap().probed);
+
+    set(vec![other.clone()]);
+    let out = run(&backend, &["probe"]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("/fake/other  0416:5020"), "{}", out.stderr);
+    assert!(probed().is_empty());
+
+    assert_eq!(run(&backend, &["probe", "--device", "/fake/other"]).code, 0);
+    assert!(probed().iter().all(|p| p.0 == "/fake/other"));
+
+    set(vec![other, candidate("/fake/a", 0x1462, 0x3FA4, true)]);
+    assert_eq!(run(&backend, &["probe"]).code, 0);
+    assert!(probed().iter().all(|p| p.0 == "/fake/a"));
+
+    set(vec![candidate("/fake/a", 0x1462, 0x3FA4, true), candidate("/fake/b", 0x1462, 0x3FA3, true)]);
+    let out = run(&backend, &["probe", "--json"]);
+    assert_eq!((out.code, &parse_single_json(&out)["error"]["kind"]), (2, &"multiple_devices".into()));
+    assert_eq!(run(&backend, &["probe", "--device", "/fake/missing"]).code, 1);
+    set(Vec::new());
+    assert_eq!(run(&backend, &["probe"]).code, 1);
+    assert!(probed().is_empty());
+}
+
+#[test]
+fn probe_reads_on_past_silent_commands() {
+    let backend = unsupported_monitor();
+    backend.state.lock().unwrap().probe_replies.retain(|id, _| *id == 201);
+    let v = parse_single_json(&run(&backend, &["probe", "--json"]));
+    assert_eq!(v["stopped_early"], false);
+    let replies = v["replies"].as_array().unwrap();
+    assert_eq!(replies.len(), READS.len());
+    assert_eq!((&replies[0]["status"], &replies[97]["status"]), (&"no_reply".into(), &"refused".into()));
+}
+
+#[test]
+fn probe_gives_up_on_a_silent_monitor_and_rejects_write_flags() {
+    let backend = unsupported_monitor();
+    backend.state.lock().unwrap().probe_replies.clear();
+    let v = parse_single_json(&run(&backend, &["probe", "--json"]));
+    assert_eq!(v["stopped_early"], true);
+    assert_eq!(v["replies"].as_array().unwrap().len(), PROBE_BATCH);
+    assert_eq!(backend.state.lock().unwrap().probed.len(), 1);
+
+    for argv in [&["probe", "--apply"][..], &["probe", "--confirm"], &["probe", "5b00400070"], &["show", "--fast"]] {
+        assert_eq!(run(&backend, argv).code, 2, "{argv:?}");
+    }
+    assert_eq!(backend.state.lock().unwrap().probed.len(), 1);
 }
 
 #[test]
@@ -1152,7 +1285,7 @@ mod ipc_routing_tests {
     use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     static NEXT_CLI_SOCK_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -1242,6 +1375,14 @@ mod ipc_routing_tests {
                 values,
                 status,
             })
+        }
+
+        fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, HidError> {
+            self.backend.probe_candidates()
+        }
+
+        fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, HidError> {
+            self.backend.probe(path, ids, pause)
         }
 
         fn execute_plan_tx<F>(
@@ -1415,6 +1556,18 @@ mod ipc_routing_tests {
         assert_eq!(get_bad.code, 2);
         let vgb = parse_single_json(&get_bad);
         assert_eq!(vgb["error"]["kind"], "unknown_setting");
+
+        // probe: the same report as without the app, though no model supports this monitor
+        let direct = unsupported_monitor();
+        {
+            let source = direct.state.lock().unwrap();
+            let mut st = daemon_backend.state.lock().unwrap();
+            st.candidates = source.candidates.clone();
+            st.probe_replies = source.probe_replies.clone();
+        }
+        let probe_out = run_ep(&tmp.endpoint, &fallback, &["probe", "--json"]);
+        assert_eq!(probe_out.code, 0);
+        assert_eq!(parse_single_json(&probe_out), parse_single_json(&run(&direct, &["probe", "--json"])));
 
         // dump --json
         let dump_out = run_ep(&tmp.endpoint, &fallback, &["dump", "--json"]);

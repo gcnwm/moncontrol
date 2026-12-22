@@ -12,10 +12,11 @@ use crate::wire::{
     Response, WireReviewed,
 };
 use crate::{DaemonConfig, DEFAULT_WATCH_ERROR_MAX_BACKOFF};
-use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
+use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome, PROBE_BATCH};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Confirmation, Context, Plan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply};
+use moncontrol_protocol::short;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -742,6 +743,21 @@ impl<T: HardwareTransport> WorkerState<T> {
                     values: raw.values,
                     status: raw.status,
                 })
+            }
+            Request::ProbeCandidates => {
+                let candidates = self.transport.probe_candidates().map_err(DaemonError::from_hid)?;
+                Ok(Response::ProbeCandidates {
+                    candidates: candidates.into_iter().map(Into::into).collect(),
+                })
+            }
+            Request::Probe { path, ids, pause } => {
+                if ids.is_empty() || ids.len() > PROBE_BATCH || ids.iter().any(|&id| short::by_id(id).is_none()) {
+                    return Err(DaemonError::InvalidRequest {
+                        message: format!("a probe reads 1 to {PROBE_BATCH} commands from the read list"),
+                    });
+                }
+                let batch = self.transport.probe(&path, &ids, pause).map_err(DaemonError::from_hid)?;
+                Ok(Response::Probed { batch: batch.into() })
             }
             Request::PlanSet {
                 path,

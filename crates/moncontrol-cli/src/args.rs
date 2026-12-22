@@ -17,6 +17,7 @@ USAGE:
   moncontrol show [--device <path>] [--json]
   moncontrol get <id> [--device <path>] [--json]
   moncontrol dump [--device <path>] [--json]
+  moncontrol probe [--device <path>] [--fast] [--json]
   moncontrol set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]
   moncontrol mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
 
@@ -33,14 +34,17 @@ OPTIONS:
                     Picture mode the reviewed plan started from (printed with the
                     fingerprint); required with --confirm-plan for `mode`
   --apply           Send the planned write over HID and verify read-back
+  --fast            Skip the 100 ms pause before each read in `probe`
   --json            Emit strictly one JSON object on stdout (success or error)
   -h, --help        Show this help message
 
 NOTES:
+  `probe` reads any MSI monitor, supported or not, and prints a report to paste into a
+  GitHub issue. It changes nothing and leaves out serial numbers.
   Writes default to dry-run; --apply is required to send changes to the monitor.";
 
 pub const USAGE_LINE: &str =
-    "usage: moncontrol <list | settings | show | get | dump | set | mode> [options] (try --help)";
+    "usage: moncontrol <list | settings | show | get | dump | probe | set | mode> [options] (try --help)";
 
 /// A reviewed plan named on the command line: its fingerprint and the picture mode it started from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +75,10 @@ pub enum Command<'a> {
     },
     Dump {
         device: Option<&'a str>,
+    },
+    Probe {
+        device: Option<&'a str>,
+        fast: bool,
     },
     Set {
         id: &'a str,
@@ -110,6 +118,7 @@ struct RawFlags<'a> {
     confirm_plan: Option<PlanFingerprint>,
     from_mode: Option<&'static str>,
     apply: bool,
+    fast: bool,
 }
 
 /// True if `--json` appears anywhere in `args`, so even parse errors emit JSON.
@@ -125,6 +134,9 @@ fn reject_disallowed(
     allow_gi: bool,
     allow_write: bool,
 ) -> Result<(), ParseError> {
+    if f.fast && cmd != "probe" {
+        return Err(ParseError::usage(format!("--fast is not valid for {cmd}")));
+    }
     if !allow_device && f.device.is_some() {
         return Err(ParseError::usage(format!("--device is not valid for {cmd}")));
     }
@@ -189,6 +201,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
         confirm_plan: None,
         from_mode: None,
         apply: false,
+        fast: false,
     };
 
     let mut i = 0;
@@ -201,6 +214,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
             "--help" | "-h" => help = true,
             "--confirm" => flags.confirm = true,
             "--apply" => flags.apply = true,
+            "--fast" => flags.fast = true,
             "--device" | "--model" | "--gi" | "--confirm-plan" | "--from-mode" => {
                 let Some(raw) = args.get(i + 1).map(OsString::as_os_str) else {
                     return Err(ParseError::usage(format!("missing value for {a}")));
@@ -264,7 +278,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
 
     let known_cmd = pos
         .first()
-        .is_some_and(|c| matches!(*c, "list" | "settings" | "show" | "get" | "dump" | "set" | "mode"));
+        .is_some_and(|c| matches!(*c, "list" | "settings" | "show" | "get" | "dump" | "probe" | "set" | "mode"));
     if help && (pos.is_empty() || known_cmd) {
         return Ok(ParsedCli { json, command: Command::Help });
     }
@@ -310,6 +324,11 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
             reject_disallowed("dump", &flags, true, false, false, false)?;
             expect_arity("dump", &pos, 1, "dump [--device <path>] [--json]")?;
             Command::Dump { device: flags.device }
+        }
+        "probe" => {
+            reject_disallowed("probe", &flags, true, false, false, false)?;
+            expect_arity("probe", &pos, 1, "probe [--device <path>] [--fast] [--json]")?;
+            Command::Probe { device: flags.device, fast: flags.fast }
         }
         "set" => {
             reject_disallowed("set", &flags, true, false, false, true)?;

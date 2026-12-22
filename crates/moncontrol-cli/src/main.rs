@@ -4,6 +4,7 @@ mod args;
 mod backend;
 mod commands;
 mod output;
+mod probe;
 #[cfg(test)]
 mod tests;
 

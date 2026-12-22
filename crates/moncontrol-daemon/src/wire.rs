@@ -5,7 +5,7 @@
 //! daemon through `moncontrol-protocol`. Manual Panel Protect maintenance is NOT exposed
 //! over IPC — it is available only as an in-process worker command for the confirmed app UI.
 
-use moncontrol_hid::{DeviceInfo, HidError};
+use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply};
 use moncontrol_protocol::model::{ModelId, MODELS};
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
@@ -17,8 +17,8 @@ use std::fmt;
 /// v9 added the read-only MAG271KPD7 model key.
 /// v10 added the MAG322URD16 model key; v11 added the read-only MEG X model key and its MOBA,
 /// ARPG and BRG picture-mode keys. v12 added the read-only MPGOLED322URDY24 model key.
-/// v13 adds the read-only MAG401QR20 model key.
-pub const PROTOCOL_VERSION: u32 = 13;
+/// v13 added the read-only MAG401QR20 model key. v14 adds the read-only probe requests.
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -46,6 +46,15 @@ pub enum Request {
     /// Read stable values + status reports only (no HDR query), matching direct `moncontrol dump`.
     ReadReports {
         path: Option<String>,
+    },
+    /// List the devices `Probe` accepts, including monitors no model supports.
+    ProbeCandidates,
+    /// Read up to `PROBE_BATCH` settings by `CommandType` from the fixed read list.
+    Probe {
+        path: String,
+        ids: Vec<u16>,
+        /// Wait 100 ms before each read, as GI does.
+        pause: bool,
     },
     PlanSet {
         path: Option<String>,
@@ -116,6 +125,12 @@ pub enum Response {
         values: Vec<u8>,
         status: Vec<u8>,
     },
+    ProbeCandidates {
+        candidates: Vec<DaemonProbeCandidate>,
+    },
+    Probed {
+        batch: DaemonProbeBatch,
+    },
     PlanOutcome {
         outcome: Box<DaemonPlanOutcome>,
     },
@@ -173,6 +188,63 @@ impl From<DaemonDeviceInfo> for DeviceInfo {
             serial: d.serial,
             product: d.product,
             model: d.model,
+        }
+    }
+}
+
+/// Serializable [`moncontrol_hid::ProbeCandidate`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonProbeCandidate {
+    pub path: String,
+    pub product: Option<String>,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub interface: i32,
+    pub msi: bool,
+}
+
+impl From<ProbeCandidate> for DaemonProbeCandidate {
+    fn from(c: ProbeCandidate) -> Self {
+        let ProbeCandidate { path, product, vendor_id, product_id, interface, msi } = c;
+        Self { path, product, vendor_id, product_id, interface, msi }
+    }
+}
+
+impl From<DaemonProbeCandidate> for ProbeCandidate {
+    fn from(c: DaemonProbeCandidate) -> Self {
+        let DaemonProbeCandidate { path, product, vendor_id, product_id, interface, msi } = c;
+        Self { path, product, vendor_id, product_id, interface, msi }
+    }
+}
+
+/// Serializable [`moncontrol_hid::ProbeBatch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonProbeBatch {
+    pub model_index: Option<u8>,
+    pub uart_version: Option<u8>,
+    /// `CommandType` and raw answer, empty when none arrived.
+    pub replies: Vec<(u16, Vec<u8>)>,
+    pub elapsed_ms: u64,
+}
+
+impl From<ProbeBatch> for DaemonProbeBatch {
+    fn from(b: ProbeBatch) -> Self {
+        Self {
+            model_index: b.model_index,
+            uart_version: b.uart_version,
+            replies: b.replies.into_iter().map(|r| (r.id, r.raw)).collect(),
+            elapsed_ms: b.elapsed.as_millis() as u64,
+        }
+    }
+}
+
+impl From<DaemonProbeBatch> for ProbeBatch {
+    fn from(b: DaemonProbeBatch) -> Self {
+        Self {
+            model_index: b.model_index,
+            uart_version: b.uart_version,
+            replies: b.replies.into_iter().map(|(id, raw)| ProbeReply { id, raw }).collect(),
+            elapsed: std::time::Duration::from_millis(b.elapsed_ms),
         }
     }
 }
@@ -657,7 +729,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 13);
+        assert_eq!(decoded.protocol_version, 14);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {

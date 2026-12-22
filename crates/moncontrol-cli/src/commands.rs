@@ -7,6 +7,7 @@ use crate::output::{
     render_error, render_help, render_verification_mismatch, render_verification_read_failed,
     render_verification_read_failed_message, rerun_command, CliError, CommandOutcome,
 };
+use crate::probe::{run_probe, select_candidate};
 use moncontrol_daemon::{
     default_endpoint, DaemonError, DaemonPlanOutcome, IpcClient, IpcClientError, IpcConnectError,
     IpcEndpoint, PlanExecResult, Request, Response, WireReviewed,
@@ -32,6 +33,10 @@ enum PreparedCommand<'a> {
     },
     Dump {
         device: Option<&'a str>,
+    },
+    Probe {
+        device: Option<&'a str>,
+        fast: bool,
     },
     Set {
         id: &'a str,
@@ -60,6 +65,7 @@ fn prepare_device_command(cmd: Command<'_>) -> Result<PreparedCommand<'_>, CliEr
         Command::Show { device } => Ok(PreparedCommand::Show { device }),
         Command::Get { id, device } => Ok(PreparedCommand::Get { id, device }),
         Command::Dump { device } => Ok(PreparedCommand::Dump { device }),
+        Command::Probe { device, fast } => Ok(PreparedCommand::Probe { device, fast }),
         Command::Set {
             id,
             value,
@@ -176,6 +182,7 @@ fn execute_direct<B: CliBackend>(
         PreparedCommand::Show { device } => cmd_show(backend, device, json),
         PreparedCommand::Get { id, device } => cmd_get(backend, id, device, json),
         PreparedCommand::Dump { device } => cmd_dump(backend, device, json),
+        PreparedCommand::Probe { device, fast } => cmd_probe(backend, device, !fast, json),
         PreparedCommand::Set {
             id,
             value,
@@ -430,6 +437,18 @@ fn cmd_dump<B: CliBackend>(
     let m = open_selected(backend, device)?;
     let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
     render_dump(m.model(), &v, &s, json_mode)
+}
+
+fn cmd_probe<B: CliBackend>(
+    backend: &B,
+    device: Option<&str>,
+    pause: bool,
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    let chosen = select_candidate(backend.probe_candidates().map_err(CliError::from_hid)?, device)?;
+    run_probe(&chosen, pause, json_mode, |ids| {
+        backend.probe(&chosen.path, ids, pause).map_err(CliError::from_hid)
+    })
 }
 
 /// How the direct path plans a write: only a reviewed fingerprint confirms a send.
@@ -717,6 +736,31 @@ fn daemon_read_reports(
     }
 }
 
+fn daemon_probe(
+    client: &mut IpcClient,
+    device: Option<&str>,
+    pause: bool,
+    json_mode: bool,
+) -> Result<CommandOutcome, CliError> {
+    let unexpected = |other: Response| {
+        CliError::from_daemon(DaemonError::BadResponse {
+            message: format!("unexpected daemon response to probe: {other:?}"),
+        })
+    };
+    let candidates = match client.request(Request::ProbeCandidates).map_err(CliError::from_ipc_client)? {
+        Response::ProbeCandidates { candidates } => candidates.into_iter().map(Into::into).collect(),
+        other => return Err(unexpected(other)),
+    };
+    let chosen = select_candidate(candidates, device)?;
+    run_probe(&chosen, pause, json_mode, |ids| {
+        let request = Request::Probe { path: chosen.path.clone(), ids: ids.to_vec(), pause };
+        match client.request(request).map_err(CliError::from_ipc_client)? {
+            Response::Probed { batch } => Ok(batch.into()),
+            other => Err(unexpected(other)),
+        }
+    })
+}
+
 fn render_daemon_plan_outcome(outcome: DaemonPlanOutcome, preview: bool, json_mode: bool) -> CommandOutcome {
     let mut human_out = format_plan_human(&outcome.plan);
     let fingerprint = outcome
@@ -878,6 +922,7 @@ fn execute_via_daemon(
             let (model, values, status) = daemon_read_reports(client, device)?;
             render_dump(model, &values, &status, json_mode)
         }
+        PreparedCommand::Probe { device, fast } => daemon_probe(client, device, !fast, json_mode),
         PreparedCommand::Set {
             id,
             value,

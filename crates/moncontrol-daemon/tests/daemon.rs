@@ -4,7 +4,7 @@ use moncontrol_daemon::{
     PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderClearReason,
     ReminderReplyOutcome, Request, Response, ResponseEnvelope, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
-use moncontrol_hid::{DeviceInfo, HidError};
+use moncontrol_hid::{DeviceInfo, HidError, PROBE_BATCH};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::import_gi_export;
@@ -994,6 +994,17 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
             assert_eq!(status.len(), 256);
         }
         other => panic!("expected Reports, got {other:?}"),
+    }
+
+    // A probe takes only a small batch of `CommandType`s from the read list: no writes (28),
+    // identifiers (51) or unknown IDs. A valid one reaches this transport, which can't probe.
+    for (ids, valid) in [(vec![16], true), (vec![], false), (vec![16; PROBE_BATCH + 1], false), (vec![16, 28], false), (vec![51], false), (vec![9999], false)] {
+        let path = "/fake/x24-0".to_owned();
+        match client.request(Request::Probe { path, ids: ids.clone(), pause: true }) {
+            Err(IpcClientError::Daemon(DaemonError::Unsupported { .. })) if valid => {}
+            Err(IpcClientError::Daemon(DaemonError::InvalidRequest { .. })) if !valid => {}
+            other => panic!("{ids:?}: {other:?}"),
+        }
     }
 
     host.shutdown();
