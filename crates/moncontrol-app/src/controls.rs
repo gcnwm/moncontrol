@@ -5,7 +5,8 @@
 //!
 //! Availability follows DESIGN.md, "States": a protocol parent gate keeps the row visible and
 //! disabled with the reason; a setting the planners refuse while HDR is on says so (the rest
-//! stay writable in HDR); a catalog-blocked setting is a read-only value.
+//! stay writable in HDR); a catalog-blocked setting is a read-only value, or "—" while the monitor
+//! has it unavailable.
 
 use crate::device::DeviceTarget;
 use crate::i18n::{self, option_label, setting_label, t, tf, Key, Lang};
@@ -25,6 +26,15 @@ pub enum Availability {
     Disabled(Option<String>),
     /// Never written by MonControl (catalog `Blocked`).
     ReadOnly,
+    /// `ReadOnly`, and the monitor has it unavailable for this reason: the snapshot's value may be
+    /// a default it never reported, so no value is shown.
+    ReadOnlyUnavailable(String),
+}
+
+impl Availability {
+    fn is_read_only(&self) -> bool {
+        matches!(self, Availability::ReadOnly | Availability::ReadOnlyUnavailable(_))
+    }
 }
 
 /// The spinner's accessible name.
@@ -55,7 +65,12 @@ pub fn availability(id: &str) -> Availability {
     let s = store();
     let Some(v) = s.setting(id) else { return Availability::Disabled(None) };
     if v.risk == Risk::Blocked {
-        return Availability::ReadOnly;
+        if v.available {
+            return Availability::ReadOnly;
+        }
+        // Not the gate's "Turn on … to change this.": it can't be changed here either way.
+        let reason = i18n::unavailable_reason(id, i18n::current()).unwrap_or_else(|| t(Key::ReasonUnavailable));
+        return Availability::ReadOnlyUnavailable(reason.to_string());
     }
     if s.hdr() && s.model().is_some_and(|m| m.refused_in_hdr(id)) {
         return Availability::Disabled(Some(t(Key::ReasonHdrMonitor).to_string()));
@@ -362,10 +377,14 @@ fn timer_duration() -> AnyElement {
     .into_element()
 }
 
-/// The muted value of a read-only setting.
-fn read_only_value(id: &'static str) -> impl IntoElement {
-    let s = store();
-    text(move || s.setting(id).map(|v| option_label(id, v.value, i18n::current())).unwrap_or_default())
+/// The value of read-only setting `id` as the monitor reports it; `None` while unavailable.
+pub fn read_only_reading(id: &str) -> Option<i32> {
+    store().setting(id).filter(|v| v.available).map(|v| v.value)
+}
+
+/// The muted value of a read-only setting: `shown` of the reading, "—" while there is none.
+pub fn read_only_value(id: &'static str, shown: impl Fn(i32) -> String + 'static) -> impl IntoElement {
+    text(move || read_only_reading(id).map_or_else(|| "—".to_string(), &shown))
         .text_size(ui::tokens::body_size())
         .tabular_nums()
         .text_color(move || theme().muted_foreground)
@@ -373,11 +392,11 @@ fn read_only_value(id: &'static str) -> impl IntoElement {
 
 /// The row's description: the reason while disabled for its own sake, the read-only note, or
 /// its note for people.
-fn description(id: &'static str, show_notes: bool) -> impl Fn() -> SharedString {
+pub fn description(id: &'static str, show_notes: bool) -> impl Fn() -> SharedString {
     move || {
         let note = if show_notes { i18n::setting_note(id, i18n::current()) } else { None };
         match availability(id) {
-            Availability::Disabled(Some(reason)) => reason.into(),
+            Availability::Disabled(Some(reason)) | Availability::ReadOnlyUnavailable(reason) => reason.into(),
             Availability::ReadOnly => match note {
                 Some(n) => i18n::sentences(t(Key::ChangeOnMonitor), n).into(),
                 None => t(Key::ChangeOnMonitor).into(),
@@ -393,8 +412,8 @@ fn description(id: &'static str, show_notes: bool) -> impl Fn() -> SharedString 
 pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_notes: bool) -> Option<View> {
     let domain = domain_of(id)?;
     let s = store();
-    let read_only = move || availability(id) == Availability::ReadOnly;
-    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id));
+    let read_only = move || availability(id).is_read_only();
+    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id, move |v| option_label(id, v, i18n::current())));
     // A slider's spinner is in its value readout; every other control has an overlay before it.
     let trailing = if is_slider(id, domain) {
         view().flex_row().items_center().child(control_or_value)

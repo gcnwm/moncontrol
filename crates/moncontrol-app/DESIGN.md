@@ -226,6 +226,7 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 | Ungated child of an off switch outside a disclosure (scope ratio, …) | Stays usable, as on the OSD |
 | Custom-only field (custom RGB, X/Y) | Appears when its selector is Custom (glide + fade) |
 | Read-only (catalog `Blocked`) | Muted value; "Change this on the monitor." + the catalog's risk note |
+| Read-only and unavailable (`Blocked`, `available == false`) | "—" instead of a value (the monitor may not have reported one) + the known reason, else "Not available right now."; no input is marked current |
 | Cleaning | Writes disabled, countdown line, "Screen is back" button |
 | Writing | The control shows the value just asked for (`Store::shown_value`; device truth stays in `value` for gates and availability) and a spinner appears after 150 ms: in the slider's value readout (the number fades out, the spinner in) or as an overlay before the control. No layout shift, neighbours stay usable. Ends when the verified read-back arrives (same update) |
 | Write failed (error, refused, mismatch) | The value returns (`BASE`), the row's description line becomes the error in danger color (role Alert; "Couldn't change this. {reason}", or the mismatch text), and the danger toast shows only in the tray panel (its fixed-height rows have no room for the line); the main window does not repeat the row's error as a toast. The row error clears when the row's next write starts. A user cancel and the app-wide write block leave no row error |

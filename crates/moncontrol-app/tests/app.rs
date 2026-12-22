@@ -2569,6 +2569,37 @@ fn a_read_only_model_shows_one_based_levels() -> Result<(), String> {
     Ok(())
 }
 
+/// A read-only setting the monitor disables shows "—" and why, never the parser's default
+/// (Brightness 80 here, though the report holds 70), in the window and the tray panel.
+#[test]
+fn a_disabled_read_only_setting_shows_no_value() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    *backend.model.lock().unwrap() = ModelId::Mpg341cqrQdOledX36;
+    *backend.state.lock().unwrap() = fixtures::mpg341cqr_qd_oled_x36_disabled();
+    let (values, status) = fixtures::mpg341cqr_qd_oled_x36_disabled();
+    let snap = ModelId::Mpg341cqrQdOledX36.snapshot(&values, &status).map_err(|e| e.to_string())?;
+    let brightness = snap.settings.iter().find(|v| v.id == "brightness").ok_or("no brightness")?;
+    assert_eq!((brightness.value, brightness.available), (80, false), "the default is what must not show");
+
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness >> text:—")?;
+    app.wait_for("id:brightness >> text:Unavailable while AI Brightness is Auto or Custom.")?;
+    app.wait_for("id:contrast >> text:70")?;
+    app.wait_for("id:contrast >> text:Change this on the monitor.")?;
+    app.press("id:nav-pip")?;
+    app.wait_for("id:pbp >> text:—")?;
+    app.wait_for("id:pbp >> text:Not available right now.")?;
+    app.press("id:nav-input")?;
+    app.wait_for("id:input-2 >> text:Current")?;
+
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    panel.wait_for("id:brightness >> text:—")?;
+    assert_eq!(panel.screen().count("id:brightness >> text:80")?, 0);
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
 /// Every page renders and shows its content on each desktop's platform tokens (Fluent on
 /// Windows, GTK fallbacks on Linux) — a headless check of the shared layout, not a visual one.
 #[test]
