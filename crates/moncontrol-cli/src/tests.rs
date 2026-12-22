@@ -58,7 +58,8 @@ struct FakeState {
     calls: FakeCalls,
     open_results: HashMap<String, Option<ModelId>>,
     candidates: Vec<ProbeCandidate>,
-    probe_index: u8,
+    probe_index: Option<u8>,
+    probe_uart: Option<u8>,
     probe_replies: HashMap<u16, Vec<u8>>,
     probed: Vec<(String, Vec<u16>, bool)>,
 }
@@ -83,7 +84,8 @@ impl FakeCliBackend {
                 calls: FakeCalls::default(),
                 open_results: HashMap::new(),
                 candidates: Vec::new(),
-                probe_index: 110,
+                probe_index: Some(110),
+                probe_uart: Some(21),
                 probe_replies: HashMap::new(),
                 probed: Vec::new(),
             })),
@@ -208,9 +210,7 @@ impl CliBackend for FakeCliBackend {
             .iter()
             .map(|id| ProbeReply { id: *id, raw: st.probe_replies.get(id).cloned().unwrap_or_default() })
             .collect();
-        // With no replies at all the monitor is gone, so it doesn't answer the model query either.
-        let model_index = (!st.probe_replies.is_empty()).then_some(st.probe_index);
-        Ok(ProbeBatch { model_index, uart_version: Some(21), replies, elapsed: Duration::from_millis(10) })
+        Ok(ProbeBatch { model_index: st.probe_index, uart_version: st.probe_uart, replies, elapsed: Duration::from_millis(10) })
     }
 }
 
@@ -397,7 +397,7 @@ fn probe_picks_only_an_msi_usb_id_by_itself() {
 #[test]
 fn probe_calls_a_model_supported_only_on_its_own_usb_id() {
     let backend = unsupported_monitor();
-    backend.state.lock().unwrap().probe_index = 142;
+    backend.state.lock().unwrap().probe_index = Some(142);
     let model = || parse_single_json(&run(&backend, &["probe", "--json"]))["model"].clone();
     assert_eq!(model(), "mpg322ur_qd_oled_x24");
     backend.state.lock().unwrap().candidates[0].product_id = 0x3FA3;
@@ -407,7 +407,12 @@ fn probe_calls_a_model_supported_only_on_its_own_usb_id() {
 #[test]
 fn probe_reads_on_past_silent_commands() {
     let backend = unsupported_monitor();
-    backend.state.lock().unwrap().probe_replies.retain(|id, _| *id == 201);
+    {
+        // It answers only the UART version query and the last command.
+        let mut st = backend.state.lock().unwrap();
+        st.probe_index = None;
+        st.probe_replies.retain(|id, _| *id == 201);
+    }
     let v = parse_single_json(&run(&backend, &["probe", "--json"]));
     assert_eq!(v["stopped_early"], false);
     let replies = v["replies"].as_array().unwrap();
@@ -418,7 +423,11 @@ fn probe_reads_on_past_silent_commands() {
 #[test]
 fn probe_gives_up_on_a_silent_monitor_and_rejects_write_flags() {
     let backend = unsupported_monitor();
-    backend.state.lock().unwrap().probe_replies.clear();
+    {
+        let mut st = backend.state.lock().unwrap();
+        (st.probe_index, st.probe_uart) = (None, None);
+        st.probe_replies.clear();
+    }
     let v = parse_single_json(&run(&backend, &["probe", "--json"]));
     assert_eq!(v["stopped_early"], true);
     assert_eq!(v["replies"].as_array().unwrap().len(), PROBE_BATCH);

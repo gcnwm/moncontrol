@@ -51,7 +51,7 @@ pub fn select_candidate(
 }
 
 /// Read every command in batches and render the report. A monitor may stay silent about commands
-/// it doesn't know, so only one that no longer answers even the model query is given up on.
+/// it doesn't know, so only one that no longer answers even the model and UART version queries is given up on.
 pub fn run_probe(
     chosen: &ProbeCandidate,
     pause: bool,
@@ -65,7 +65,9 @@ pub fn run_probe(
         let ids: Vec<u16> = reads.iter().map(|r| r.id).collect();
         progress.show(all.replies.len());
         let batch = read(&ids)?;
-        stopped = batch.model_index.is_none() && batch.replies.iter().all(|r| r.raw.is_empty());
+        stopped = batch.model_index.is_none()
+            && batch.uart_version.is_none()
+            && batch.replies.iter().all(|r| r.raw.is_empty());
         all.model_index = all.model_index.or(batch.model_index);
         all.uart_version = all.uart_version.or(batch.uart_version);
         all.elapsed += batch.elapsed;

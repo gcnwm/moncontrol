@@ -142,7 +142,8 @@ fn ask(
     accept: impl Fn(&[u8]) -> bool,
 ) -> Result<Option<Vec<u8>>, HidError> {
     // Replies left over from an earlier command, or from another program's.
-    for _ in 0..16 {
+    // Systems queue at most 64; the limit only keeps a chattering device from looping forever.
+    for _ in 0..=64 {
         if io.receive(Duration::ZERO)?.is_empty() {
             break;
         }
@@ -277,7 +278,9 @@ mod tests {
     fn a_stale_reply_is_not_taken_for_a_fresh_answer() {
         let io = FakeMonitor::supported().on(b"5800400\r", &[BRIGHTNESS]);
         let read = short::by_id(16).unwrap();
-        io.queue.borrow_mut().push_back(report(b"5b00400070\r"));
+        for _ in 0..64 {
+            io.queue.borrow_mut().push_back(report(b"5b00400070\r"));
+        }
         let answer = ask(&io, read.query, Duration::from_millis(15), |raw| read.is_answer(raw));
         assert_eq!(answer.unwrap(), Some(report(BRIGHTNESS)));
     }
