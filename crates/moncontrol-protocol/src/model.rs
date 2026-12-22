@@ -184,6 +184,176 @@ pub static MODELS: &[ModelInfo] = &[
         writable: false,
     },
     ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg273cqr),
+        key: "mpg273cqr", name: "MSI MPG273CQR", short_name: "MPG273CQR",
+        gi_model_index: 43, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg273cqrxQd),
+        key: "mpg273cqrx_qd", name: "MSI MPG273CQRX QD", short_name: "MPG273CQRX QD",
+        gi_model_index: 44, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg323cqr),
+        key: "mpg323cqr", name: "MSI MPG323CQR", short_name: "MPG323CQR",
+        gi_model_index: 45, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag273cqr),
+        key: "mag273cqr", name: "MSI MAG273CQR", short_name: "MAG273CQR",
+        gi_model_index: 49, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg341qr),
+        key: "mpg341qr", name: "MSI MPG341QR", short_name: "MPG341QR",
+        gi_model_index: 65, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg321qrfQd),
+        key: "mpg321qrf_qd", name: "MSI MPG321QRF QD", short_name: "MPG321QRF QD",
+        gi_model_index: 70, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg321urQd),
+        key: "mpg321ur_qd", name: "MSI MPG321UR QD", short_name: "MPG321UR QD",
+        gi_model_index: 71, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg273cqrQd),
+        key: "mpg273cqr_qd", name: "MSI MPG273CQR QD", short_name: "MPG273CQR QD",
+        gi_model_index: 82, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg321urQdXboxEdition),
+        key: "mpg321ur_qd_xbox_edition", name: "MSI MPG321UR QD Xbox Edition", short_name: "MPG321UR QD Xbox Edition",
+        gi_model_index: 83, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag401qr),
+        key: "mag401qr", name: "MSI MAG401QR", short_name: "MAG401QR",
+        gi_model_index: 91, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag321qrQd),
+        key: "mag321qr_qd", name: "MSI MAG321QR QD", short_name: "MAG321QR QD",
+        gi_model_index: 94, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag275cqrxf),
+        key: "mag275cqrxf", name: "MSI MAG275CQRXF", short_name: "MAG275CQRXF",
+        gi_model_index: 95, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Meg342cQdOled),
+        key: "meg342c_qd_oled", name: "MSI MEG342C QD OLED", short_name: "MEG342C QD OLED",
+        gi_model_index: 96, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag325cqrxf),
+        key: "mag325cqrxf", name: "MSI MAG325CQRXF", short_name: "MAG325CQRXF",
+        gi_model_index: 97, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag325cqrfQd),
+        key: "mag325cqrf_qd", name: "MSI MAG325CQRF QD", short_name: "MAG325CQRF QD",
+        gi_model_index: 98, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag275cqrfQd),
+        key: "mag275cqrf_qd", name: "MSI MAG275CQRF QD", short_name: "MAG275CQRF QD",
+        gi_model_index: 99, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag323upf),
+        key: "mag323upf", name: "MSI MAG323UPF", short_name: "MAG323UPF",
+        gi_model_index: 100, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274upf),
+        key: "mag274upf", name: "MSI MAG274UPF", short_name: "MAG274UPF",
+        gi_model_index: 101, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag322upf),
+        key: "mag322upf", name: "MSI MAG322UPF", short_name: "MAG322UPF",
+        gi_model_index: 104, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag341cqpQdOled),
+        key: "mag341cqp_qd_oled", name: "MSI MAG341CQP QD OLED", short_name: "MAG341CQP QD OLED",
+        gi_model_index: 105, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274qrfQdE2),
+        key: "mag274qrf_qd_e2", name: "MSI MAG274QRF QD E2", short_name: "MAG274QRF QD E2",
+        gi_model_index: 106, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg491cqpQdOled),
+        key: "mpg491cqp_qd_oled", name: "MSI MPG491CQP QD OLED", short_name: "MPG491CQP QD OLED",
+        gi_model_index: 107, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg274urfQd),
+        key: "mpg274urf_qd", name: "MSI MPG274URF QD", short_name: "MPG274URF QD",
+        gi_model_index: 109, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg275cqrxf),
+        key: "mpg275cqrxf", name: "MSI MPG275CQRXF", short_name: "MPG275CQRXF",
+        gi_model_index: 114, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg325cqrxf),
+        key: "mpg325cqrxf", name: "MSI MPG325CQRXF", short_name: "MPG325CQRXF",
+        gi_model_index: 115, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274qrfQdE2Mh),
+        key: "mag274qrf_qd_e2_mh", name: "MSI MAG274QRF QD E2 MH", short_name: "MAG274QRF QD E2 MH",
+        gi_model_index: 118, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag275cqrfQdE2),
+        key: "mag275cqrf_qd_e2", name: "MSI MAG275CQRF QD E2", short_name: "MAG275CQRF QD E2",
+        gi_model_index: 119, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg345cqrQd),
+        key: "mpg345cqr_qd", name: "MSI MPG345CQR QD", short_name: "MPG345CQR QD",
+        gi_model_index: 120, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag325cqrfQdE2),
+        key: "mag325cqrf_qd_e2", name: "MSI MAG325CQRF QD E2", short_name: "MAG325CQRF QD E2",
+        gi_model_index: 123, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag322urdfe16),
+        key: "mag322urdfe16", name: "MSI MAG322URDFE16", short_name: "MAG322URDFE16",
+        gi_model_index: 129, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272urdfe16),
+        key: "mag272urdfe16", name: "MSI MAG272URDFE16", short_name: "MAG272URDFE16",
+        gi_model_index: 130, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg346cqrfx24),
+        key: "mpg346cqrfx24", name: "MSI MPG346CQRFX24", short_name: "MPG346CQRFX24",
+        gi_model_index: 131, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg274urdfwe16m),
+        key: "mpg274urdfwe16m", name: "MSI MPG274URDFWE16M", short_name: "MPG274URDFWE16M",
+        gi_model_index: 132, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg242rx60n),
+        key: "mpg242rx60n", name: "MSI MPG242RX60N", short_name: "MPG242RX60N",
+        gi_model_index: 134, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
         id: ModelId::Short(ShortModel::Mpg271qrx),
         key: "mpg271qrx_qd_oled", name: "MSI MPG271QRX QD OLED", short_name: "MPG271QRX QD OLED",
         gi_model_index: 110, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
@@ -287,7 +457,7 @@ impl ModelId {
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mpgoled322urdy24 => &mpg322ur_x24::Mode::KEYS,
             ModelId::Mag271kpd7 => &mag271kpd7::MODE_KEYS,
-            ModelId::Short(_) => short_models::MODES,
+            ModelId::Short(m) => m.picture_modes(),
             ModelId::Mag401qr20 => &mag401qr20::MODE_KEYS,
             ModelId::Mag322urd16 => &mag322urd16::MODE_KEYS,
             ModelId::MegX => &meg_x::MODE_KEYS,
@@ -306,7 +476,7 @@ impl ModelId {
             ModelId::Mag271kpd7 => mpg322ur_x24::Mode::resolve_key(input)
                 .map(|m| m.key())
                 .filter(|k| mag271kpd7::MODE_KEYS.contains(k)),
-            ModelId::Short(_) => short_models::MODES.iter().copied().find(|k| k.eq_ignore_ascii_case(input)),
+            ModelId::Short(m) => m.picture_modes().iter().copied().find(|k| k.eq_ignore_ascii_case(input)),
             ModelId::Mag401qr20 => mpg322ur_x24::Mode::resolve_key(input)
                 .map(|m| m.key())
                 .filter(|k| mag401qr20::MODE_KEYS.contains(k)),

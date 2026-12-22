@@ -228,6 +228,8 @@ keys! {
     GroupAudio => "音频", "Audio";
     GroupOsdMenu => "OSD 菜单", "OSD Menu";
     GroupNaviKey => "导航键", "Navi Key";
+    GroupSaturationByColor => "分色饱和度", "Saturation by color";
+    GroupHue => "色调", "Hue";
     GroupPanel => "面板", "Panel";
     GroupStartup => "启动与后台", "Startup and background";
     FooterInput => "MonControl 不会切换输入源或 USB-C 供电：两者都可能中断画面信号或笔记本的供电。", "MonControl doesn't switch inputs or USB-C power: either can drop the video signal or a laptop's power.";
@@ -456,6 +458,33 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("pbp_source_2", "分屏输入源 2"),
     ("hdmi_2_1", "HDMI 2.1"),
     ("panel_resolution_type", "面板分辨率类型"),
+    ("response_time", "响应时间"),
+    ("pbp_source", "分屏输入源"),
+    ("audio_select", "音频来源"),
+    ("eco_friendly", "环保模式"),
+    ("auto_brightness_control", "自动亮度控制"),
+    ("auto_brightness_custom", "自动亮度：自定义"),
+    ("ambient_rgb_light", "环境 RGB 灯光"),
+    ("sound_tune", "声音调校"),
+    ("dp_overclocking", "DP 超频"),
+    ("local_dimming", "区域调光"),
+    ("local_dimming_custom", "区域调光：自定义"),
+    ("ai_dual_mode", "AI 双模式"),
+    ("halo_dimming", "光晕调光"),
+    ("brightness_uniformity", "亮度均匀度"),
+    ("hue", "色调"),
+    ("saturation_r", "饱和度 红"),
+    ("saturation_g", "饱和度 绿"),
+    ("saturation_b", "饱和度 蓝"),
+    ("saturation_c", "饱和度 青"),
+    ("saturation_m", "饱和度 品红"),
+    ("saturation_y", "饱和度 黄"),
+    ("hue_r", "色调 红"),
+    ("hue_g", "色调 绿"),
+    ("hue_b", "色调 蓝"),
+    ("hue_c", "色调 青"),
+    ("hue_m", "色调 品红"),
+    ("hue_y", "色调 黄"),
 ];
 
 /// Chinese option labels by the catalog's English option label.
@@ -511,6 +540,9 @@ const MODES: &[(&str, &str, &str)] = &[
     ("moba", "MOBA", "MOBA"),
     ("arpg", "ARPG", "ARPG"),
     ("brg", "BRG", "BRG"),
+    ("calibration_1", "校准 1", "Calibration 1"),
+    ("calibration_2", "校准 2", "Calibration 2"),
+    ("calibration_3", "校准 3", "Calibration 3"),
 ];
 
 fn english_label(id: &str) -> Option<&'static str> {

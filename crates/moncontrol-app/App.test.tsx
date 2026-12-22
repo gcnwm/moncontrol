@@ -183,8 +183,8 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
   }, 240000);
 }
 
-// The pages of a read-only short-command model (#114), on its made-up demo monitor:
-//   MONCONTROL_DEMO_SNAPSHOT=mpg271qrx_qd_oled nsh test --target macos --filter short-model
+// The pages of a read-only short-command model (#114, #115), on its made-up demo monitor:
+//   MONCONTROL_DEMO_SNAPSHOT=<model key, e.g. mpg271qrx_qd_oled> nsh test --target macos --filter short-model
 // Any other demo monitor has no Navi Key card, so the test says so and stops.
 for (const shot of matrix.filter((s) => s.width !== 1440)) {
   const name = `${shot.platform}-${shot.locale}-${shot.scheme}-${shot.width}`;
@@ -194,7 +194,7 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
     await app.setViewport(shot.width, shot.height);
     await app.waitFor("id:nav-general");
     await app.press("id:nav-general");
-    await app.waitFor("id:power_led");
+    await app.waitFor("id:osd_timeout");
     if (app.count("id:navi_key_up") === 0) {
       console.log("short-model: not a short-command demo monitor (set MONCONTROL_DEMO_SNAPSHOT=mpg271qrx_qd_oled)");
       return;

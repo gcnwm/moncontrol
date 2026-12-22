@@ -74,10 +74,10 @@ pub const GROUPS: &[Group] = &[
     // ---- Gaming Features ----
     // The OSD's "SLMB" is the catalog's `mprt` (offset 34, GI's `ImageAntiBlur`/"MPRT"): the
     // monitor shows only SLMB, second under Gaming Features, and Adaptive-Sync clears both.
-    g(Gaming, None, &["kvm_upstream", "mprt"], None),
+    g(Gaming, None, &["kvm_upstream", "mprt", "response_time"], None),
     g(Gaming, Some(Key::GroupOptixScope), &["optix_scope", "optix_scope_ratio", "optix_scope_size"], None),
-    g(Gaming, None, &["hdr", "sdr_brightness_mode", "corner_uniformity", "display_hdr", "hdr_brightness", "hdcr"], None),
-    g(Gaming, None, &["dsc", "adaptive_sync"], None),
+    g(Gaming, None, &["hdr", "sdr_brightness_mode", "corner_uniformity", "display_hdr", "hdr_brightness", "hdcr", "local_dimming", "local_dimming_custom", "halo_dimming", "brightness_uniformity"], None),
+    g(Gaming, None, &["dsc", "adaptive_sync", "ai_dual_mode", "dp_overclocking"], None),
     g(
         Gaming,
         Some(Key::GroupTimer),
@@ -121,13 +121,20 @@ pub const GROUPS: &[Group] = &[
         None,
     ),
     g(Modes, Some(Key::SixAxis), &["six_axis_r", "six_axis_g", "six_axis_b", "six_axis_c", "six_axis_m", "six_axis_y"], None),
+    g(
+        Modes,
+        Some(Key::GroupSaturationByColor),
+        &["saturation_r", "saturation_g", "saturation_b", "saturation_c", "saturation_m", "saturation_y"],
+        None,
+    ),
+    g(Modes, Some(Key::GroupHue), &["hue", "hue_r", "hue_g", "hue_b", "hue_c", "hue_m", "hue_y"], None),
     // ---- Input Source ----
     g(Input, None, &["input_source", "type_c_pd_charge"], Some(Key::FooterInput)),
     g(Input, None, &["auto_scan", "hdmi_2_1"], None),
     // ---- PIP/PBP ----
     g(Pip, None, &["pip_pbp_mode"], None),
     g(Pip, Some(Key::GroupPip), &["pip", "pip_source", "pip_size", "pip_ratio", "pip_position", "pip_x", "pip_y"], None),
-    g(Pip, None, &["pbp", "pbp_mode", "pbp_source_1", "pbp_source_2"], None),
+    g(Pip, None, &["pbp", "pbp_mode", "pbp_source", "pbp_source_1", "pbp_source_2"], None),
     // ---- OLED Care (the Panel Protect card is drawn by the page itself) ----
     g(OledCare, None, &["pixel_shift"], None),
     g(OledCare, Some(Key::GroupPanelProtect), &["protect_notice"], None),
@@ -157,10 +164,11 @@ pub const GROUPS: &[Group] = &[
     g(OledCare, Some(Key::GroupAutoDim), &["auto_dim", "auto_dim_start", "auto_dim_reduce", "auto_dim_level"], Some(Key::FooterReducing)),
     // ---- General ----
     g(General, None, &["power_led"], None),
-    g(General, Some(Key::GroupAudio), &["audio_volume", "audio_mute"], None),
-    g(General, None, &["rgb_led", "rgb_brightness"], None),
+    g(General, Some(Key::GroupAudio), &["audio_volume", "audio_mute", "audio_select", "sound_tune"], None),
+    g(General, None, &["rgb_led", "rgb_brightness", "ambient_rgb_light"], None),
+    g(General, None, &["auto_brightness_control", "auto_brightness_custom"], None),
     g(General, Some(Key::GroupOsdMenu), &["osd_transparency", "osd_timeout", "osd_x", "osd_y"], None),
-    g(General, None, &["ultra_low_power", "eco_mode", "power_button", "hdmi_cec", "info_on_screen", "panel_resolution_type"], None),
+    g(General, None, &["ultra_low_power", "eco_mode", "eco_friendly", "power_button", "hdmi_cec", "info_on_screen", "panel_resolution_type"], None),
     g(General, Some(Key::GroupNaviKey), &["navi_key_up", "navi_key_down", "navi_key_left", "navi_key_right"], None),
 ];
 

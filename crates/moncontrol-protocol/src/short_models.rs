@@ -21,6 +21,74 @@ pub enum ShortModel {
     Mpg272urx,
     #[serde(rename = "mpg321urxw_qd_oled")]
     Mpg321urxw,
+    #[serde(rename = "mpg273cqr")]
+    Mpg273cqr,
+    #[serde(rename = "mpg273cqrx_qd")]
+    Mpg273cqrxQd,
+    #[serde(rename = "mpg323cqr")]
+    Mpg323cqr,
+    #[serde(rename = "mag273cqr")]
+    Mag273cqr,
+    #[serde(rename = "mpg341qr")]
+    Mpg341qr,
+    #[serde(rename = "mpg321qrf_qd")]
+    Mpg321qrfQd,
+    #[serde(rename = "mpg321ur_qd")]
+    Mpg321urQd,
+    #[serde(rename = "mpg273cqr_qd")]
+    Mpg273cqrQd,
+    #[serde(rename = "mpg321ur_qd_xbox_edition")]
+    Mpg321urQdXboxEdition,
+    #[serde(rename = "mag401qr")]
+    Mag401qr,
+    #[serde(rename = "mag321qr_qd")]
+    Mag321qrQd,
+    #[serde(rename = "mag275cqrxf")]
+    Mag275cqrxf,
+    #[serde(rename = "meg342c_qd_oled")]
+    Meg342cQdOled,
+    #[serde(rename = "mag325cqrxf")]
+    Mag325cqrxf,
+    #[serde(rename = "mag325cqrf_qd")]
+    Mag325cqrfQd,
+    #[serde(rename = "mag275cqrf_qd")]
+    Mag275cqrfQd,
+    #[serde(rename = "mag323upf")]
+    Mag323upf,
+    #[serde(rename = "mag274upf")]
+    Mag274upf,
+    #[serde(rename = "mag322upf")]
+    Mag322upf,
+    #[serde(rename = "mag341cqp_qd_oled")]
+    Mag341cqpQdOled,
+    #[serde(rename = "mag274qrf_qd_e2")]
+    Mag274qrfQdE2,
+    #[serde(rename = "mpg491cqp_qd_oled")]
+    Mpg491cqpQdOled,
+    #[serde(rename = "mpg274urf_qd")]
+    Mpg274urfQd,
+    #[serde(rename = "mpg275cqrxf")]
+    Mpg275cqrxf,
+    #[serde(rename = "mpg325cqrxf")]
+    Mpg325cqrxf,
+    #[serde(rename = "mag274qrf_qd_e2_mh")]
+    Mag274qrfQdE2Mh,
+    #[serde(rename = "mag275cqrf_qd_e2")]
+    Mag275cqrfQdE2,
+    #[serde(rename = "mpg345cqr_qd")]
+    Mpg345cqrQd,
+    #[serde(rename = "mag325cqrf_qd_e2")]
+    Mag325cqrfQdE2,
+    #[serde(rename = "mag322urdfe16")]
+    Mag322urdfe16,
+    #[serde(rename = "mag272urdfe16")]
+    Mag272urdfe16,
+    #[serde(rename = "mpg346cqrfx24")]
+    Mpg346cqrfx24,
+    #[serde(rename = "mpg274urdfwe16m")]
+    Mpg274urdfwe16m,
+    #[serde(rename = "mpg242rx60n")]
+    Mpg242rx60n,
 }
 
 // PageFactory.GetModeList and MonitorMode. GI explicitly labels 8 sRGB.
@@ -32,61 +100,42 @@ struct Catalog {
     settings: Vec<SettingInfo>,
 }
 
+mod data;
+
+// ConvertByteToModeValue implementations grouped by identical explicit returns.
+// GI returns User on fall-through. Only 00 and 10 actually encode User.
+#[derive(Clone, Copy)]
+enum Converter { Adobe, AlternateAdobe, Eco, DisplayP3, Full, Calibration, V2 }
+
+impl Converter {
+    fn decode(self, pair: [u8; 2]) -> Option<&'static str> {
+        use Converter::*;
+        const KEYS: &[&str] = &["user", "fps", "racing", "rts", "rpg", "reader", "cinema", "designer", "srgb", "adobe_rgb", "display_p3", "eco", "calibration_1", "calibration_2", "calibration_3", "premium_color"];
+        let index = match (self, pair) {
+            (_, [b'0', n @ b'0'..=b'4']) => n - b'0',
+            (_, [b'1', b'0']) => 0,
+            (V2, [b'0', b'5']) => 5,
+            (V2, [b'1', n @ b'1'..=b':']) => n - b'1' + 6,
+            (_, [b'1', n @ b'1'..=b'4']) => n - b'1' + 5,
+            (Adobe, [b'1', b'5']) | (AlternateAdobe, [b'1', b'7']) => 9,
+            (DisplayP3, [b'1', b'6']) => 10,
+            (Eco | DisplayP3, [b'1', b'7']) => 11,
+            (Full | Calibration, [b'1', n @ b'5'..=b'7']) => n - b'5' + 9,
+            (Calibration, [b'1', n @ b'8'..=b':']) => n - b'8' + 12,
+            _ => return None,
+        };
+        Some(KEYS[usize::from(index)])
+    }
+}
+
 impl ShortModel {
-    fn ranges(self) -> &'static [(u8, &'static [u16])] {
-        match self {
-            Self::Mpg271qrx => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122]),
-                (17, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122]),
-                (21, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 113, 119, 120, 122, 149]),
-                (49, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 113, 119, 120, 122, 149]),
-                (50, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 113, 119, 120, 122, 149]),
-            ],
-            Self::Mpg321urx => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122]),
-                (17, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122]),
-                (21, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (49, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 119, 120, 122, 149]),
-                (50, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-            ],
-            Self::Mpg341cqpx => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 122]),
-                (17, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 122]),
-                (21, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 113, 122, 149]),
-                (49, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 113, 122, 149]),
-                (50, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 113, 122, 149]),
-            ],
-            Self::Mpg491cqpx => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 113, 122, 149]),
-                (17, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 113, 122, 149]),
-                (49, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 113, 122, 149]),
-                (50, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 113, 122, 149]),
-            ],
-            Self::Mpg321curx => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (17, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (49, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 119, 120, 122, 149]),
-                (50, &[50, 83, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-            ],
-            Self::Mpg322urx => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (17, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (49, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 119, 120, 122, 149]),
-                (50, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-            ],
-            Self::Mpg272urx => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 151, 152, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (17, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 151, 152, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (49, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 151, 152, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 119, 120, 122, 149]),
-                (50, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 13, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 151, 152, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-            ],
-            Self::Mpg321urxw => &[
-                (0, &[50, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (17, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-                (49, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 99, 105, 119, 120, 122, 149]),
-                (50, &[50, 83, 150, 65, 1, 9, 7, 27, 8, 30, 10, 77, 94, 95, 96, 106, 143, 148, 12, 15, 5, 13, 14, 16, 17, 18, 19, 40, 11, 121, 34, 37, 38, 36, 98, 110, 111, 115, 118, 123, 124, 125, 136, 137, 138, 139, 140, 141, 144, 25, 20, 24, 44, 45, 46, 47, 88, 39, 92, 93, 105, 119, 120, 122, 149]),
-            ],
-        }
+    pub fn picture_modes(self) -> &'static [&'static str] {
+        self.modes(None)
+    }
+
+    pub fn modes_at(self, version: u8) -> &'static [&'static str] {
+        if version > 99 { return &[]; }
+        self.modes(Some(version))
     }
 
     pub fn reads(self, uart: Option<u8>) -> &'static [u16] {
@@ -105,7 +154,7 @@ impl ShortModel {
                     for &(_, reads) in m.ranges() {
                         for &id in reads {
                             if id != 50 && !ids.contains(&(id, 0)) {
-                                let channels = if id == 40 { 3 } else { 1 };
+                                let channels = if matches!(id, 40 | 158 | 159 | 161 | 162) { 3 } else { 1 };
                                 ids.extend((0..channels).map(|channel| (id, channel)));
                             }
                         }
@@ -149,15 +198,9 @@ impl ShortModel {
     pub fn mode(self, values: &[u8]) -> Option<&'static str> {
         self.validate(values).ok()?;
         let ShortValue::Mode(pair) = self.value(values, 50)? else { return None };
-        // MonitorControlLibrary BaseTypeV2.ConvertByteToModeValue, excluding its
-        // default-to-User fallback and calibration modes absent from GetModeList.
-        Some(MODES[match pair {
-            [b'0', n @ b'0'..=b'5'] => usize::from(n-b'0')+1,
-            [b'1', b'0'] => 1,
-            [b'1', n @ b'1'..=b'6'] => usize::from(n-b'1')+7,
-            [b'1', b':'] => 0,
-            _ => return None,
-        }])
+        let version = uart(values)?;
+        let key = self.converter(version).decode(pair)?;
+        self.modes_at(version).contains(&key).then_some(key)
     }
 
     pub fn snapshot(self, values: &[u8], status: &[u8]) -> Result<Snapshot, CodecError> {
@@ -166,12 +209,16 @@ impl ShortModel {
         let settings = self.table().ids.iter().zip(self.catalog()).map(|(&(id, channel), s)| {
             let value = match self.value(values, id) {
                 Some(ShortValue::Number(n)) => Some(n),
-                // Nuvoton.GetReturnValue: Color carries R, G and B in wire order.
-                Some(ShortValue::Bytes(rgb)) if id == 40 => Some(i32::from(rgb[channel])),
+                // Nuvoton.GetReturnValue: Color, Saturation and Hue carry RGB or CMY in wire order.
+                Some(ShortValue::Bytes(rgb)) => Some(i32::from(rgb[channel])),
                 _ => None,
             };
             let n = value.unwrap_or(-1);
-            SettingView { id: s.id, label: s.label, group: s.group, domain: if id == 11 { screen_size(self, uart(values)) } else { s.domain },
+            SettingView { id: s.id, label: s.label, group: s.group, domain: match id {
+                    11 => screen_size(self, uart(values)),
+                    12 => professional(self, uart(values)),
+                    _ => s.domain,
+                },
                 risk: s.risk, notes: s.notes, value: n, ui_value: value.map_or(-1, |v| v + s.ui_offset), available: value.is_some(), writable: false }
         }).collect();
         Ok(Snapshot { mode: self.mode(values).unwrap_or("unknown"), available_modes: vec![], settings })
@@ -190,22 +237,21 @@ pub fn check_status(status: &[u8]) -> Result<(), CodecError> {
     check_len(status, 0)
 }
 
-// ScreenSizeItemConverter.ScreenSizeItemList (0990, 0AD1, 04C3, 0B74, 0A28,
-// 0A82) and ValueConvertToItem. List order differs from the wire codes.
-// The static catalog includes options added in V21. Snapshots narrow that list.
+// GetModeTemplate 4036, 5D5B, 61D4, 591C, 686A and 70E2.
+// GetModeList omits ECO on some models (including MAG272URDFE16 since V21)
+// and also sRGB on MPG346CQRFX24.
+fn professional(model: ShortModel, version: Option<u8>) -> Domain {
+    const OPTIONS: &[(i32, &str)] = &[
+        (0,"User"), (1,"Reader"), (2,"Cinema"), (3,"Designer"), (4,"sRGB"), (5,"ECO"),
+    ];
+    let modes = model.modes(version);
+    let len = 4 + usize::from(modes.contains(&"srgb")) + usize::from(modes.contains(&"eco"));
+    Domain::Enum { options: &OPTIONS[..len] }
+}
+
+// ScreenSizeItemList in ValueConvertToItem wire order.
 fn screen_size(model: ShortModel, version: Option<u8>) -> Domain {
-    use ShortModel::*;
-    const WIDE: &[(i32, &str)] = &[(0,"Auto"), (1,"4:3"), (2,"16:9"), (3,"1:1"), (4,"21:9"), (7,"24.5\""), (8,"27\"")];
-    const STANDARD: &[(i32, &str)] = &[(0,"Auto"), (1,"4:3"), (2,"16:9"), (3,"1:1"), (5,"16:10"), (7,"24.5\""), (8,"27\"")];
-    const SUPER: &[(i32, &str)] = &[(0,"Auto"), (1,"4:3"), (2,"16:9"), (3,"1:1"), (6,"32:9"), (7,"24.5\""), (8,"27\"")];
-    let options = match model {
-        Mpg341cqpx => WIDE,
-        Mpg491cqpx => SUPER,
-        Mpg271qrx | Mpg272urx => &STANDARD[..6],
-        Mpg321urx | Mpg321curx | Mpg322urx | Mpg321urxw => STANDARD,
-    };
-    let limited = matches!(model, Mpg271qrx | Mpg321urx | Mpg341cqpx) && version.is_some_and(|v| v < 21);
-    Domain::Enum { options: if limited { &options[..5] } else { options } }
+    Domain::Enum { options: model.sizes(version) }
 }
 
 // GI 0.1.4.11 ProfileInfo and the setting constructors bind CommandType to fields.
@@ -281,13 +327,50 @@ fn setting(model: ShortModel, id: u16, channel: usize) -> SettingInfo {
         150 => ("panel_resolution_type", "Panel Resolution Type", "system", 0),
         151 => shared("v_split_detection"),
         152 => shared("v_split_level"),
+        3 => ("response_time", "Response Time", "gaming", 0),
+        35 => ("pbp_source", "PBP Source", "pip", 0),
+        49 => ("audio_select", "Audio Select", "system", 0),
+        89 => ("eco_friendly", "ECO Friendly", "system", 0),
+        102 => ("auto_brightness_control", "Auto Brightness Control", "system", 0),
+        103 => ("ambient_rgb_light", "Ambient RGB Light", "system", 0),
+        104 => ("sound_tune", "Sound Tune", "system", 0),
+        107 => ("dp_overclocking", "DP Overclocking", "system", 0),
+        108 => ("auto_brightness_custom", "Auto Brightness Custom", "system", 0),
+        114 => ("local_dimming", "Local Dimming", "image", 0),
+        153 => ("ai_dual_mode", "AI Dual Mode", "system", 0),
+        155 => ("halo_dimming", "Halo Dimming", "image", 0),
+        156 => ("brightness_uniformity", "Brightness Uniformity", "image", 0),
+        160 => ("hue", "Hue", "image", 0),
+        201 => ("local_dimming_custom", "Local Dimming Custom", "image", 0),
+        158 => [
+            ("saturation_r", "Saturation Red", "image", 0),
+            ("saturation_g", "Saturation Green", "image", 0),
+            ("saturation_b", "Saturation Blue", "image", 0),
+        ][channel],
+        159 => [
+            ("saturation_c", "Saturation Cyan", "image", 0),
+            ("saturation_m", "Saturation Magenta", "image", 0),
+            ("saturation_y", "Saturation Yellow", "image", 0),
+        ][channel],
+        161 => [
+            ("hue_r", "Hue Red", "image", 0),
+            ("hue_g", "Hue Green", "image", 0),
+            ("hue_b", "Hue Blue", "image", 0),
+        ][channel],
+        162 => [
+            ("hue_c", "Hue Cyan", "image", 0),
+            ("hue_m", "Hue Magenta", "image", 0),
+            ("hue_y", "Hue Yellow", "image", 0),
+        ][channel],
+        157 => shared("saturation"),
+        163 => shared("gamma"),
         _ => unreachable!("unmapped short command"),
     };
     let domain = match id {
         // PageFactory.GetModeTemplate, short path 3FA1 onwards. Professional
         // indices differ from MonitorMode. Only name the evidenced entries.
         1 => Domain::Enum { options: &[(0,"User"), (1,"FPS"), (2,"Racing"), (3,"RTS"), (4,"RPG")] },
-        12 => Domain::Enum { options: &[(0,"User"), (1,"Reader"), (2,"Cinema"), (3,"Designer"), (4,"sRGB"), (5,"ECO")] },
+        12 => professional(model, None),
         11 => screen_size(model, None),
         // ProfileInfo.BuildPIPSpecialCMD: 1 selects PIPSource, 2 selects PBPSource.
         34 => Domain::Enum { options: &[(0,"Off"), (1,"PIP"), (2,"PBP")] },

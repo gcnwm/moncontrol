@@ -16,8 +16,9 @@ Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `mode
 and **MSI MAG401QR20** (GI model 153; `models::mag401qr20`, #107).
 The last six have no owner-reported USB ID, so their candidates are MSI's two GI IDs
 `1462:3FA3` and `1462:3FA4`, interface 0.
-Read-only by short commands (`short_models`, #114): MPG271QRX, MPG321URX, MPG341CQPX, MPG491CQPX, MPG321CURX,
-MPG322URX, MPG272URX and MPG321URXW QD OLED (GI models 110, 111, 117, 124–128), with the same two candidate IDs.
+Read-only by short commands (`short_models`, #114 and #115): the 42 models on GI's newer page (`newPageGI`), listed in
+`README.md`, with the same two candidate IDs. Each is a row of `short_models/data.rs`: read lists, picture modes, mode
+converter and screen sizes, by UART version.
 They have no combined report: `Monitor::read_reports` asks for each setting in GI's own load list, and one the monitor
 doesn't answer is unavailable, never a default. Their OSD menus are unknown, so the app applies none of the
 MPG 322UR QD-OLED X24's hiding rules, notes or option names to them (`osd::menus_known`).
@@ -181,7 +182,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
-- **App ownership / IPC v15** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
+- **App ownership / IPC v16** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
   v7 added the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal;
   v8 added the read-only MPG 341CQR QD-OLED X36 model key;
   v9 added the read-only MAG271KPD7 model key;
@@ -190,7 +191,8 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   v12 added the read-only MPGOLED322URDY24 model key;
   v13 added the read-only MAG401QR20 model key;
   v14 added the read-only `ProbeCandidates` / `Probe` requests;
-  v15 adds the short-command model keys and their picture modes, and `hdr` may be null: not reported):
+  v15 added the short-command model keys and their picture modes, and `hdr` may be null: not reported;
+  v16 adds 34 more short-command model keys and the `calibration_1`–`calibration_3` picture-mode keys):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.
