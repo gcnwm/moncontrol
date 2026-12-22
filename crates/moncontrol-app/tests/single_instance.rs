@@ -82,7 +82,11 @@ impl RefusingPrimary {
                     }
                     Err(err) => panic!("{err}"),
                 };
-                stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+                // macOS refuses this (EINVAL) once the client has hung up, as one does when its
+                // attempt times out: nobody is left to answer.
+                if stream.set_read_timeout(Some(Duration::from_millis(200))).is_err() {
+                    continue;
+                }
                 let mut line = String::new();
                 let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
                 let mut response = serde_json::to_vec(&ResponseEnvelope::Err {
