@@ -10,7 +10,7 @@ use moncontrol_app::notifications::{
 };
 use moncontrol_app::store::reminder_notification_id;
 use moncontrol_app::{App, MainPreview, TrayPanelPreview};
-use moncontrol_daemon::{DaemonDeviceRead, DaemonEvent, PendingReminder, ReminderClearReason};
+use moncontrol_daemon::{DaemonDeviceRead, DaemonEvent, PendingReminder, ProbeBatch, ProbeCandidate, ProbeReply, ReminderClearReason};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Confirmation, Context, Reviewed};
 use moncontrol_protocol::profiles::{import_profile_backup, ModeProfile};
@@ -111,6 +111,7 @@ struct FakeBackend {
     /// target), and the monitor's (path, serial).
     protect_gate: Mutex<Option<Arc<Gate>>>,
     set_error_once: Mutex<Option<DeviceError>>,
+    protect_error_once: Mutex<Option<DeviceError>>,
     /// The model `read` reports.
     model: Mutex<ModelId>,
     identity: Mutex<(String, Option<String>)>,
@@ -134,6 +135,13 @@ struct FakeBackend {
     switch_change_once: Mutex<Option<(usize, u8)>>,
     /// The next confirmed `switch_mode` applies its plan, then fails with `Timeout`.
     switch_timeout_after_apply_once: AtomicBool,
+    /// What a diagnostic report finds, the model index it answers with, the error its next batch
+    /// after the first returns, a gate the first batch waits in, and every batch asked for.
+    candidates: Mutex<Vec<ProbeCandidate>>,
+    probe_index: AtomicU64,
+    probe_error: Mutex<Option<DeviceError>>,
+    probe_gate: Mutex<Option<Arc<Gate>>>,
+    probed: Mutex<Vec<(String, Vec<u16>)>>,
 }
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
@@ -168,6 +176,7 @@ impl FakeBackend {
             backs_up: AtomicBool::new(true),
             protect_gate: Mutex::new(None),
             set_error_once: Mutex::new(None),
+            protect_error_once: Mutex::new(None),
             model: Mutex::new(MODEL),
             identity: Mutex::new(("/fake/x24-0".into(), Some("SN001".into()))),
             emit_updates: AtomicBool::new(false),
@@ -180,6 +189,18 @@ impl FakeBackend {
             switch_error_once: Mutex::new(None),
             switch_change_once: Mutex::new(None),
             switch_timeout_after_apply_once: AtomicBool::new(false),
+            candidates: Mutex::new(vec![ProbeCandidate {
+                path: "/fake/x24-0".into(),
+                product: Some("MPG 322U X24".into()),
+                vendor_id: 0x1462,
+                product_id: 0x3FA4,
+                interface: 0,
+                msi: true,
+            }]),
+            probe_index: AtomicU64::new(142),
+            probe_error: Mutex::new(None),
+            probe_gate: Mutex::new(None),
+            probed: Mutex::new(Vec::new()),
         }
     }
     fn set_hdr(&self, on: bool) {
@@ -310,6 +331,30 @@ impl FakeBackend {
 }
 
 impl DeviceBackend for FakeBackend {
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, DeviceError> {
+        Ok(self.candidates.lock().unwrap().clone())
+    }
+    fn probe(&self, path: &str, ids: &[u16], _: bool) -> Result<ProbeBatch, DeviceError> {
+        let first = {
+            let mut probed = self.probed.lock().unwrap();
+            probed.push((path.to_owned(), ids.to_vec()));
+            probed.len() == 1
+        };
+        if first {
+            let gate = self.probe_gate.lock().unwrap().clone();
+            if let Some(gate) = gate {
+                gate.wait_inside();
+            }
+        } else if let Some(e) = self.probe_error.lock().unwrap().clone() {
+            return Err(e);
+        }
+        Ok(ProbeBatch {
+            model_index: Some(self.probe_index.load(Ordering::SeqCst) as u8),
+            uart_version: Some(21),
+            replies: ids.iter().map(|&id| ProbeReply { id, raw: b"malformed".to_vec() }).collect(),
+            elapsed: Duration::from_millis(10),
+        })
+    }
     fn read(&self) -> Result<DeviceRead, DeviceError> {
         self.calls.lock().unwrap().push("read");
         if self.read_failures.load(Ordering::SeqCst) > 0 {
@@ -376,6 +421,9 @@ impl DeviceBackend for FakeBackend {
         let gate = self.protect_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.wait_inside();
+        }
+        if let Some(e) = self.protect_error_once.lock().unwrap().take() {
+            return Err(e);
         }
         self.write_targets.lock().unwrap().push(target.cloned());
         self.writes.fetch_add(1, Ordering::SeqCst);
@@ -5948,5 +5996,163 @@ fn application_menu_commands_open_the_window_on_their_page() -> Result<(), Strin
         s.opened_urls() == ["https://github.com/gcnwm/moncontrol"]
     })?;
     assert_eq!(backend.write_count(), 0, "the menu writes nothing to the monitor");
+    Ok(())
+}
+
+/// Preferences with the diagnostic report just asked for.
+fn open_report() -> Result<Headless, String> {
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("role:button[Preferences]")?;
+    app.press("id:diagnostic-report")?;
+    app.wait_for("text:/^Nothing is sent/")?;
+    Ok(app)
+}
+
+fn report_text(app: &mut Headless) -> Result<String, String> {
+    app.wait_for("id:diagnostic-text")?;
+    Ok(app.screen().input_text("id:diagnostic-text")?.unwrap_or_default().to_string())
+}
+
+/// Nothing was sent to the monitor but the probe's reads, all from its list.
+fn only_read(backend: &FakeBackend) {
+    assert_eq!(backend.write_count(), 0);
+    assert!(backend.calls.lock().unwrap().iter().all(|c| *c == "read"));
+    let reads = moncontrol_protocol::short::READS;
+    assert!(backend.probed.lock().unwrap().iter().all(|(_, ids)| ids.iter().all(|id| reads.iter().any(|r| r.id == *id))));
+}
+
+#[test]
+fn a_diagnostic_report_is_shown_whole_then_copied_saved_and_never_sent() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = open_report()?;
+    let report = report_text(&mut app)?;
+    for line in ["In the app:   MSI MPG 322UR QD-OLED X24, mode user", "USB:          1462:3FA4 interface 0", "Model index:  142", "Supported:    MSI MPG 322UR QD-OLED X24", "Read:         98 commands", "== Recent changes ==", "== App log =="] {
+        assert!(report.contains(line), "{line}: {report}");
+    }
+    for secret in ["/fake/x24-0", "SN001"] {
+        assert!(!report.contains(secret), "{secret}: {report}");
+    }
+
+    app.press("role:button[Copy]")?;
+    app.wait_for("text:Copied")?;
+    assert_eq!(app.screen().clipboard(), Some(report.as_str()), "the copy is the text on screen");
+
+    let dir = TempDir::new("diagnostic-report");
+    let path = dir.0.join("report.txt");
+    app.on_pick_save_path(Some(path.clone()))?;
+    app.press("role:button[Save…]")?;
+    app.wait_for("text:Saved")?;
+    assert_eq!(std::fs::read_to_string(&path).map_err(|e| e.to_string())?, report);
+    app.on_pick_save_path(Some(dir.0.join("missing").join("report.txt")))?;
+    app.press("role:button[Save…]")?;
+    app.wait_for("text:/^Couldn't save: /")?;
+
+    assert!(app.screen().opened_urls().is_empty(), "nothing opens by itself");
+    app.press("role:button[Open GitHub issue]")?;
+    app.idle(Duration::from_millis(100))?;
+    assert_eq!(app.screen().opened_urls(), ["https://github.com/gcnwm/moncontrol/issues/new/choose"], "nothing from the report in the URL");
+
+    app.press_key("escape")?;
+    app.wait_for_gone("id:diagnostic-text", Duration::from_secs(3))?;
+    only_read(&backend);
+    Ok(())
+}
+
+#[test]
+fn a_diagnostic_report_covers_missing_unknown_and_failing_monitors() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    // A monitor MonControl doesn't support.
+    backend.probe_index.store(112, Ordering::SeqCst);
+    let report = report_text(&mut open_report()?)?;
+    assert!(report.contains("Model index:  112\nSupported:    no\n"), "{report}");
+
+    // The probe fails after its first batch.
+    backend.probed.lock().unwrap().clear();
+    *backend.probe_error.lock().unwrap() = Some(DeviceError::Hid("lost /fake/x24-0".into()));
+    let report = report_text(&mut open_report()?)?;
+    assert!(report.contains("Read:         3 commands"), "{report}");
+    assert!(report.contains("Stopped early: lost <removed>\n"), "{report}");
+    assert_eq!(backend.probed.lock().unwrap().len(), 2, "no more reads after the failure");
+
+    // No monitor at all.
+    backend.probed.lock().unwrap().clear();
+    backend.candidates.lock().unwrap().clear();
+    *backend.read_error.lock().unwrap() = Some(DeviceError::NotFound);
+    let report = report_text(&mut open_report()?)?;
+    assert!(report.contains("In the app:   none (last error: no monitor found)"), "{report}");
+    assert!(report.contains("No MSI monitor found."), "{report}");
+    assert!(backend.probed.lock().unwrap().is_empty());
+    only_read(&backend);
+    Ok(())
+}
+
+#[test]
+fn closing_the_diagnostic_report_stops_its_probe() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let gate = Arc::new(Gate::new());
+    *backend.probe_gate.lock().unwrap() = Some(gate.clone());
+    let mut app = open_report()?;
+    assert!(gate.wait_until_entered(Duration::from_secs(3)));
+    app.wait_for("text:Reading the monitor: 0 of 98")?;
+    assert!(!app.screen().enabled("role:button[Copy]")?, "nothing to copy yet");
+    app.press("role:button[Close]")?;
+    app.wait_for_gone("text:/^Nothing is sent/", Duration::from_secs(3))?;
+    gate.release();
+    app.idle(Duration::from_millis(300))?;
+    assert_eq!(backend.probed.lock().unwrap().len(), 1, "only the batch already under way");
+    Ok(())
+}
+
+#[test]
+fn a_diagnostic_report_lists_recent_writes_with_their_read_back() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    *backend.mismatch_once.lock().unwrap() = Some(vec![72]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness")?;
+    let thumb = app.screen().press_target("role:adjustable[Brightness]")?.ok_or("no brightness thumb")?;
+    for _ in 0..2 {
+        let writes = backend.write_count();
+        app.engine().control().dispatch_event(
+            thumb,
+            nsh_core::EventKind::AccessibilityAction,
+            nsh_core::EventPayload::Map(vec![("actionName", nsh_core::PayloadValue::Str("increment".into()))]),
+        );
+        app.wait_until("the write", Duration::from_secs(3), |_| backend.write_count() > writes)?;
+        app.idle(Duration::from_millis(1500))?;
+    }
+    app.press("role:button[Preferences]")?;
+    app.press("id:diagnostic-report")?;
+    let report = report_text(&mut app)?;
+    let changes = report.split("== Recent changes ==").nth(1).unwrap_or_default();
+    assert!(changes.contains("set brightness = 71: read back differently at offsets [72]"), "{report}");
+    assert!(changes.contains("set brightness = 72: read back as sent"), "{report}");
+    Ok(())
+}
+
+#[test]
+fn a_diagnostic_report_lists_panel_protect_and_reminder_replies() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-dashboard")?;
+    app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(7, ReminderEvent::ShortTime)));
+    app.wait_for("id:pending-reminder-banner-7")?;
+    app.press("id:pending-reminder-banner-7 >> text:Review reminder")?;
+    app.wait_for("text:Panel Protect reminder canceled")?;
+
+    app.on_dialog(|_| DialogAnswer::Press("Start cleaning".to_owned()));
+    *backend.protect_error_once.lock().unwrap() = Some(DeviceError::Hid("lost /fake/x24-0".into()));
+    app.press("role:button[Clean screen]")?;
+    app.wait_for("text:lost /fake/x24-0")?;
+    app.idle(Duration::from_millis(300))?;
+    app.press("role:button[Clean screen]")?;
+    app.wait_until("Panel Protect sent", Duration::from_secs(3), |_| backend.write_count() == 1)?;
+    app.press("role:button[Preferences]")?;
+    app.press("id:diagnostic-report")?;
+    let report = report_text(&mut app)?;
+    for line in ["start Panel Protect: failed: lost <removed>", "start Panel Protect: sent", "answer the Panel Protect reminder: Cancel: sent, accepted"] {
+        assert!(report.contains(&format!("{line}\n")), "{line}: {report}");
+    }
     Ok(())
 }

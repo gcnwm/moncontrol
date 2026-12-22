@@ -35,6 +35,8 @@ mod probe;
 pub use probe::{
     PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply, probe, probe_candidates,
 };
+mod probe_report;
+pub use probe_report::{ProbeAnswer, ProbeReport, ProbeRow};
 
 #[cfg(unix)]
 pub use lock::{default_runtime_dir, resolve_runtime_dir};

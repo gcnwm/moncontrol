@@ -54,7 +54,7 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 
 多个型号共用同一个 USB ID，MonControl 依据显示器上报的型号编号来识别型号。
 
-**没有你的 MSI 显示器？** 运行 `moncontrol probe`，把输出贴到 [GitHub issue](https://github.com/gcnwm/moncontrol/issues) 里。它只读取设置，最多约一分钟，输出不含序列号。
+**没有你的 MSI 显示器？** 在偏好设置中生成诊断报告，或运行 `moncontrol probe`，把内容贴到[型号报告](https://github.com/gcnwm/moncontrol/issues/new?template=monitor-report.yml)里。两者都只读取设置，最多约一分钟，输出不含序列号。应用不会自动发送报告。
 
 **关于其他 MSI Gaming Intelligence 支持的显示器：** 从 USB HID 抓包分析来看，MSI Gaming Intelligence 支持的显示器普遍采用相同的 HID Feature Report 通信架构。MonControl 已将所有机型相关的字节偏移、合法取值域与联动规则隔离在 `moncontrol-protocol` 的型号注册表（`ModelId`、`ModelInfo`、`MODELS`）中，daemon、CLI 与桌面应用无需针对具体机型修改代码。后续型号将在完成抓包偏移确认、取值域校验与实机回读验证后逐步加入。
 

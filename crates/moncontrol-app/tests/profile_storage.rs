@@ -118,6 +118,12 @@ impl FakeMonitor {
 }
 
 impl DeviceBackend for FakeMonitor {
+    fn probe_candidates(&self) -> Result<Vec<moncontrol_daemon::ProbeCandidate>, DeviceError> {
+        Ok(Vec::new())
+    }
+    fn probe(&self, _: &str, _: &[u16], _: bool) -> Result<moncontrol_daemon::ProbeBatch, DeviceError> {
+        Err(DeviceError::Unsupported)
+    }
     fn read(&self) -> Result<DeviceRead, DeviceError> {
         self.reads.fetch_add(1, Ordering::Relaxed);
         Ok(self.read.lock().unwrap().clone())

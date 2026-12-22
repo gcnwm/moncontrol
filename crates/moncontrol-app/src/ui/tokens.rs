@@ -57,8 +57,12 @@ pub const POPUP_MIN_W: f32 = 160.0;
 /// Dialog widths: a list to choose from, a short form.
 pub const DIALOG_W: f32 = 520.0;
 pub const DIALOG_SM_W: f32 = 380.0;
+/// A dialog with a text box: 80 characters of its fixed-width font.
+pub const DIALOG_WIDE_W: f32 = 660.0;
 /// A dialog's scrolling list, tallest.
 pub const DIALOG_LIST_MAX_H: f32 = 360.0;
+/// A dialog's text box: this high, and lower in a small window.
+pub const TEXT_BOX_H: f32 = 360.0;
 /// Backdrop blur of floating surfaces over content.
 pub const BLUR: f32 = 24.0;
 /// The focus ring's width.
@@ -125,6 +129,11 @@ pub fn body_size() -> Points {
 /// Captions: descriptions, footers, metadata.
 pub fn caption_size() -> Points {
     px(if os() == Os::MacOs { 11.0 } else { 12.0 })
+}
+
+/// Fixed-width text of a text box.
+pub fn code_size() -> Points {
+    px(12.0)
 }
 
 /// Group titles and the title bar's page title.

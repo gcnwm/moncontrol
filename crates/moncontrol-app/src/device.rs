@@ -6,7 +6,7 @@
 use moncontrol_daemon::{
     DaemonConfig, DaemonDeviceRead, DaemonError, DaemonEvent, DaemonHandle, DaemonHost,
     DaemonPlanOutcome, HardwareTransport, HidTransport, IpcClient, IpcClientError, IpcConnectError,
-    IpcEndpoint, IpcStartError, PlanExecResult, Request, Response, WatchMode,
+    IpcEndpoint, IpcStartError, PlanExecResult, ProbeBatch, ProbeCandidate, Request, Response, WatchMode,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Refusal, Reviewed};
@@ -172,6 +172,10 @@ pub trait DeviceBackend: Send + Sync + 'static {
     fn probe_devices(&self) -> Result<(), DeviceError> {
         Ok(())
     }
+    /// Devices a diagnostic report may probe, including monitors no model supports.
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, DeviceError>;
+    /// Read one batch of a probe, by `CommandType`. Reads only.
+    fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, DeviceError>;
     fn read(&self) -> Result<DeviceRead, DeviceError>;
     fn set(
         &self,
@@ -389,6 +393,14 @@ impl DeviceBackend for DaemonBackend {
         Ok(())
     }
 
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, DeviceError> {
+        Ok(self.handle()?.probe_candidates()?)
+    }
+
+    fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, DeviceError> {
+        Ok(self.handle()?.probe(path, ids, pause)?)
+    }
+
     fn read(&self) -> Result<DeviceRead, DeviceError> {
         let read = self.handle()?.read(None)?;
         Ok(read.into())
@@ -554,6 +566,7 @@ pub fn demo_write_feedback() -> Option<String> {
 #[cfg(debug_assertions)]
 mod demo {
     use super::*;
+    use moncontrol_daemon::ProbeReply;
     use moncontrol_protocol::plan::{Confirmation, Context};
 
     pub struct DemoBackend {
@@ -687,6 +700,35 @@ mod demo {
     }
 
     impl DeviceBackend for DemoBackend {
+        fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, DeviceError> {
+            let info = self.model.info();
+            let usb = info.usb_ids[0];
+            Ok(vec![ProbeCandidate {
+                path: "demo".into(),
+                product: self.snapshot().product,
+                vendor_id: usb.vid,
+                product_id: usb.pid,
+                interface: usb.interface,
+                msi: true,
+            }])
+        }
+        /// Made-up answers: every setting is 0.
+        fn probe(&self, _: &str, ids: &[u16], _: bool) -> Result<ProbeBatch, DeviceError> {
+            self.wait();
+            let replies = ids
+                .iter()
+                .filter_map(|&id| {
+                    let query = moncontrol_protocol::short::by_id(id)?.query;
+                    Some(ProbeReply { id, raw: [b"5b", &query[2..7], b"000\r"].concat() })
+                })
+                .collect();
+            Ok(ProbeBatch {
+                model_index: u8::try_from(self.model.info().gi_model_index).ok(),
+                uart_version: Some(20),
+                replies,
+                elapsed: std::time::Duration::from_millis(30),
+            })
+        }
         fn read(&self) -> Result<DeviceRead, DeviceError> {
             self.wait();
             Ok(self.snapshot())

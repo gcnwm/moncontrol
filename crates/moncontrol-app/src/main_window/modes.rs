@@ -367,7 +367,7 @@ fn preview(pending: Signal<Option<(u64, Pending)>>, page_owner: Owner, opener: S
                 format!("preview-{epoch}"),
                 move || t(title_key).into(),
                 ui::tokens::DIALOG_W,
-                scroll().max_h(px(ui::tokens::DIALOG_LIST_MAX_H)).child(view().gap(px(ui::tokens::S1)).children(rows)),
+                scroll().max_h(px(ui::tokens::DIALOG_LIST_MAX_H)).flex_shrink(1.0).child(view().gap(px(ui::tokens::S1)).children(rows)),
                 view()
                     .flex_row()
                     .gap(px(ui::tokens::S2))
@@ -439,7 +439,7 @@ fn write_to_temp(
     std::fs::rename(tmp, path)
 }
 
-fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SEQ: AtomicU64 = AtomicU64::new(0);

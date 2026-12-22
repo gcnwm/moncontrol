@@ -144,6 +144,7 @@ fn disclosures_colors_tabs() -> impl IntoElement {
                 done: ui::txt(label("Done")),
             }, || true, |_, _| {})),
         ))
+        .child(group("TextBox", view().h(px(ui::tokens::H_MD * 2.0)).child(ui::text_box(|| "USB:          1462:3FA4 interface 0\nModel index:  142\n".repeat(4), || "Sample report".into()))))
         .child(group(
             "TabStrip",
             view()

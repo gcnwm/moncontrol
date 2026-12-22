@@ -129,6 +129,12 @@ impl Fake {
     }
 }
 impl DeviceBackend for Fake {
+    fn probe_candidates(&self) -> Result<Vec<moncontrol_daemon::ProbeCandidate>, DeviceError> {
+        Ok(Vec::new())
+    }
+    fn probe(&self, _: &str, _: &[u16], _: bool) -> Result<moncontrol_daemon::ProbeBatch, DeviceError> {
+        Err(DeviceError::Unsupported)
+    }
     fn read(&self) -> Result<DeviceRead, DeviceError> { Ok(self.read.lock().unwrap().clone()) }
     fn set(&self, target: Option<&DeviceTarget>, id: &str, value: i32, _reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
         self.attempts.lock().unwrap().push(id.to_string());

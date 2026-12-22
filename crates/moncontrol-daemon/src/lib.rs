@@ -19,7 +19,7 @@ pub use ipc::{
     default_endpoint, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
     ENV_IPC_ENDPOINT,
 };
-pub use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ReminderReplyOutcome};
+pub use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport, ReminderReplyOutcome};
 pub use service::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 pub use transport::{
     AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError,
@@ -248,6 +248,26 @@ impl DaemonHandle {
             } => Ok((model, values, status)),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ReadReports: {other:?}"),
+            }),
+        }
+    }
+
+    /// Devices [`probe`](Self::probe) accepts, including monitors no model supports.
+    pub fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, DaemonError> {
+        match self.sender.send_request(Request::ProbeCandidates)? {
+            Response::ProbeCandidates { candidates } => Ok(candidates.into_iter().map(Into::into).collect()),
+            other => Err(DaemonError::BadResponse {
+                message: format!("unexpected daemon response to ProbeCandidates: {other:?}"),
+            }),
+        }
+    }
+
+    /// Read one batch of a probe ([`ProbeReport::next_batch`]).
+    pub fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, DaemonError> {
+        match self.sender.send_request(Request::Probe { path: path.to_owned(), ids: ids.to_vec(), pause })? {
+            Response::Probed { batch } => Ok(batch.into()),
+            other => Err(DaemonError::BadResponse {
+                message: format!("unexpected daemon response to Probe: {other:?}"),
             }),
         }
     }
