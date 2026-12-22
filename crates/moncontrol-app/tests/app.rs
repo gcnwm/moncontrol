@@ -111,6 +111,8 @@ struct FakeBackend {
     /// target), and the monitor's (path, serial).
     protect_gate: Mutex<Option<Arc<Gate>>>,
     set_error_once: Mutex<Option<DeviceError>>,
+    /// The model `read` reports.
+    model: Mutex<ModelId>,
     identity: Mutex<(String, Option<String>)>,
     /// Emit `DeviceUpdated` after each applied write, as the real daemon does.
     emit_updates: AtomicBool,
@@ -166,6 +168,7 @@ impl FakeBackend {
             backs_up: AtomicBool::new(true),
             protect_gate: Mutex::new(None),
             set_error_once: Mutex::new(None),
+            model: Mutex::new(MODEL),
             identity: Mutex::new(("/fake/x24-0".into(), Some("SN001".into()))),
             emit_updates: AtomicBool::new(false),
             set_gate: Mutex::new(None),
@@ -254,7 +257,7 @@ impl FakeBackend {
         DeviceRead {
             path,
             serial,
-            model: MODEL,
+            model: *self.model.lock().unwrap(),
             values: v,
             status: s,
             hdr: self.hdr.load(Ordering::SeqCst),
@@ -268,7 +271,7 @@ impl FakeBackend {
             path,
             serial,
             product: Some("Fake".into()),
-            model: MODEL,
+            model: *self.model.lock().unwrap(),
             values: v,
             status: s,
             hdr: self.hdr.load(Ordering::SeqCst),
@@ -2548,6 +2551,21 @@ fn a_menu_highlights_the_item_the_arrow_keys_are_on() -> Result<(), String> {
     app.idle(Duration::from_millis(200))?;
     assert_eq!(fill(&app, restore), highlighted, "the highlight moved to the second");
     assert_ne!(fill(&app, import), highlighted);
+    Ok(())
+}
+
+/// A read-only model shows OLED Care levels as the OSD counts them, from 1.
+#[test]
+fn a_read_only_model_shows_one_based_levels() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    *backend.model.lock().unwrap() = ModelId::Mpg271qrQdOledX50;
+    *backend.state.lock().unwrap() = fixtures::mpg271qr_qd_oled_x50();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.wait_for("id:static_screen_level >> text:3")?;
+    app.wait_for("id:auto_dim_level >> text:6")?;
+    app.wait_for("id:multi_logo_level >> text:Level 1")?;
+    assert_eq!(app.screen().count("id:static_screen_level >> role:slider")?, 0, "read-only");
+    assert_eq!(backend.write_count(), 0);
     Ok(())
 }
 
