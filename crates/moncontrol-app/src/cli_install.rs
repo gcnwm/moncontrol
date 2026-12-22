@@ -1228,10 +1228,8 @@ mod windows_impl {
                     "RegQueryValueExW(Path) data read failed with error {rc}"
                 )));
             }
-            let words: Vec<u16> = buf[..byte_len as usize]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
+            let (pairs, _) = buf[..byte_len as usize].as_chunks::<2>();
+            let words: Vec<u16> = pairs.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
             let trimmed = match words.iter().position(|&w| w == 0) {
                 Some(pos) => &words[..pos],
                 None => &words,
