@@ -198,8 +198,7 @@ fn rows_for(id: &'static str, level: Option<u8>) -> Vec<ui::FormItem> {
 
 /// The OSD's input list, read-only: the current input is checked.
 fn input_rows() -> Vec<AnyElement> {
-    let s = store();
-    let current = move || s.value("input_source");
+    let current = move || crate::controls::read_only_reading("input_source");
     osd::INPUTS
         .iter()
         .map(|&(v, name)| {
@@ -226,10 +225,8 @@ fn input_rows() -> Vec<AnyElement> {
 
 /// Which inputs share the USB Type-B upstream (`osd::KVM_BITS`), read-only.
 fn kvm_row() -> AnyElement {
-    let s = store();
     let id = "kvm_upstream";
-    let names = move || {
-        let Some(mask) = s.value(id) else { return String::new() };
+    let names = |mask: i32| {
         let on: Vec<&str> = osd::KVM_BITS.iter().filter(|(bit, _)| mask & bit != 0).map(|(_, n)| *n).collect();
         if on.is_empty() { t(Key::NoInputs).to_string() } else { on.join(", ") }
     };
@@ -237,8 +234,8 @@ fn kvm_row() -> AnyElement {
         0,
         None,
         || t(Key::UsbUpstream).into(),
-        Some(Box::new(move || i18n::sentences(t(Key::ChangeOnMonitor), i18n::setting_note(id, i18n::current()).unwrap_or_default()).into())),
-        text(names).text_size(ui::tokens::body_size()).text_color(move || theme().muted_foreground),
+        Some(Box::new(crate::controls::description(id, true))),
+        crate::controls::read_only_value(id, names),
     )
     .test_id(id)
     .into_element()

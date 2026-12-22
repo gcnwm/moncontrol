@@ -36,6 +36,17 @@ pub fn sdr() -> Reports {
     (v, s)
 }
 
+/// MPG 341CQR QD-OLED X36: the same fields in a shorter report. It parses a field only while the
+/// status enables it; Brightness (70) and PBP are disabled, Contrast (70) isn't.
+pub fn mpg341cqr_qd_oled_x36_disabled() -> Reports {
+    let (mut v, mut s) = sdr();
+    v[185] = b'\r';
+    v[186..].fill(0);
+    s[53] = b'0';
+    s[66] = b'0';
+    (v, s)
+}
+
 /// MPG 271QR QD-OLED X50: the same fields in a shorter report. Static Screen Detection and Auto
 /// DIM Control are on, at the protocol levels 2 and 5.
 pub fn mpg271qr_qd_oled_x50() -> Reports {
