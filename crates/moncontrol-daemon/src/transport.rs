@@ -3,7 +3,9 @@
 //! [`HidTransport`] uses `moncontrol-hid`; tests inject a deterministic in-memory
 //! transport so the entire daemon service and IPC stack run offline without a monitor.
 
-use moncontrol_hid::{DeviceInfo, HidError, Monitor, ReminderReplyOutcome};
+use moncontrol_hid::{
+    DeviceInfo, HidError, Monitor, ProbeBatch, ProbeCandidate, ReminderReplyOutcome,
+};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Plan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
@@ -75,6 +77,16 @@ pub trait HardwareTransport: Send + 'static {
     fn list(&self) -> Result<Vec<DeviceInfo>, HidError>;
     fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError>;
     fn read_reports(&self, path: &str) -> Result<RawReportsRead, HidError>;
+
+    /// Devices [`probe`](Self::probe) accepts, including monitors no model supports.
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, HidError> {
+        Err(HidError::Unsupported)
+    }
+
+    /// Read a batch of settings by `CommandType`, whatever model the monitor reports.
+    fn probe(&self, _path: &str, _ids: &[u16], _pause: bool) -> Result<ProbeBatch, HidError> {
+        Err(HidError::Unsupported)
+    }
 
     /// Execute `read_stable -> read_hdr -> plan_fn -> (optional apply + verify)` atomically
     /// on ONE opened handle and under ONE cross-process transaction guard.
@@ -193,6 +205,23 @@ impl<M> HeldMonitorPool<M> {
         drop(map);
         let monitor = open(path)?;
         op(&monitor)
+    }
+
+    /// Run `op` on the monitor a pending reminder holds for `path`, or return `None`.
+    fn with_held<R, E>(
+        &self,
+        path: &str,
+        op: impl FnOnce(&M) -> Result<R, E>,
+        should_evict: impl FnOnce(&E) -> bool,
+    ) -> Option<Result<R, E>> {
+        let mut map = self.entries.lock().unwrap_or_else(|p| p.into_inner());
+        let res = op(&map.get(path)?.monitor);
+        if let Err(ref err) = res
+            && should_evict(err)
+        {
+            map.remove(path);
+        }
+        Some(res)
     }
 
     /// Poll a monitor for a Panel Protect reminder, reusing any held handle for `path`
@@ -367,6 +396,16 @@ impl HardwareTransport for HidTransport {
             },
             is_fatal_hid_error,
         )
+    }
+
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, HidError> {
+        moncontrol_hid::probe_candidates()
+    }
+
+    fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, HidError> {
+        // A pending reminder holds the path's only handle on macOS, so read through that one.
+        let held = self.pool.with_held(path, |m| m.probe(ids, pause), is_fatal_hid_error);
+        held.unwrap_or_else(|| moncontrol_hid::probe(path, ids, pause))
     }
 
     fn execute_plan_tx<F>(
@@ -688,6 +727,10 @@ mod tests {
         drop(temp_handle);
         assert_eq!(factory.drop_count(), 0);
         assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 1);
+
+        // A probe reads through the held handle too, and opens its own only without one.
+        assert_eq!(pool.with_held("/dev/x24-0", |m| Ok(m.instance_id), is_fatal), Some(Ok(1)));
+        assert!(pool.with_held("/dev/other", |m| Ok(m.instance_id), is_fatal).is_none());
 
         // 3. UI refresh / CLI read / CLI write reuses the exact same handle without reopening.
         let read_id = pool

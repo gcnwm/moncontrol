@@ -1,6 +1,6 @@
 //! Internal HID backend abstraction so CLI flows can be tested with fake devices.
 
-use moncontrol_hid::{Applied, DeviceInfo, HidError, Monitor, MonitorTx};
+use moncontrol_hid::{Applied, DeviceInfo, HidError, Monitor, MonitorTx, ProbeBatch, ProbeCandidate};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Plan;
 
@@ -8,6 +8,8 @@ pub trait CliBackend {
     type Monitor: CliMonitor;
     fn list(&self) -> Result<Vec<DeviceInfo>, HidError>;
     fn open(&self, path: &str) -> Result<Self::Monitor, HidError>;
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, HidError>;
+    fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, HidError>;
 }
 
 /// Operations executed under a single cross-process HID transaction guard.
@@ -66,6 +68,14 @@ impl CliBackend for HidBackend {
 
     fn open(&self, path: &str) -> Result<Self::Monitor, HidError> {
         Monitor::open(Some(path)).map(HidMonitor)
+    }
+
+    fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, HidError> {
+        moncontrol_hid::probe_candidates()
+    }
+
+    fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, HidError> {
+        moncontrol_hid::probe(path, ids, pause)
     }
 }
 

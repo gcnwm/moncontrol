@@ -20,6 +20,8 @@ A model whose `ModelInfo::writable` is false is only read: every planner refuses
 is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`).
 `ModelInfo::usb_ids` lists candidates only. `Monitor::open` reads the
 device-reported GI model index (`5800140\r`) and refuses (`UnknownModel`) one not registered for that USB ID.
+`moncontrol probe` alone also reads unregistered models, by `CommandType` from the fixed `short::READS`; keep that
+list to reads, without identifiers (EDID, factory serial).
 The monitor exposes one 256-byte combined Feature report (`0x11`) that Gaming Intelligence rewrites
 whole on almost every setting change. We reproduce that byte for byte and enforce safety checks
 the vendor app lacks.
@@ -29,6 +31,7 @@ Cargo.toml, Cargo.lock          Rust workspace (edition 2024, rust 1.100, MIT).
 crates/
   moncontrol-protocol/          Pure protocol models. No I/O. Start here.
     src/model.rs                Model registry (ModelId, ModelInfo, MODELS) + dispatch.
+    src/short.rs                GI's one-setting read commands (fixed list) + decoder, for `probe`.
     src/models/mpg322ur_x24/    MPG322UR X24: codec, fields, behavior, settings, planner, reminder.
   moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
@@ -172,14 +175,15 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
-- **App ownership / IPC v13** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
+- **App ownership / IPC v14** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
   v7 added the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal;
   v8 added the read-only MPG 341CQR QD-OLED X36 model key;
   v9 added the read-only MAG271KPD7 model key;
   v10 added the read-only MAG322URD16 model key;
   v11 added the read-only MEG X model key and its `moba` / `arpg` / `brg` picture-mode keys;
   v12 added the read-only MPGOLED322URDY24 model key;
-  v13 adds the read-only MAG401QR20 model key):
+  v13 added the read-only MAG401QR20 model key;
+  v14 adds the read-only `ProbeCandidates` / `Probe` requests):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.

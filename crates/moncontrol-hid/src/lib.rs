@@ -11,6 +11,9 @@
 //! same few USB IDs for every model. [`Monitor::open`] therefore reads the model index the
 //! device reports and refuses a monitor whose index is not registered for that USB identity.
 //!
+//! [`probe()`] is the exception: it reads any monitor with a GI USB ID, for a support report.
+//! It can send only the fixed reads in [`moncontrol_protocol::short`].
+//!
 //! Every exchange (or scoped [`Monitor::transaction`]) holds a cross-process lock:
 //! * Windows: `Local\MonControl_HID` followed by the vendor DLL mutex `USB_HID`.
 //! * Unix (macOS / Linux): an owner-private per-user lock file (`hid.lock`) paired with an
@@ -27,6 +30,11 @@ use moncontrol_protocol::reminder::{
     ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError,
 };
 use std::time::{Duration, Instant};
+
+mod probe;
+pub use probe::{
+    PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply, probe, probe_candidates,
+};
 
 #[cfg(unix)]
 pub use lock::{default_runtime_dir, resolve_runtime_dir};

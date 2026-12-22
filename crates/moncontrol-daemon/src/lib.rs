@@ -19,15 +19,16 @@ pub use ipc::{
     default_endpoint, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
     ENV_IPC_ENDPOINT,
 };
-pub use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
+pub use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ReminderReplyOutcome};
 pub use service::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 pub use transport::{
     AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError,
     PlanTxOutcome, RawDeviceRead, RawReportsRead,
 };
 pub use wire::{
-    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, PlanExecResult, Request,
-    RequestEnvelope, Response, ResponseEnvelope, WireReviewed, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, DaemonProbeBatch,
+    DaemonProbeCandidate, PlanExecResult, Request, RequestEnvelope, Response, ResponseEnvelope,
+    WireReviewed, MAX_FRAME_BYTES, PROTOCOL_VERSION,
 };
 
 use ipc::IpcServer;
