@@ -69,7 +69,8 @@ pub fn availability(id: &str) -> Availability {
             return Availability::ReadOnly;
         }
         // Not the gate's "Turn on … to change this.": it can't be changed here either way.
-        let reason = i18n::unavailable_reason(id, i18n::current()).unwrap_or_else(|| t(Key::ReasonUnavailable));
+        let known = s.model().is_some_and(osd::menus_known);
+        let reason = i18n::unavailable_reason(id, i18n::current()).filter(|_| known).unwrap_or_else(|| t(Key::ReasonUnavailable));
         return Availability::ReadOnlyUnavailable(reason.to_string());
     }
     if s.hdr() && s.model().is_some_and(|m| m.refused_in_hdr(id)) {
@@ -167,6 +168,7 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
         .into_element(),
         (_, Domain::Range { min, max }) => slider_control(id, min, max),
         (_, Domain::Position { max }) => slider_control(id, 0, max),
+        (_, Domain::Numeric) => read_only_value(id, |v| v.to_string()).into_element(),
         (_, Domain::Color) => slider_control(id, 0, 255),
     }
 }
@@ -394,9 +396,11 @@ pub fn read_only_value(id: &'static str, shown: impl Fn(i32) -> String + 'static
 /// its note for people.
 pub fn description(id: &'static str, show_notes: bool) -> impl Fn() -> SharedString {
     move || {
-        let note = if show_notes { i18n::setting_note(id, i18n::current()) } else { None };
+        let known = store().model().is_some_and(osd::menus_known);
+        let note = if show_notes && known { i18n::setting_note(id, i18n::current()) } else { None };
         match availability(id) {
             Availability::Disabled(Some(reason)) | Availability::ReadOnlyUnavailable(reason) => reason.into(),
+            Availability::ReadOnly if osd::READINGS.contains(&id) => note.unwrap_or_default().into(),
             Availability::ReadOnly => match note {
                 Some(n) => i18n::sentences(t(Key::ChangeOnMonitor), n).into(),
                 None => t(Key::ChangeOnMonitor).into(),
@@ -413,7 +417,13 @@ pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_not
     let domain = domain_of(id)?;
     let s = store();
     let read_only = move || availability(id).is_read_only();
-    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id, move |v| option_label(id, v, i18n::current())));
+    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id, move |v| {
+        // A model with its own option list never borrows a name from another's.
+        match s.setting(id) {
+            Some(own) if !s.model().is_some_and(osd::menus_known) => i18n::reported_label(own.domain, own.ui_value, v, i18n::current()),
+            _ => option_label(id, v, i18n::current()),
+        }
+    }));
     // A slider's spinner is in its value readout; every other control has an overlay before it.
     let trailing = if is_slider(id, domain) {
         view().flex_row().items_center().child(control_or_value)
@@ -436,7 +446,7 @@ pub fn page_row(id: &'static str) -> Option<ui::FormItem> {
 
 /// [`page_row`] at hierarchy `level` (a switch disclosure's children are one level in).
 pub fn page_row_at(id: &'static str, level: u8) -> Option<ui::FormItem> {
-    match osd::custom_only(id) {
+    match osd::custom_only(id).filter(|_| store().model().is_some_and(osd::menus_known)) {
         None => setting_row(id, level, None, true).map(|r| ui::FormItem::Row(r.into_element())),
         Some((selector, want)) => {
             domain_of(id)?;

@@ -84,12 +84,34 @@ impl FakeCliBackend {
                 calls: FakeCalls::default(),
                 open_results: HashMap::new(),
                 candidates: Vec::new(),
-                probe_index: Some(110),
+                probe_index: Some(112),
                 probe_uart: Some(21),
                 probe_replies: HashMap::new(),
                 probed: Vec::new(),
             })),
         }
+    }
+
+    fn short_monitor() -> Self {
+        let backend = FakeCliBackend::single_x24();
+        {
+            let mut state = backend.state.lock().unwrap();
+            let dev = state.devices.get_mut("/fake/x24-0").unwrap();
+            let m = moncontrol_protocol::short_models::ShortModel::Mpg271qrx;
+            dev.info.model = ModelId::Short(m);
+            dev.values = b"5b00150V21\r".to_vec();
+            dev.status.clear();
+            for &id in m.reads(Some(21)) {
+                dev.values.extend_from_slice(match id {
+                    40 => b"5b00434123\r",
+                    125 => b"5b00;23002\r",
+                    16 => b"5b00400070\r",
+                    50 => b"5b00120013\r",
+                    _ => &[0;11],
+                });
+            }
+        }
+        backend
     }
 
     fn single_x24() -> Self {
@@ -316,7 +338,7 @@ fn candidate(path: &str, vendor_id: u16, product_id: u16, msi: bool) -> ProbeCan
     ProbeCandidate { path: path.to_owned(), product: Some("MSI Monitor".to_owned()), vendor_id, product_id, interface: 0, msi }
 }
 
-/// An MPG 271QRX QD-OLED (index 110), which has no `ModelId`. It sends malformed replies unless told otherwise.
+/// A monitor (index 112), which has no `ModelId`. It sends malformed replies unless told otherwise.
 fn unsupported_monitor() -> FakeCliBackend {
     let backend = FakeCliBackend::empty();
     let mut st = backend.state.lock().unwrap();
@@ -338,7 +360,7 @@ fn probe_reports_an_unsupported_monitor_without_identifying_it() {
     assert_eq!(out.code, 0);
     let v = parse_single_json(&out);
     assert_eq!(v["usb"], serde_json::json!({ "vendor_id": "1462", "product_id": "3FA4", "interface": 0 }));
-    assert_eq!((&v["model_index"], &v["model"], &v["uart_version"]), (&110.into(), &Value::Null, &21.into()));
+    assert_eq!((&v["model_index"], &v["model"], &v["uart_version"]), (&112.into(), &Value::Null, &21.into()));
     assert_eq!(v["pause"], true);
     assert_eq!(v["elapsed_ms"], 330, "33 batches of 10 ms");
     assert_eq!(v["replies"].as_array().unwrap().len(), READS.len());
@@ -353,7 +375,7 @@ fn probe_reports_an_unsupported_monitor_without_identifying_it() {
 
     let human = run(&backend, &["probe", "--fast"]);
     assert_eq!(human.code, 0);
-    for line in ["1462:3FA4 interface 0", "Model index:  110", "Supported:    no", "UART version: 21", "98 commands in 330 ms (no pause)"] {
+    for line in ["1462:3FA4 interface 0", "Model index:  112", "Supported:    no", "UART version: 21", "98 commands in 330 ms (no pause)"] {
         assert!(human.stdout.contains(line), "{line}: {}", human.stdout);
     }
     for text in [&out.stdout, &human.stdout] {
@@ -875,6 +897,22 @@ fn device_selection_multiple_single_and_missing() {
 }
 
 #[test]
+fn short_get_uses_shared_ids_and_never_issues_a_second_hdr_query() {
+    let backend = FakeCliBackend::short_monitor();
+    for (id, value, ui) in [("color_r",1,1), ("color_g",2,2), ("color_b",3,3), ("static_screen_level",2,3)] {
+        let result = run(&backend, &["get", id, "--json"]);
+        let json = parse_single_json(&result);
+        assert_eq!(json["setting"]["value"], value);
+        assert_eq!(json["setting"]["ui_value"], ui);
+        assert_eq!(json["setting"]["writable"], false);
+    }
+    assert_eq!(backend.calls().4, 0);
+    let refusal = run(&backend, &["set", "color_r", "20", "--apply", "--json"]);
+    assert!(refusal.stdout.contains("read_only_model"));
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
 fn show_uses_the_mag401qr20_report_after_open() {
     let backend = FakeCliBackend::empty();
     backend.add_x24("candidate", None);
@@ -1373,7 +1411,7 @@ mod ipc_routing_tests {
                 .ok_or(HidError::NotFound)?;
             let mon = self.backend.open(path)?;
             let (values, status) = mon.read_stable()?;
-            let hdr = mon.read_hdr()?;
+            let hdr = if let ModelId::Short(m) = mon.model() { m.hdr(&values) } else { Some(mon.read_hdr()?) };
             Ok(RawDeviceRead {
                 info,
                 values,
@@ -1445,7 +1483,7 @@ mod ipc_routing_tests {
                     info: info.clone(),
                     values,
                     status,
-                    hdr: hdr == Some(true),
+                    hdr,
                 };
                 if plan.wire_changes.is_empty() {
                     return Ok(Ok(PlanTxOutcome::NoChange {
@@ -1525,6 +1563,46 @@ mod ipc_routing_tests {
             (0, 0, 0, 0, 0),
             "fallback HID backend must not be touched when daemon is live"
         );
+    }
+
+    #[test]
+    fn short_model_reads_and_refusals_match_over_ipc() {
+        let tmp = TempCliEndpoint::new("short");
+        let backend = FakeCliBackend::short_monitor();
+        let fallback = FakeCliBackend::empty();
+        let host = DaemonHost::start(
+            DaemonConfig { endpoint: Some(tmp.endpoint.clone()), enable_ipc: true, ..Default::default() },
+            CliFakeTransport { backend: backend.clone() }, |_| {},
+        ).unwrap();
+        for args in [&["show", "--json"][..], &["list","--json"], &["get","brightness","--json"],
+            &["dump","--json"], &["set","brightness","65","--apply","--json"]] {
+            let direct = run(&backend, args);
+            let ipc = run_ep(&tmp.endpoint, &fallback, args);
+            assert_eq!(direct.code, ipc.code, "{}", ipc.stdout);
+            if args[0] == "set" {
+                assert_ne!(direct.code, 0);
+                for result in [direct, ipc] {
+                    assert!(result.stdout.contains("read_only_model"), "{}", result.stdout);
+                }
+            } else {
+                assert_eq!(direct.code, 0, "{}", direct.stdout);
+                let json = parse_single_json(&direct);
+                assert_eq!(json, parse_single_json(&ipc));
+                match args[0] {
+                    "show" => {
+                        assert_eq!(json["snapshot"]["mode"], "srgb");
+                        assert_eq!(json["uart_version"], 21);
+                        assert_eq!(json.get("hdr_active"), Some(&Value::Null));
+                    }
+                    "get" => assert_eq!(json["setting"]["value"], 70),
+                    "list" => assert_eq!(json["devices"][0]["model"], "mpg271qrx_qd_oled"),
+                    _ => assert_eq!(json["status"], ""),
+                }
+            }
+        }
+        assert_eq!(backend.calls().5, 0);
+        assert_fallback_untouched(&fallback);
+        host.shutdown();
     }
 
     #[test]
@@ -2063,6 +2141,14 @@ mod human_formatting_tests {
             ("meg_x", true),
             ("mpgoled322urdy24", false),
             ("mag401qr20", false),
+            ("mpg321urxw_qd_oled", false),
+            ("mpg272urx_qd_oled", false),
+            ("mpg322urx_qd_oled", false),
+            ("mpg321curx_qd_oled", false),
+            ("mpg491cqpx_qd_oled", false),
+            ("mpg341cqpx_qd_oled", false),
+            ("mpg321urx_qd_oled", false),
+            ("mpg271qrx_qd_oled", false),
         ] {
             let human = run(&backend, &["settings", "--model", model_key]);
             assert_eq!(human.code, 0);
@@ -2080,6 +2166,11 @@ mod human_formatting_tests {
                     "settings for {model_key} leaked Debug token {forbidden:?}:\n{}",
                     human.stdout
                 );
+            }
+            if model_key.ends_with("_qd_oled") {
+                assert!(human.stdout.contains("brightness"));
+                assert!(!human.stdout.contains("6500K"));
+                continue;
             }
             assert!(human.stdout.contains("on/off (0=Off, 1=On)"), "{}", human.stdout);
             assert!(human.stdout.contains("0..100"), "{}", human.stdout);

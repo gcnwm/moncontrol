@@ -260,7 +260,7 @@ impl FakeBackend {
             model: *self.model.lock().unwrap(),
             values: v,
             status: s,
-            hdr: self.hdr.load(Ordering::SeqCst),
+            hdr: Some(self.hdr.load(Ordering::SeqCst)),
             product: Some("Fake".into()),
         }
     }
@@ -274,7 +274,7 @@ impl FakeBackend {
             model: *self.model.lock().unwrap(),
             values: v,
             status: s,
-            hdr: self.hdr.load(Ordering::SeqCst),
+            hdr: Some(self.hdr.load(Ordering::SeqCst)),
         }
     }
     fn apply(&self, plan: moncontrol_protocol::Plan) -> WriteOutcome {
@@ -2596,6 +2596,70 @@ fn a_disabled_read_only_setting_shows_no_value() -> Result<(), String> {
     let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
     panel.wait_for("id:brightness >> text:—")?;
     assert_eq!(panel.screen().count("id:brightness >> text:80")?, 0);
+    assert_eq!(backend.write_count(), 0);
+    Ok(())
+}
+
+/// A short-command model shows every setting it reported, by its own option names or as a plain
+/// number, "—" for a silent one, and none of the MPG 322UR QD-OLED X24's names, notes or hiding.
+#[test]
+fn a_short_command_model_shows_only_what_it_reported() -> Result<(), String> {
+    use moncontrol_protocol::{short, short_models::ShortModel};
+    let (_guard, backend) = acquire_backend();
+    let m = ShortModel::Mpg321urx;
+    let mut values = b"5b00150V21\r".to_vec();
+    for &id in m.reads(Some(21)) {
+        let value: &[u8; 3] = match id {
+            14 => {
+                values.extend([0; 11]);
+                continue;
+            }
+            16 => b"070",
+            19 | 34 | 105 => b"001",
+            125 => b"004",
+            20 => b"002",
+            40 => b"\x90\x91\x94",
+            // sRGB, whose OSD menu hides Contrast on the MPG 322UR QD-OLED X24.
+            50 => b"013",
+            _ => b"000",
+        };
+        values.extend(b"5b");
+        values.extend(&short::by_id(id).ok_or("unknown read")?.query[2..7]);
+        values.extend(value);
+        values.push(b'\r');
+    }
+    *backend.model.lock().unwrap() = ModelId::Short(m);
+    *backend.state.lock().unwrap() = (values, Vec::new());
+
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    // Static Screen Detection is off here; its level is still a value the monitor reported.
+    app.wait_for("id:static_screen_detection >> text:Off")?;
+    app.wait_for("id:static_screen_level >> text:5")?;
+    assert_eq!(app.screen().count("text:Reducing effect depends on Brightness or DisplayHDR.")?, 0);
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness >> text:70")?;
+    app.wait_for("id:contrast >> text:0")?;
+    app.wait_for("id:color_temperature >> text:1")?;
+    app.wait_for("id:color_g >> text:97")?;
+    app.wait_for("id:professional_mode >> text:User")?;
+    assert_eq!(app.screen().count("text:6500K")?, 0, "another model's option");
+    app.press("id:nav-ai")?;
+    app.wait_for("id:crosshair_icon >> text:0")?;
+    app.press("id:nav-gaming")?;
+    app.wait_for("id:mprt >> text:—")?;
+    app.wait_for("id:mprt >> text:Not available right now.")?;
+    app.wait_for("id:kvm_upstream >> text:1")?;
+    app.wait_for("id:refresh_rate_hz >> text:0")?;
+    assert_eq!(app.screen().count("id:refresh_rate_hz >> text:Change this on the monitor.")?, 0, "a reading");
+    app.press("id:nav-input")?;
+    app.wait_for("id:input_source >> text:2")?;
+    assert_eq!(app.screen().count("id:input-2")?, 0);
+    app.press("id:nav-pip")?;
+    app.wait_for("id:pip_pbp_mode >> text:PIP")?;
+    app.press("id:nav-general")?;
+    app.wait_for("id:navi_key_up >> text:0")?;
+    assert_eq!(app.screen().count("role:slider")?, 0, "read-only");
+    assert_eq!(app.screen().count("role:switch")?, 0, "read-only");
     assert_eq!(backend.write_count(), 0);
     Ok(())
 }

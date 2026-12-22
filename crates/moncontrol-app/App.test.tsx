@@ -183,6 +183,34 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
   }, 240000);
 }
 
+// The pages of a read-only short-command model (#114), on its made-up demo monitor:
+//   MONCONTROL_DEMO_SNAPSHOT=mpg271qrx_qd_oled nsh test --target macos --filter short-model
+// Any other demo monitor has no Navi Key card, so the test says so and stops.
+for (const shot of matrix.filter((s) => s.width !== 1440)) {
+  const name = `${shot.platform}-${shot.locale}-${shot.scheme}-${shot.width}`;
+  const run = hostPlatform() === shot.platform ? test : test.skip;
+  run(`short-model ${name}`, async () => {
+    const app = await open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height, storage: { __moncontrol_ephemeral_profiles: "1" } });
+    await app.setViewport(shot.width, shot.height);
+    await app.waitFor("id:nav-general");
+    await app.press("id:nav-general");
+    await app.waitFor("id:power_led");
+    if (app.count("id:navi_key_up") === 0) {
+      console.log("short-model: not a short-command demo monitor (set MONCONTROL_DEMO_SNAPSHOT=mpg271qrx_qd_oled)");
+      return;
+    }
+    for (const page of ["dashboard", "ai", "gaming", "modes", "input", "pip", "general"]) {
+      await app.press(`id:nav-${page}`);
+      await app.wait(400);
+      await capture(app, `.nsh/out/short-${name}/${page}.png`);
+      if (long.has(page)) {
+        await app.scroll("id:page-scroll", 4000);
+        await capture(app, `.nsh/out/short-${name}/${page}-end.png`);
+      }
+    }
+  }, 120000);
+}
+
 test.skip("pages windows (needs a Windows host: Mica, Acrylic and caption buttons are drawn by Windows)", () => {});
 test.skip("pages linux (needs a Linux desktop: GTK chrome and a tray-less session)", () => {});
 

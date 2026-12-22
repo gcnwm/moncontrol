@@ -4,6 +4,17 @@
 //! protocol's own `group` field is untouched.
 
 use crate::i18n::Key;
+use moncontrol_protocol::model::ModelId;
+
+/// What the monitor measures or is, not a choice in its menu: no "Change this on the monitor."
+pub const READINGS: &[&str] = &["refresh_rate_hz", "hdr", "panel_resolution_type"];
+
+/// Whether the rules below about what the OSD hides, and the notes and reasons in `i18n`, apply
+/// to `model`. They were seen on the MPG 322UR QD-OLED X24. The short-command models' menus are
+/// unknown, so they show every setting with its reported value.
+pub fn menus_known(model: ModelId) -> bool {
+    !matches!(model, ModelId::Short(_))
+}
 
 /// The OSD's top-level menus, in its order.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -55,17 +66,17 @@ pub const GROUPS: &[Group] = &[
     g(
         AiNavigator,
         Some(Key::GroupCrosshair),
-        &["crosshair", "crosshair_icon", "crosshair_color_mode", "crosshair_r", "crosshair_g", "crosshair_b", "crosshair_size", "crosshair_x", "crosshair_y"],
+        &["crosshair", "crosshair_icon", "smart_crosshair_color", "crosshair_color_mode", "crosshair_r", "crosshair_g", "crosshair_b", "crosshair_size", "crosshair_x", "crosshair_y"],
         None,
     ),
-    g(AiNavigator, None, &["ai_vision", "presence_sensing", "adaptive_dim"], None),
+    g(AiNavigator, None, &["ai_vision", "night_vision", "presence_sensing", "adaptive_dim"], None),
     g(AiNavigator, Some(Key::GroupAiBrightness), &["ai_brightness", "ai_brightness_custom", "ai_light_sensor"], None),
     // ---- Gaming Features ----
     // The OSD's "SLMB" is the catalog's `mprt` (offset 34, GI's `ImageAntiBlur`/"MPRT"): the
     // monitor shows only SLMB, second under Gaming Features, and Adaptive-Sync clears both.
     g(Gaming, None, &["kvm_upstream", "mprt"], None),
-    g(Gaming, Some(Key::GroupOptixScope), &["optix_scope", "optix_scope_ratio"], None),
-    g(Gaming, None, &["sdr_brightness_mode", "corner_uniformity", "display_hdr", "hdr_brightness"], None),
+    g(Gaming, Some(Key::GroupOptixScope), &["optix_scope", "optix_scope_ratio", "optix_scope_size"], None),
+    g(Gaming, None, &["hdr", "sdr_brightness_mode", "corner_uniformity", "display_hdr", "hdr_brightness", "hdcr"], None),
     g(Gaming, None, &["dsc", "adaptive_sync"], None),
     g(
         Gaming,
@@ -87,10 +98,10 @@ pub const GROUPS: &[Group] = &[
         ],
         None,
     ),
-    g(Gaming, Some(Key::GroupRefreshRate), &["refresh_rate_overlay", "refresh_rate_position", "refresh_rate_x", "refresh_rate_y"], None),
+    g(Gaming, Some(Key::GroupRefreshRate), &["refresh_rate_hz", "refresh_rate_overlay", "refresh_rate_position", "refresh_rate_x", "refresh_rate_y"], None),
     g(Gaming, None, &["screen_size"], None),
     // ---- Modes (the picture mode list and profiles are drawn by the page itself) ----
-    g(Modes, None, &["mode"], None),
+    g(Modes, None, &["mode", "gaming_mode", "professional_mode"], None),
     g(
         Modes,
         Some(Key::GroupPicture),
@@ -112,10 +123,11 @@ pub const GROUPS: &[Group] = &[
     g(Modes, Some(Key::SixAxis), &["six_axis_r", "six_axis_g", "six_axis_b", "six_axis_c", "six_axis_m", "six_axis_y"], None),
     // ---- Input Source ----
     g(Input, None, &["input_source", "type_c_pd_charge"], Some(Key::FooterInput)),
-    g(Input, None, &["auto_scan"], None),
+    g(Input, None, &["auto_scan", "hdmi_2_1"], None),
     // ---- PIP/PBP ----
-    g(Pip, Some(Key::GroupPip), &["pip", "pip_size", "pip_ratio", "pip_position", "pip_x", "pip_y"], None),
-    g(Pip, None, &["pbp"], None),
+    g(Pip, None, &["pip_pbp_mode"], None),
+    g(Pip, Some(Key::GroupPip), &["pip", "pip_source", "pip_size", "pip_ratio", "pip_position", "pip_x", "pip_y"], None),
+    g(Pip, None, &["pbp", "pbp_mode", "pbp_source_1", "pbp_source_2"], None),
     // ---- OLED Care (the Panel Protect card is drawn by the page itself) ----
     g(OledCare, None, &["pixel_shift"], None),
     g(OledCare, Some(Key::GroupPanelProtect), &["protect_notice"], None),
@@ -148,7 +160,8 @@ pub const GROUPS: &[Group] = &[
     g(General, Some(Key::GroupAudio), &["audio_volume", "audio_mute"], None),
     g(General, None, &["rgb_led", "rgb_brightness"], None),
     g(General, Some(Key::GroupOsdMenu), &["osd_transparency", "osd_timeout", "osd_x", "osd_y"], None),
-    g(General, None, &["ultra_low_power", "hdmi_cec", "info_on_screen"], None),
+    g(General, None, &["ultra_low_power", "eco_mode", "power_button", "hdmi_cec", "info_on_screen", "panel_resolution_type"], None),
+    g(General, Some(Key::GroupNaviKey), &["navi_key_up", "navi_key_down", "navi_key_left", "navi_key_right"], None),
 ];
 
 /// The groups of one page, in order.
@@ -328,7 +341,7 @@ mod tests {
         for m in MODELS {
             let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
             for s in m.id.catalog() {
-                if let Some((selector, _)) = custom_only(s.id) {
+                if let Some((selector, _)) = custom_only(s.id).filter(|_| menus_known(m.id)) {
                     assert!(has(selector), "{selector}");
                     assert_eq!(category_of(selector), category_of(s.id), "{} and its selector share a page", s.id);
                 }
@@ -342,6 +355,7 @@ mod tests {
     #[test]
     fn disclosures_hold_catalogued_children_in_their_parents_card() {
         for m in MODELS {
+            if !menus_known(m.id) { continue; }
             let domain = |id: &str| m.id.catalog().iter().find(|s| s.id == id).map(|s| s.domain);
             for (parent, children) in DISCLOSURES {
                 if domain(parent).is_none() {
@@ -429,6 +443,7 @@ mod tests {
             assert!(MODELS[0].id.picture_modes().contains(mode), "{mode}");
         }
         for m in MODELS {
+            if !menus_known(m.id) { continue; }
             let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
             for (mode, ids) in MODE_HIDDEN {
                 if !m.id.picture_modes().contains(mode) {

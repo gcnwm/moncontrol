@@ -227,6 +227,7 @@ keys! {
     GroupAutoDim => "Auto DIM 控制", "Auto DIM Control";
     GroupAudio => "音频", "Audio";
     GroupOsdMenu => "OSD 菜单", "OSD Menu";
+    GroupNaviKey => "导航键", "Navi Key";
     GroupPanel => "面板", "Panel";
     GroupStartup => "启动与后台", "Startup and background";
     FooterInput => "MonControl 不会切换输入源或 USB-C 供电：两者都可能中断画面信号或笔记本的供电。", "MonControl doesn't switch inputs or USB-C power: either can drop the video signal or a laptop's power.";
@@ -434,6 +435,27 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("presence_sensing", "人体感应"),
     ("adaptive_dim", "自适应调暗"),
     ("mode", "显示器模式"),
+    ("gaming_mode", "游戏模式"),
+    ("professional_mode", "专业模式"),
+    ("hdcr", "HDCR"),
+    ("pip_pbp_mode", "画中画 / 分屏模式"),
+    ("pip_source", "画中画输入源"),
+    ("navi_key_up", "导航键：上"),
+    ("navi_key_down", "导航键：下"),
+    ("navi_key_left", "导航键：左"),
+    ("navi_key_right", "导航键：右"),
+    ("refresh_rate_hz", "当前刷新率（Hz）"),
+    ("night_vision", "夜视"),
+    ("hdr", "HDR 状态"),
+    ("power_button", "电源键"),
+    ("optix_scope_size", "Optix Scope 大小"),
+    ("pbp_mode", "分屏模式"),
+    ("eco_mode", "节能模式"),
+    ("smart_crosshair_color", "智能准星颜色"),
+    ("pbp_source_1", "分屏输入源 1"),
+    ("pbp_source_2", "分屏输入源 2"),
+    ("hdmi_2_1", "HDMI 2.1"),
+    ("panel_resolution_type", "面板分辨率类型"),
 ];
 
 /// Chinese option labels by the catalog's English option label.
@@ -477,6 +499,9 @@ const MODES: &[(&str, &str, &str)] = &[
     ("rts", "RTS", "RTS"),
     ("rpg", "RPG", "RPG"),
     ("black_white", "黑白", "Black-White"),
+    ("reader", "阅读", "Reader"),
+    ("cinema", "影院", "Cinema"),
+    ("designer", "设计师", "Designer"),
     // The protocol's `hdr` (mode index 8, GI's "HDR") is the OSD's sRGB: read back as mode 8 with
     // the OSD on sRGB and HDR off (operator, 2026-11-28).
     ("srgb", "sRGB", "sRGB"),
@@ -640,6 +665,27 @@ const OPTION_OVERRIDES: &[(&str, i32, &str, &str)] = &[
     ("screen_size", 8, "27 英寸", "27\""),
 ];
 
+/// The label of `value` from the setting's own `domain`, never another model's: its option name,
+/// on/off, or the number the OSD shows (`ui_value`).
+pub fn reported_label(domain: moncontrol_protocol::catalog::Domain, ui_value: i32, value: i32, lang: Lang) -> String {
+    use moncontrol_protocol::catalog::Domain;
+    let en = match domain {
+        Domain::Enum { options } => options.iter().find(|(v, _)| *v == value).map(|(_, l)| *l),
+        Domain::Bool if value == 0 => Some("Off"),
+        Domain::Bool if value == 1 => Some("On"),
+        _ => None,
+    };
+    match (en, lang) {
+        (None, _) => ui_value.to_string(),
+        (Some("On"), Lang::Zh) => "开".to_string(),
+        (Some(en), Lang::Zh) => {
+            let mode = MODES.iter().find(|(_, _, e)| *e == en).map(|(_, zh, _)| *zh);
+            OPTION_ZH.iter().find(|(k, _)| *k == en).map(|(_, v)| *v).or(mode).unwrap_or(en).to_string()
+        }
+        (Some(en), Lang::En) => en.to_string(),
+    }
+}
+
 pub fn mode_label(key: &str, lang: Lang) -> String {
     MODES
         .iter()
@@ -716,6 +762,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_reported_label_never_borrows_another_models_option() {
+        use moncontrol_protocol::catalog::Domain;
+        assert_eq!(option_label("color_temperature", 1, Lang::En), "6500K", "the MPG 322UR QD-OLED X24's");
+        assert_eq!(reported_label(Domain::Numeric, 1, 1, Lang::En), "1");
+        assert_eq!(reported_label(Domain::Range { min: 0, max: 6 }, 7, 6, Lang::Zh), "7", "as the OSD counts it");
+        assert_eq!(reported_label(Domain::Bool, 1, 1, Lang::Zh), "开");
+        assert_eq!(reported_label(Domain::Bool, 2, 2, Lang::En), "2", "not a known switch value");
+        let options = Domain::Enum { options: &[(0, "Reader"), (1, "Off")] };
+        assert_eq!(reported_label(options, 0, 0, Lang::Zh), "阅读");
+        assert_eq!(reported_label(options, 1, 1, Lang::Zh), "关");
+        assert_eq!(reported_label(options, 9, 9, Lang::En), "9");
     }
 
     #[test]

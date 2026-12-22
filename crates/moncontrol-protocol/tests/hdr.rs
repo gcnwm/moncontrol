@@ -63,6 +63,7 @@ fn candidates(d: &Domain) -> Vec<i32> {
         Domain::Range { min, max } => vec![min, (min + max) / 2, max],
         Domain::Enum { options } => options.iter().map(|(v, _)| *v).collect(),
         Domain::Position { max } => vec![0, max / 2, max],
+        Domain::Numeric => panic!("no unbounded numbers in the write catalog"),
         Domain::Color => vec![0, 128, 255],
     }
 }

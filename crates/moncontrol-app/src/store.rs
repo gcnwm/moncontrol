@@ -573,7 +573,7 @@ impl LiveCapture {
 /// state: HDR off by both the transport's check and the status report (they are read apart and
 /// can disagree), and a mode byte the model recognizes (an unknown byte decodes as Eco).
 fn live_capture(r: &DeviceRead, snap: &Snapshot) -> Option<LiveCapture> {
-    if r.hdr || !matches!(r.model.hdr_from_status(&r.status), Ok(Some(false))) {
+    if r.hdr != Some(false) || !matches!(r.model.hdr_from_status(&r.status), Ok(Some(false))) {
         return None;
     }
     let mode = r.model.recognized_mode(&r.values)?;
@@ -841,7 +841,7 @@ impl Store {
         self.info().is_some_and(|i| !i.writable)
     }
     pub fn hdr(&self) -> bool {
-        self.read.with(|r| r.as_ref().is_some_and(|r| r.hdr))
+        self.read.with(|r| r.as_ref().is_some_and(|r| r.hdr == Some(true)))
     }
     pub fn setting(&self, id: &str) -> Option<SettingView> {
         self.snapshot.with(|s| s.as_ref().and_then(|s| s.settings.iter().find(|x| x.id == id).cloned()))
@@ -2191,7 +2191,7 @@ impl Store {
             SwitchRequest::Offer(o) => {
                 let same = self.current_target().as_ref() == Some(&o.target)
                     && self.current_key() == Some((o.profile.model, o.mode))
-                    && self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.hdr_from_status(&r.status) == Ok(Some(r.hdr))));
+                    && self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.hdr_from_status(&r.status) == Ok(r.hdr) && r.hdr.is_some()));
                 if !same {
                     ui::toast(Tone::Danger, t(Key::OfferStale));
                     return None;

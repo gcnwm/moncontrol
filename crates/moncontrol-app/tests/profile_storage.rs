@@ -93,7 +93,7 @@ impl FakeMonitor {
                 model: MODEL,
                 values: report("values"),
                 status: report("status"),
-                hdr: false,
+                hdr: Some(false),
                 product: None,
             }),
             reads: AtomicUsize::new(0),

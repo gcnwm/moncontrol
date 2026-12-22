@@ -75,11 +75,12 @@ pub fn reminder_banner() -> impl IntoElement {
 /// room while neither applies.
 pub fn status_banners(c: Category) -> impl IntoElement {
     let s = store();
-    when(move || (s.hdr() && c == Category::Pip) || s.cleaning(), move || {
+    let pip_off = move || c == Category::Pip && s.hdr() && s.model().is_some_and(osd::menus_known);
+    when(move || pip_off() || s.cleaning(), move || {
         ui::motion::glide();
         view()
             .gap(px(ui::tokens::S2))
-            .child(when(move || s.hdr() && c == Category::Pip, move || {
+            .child(when(pip_off, move || {
                 ui::banner(BannerVariant::Warning, move || t(Key::PipHdr).into(), None)
             }))
             .child(when(move || s.cleaning(), move || {
@@ -118,7 +119,7 @@ pub fn card_ids(model: ModelId, g: &'static Group) -> Vec<&'static str> {
         .iter()
         .copied()
         .filter(|id| {
-            let held = |p: &&str| g.ids.contains(p);
+            let held = |p: &&str| g.ids.contains(p) && has(p);
             has(id)
                 && !osd::drawn_elsewhere(id)
                 && osd::disclosure_parent(id).filter(held).is_none()
@@ -131,15 +132,21 @@ pub fn card_ids(model: ModelId, g: &'static Group) -> Vec<&'static str> {
 fn items_for(model: ModelId, id: &'static str) -> Vec<ui::FormItem> {
     let has = |id: &str| model.catalog().iter().any(|x| x.id == id);
     let inner = |children: &'static [&'static str]| -> Vec<ui::FormItem> {
-        children.iter().copied().filter(|c| has(c)).flat_map(|c| rows_for(c, Some(1))).collect()
+        children.iter().copied().filter(|c| has(c)).flat_map(|c| rows_for(model, c, Some(1))).collect()
     };
+    // An unknown menu hides nothing: the children stay below their parent whatever it reports.
+    if !osd::menus_known(model)
+        && let Some(children) = osd::disclosure_children(id).or_else(|| osd::hdr_disclosure_children(id))
+    {
+        return rows_for(model, id, None).into_iter().chain(inner(children)).collect();
+    }
     if let Some(children) = osd::disclosure_children(id) {
         return crate::controls::switch_disclosure(id, inner(children)).map(ui::FormItem::Row).into_iter().collect();
     }
     if let Some(children) = osd::hdr_disclosure_children(id) {
         return crate::controls::hdr_disclosure(id, inner(children)).map(ui::FormItem::Row).into_iter().collect();
     }
-    rows_for(id, None)
+    rows_for(model, id, None)
 }
 
 fn build_group(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<View> {
@@ -171,11 +178,13 @@ fn build_group(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<
     // Crosshair" over AI Crosshair) is left out; the row names the group.
     let repeats = |k: Key| [Lang::En, Lang::Zh].iter().any(|&l| ids.first().is_some_and(|first| i18n::text(k, l) == setting_label(first, l)));
     let title = g.title.filter(|&k| !repeats(k)).map(|k| ui::txt(move || t(k).into()));
-    Some(ui::form_group(title, rows, g.footer.map(|k| ui::txt(move || t(k).into()))))
+    // What the reduction depends on was read in the MPG 322UR QD-OLED X24's OSD.
+    let footer = g.footer.filter(|&k| k != Key::FooterReducing || osd::menus_known(model));
+    Some(ui::form_group(title, rows, footer.map(|k| ui::txt(move || t(k).into()))))
 }
 
 /// The rows of setting `id`; `level` overrides its indentation (a disclosure's children).
-fn rows_for(id: &'static str, level: Option<u8>) -> Vec<ui::FormItem> {
+fn rows_for(model: ModelId, id: &'static str, level: Option<u8>) -> Vec<ui::FormItem> {
     let row = ui::FormItem::Row;
     let page_row = |id: &'static str| match level {
         Some(l) => crate::controls::page_row_at(id, l),
@@ -189,6 +198,8 @@ fn rows_for(id: &'static str, level: Option<u8>) -> Vec<ui::FormItem> {
             .into_iter()
             .collect(),
         "crosshair_g" | "crosshair_b" => Vec::new(),
+        // The input list and the KVM bits are the MPG 322UR QD-OLED X24's.
+        "input_source" | "kvm_upstream" if !osd::menus_known(model) => page_row(id).into_iter().collect(),
         "input_source" => input_rows().into_iter().map(row).collect(),
         "kvm_upstream" => vec![row(kvm_row())],
         "alarm_clock_preset" => vec![row(duration_row())],

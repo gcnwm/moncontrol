@@ -43,6 +43,19 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 | **MSI MAG401QR20** | `mag401qr20` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 | **MSI MAG322URD16** | `mag322urd16` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 
+**Also read-only, and not yet tested on a monitor:** these models answer one setting at a time, so a full read
+takes a few seconds, and a setting the monitor doesn't answer for shows as "—". Their USB IDs are assumed to be
+`1462:3FA3` or `1462:3FA4` (HID 0), Gaming Intelligence's own two.
+
+- MSI MPG271QRX QD OLED (`mpg271qrx_qd_oled`)
+- MSI MPG321URX QD OLED (`mpg321urx_qd_oled`)
+- MSI MPG341CQPX QD OLED (`mpg341cqpx_qd_oled`)
+- MSI MPG491CQPX QD OLED (`mpg491cqpx_qd_oled`)
+- MSI MPG321CURX QD OLED (`mpg321curx_qd_oled`)
+- MSI MPG322URX QD OLED (`mpg322urx_qd_oled`)
+- MSI MPG272URX QD OLED (`mpg272urx_qd_oled`)
+- MSI MPG321URXW QD OLED (`mpg321urxw_qd_oled`)
+
 Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.
 
 **Is your MSI monitor missing?** Run `moncontrol probe` and paste its output into a [GitHub issue](https://github.com/gcnwm/moncontrol/issues). It only reads settings, takes up to a minute, and leaves out serial numbers.

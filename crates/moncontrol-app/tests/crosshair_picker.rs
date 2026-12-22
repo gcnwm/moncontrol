@@ -94,7 +94,7 @@ impl Fake {
         let this = Self {
             read: Mutex::new(DeviceRead {
                 path: "fake:crosshair".into(), serial: Some("one".into()), model: MODEL,
-                values: report(snapshot, "values"), status: report(snapshot, "status"), hdr, product: None,
+                values: report(snapshot, "values"), status: report(snapshot, "status"), hdr: Some(hdr), product: None,
             }),
             writes: Mutex::new(Vec::new()), attempts: Mutex::new(Vec::new()), fail: Mutex::new(None),
             gate: Mutex::new(None), gates: Mutex::new(Vec::new()), events: Mutex::new((Vec::new(), false)), cv: Condvar::new(),
@@ -106,7 +106,7 @@ impl Fake {
     }
     fn set_fixture(&self, id: &str, value: i32) {
         let mut read = self.read.lock().unwrap();
-        let plan = MODEL.plan_set(&read.values, &read.status, Context { hdr_active: Some(read.hdr) }, id, value, false).unwrap();
+        let plan = MODEL.plan_set(&read.values, &read.status, Context { hdr_active: read.hdr }, id, value, false).unwrap();
         read.values = plan.expected_values;
     }
     fn position(&self) -> [i32; 2] {
@@ -140,7 +140,7 @@ impl DeviceBackend for Fake {
             self.fail.lock().unwrap().take();
             return Err(DeviceError::Unsupported);
         }
-        let plan = MODEL.plan_set(&r.values, &r.status, Context { hdr_active: Some(r.hdr) }, id, value, false)?;
+        let plan = MODEL.plan_set(&r.values, &r.status, Context { hdr_active: r.hdr }, id, value, false)?;
         let offsets = plan.wire_changes.iter().map(|c| c.offset).collect();
         r.values = plan.expected_values.clone();
         assert!(MODEL.verify(&plan, &r.values).is_empty());

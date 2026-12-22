@@ -49,7 +49,7 @@ pub fn device(serial: &str) -> RawDeviceRead {
         },
         values: report("x24-presence-all-restored", "values"),
         status: report("x24-presence-all-restored", "status"),
-        hdr: false,
+        hdr: Some(false),
     }
 }
 
@@ -146,7 +146,7 @@ impl HardwareTransport for Fake {
             let read = state.devices.iter_mut().find(|read| read.info.path == path
                 && serial.is_none_or(|serial| read.info.serial.as_deref() == Some(serial)))
                 .ok_or(PlanTxError::Hid(HidError::NotFound))?;
-            let plan = plan_fn(read.info.model, &read.values, &read.status, Some(read.hdr))
+            let plan = plan_fn(read.info.model, &read.values, &read.status, read.hdr)
                 .map_err(PlanTxError::Refused)?;
             if plan.wire_changes.is_empty() {
                 return Ok(PlanTxOutcome::NoChange { plan, read: copy_read(read) });
@@ -166,7 +166,7 @@ impl HardwareTransport for Fake {
             }
             Ok(PlanTxOutcome::Applied { plan, read: AppliedDeviceRead {
                 info: read.info.clone(), values: read.values.clone(), status: read.status.clone(),
-                hdr: read.hdr, mismatched: Vec::new(),
+                hdr: read.hdr.unwrap(), mismatched: Vec::new(),
             } })
         })
     }

@@ -21,6 +21,29 @@ fn event(rx: &mpsc::Receiver<DaemonEvent>, predicate: impl Fn(&DaemonEvent) -> b
 }
 
 #[test]
+fn short_sync_leaves_the_bus_idle_but_keeps_checking_topology() {
+    let fake = Fake::single();
+    fake.edit(|s| {
+        let d = &mut s.devices[0];
+        d.info.model = moncontrol_protocol::model::by_gi_index(110).unwrap().id;
+        d.values = vec![0; 11];
+        d.status.clear();
+        d.hdr = None;
+    });
+    let (host, _) = start(&fake);
+    host.handle().set_watch_mode(WatchMode::Active).unwrap();
+    wait(|| fake.counts().1 == 1);
+    let lists = fake.counts().0;
+    wait(|| fake.counts().0 >= lists + 4);
+    assert_eq!(fake.counts().1, 1);
+    host.handle().read(None).unwrap();
+    assert_eq!(fake.counts().1, 2);
+    fake.edit(|s| s.devices[0] = device("replacement"));
+    wait(|| fake.counts().1 >= 4);
+    host.shutdown();
+}
+
+#[test]
 fn off_and_background_are_idle_and_stop_active_polling() {
     let fake = Fake::single();
     let (host, _) = start(&fake);
@@ -70,9 +93,9 @@ fn osd_values_status_and_hdr_changes_emit_once_per_observation() {
     fake.edit(|state| {
         state.devices[0].values = report("x24-hdr-on", "values");
         state.devices[0].status = report("x24-hdr-on", "status");
-        state.devices[0].hdr = true;
+        state.devices[0].hdr = Some(true);
     });
-    event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(read) if read.hdr));
+    event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(read) if read.hdr == Some(true)));
     assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
 }
 
@@ -89,7 +112,7 @@ fn transient_attach_busy_backoff_and_bad_hdr_never_publish_a_fabricated_read() {
         state.devices[0].values[72] = 62;
     });
     let observed = event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(_)));
-    assert!(matches!(observed, DaemonEvent::DeviceUpdated(read) if read.values[72] == 62 && !read.hdr));
+    assert!(matches!(observed, DaemonEvent::DeviceUpdated(read) if read.values[72] == 62 && read.hdr == Some(false)));
     let reads = fake.edit(|state| state.reads.clone());
     assert_eq!(reads.len(), 4, "no read may be published before the HDR read succeeds");
     assert!(reads[3].duration_since(reads[2]) >= Duration::from_millis(200), "{reads:?}");

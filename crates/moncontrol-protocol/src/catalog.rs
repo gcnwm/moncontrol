@@ -34,6 +34,8 @@ pub enum Evidence {
 #[derive(Copy, Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Domain {
+    /// Read-only number without an established option list or range.
+    Numeric,
     Bool,
     /// Inclusive integer range in *protocol* units.
     Range { min: i32, max: i32 },
@@ -48,6 +50,7 @@ pub enum Domain {
 impl Domain {
     pub fn contains(&self, v: i32) -> bool {
         match *self {
+            Domain::Numeric => false,
             Domain::Bool => v == 0 || v == 1,
             Domain::Range { min, max } => (min..=max).contains(&v),
             Domain::Enum { options } => options.iter().any(|(x, _)| *x == v),

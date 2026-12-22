@@ -293,21 +293,42 @@ fn cmd_settings(model: ModelId, json_mode: bool) -> Result<CommandOutcome, CliEr
     Ok(CommandOutcome::ok(out))
 }
 
+fn read_hdr_for_display(m: &impl CliMonitor, values: &[u8]) -> Result<Option<bool>, CliError> {
+    match m.model() {
+        ModelId::Short(short) => Ok(short.hdr(values)),
+        _ => m.read_hdr().map(Some).map_err(CliError::from_hid),
+    }
+}
+
+fn display_status(model: ModelId, hdr: Option<bool>, values: &[u8]) -> String {
+    let mut hdr = hdr.map_or("unknown".to_owned(), |h| h.to_string());
+    if matches!(model, ModelId::Short(_)) {
+        let uart = moncontrol_protocol::short_models::uart(values);
+        let _ = write!(hdr, "\nUART version: {}", uart.map_or("unknown".to_owned(), |u| u.to_string()));
+    }
+    hdr
+}
+
 fn render_show(
     model: ModelId,
-    hdr: bool,
+    hdr: Option<bool>,
     values: &[u8],
     status: &[u8],
     json_mode: bool,
 ) -> Result<CommandOutcome, CliError> {
     let snap = model.snapshot(values, status).map_err(CliError::from_codec)?;
     if json_mode {
-        return Ok(CommandOutcome::json_ok(&json!({
+        let mut json = json!({
             "model": model,
             "hdr_active": hdr,
             "snapshot": snap,
-        })));
+        });
+        if matches!(model, ModelId::Short(_)) {
+            json["uart_version"] = json!(moncontrol_protocol::short_models::uart(values));
+        }
+        return Ok(CommandOutcome::json_ok(&json));
     }
+    let hdr = display_status(model, hdr, values);
     let mut out = format!(
         "model: {}\nHDR active: {hdr}\npicture mode: {}\n",
         model.info().name,
@@ -326,7 +347,11 @@ fn render_show(
         } else {
             ""
         };
-        let formatted = format_setting_value(x.domain, x.value, x.ui_value);
+        let formatted = if !x.available && matches!(model, ModelId::Short(_)) {
+            "unknown".to_owned()
+        } else {
+            format_setting_value(x.domain, x.value, x.ui_value)
+        };
         let _ = writeln!(out, "  {:<26} {}{}", x.id, formatted, state);
     }
     Ok(CommandOutcome::ok(out))
@@ -339,7 +364,7 @@ fn cmd_show<B: CliBackend>(
 ) -> Result<CommandOutcome, CliError> {
     let m = open_selected(backend, device)?;
     let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
-    let hdr = m.read_hdr().map_err(CliError::from_hid)?;
+    let hdr = read_hdr_for_display(&m, &v)?;
     render_show(m.model(), hdr, &v, &s, json_mode)
 }
 
@@ -352,7 +377,7 @@ fn unknown_setting_error(id: &str, model: ModelId) -> CliError {
 
 fn render_get(
     model: ModelId,
-    hdr: bool,
+    hdr: Option<bool>,
     values: &[u8],
     status: &[u8],
     id: &str,
@@ -364,12 +389,16 @@ fn render_get(
         return Err(unknown_setting_error(id, model));
     };
     if json_mode {
-        return Ok(CommandOutcome::json_ok(&json!({
+        let mut json = json!({
             "model": model,
             "hdr_active": hdr,
             "mode": mode,
             "setting": view,
-        })));
+        });
+        if matches!(model, ModelId::Short(_)) {
+            json["uart_version"] = json!(moncontrol_protocol::short_models::uart(values));
+        }
+        return Ok(CommandOutcome::json_ok(&json));
     }
     let state = if !view.available {
         "  (unavailable)"
@@ -378,7 +407,12 @@ fn render_get(
     } else {
         ""
     };
-    let formatted = format_setting_value(view.domain, view.value, view.ui_value);
+    let formatted = if !view.available && matches!(model, ModelId::Short(_)) {
+        "unknown".to_owned()
+    } else {
+        format_setting_value(view.domain, view.value, view.ui_value)
+    };
+    let hdr = display_status(model, hdr, values);
     let out = format!(
         "model: {}\nHDR active: {hdr}\npicture mode: {mode}\n  {:<26} {}{}\n",
         model.info().name,
@@ -397,7 +431,7 @@ fn cmd_get<B: CliBackend>(
 ) -> Result<CommandOutcome, CliError> {
     let m = open_selected(backend, device)?;
     let (v, s) = m.read_stable().map_err(CliError::from_hid)?;
-    let hdr = m.read_hdr().map_err(CliError::from_hid)?;
+    let hdr = read_hdr_for_display(&m, &v)?;
     render_get(m.model(), hdr, &v, &s, id, json_mode)
 }
 
@@ -579,6 +613,9 @@ fn run_plan_tx<M: CliMonitor>(
 ) -> Result<CommandOutcome, CliError> {
     m.transaction(|tx| {
         let model = tx.model();
+        if matches!(model, ModelId::Short(_)) {
+            return Ok(Err(CliError::refusal_for(model, Refusal::ReadOnlyModel { model })));
+        }
         let (v, s) = tx.read_stable()?;
         let hdr_active = match tx.read_hdr() {
             Ok(h) => Some(h),

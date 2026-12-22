@@ -83,7 +83,7 @@ pub struct DeviceRead {
     pub model: ModelId,
     pub values: Vec<u8>,
     pub status: Vec<u8>,
-    pub hdr: bool,
+    pub hdr: Option<bool>,
     pub product: Option<String>,
 }
 
@@ -557,6 +557,7 @@ mod demo {
     use moncontrol_protocol::plan::{Confirmation, Context};
 
     pub struct DemoBackend {
+        model: ModelId,
         state: Mutex<(Vec<u8>, Vec<u8>)>,
         hdr: bool,
         latency: std::time::Duration,
@@ -573,13 +574,45 @@ mod demo {
     impl DemoBackend {
         pub fn from_env() -> Option<Self> {
             let base = std::env::var("MONCONTROL_DEMO_SNAPSHOT").ok()?;
+            Self::from_snapshot(&base)
+        }
+
+        fn from_snapshot(base: &str) -> Option<Self> {
+            if base == "mpg271qrx_qd_oled" {
+                let m = moncontrol_protocol::short_models::ShortModel::Mpg271qrx;
+                let mut values = b"5b00150V21\r".to_vec();
+                for &id in m.reads(Some(21)) {
+                    // Made up: no reply of this model has been captured. MPRT and HDCR stay silent.
+                    let value: &[u8; 3] = match id {
+                        5 | 14 => {
+                            values.extend_from_slice(&[0; 11]);
+                            continue;
+                        }
+                        16 | 17 => b"070",
+                        20 | 150 => b"002",
+                        25 | 120 => b"020",
+                        40 => b"\x90\x91\x94",
+                        50 | 1 | 19 | 92 | 94 | 105 | 118 | 136 | 138 | 140 => b"001",
+                        65 => b"360",
+                        125 => b"006",
+                        _ => b"000",
+                    };
+                    let query = moncontrol_protocol::short::by_id(id)?.query;
+                    values.extend_from_slice(b"5b");
+                    values.extend_from_slice(&query[2..7]);
+                    values.extend_from_slice(value);
+                    values.push(b'\r');
+                }
+                return Some(Self { model: ModelId::Short(m), state: Mutex::new((values, vec![])),
+                    hdr: false, latency: Default::default(), fail_writes: false });
+            }
             let values = report(&format!("{base}-values.txt"))?;
             let status = report(&format!("{base}-status.txt"))?;
             let hdr = std::env::var("MONCONTROL_DEMO_HDR").is_ok_and(|v| v == "1");
             let latency_ms = std::env::var("MONCONTROL_DEMO_LATENCY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
             let fail_writes = std::env::var("MONCONTROL_DEMO_FAIL_WRITES").is_ok_and(|v| v == "1");
             log::warn!("demo monitor from {base} (hdr: {hdr}, latency: {latency_ms} ms, fail writes: {fail_writes}); no hardware is used");
-            Some(Self { state: Mutex::new((values, status)), hdr, latency: std::time::Duration::from_millis(latency_ms), fail_writes })
+            Some(Self { model: ModelId::Mpg322urQdOledX24, state: Mutex::new((values, status)), hdr, latency: std::time::Duration::from_millis(latency_ms), fail_writes })
         }
 
         pub fn write_feedback() -> Option<String> {
@@ -617,16 +650,16 @@ mod demo {
             DeviceRead {
                 path: "demo".into(),
                 serial: Some("DEMO".into()),
-                model: ModelId::Mpg322urQdOledX24,
+                model: self.model,
                 values,
                 status,
-                hdr: self.hdr,
-                product: Some("MPG 322U X24".into()),
+                hdr: self.ctx().hdr_active,
+                product: Some(if self.model.info().writable { "MPG 322U X24" } else { self.model.info().name }.into()),
             }
         }
 
         fn ctx(&self) -> Context {
-            Context { hdr_active: Some(self.hdr) }
+            Context { hdr_active: self.model.info().writable.then_some(self.hdr) }
         }
 
         /// Plan from the current state, compare, update and build the returned read under one
@@ -653,11 +686,11 @@ mod demo {
         }
         fn set(&self, _: Option<&DeviceTarget>, id: &str, value: i32, reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
             let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
-            self.plan_and_apply(|v, s, ctx| ModelId::Mpg322urQdOledX24.plan_set_with(v, s, ctx, id, value, confirmation))
+            self.plan_and_apply(|v, s, ctx| self.model.plan_set_with(v, s, ctx, id, value, confirmation))
         }
         fn switch_mode(&self, _: Option<&DeviceTarget>, profile: &ModeProfile, reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
             let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
-            self.plan_and_apply(|v, s, ctx| ModelId::Mpg322urQdOledX24.plan_switch_mode_with(v, s, ctx, profile, confirmation))
+            self.plan_and_apply(|v, s, ctx| self.model.plan_switch_mode_with(v, s, ctx, profile, confirmation))
         }
         fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> {
             Ok(())
@@ -687,8 +720,20 @@ mod demo {
         use super::*;
 
         #[test]
+        fn short_demo_is_read_only() {
+            let demo = DemoBackend::from_snapshot("mpg271qrx_qd_oled").unwrap();
+            let read = demo.read().unwrap();
+            assert_eq!(read.hdr, None);
+            let snap = read.model.snapshot(&read.values, &read.status).unwrap();
+            assert_eq!(snap.mode, "fps");
+            assert_eq!(snap.settings.iter().find(|s| s.id == "brightness").unwrap().value, 70);
+            assert!(demo.set(None, "brightness", 60, None).is_err());
+            assert_eq!(demo.read().unwrap().values, read.values);
+        }
+
+        #[test]
         fn the_demo_monitor_is_never_backed_up() {
-            let demo = DemoBackend { state: Mutex::new((Vec::new(), Vec::new())), hdr: false, latency: Default::default(), fail_writes: false };
+            let demo = DemoBackend { model: ModelId::Mpg322urQdOledX24, state: Mutex::new((Vec::new(), Vec::new())), hdr: false, latency: Default::default(), fail_writes: false };
             assert!(!demo.backs_up_profiles());
         }
     }

@@ -122,7 +122,7 @@ fn osd_and_hdr_sync_but_auto_backup_remains_sdr_only() -> Result<(), String> {
     session.fake.edit(|state| {
         state.devices[0].values = report("x24-hdr-on", "values");
         state.devices[0].status = report("x24-hdr-on", "status");
-        state.devices[0].hdr = true;
+        state.devices[0].hdr = Some(true);
     });
     until(&mut session.app, "HDR auto-sync", |s| s.hdr && s.sync == Some(ModeSync::Saved))?;
     assert_eq!(profiles(&session.storage), sdr_profiles, "HDR must not overwrite the SDR backup");
