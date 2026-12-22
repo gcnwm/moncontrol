@@ -101,12 +101,24 @@ for (const shot of matrix) {
     await app.scroll("id:page-scroll", 320);
     const swatch = "label:/^Crosshair color, #/";
     await app.wait(400);
-    await app.press(swatch);
-    await app.wait(800);
-    await app.waitFor("label:Red");
-    await capture(app, `.nsh/out/${name}/gallery-color-popover.png`);
-    // Target the popup itself rather than sending Escape to whichever window has the keyboard.
-    await app.press("role:button[Done]");
+    // The popover closes on any press outside it, as macOS popovers do, and a click in another app
+    // while this runs is one. Open it again then; three misses in a row are a real failure.
+    let captured = false;
+    for (let attempt = 1; attempt <= 3 && !captured; attempt++) {
+      await app.press(swatch);
+      await app.wait(800);
+      if (app.count("label:Red") > 0) {
+        await capture(app, `.nsh/out/${name}/gallery-color-popover.png`);
+        captured = app.count("label:Red") > 0;
+      }
+      if (!captured) {
+        console.log(`pages ${name}: the color popover closed by itself (attempt ${attempt} of 3)`);
+        await app.waitFor("label:Red", { state: "gone" });
+      }
+    }
+    expect(captured).toBe(true);
+    // The swatch closes it too, so nothing depends on it staying open until now.
+    if (app.count("label:Red") > 0) await app.press(swatch);
     await app.waitFor("label:Red", { state: "gone" });
     await app.waitFor("id:tab-rts");
     await app.press("id:tab-rts");
