@@ -36,6 +36,17 @@ pub fn sdr() -> Reports {
     (v, s)
 }
 
+/// MPG 271QR QD-OLED X50: the same fields in a shorter report. Static Screen Detection and Auto
+/// DIM Control are on, at the protocol levels 2 and 5.
+pub fn mpg271qr_qd_oled_x50() -> Reports {
+    let (mut v, s) = sdr();
+    v[161] = b'\r';
+    v[162..].fill(0);
+    v[118] = b'2';
+    v[130] = b'5';
+    (v, s)
+}
+
 /// True Black 500 or EOTF Boost, with HDR brightness at 80.
 pub fn hdr(boost: bool) -> Reports {
     let (mut v, mut s) = sdr();

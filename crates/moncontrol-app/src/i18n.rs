@@ -605,18 +605,15 @@ pub fn setting_note(id: &str, lang: Lang) -> Option<&'static str> {
     NOTES.iter().find(|(k, _, _)| *k == id).map(|(_, zh, en)| if lang == Lang::Zh { *zh } else { *en })
 }
 
-/// The label of option `value` of setting `id` (enum domains), else the number.
+/// The label of option `value` of setting `id` (enum domains), else the number the OSD shows.
 pub fn option_label(id: &str, value: i32, lang: Lang) -> String {
     use moncontrol_protocol::catalog::Domain;
-    let en = moncontrol_protocol::MODELS
-        .iter()
-        .flat_map(|m| m.id.catalog())
-        .find(|s| s.id == id)
-        .and_then(|s| match s.domain {
-            Domain::Enum { options } => options.iter().find(|(v, _)| *v == value).map(|(_, l)| *l),
-            Domain::Bool => Some(if value == 0 { "Off" } else { "On" }),
-            _ => None,
-        });
+    let setting = moncontrol_protocol::MODELS.iter().flat_map(|m| m.id.catalog()).find(|s| s.id == id);
+    let en = setting.and_then(|s| match s.domain {
+        Domain::Enum { options } => options.iter().find(|(v, _)| *v == value).map(|(_, l)| *l),
+        Domain::Bool => Some(if value == 0 { "Off" } else { "On" }),
+        _ => None,
+    });
     // Options the OSD names differently from the catalog.
     if let Some((_, _, zh, en)) = OPTION_OVERRIDES.iter().find(|(k, v, _, _)| *k == id && *v == value) {
         return if lang == Lang::Zh { zh } else { en }.to_string();
@@ -625,7 +622,8 @@ pub fn option_label(id: &str, value: i32, lang: Lang) -> String {
         (Some("On"), Lang::Zh) => "开".to_string(),
         (Some(en), Lang::Zh) => OPTION_ZH.iter().find(|(k, _)| *k == en).map_or(en, |(_, v)| *v).to_string(),
         (Some(en), Lang::En) => en.to_string(),
-        (None, _) => value.to_string(),
+        // A number as the OSD counts it: OLED Care levels start at 1, the protocol's at 0.
+        (None, _) => (value + setting.map_or(0, |s| s.ui_offset)).to_string(),
     }
 }
 
@@ -673,6 +671,11 @@ mod tests {
         assert_eq!(option_label("pixel_shift", 0, Lang::Zh), "慢");
         assert_eq!(option_label("multi_logo_level", 0, Lang::Zh), "等级 1");
         assert_eq!(option_label("color_temperature", 5, Lang::Zh), "自定义");
+        for lang in [Lang::En, Lang::Zh] {
+            assert_eq!(option_label("static_screen_level", 0, lang), "1", "levels count from 1, as on the OSD");
+            assert_eq!(option_label("auto_dim_level", 5, lang), "6");
+            assert_eq!(option_label("brightness", 70, lang), "70");
+        }
         assert_eq!(mode_label("premium_color", Lang::Zh), "高级感配色");
         assert_eq!(setting_note("multi_icon_detection", Lang::En), Some("Off reduces burn-in protection."));
         assert_eq!(setting_note("multi_icon_detection", Lang::Zh), Some("关闭会降低防烧屏保护。"));
