@@ -310,6 +310,15 @@ mod tests {
     }
 
     #[test]
+    fn mag401qr20_shows_pip_position_without_custom_coordinates() {
+        let catalog = moncontrol_protocol::model::ModelId::Mag401qr20.catalog();
+        let has = |id: &str| catalog.iter().any(|s| s.id == id);
+        assert!(has("pip_position"));
+        assert!(!has("pip_x") && !has("pip_y"));
+        assert_eq!(category_of("pip_position"), category_of("pip"));
+    }
+
+    #[test]
     fn helper_tables_name_catalogued_settings() {
         // PANEL_INFO is the MPG 322UR QD-OLED X24's panel; other models show the ids they catalogue.
         let mpg322ur = |id: &str| MODELS[0].id.catalog().iter().any(|s| s.id == id);

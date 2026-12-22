@@ -722,6 +722,31 @@ fn device_selection_multiple_single_and_missing() {
 }
 
 #[test]
+fn show_uses_the_mag401qr20_report_after_open() {
+    let backend = FakeCliBackend::empty();
+    backend.add_x24("candidate", None);
+    {
+        let mut state = backend.state.lock().unwrap();
+        state.open_results.insert("candidate".into(), Some(ModelId::Mag401qr20));
+        let dev = state.devices.get_mut("candidate").unwrap();
+        dev.values[6..].fill(b'0');
+        dev.values[71] = b'3';
+        dev.values[253] = b'\r';
+        dev.status[6..].fill(b'1');
+        dev.status[167] = b'\r';
+    }
+    let show = run(&backend, &["show", "--json"]);
+    assert_eq!(show.code, 0, "{}", show.stdout);
+    let json = parse_single_json(&show);
+    assert_eq!(json["model"], "mag401qr20");
+    assert_eq!(json["snapshot"]["mode"], "fps");
+    let settings = json["snapshot"]["settings"].as_array().unwrap();
+    assert_eq!(settings.len(), 70);
+    assert!(settings.iter().all(|s| s["writable"] == false));
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
 fn list_uses_opened_model_and_keeps_unavailable_devices() {
     let backend = FakeCliBackend::empty();
     backend.add_x24("one", None);
@@ -1864,6 +1889,7 @@ mod human_formatting_tests {
             ("mag322urd16", false),
             ("meg_x", true),
             ("mpgoled322urdy24", false),
+            ("mag401qr20", false),
         ] {
             let human = run(&backend, &["settings", "--model", model_key]);
             assert_eq!(human.code, 0);
