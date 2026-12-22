@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
   schedule:
-    - cron: '17 19 * * *'
+    - cron: '30 5 * * *'
   workflow_dispatch:
 
 permissions:
