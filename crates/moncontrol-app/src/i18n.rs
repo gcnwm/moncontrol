@@ -487,6 +487,14 @@ const SETTING_ZH: &[(&str, &str)] = &[
     ("panel_resolution_type", "面板分辨率类型"),
     ("response_time", "响应时间"),
     ("pbp_source", "分屏输入源"),
+    ("p1_source", "画面 1 输入源"),
+    ("p2_source", "画面 2 输入源"),
+    ("p3_source", "画面 3 输入源"),
+    ("p4_source", "画面 4 输入源"),
+    ("black_equalizer", "暗部平衡"),
+    ("game_latency_free", "游戏零延迟"),
+    ("aspect_ratio", "画面比例"),
+    ("free_sync_status", "FreeSync 状态"),
     ("audio_select", "音频来源"),
     ("eco_friendly", "环保模式"),
     ("auto_brightness_control", "自动亮度控制"),
@@ -543,6 +551,8 @@ const OPTION_ZH: &[(&str, &str)] = &[
     ("16:10 (forced)", "16:10（强制）"),
     ("24.5\"", "24.5 英寸"),
     ("27\"", "27 英寸"),
+    ("19\"", "19 英寸"),
+    ("24\"", "24 英寸"),
     ("Peak 1000 nits", "峰值 1000 尼特"),
 ];
 
@@ -567,6 +577,8 @@ const MODES: &[(&str, &str, &str)] = &[
     ("moba", "MOBA", "MOBA"),
     ("arpg", "ARPG", "ARPG"),
     ("brg", "BRG", "BRG"),
+    // GI names mode 8 "HDR", not "sRGB", on these older models. Whether their OSD says so is unknown.
+    ("hdr_mode", "HDR", "HDR"),
     ("calibration_1", "校准 1", "Calibration 1"),
     ("calibration_2", "校准 2", "Calibration 2"),
     ("calibration_3", "校准 3", "Calibration 3"),

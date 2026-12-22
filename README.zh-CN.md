@@ -50,11 +50,20 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 - **MEG:** MEG342C QD OLED
 - **MAG:** MAG272URDFE16, MAG273CQR, MAG274QRF QD E2, MAG274QRF QD E2 MH, MAG274UPF, MAG275CQRF QD, MAG275CQRF QD E2, MAG275CQRXF, MAG321QR QD, MAG322UPF, MAG322URDFE16, MAG323UPF, MAG325CQRF QD, MAG325CQRF QD E2, MAG325CQRXF, MAG341CQP QD OLED, MAG401QR
 
+**较旧的型号，同样只读，尚未在实机上测试：**
+
+- **MPG:** MPG27C, MPG27CQ, MPG27CQ2, MPG341CQR, MPG341CQRV, MPG343CQR
+- **MAG:** MAG240CR, MAG241C, MAG241CR, MAG245R, MAG245R2, MAG251RX, MAG270CR, MAG271C, MAG271CQP, MAG271CQR, MAG271CR, MAG271QR, MAG271R, MAG271V, MAG271VCR, MAG272, MAG272C, MAG272CQP, MAG272CQR, MAG272CR, MAG272CRX, MAG272QP, MAG272QR, MAG272R, MAG273, MAG2732, MAG273R, MAG273R2, MAG274, MAG2742, MAG274CP, MAG274QRF, MAG274QRF QD, MAG274QRX, MAG274R, MAG274R2, MAG275R, MAG275R2, MAG281URF, MAG281URV, MAG301CR, MAG301CR3, MAG301RF, MAG321CQR, MAG321CURV, MAG321QR, MAG322C, MAG322CQP, MAG322CQR, MAG322CQRV, MAG322CR, MAG324CP
+- **AG:** AG321CQR, AG321CR
+- **PAG:** PAG304CR2
+
+其中一些型号可能使用另外的 USB ID（Gaming Intelligence 还接受 `0416:5020` 和 `1038:1126`）。在有用户确认之前，MonControl 不会查找这些 ID，因此可能找不到这类显示器。如果遇到这种情况，请提交型号报告。
+
 型号键名是小写型号名，空格换成下划线，例如 `mpg271qrx_qd_oled`。
 
 多个型号共用同一个 USB ID，MonControl 依据显示器上报的型号编号来识别型号。
 
-**你有上面这些短命令型号之一？** 在开发版的偏好设置 >“实验性功能”中，可以试着更改显示器的亮度和对比度。该开关默认关闭，每次更改都会读回核对，结果不符时会自动关闭。试过后请把诊断报告发给我们，这正是支持该型号更改设置所需的证据。
+**你有上面这些短命令型号之一？** 在开发版的偏好设置 >“实验性功能”中，可以试着更改显示器的亮度和对比度。该开关默认关闭，每次更改都会读回核对，结果不符时会自动关闭。只有能报告 HDR 状态的型号才会显示它。试过后请把诊断报告发给我们，这正是支持该型号更改设置所需的证据。
 
 **没有你的 MSI 显示器？** 在偏好设置中生成诊断报告，或运行 `moncontrol probe`，把内容贴到[型号报告](https://github.com/gcnwm/moncontrol/issues/new?template=monitor-report.yml)里。两者都只读取设置，最多约一分钟，输出不含序列号。应用不会自动发送报告。
 

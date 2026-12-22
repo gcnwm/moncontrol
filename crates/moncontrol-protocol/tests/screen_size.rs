@@ -145,6 +145,15 @@ fn adaptive_sync_on_from_27_resets_screen_size() {
 fn every_model_lists_its_own_screen_sizes() {
     for m in MODELS {
         let expected: &[i32] = match m.gi_model_index {
+            0 | 2..=5 | 12 | 16 => {
+                assert!(m.id.catalog().iter().all(|s| s.id != "screen_size"));
+                &[0, 1]
+            }
+            1 | 6 | 9..=11 | 13 | 30 | 34 | 62 | 67 | 80 => &[0, 1, 2, 3],
+            14 | 17 | 50 | 55 | 58 => &[0, 1, 2, 3, 4],
+            76 => &[0, 1, 2, 3, 5],
+            18..=24 | 26..=29 | 31..=33 | 36..=38 | 41 | 42 | 48 | 52..=54 | 56 |
+            60 | 61 | 63 | 64 | 66 | 68 | 69 | 72 | 75 | 77..=79 | 81 |
             43 | 45 | 82 => &[0, 1, 2],
             49 | 106 | 118 => &[0, 1, 2, 3],
             94 | 98 | 99 => &[0, 1, 2, 5],
@@ -161,7 +170,7 @@ fn every_model_lists_its_own_screen_sizes() {
             142 => &[0, 1, 2, 5, 7, 8],
             other => panic!("add GI's screen sizes for model {other}"),
         };
-        let size = m.id.catalog().iter().find(|s| s.id == "screen_size").unwrap();
+        let size = m.id.catalog().iter().find(|s| matches!(s.id, "screen_size" | "aspect_ratio")).unwrap();
         let Domain::Enum { options } = size.domain else { panic!("{}: not an enum", m.key) };
         assert_eq!(options.iter().map(|&(v, _)| v).collect::<Vec<_>>(), expected, "{}", m.key);
         for &(v, label) in options {
@@ -169,6 +178,12 @@ fn every_model_lists_its_own_screen_sizes() {
             let name = match (m.id, v) {
                 (ModelId::Short(_), 5) => "16:10",
                 (ModelId::Short(_), 6) => "32:9",
+                _ => name,
+            };
+            let name = match m.gi_model_index {
+                0 | 2..=5 | 12 | 16 => ["4:3","16:9"][v as usize],
+                1 | 6 | 9..=11 | 30 => ["19\"","24\"","4:3","16:9"][v as usize],
+                14 | 17 | 50 | 55 | 58 | 34 | 62 | 67 => ["Auto","4:3","16:9","21:9","1:1"][v as usize],
                 _ => name,
             };
             assert_eq!(label, name, "{}", m.key);

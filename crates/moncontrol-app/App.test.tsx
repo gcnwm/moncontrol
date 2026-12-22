@@ -208,6 +208,10 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
         await capture(app, `.nsh/out/short-${name}/${page}-end.png`);
       }
     }
+    // Models that don't report HDR are never offered experimental writes.
+    await app.press("id:nav-preferences");
+    await app.waitFor("id:diagnostic-report");
+    if (app.count("id:experimental-writes") === 0) return;
     // Experimental writes: the switch, then the two controls it opens. In memory only.
     await app.press("id:nav-preferences");
     await app.waitFor("id:experimental-writes");

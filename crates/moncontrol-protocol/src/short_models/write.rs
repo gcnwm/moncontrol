@@ -83,10 +83,16 @@ impl ShortWrite {
 
 /// Whether `id` can be tried on `model` in this build.
 pub fn supports(model: ModelId, id: &str) -> bool {
-    ENABLED && matches!(model, ModelId::Short(_)) && SETTINGS.iter().any(|(key, _)| *key == id)
+    ENABLED && matches!(model, ModelId::Short(m) if m.reports_hdr()) && SETTINGS.iter().any(|(key, _)| *key == id)
 }
 
 impl ShortModel {
+    // All three pages share Nuvoton.SetCommandValue's NumberIn path for
+    // commands 16 and 17. No HDR query means the guard can never pass.
+    fn reports_hdr(self) -> bool {
+        self.ranges().iter().any(|(_, ids)| ids.contains(&83))
+    }
+
     fn number(self, values: &[u8], command: u16) -> Option<i32> {
         match self.value(values, command)? {
             short::ShortValue::Number(n) => Some(n),
@@ -103,7 +109,7 @@ impl ShortModel {
 
     fn plan_experimental_in(self, enabled: bool, values: &[u8], id: &str, value: i32, from_mode: &str) -> Result<ShortWrite, Refusal> {
         let model = ModelId::Short(self);
-        if !enabled {
+        if !enabled || !self.reports_hdr() {
             return Err(Refusal::ReadOnlyModel { model });
         }
         self.validate(values).map_err(|e| Refusal::Codec { message: e.to_string() })?;

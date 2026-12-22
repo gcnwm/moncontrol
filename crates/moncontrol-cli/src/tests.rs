@@ -106,6 +106,7 @@ impl FakeCliBackend {
                     40 => b"5b00434123\r",
                     125 => b"5b00;23002\r",
                     16 => b"5b00400070\r",
+                    50 if m == moncontrol_protocol::short_models::ShortModel::Mpg341cqr => b"5b00120014\r",
                     50 => b"5b00120013\r",
                     _ => &[0;11],
                 });
@@ -1578,7 +1579,7 @@ mod ipc_routing_tests {
     #[test]
     fn short_model_reads_and_refusals_match_over_ipc() {
         use moncontrol_protocol::short_models::ShortModel;
-        for m in [ShortModel::Mpg271qrx, ShortModel::Mpg274urfQd] {
+        for m in [ShortModel::Mpg271qrx, ShortModel::Mpg274urfQd, ShortModel::Mpg341cqr] {
             let tmp = TempCliEndpoint::new("short");
             let backend = FakeCliBackend::short_monitor(m);
             let fallback = FakeCliBackend::empty();
@@ -1602,7 +1603,7 @@ mod ipc_routing_tests {
                     assert_eq!(json, parse_single_json(&ipc));
                     match args[0] {
                         "show" => {
-                            assert_eq!(json["snapshot"]["mode"], "srgb");
+                            assert_eq!(json["snapshot"]["mode"], if m == ShortModel::Mpg341cqr { "hdr_mode" } else { "srgb" });
                             assert_eq!(json["uart_version"], 21);
                             assert_eq!(json.get("hdr_active"), Some(&Value::Null));
                         }

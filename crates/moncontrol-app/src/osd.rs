@@ -7,7 +7,7 @@ use crate::i18n::Key;
 use moncontrol_protocol::model::ModelId;
 
 /// What the monitor measures or is, not a choice in its menu: no "Change this on the monitor."
-pub const READINGS: &[&str] = &["refresh_rate_hz", "hdr", "panel_resolution_type"];
+pub const READINGS: &[&str] = &["refresh_rate_hz", "free_sync_status", "hdr", "panel_resolution_type"];
 
 /// Whether the rules below about what the OSD hides, and the notes and reasons in `i18n`, apply
 /// to `model`. They were seen on the MPG 322UR QD-OLED X24. The short-command models' menus are
@@ -74,10 +74,10 @@ pub const GROUPS: &[Group] = &[
     // ---- Gaming Features ----
     // The OSD's "SLMB" is the catalog's `mprt` (offset 34, GI's `ImageAntiBlur`/"MPRT"): the
     // monitor shows only SLMB, second under Gaming Features, and Adaptive-Sync clears both.
-    g(Gaming, None, &["kvm_upstream", "mprt", "response_time"], None),
+    g(Gaming, None, &["kvm_upstream", "mprt", "response_time", "black_equalizer", "game_latency_free"], None),
     g(Gaming, Some(Key::GroupOptixScope), &["optix_scope", "optix_scope_ratio", "optix_scope_size"], None),
     g(Gaming, None, &["hdr", "sdr_brightness_mode", "corner_uniformity", "display_hdr", "hdr_brightness", "hdcr", "local_dimming", "local_dimming_custom", "halo_dimming", "brightness_uniformity"], None),
-    g(Gaming, None, &["dsc", "adaptive_sync", "ai_dual_mode", "dp_overclocking"], None),
+    g(Gaming, None, &["dsc", "adaptive_sync", "free_sync_status", "ai_dual_mode", "dp_overclocking"], None),
     g(
         Gaming,
         Some(Key::GroupTimer),
@@ -99,7 +99,7 @@ pub const GROUPS: &[Group] = &[
         None,
     ),
     g(Gaming, Some(Key::GroupRefreshRate), &["refresh_rate_hz", "refresh_rate_overlay", "refresh_rate_position", "refresh_rate_x", "refresh_rate_y"], None),
-    g(Gaming, None, &["screen_size"], None),
+    g(Gaming, None, &["screen_size", "aspect_ratio"], None),
     // ---- Modes (the picture mode list and profiles are drawn by the page itself) ----
     g(Modes, None, &["mode", "gaming_mode", "professional_mode"], None),
     g(
@@ -134,7 +134,7 @@ pub const GROUPS: &[Group] = &[
     // ---- PIP/PBP ----
     g(Pip, None, &["pip_pbp_mode"], None),
     g(Pip, Some(Key::GroupPip), &["pip", "pip_source", "pip_size", "pip_ratio", "pip_position", "pip_x", "pip_y"], None),
-    g(Pip, None, &["pbp", "pbp_mode", "pbp_source", "pbp_source_1", "pbp_source_2"], None),
+    g(Pip, None, &["pbp", "pbp_mode", "pbp_source", "pbp_source_1", "pbp_source_2", "p1_source", "p2_source", "p3_source", "p4_source"], None),
     // ---- OLED Care (the Panel Protect card is drawn by the page itself) ----
     g(OledCare, None, &["pixel_shift"], None),
     g(OledCare, Some(Key::GroupPanelProtect), &["protect_notice"], None),
