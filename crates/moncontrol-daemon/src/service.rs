@@ -12,7 +12,8 @@ use crate::wire::{
     Response, WireReviewed,
 };
 use crate::{DaemonConfig, DEFAULT_WATCH_ERROR_MAX_BACKOFF};
-use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome, PROBE_BATCH};
+use crate::{ExperimentalFailure, ExperimentalOutcome};
+use moncontrol_hid::{DeviceInfo, ExperimentalError, HidError, ReminderReplyOutcome, PROBE_BATCH};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Confirmation, Context, Plan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply};
@@ -100,6 +101,16 @@ enum WorkerCmd {
         path: Option<String>,
         expected_serial: Option<String>,
         reply: mpsc::SyncSender<Result<Option<Vec<u8>>, DaemonError>>,
+    },
+    /// In-process-only experimental write (not exposed over IPC).
+    ExperimentalWrite {
+        path: String,
+        expected_serial: Option<String>,
+        model: ModelId,
+        id: String,
+        value: i32,
+        from_mode: String,
+        reply: mpsc::SyncSender<Result<ExperimentalOutcome, ExperimentalFailure>>,
     },
     SetRemindersEnabled {
         enabled: bool,
@@ -206,6 +217,23 @@ impl ServiceSender {
             })
             .map_err(|_| Self::stopped_err())?;
         reply_rx.recv().map_err(|_| Self::stopped_err())?
+    }
+
+    pub(crate) fn experimental_write(
+        &self,
+        path: String,
+        expected_serial: Option<String>,
+        model: ModelId,
+        id: String,
+        value: i32,
+        from_mode: String,
+    ) -> Result<ExperimentalOutcome, ExperimentalFailure> {
+        let stopped = |_| ExperimentalFailure::NotSent(Self::stopped_err());
+        let (reply, rx) = mpsc::sync_channel(1);
+        self.tx
+            .send(WorkerCmd::ExperimentalWrite { path, expected_serial, model, id, value, from_mode, reply })
+            .map_err(|_| stopped(()))?;
+        rx.recv().map_err(|_| stopped(()))?
     }
 
     pub(crate) fn set_reminders_enabled(&self, enabled: bool) -> Result<(), DaemonError> {
@@ -521,6 +549,10 @@ impl<T: HardwareTransport> WorkerState<T> {
                 let _ = reply.send(res);
                 false
             }
+            WorkerCmd::ExperimentalWrite { path, expected_serial, model, id, value, from_mode, reply } => {
+                let _ = reply.send(self.handle_experimental_write(&path, expected_serial.as_deref(), model, &id, value, &from_mode));
+                false
+            }
             WorkerCmd::SetRemindersEnabled { enabled, reply } => {
                 let res = if enabled {
                     if !self.allow_reminders {
@@ -692,6 +724,44 @@ impl<T: HardwareTransport> WorkerState<T> {
         self.transport
             .panel_protect_short(&selected.path, expected_serial)
             .map_err(DaemonError::from_hid)
+    }
+
+    fn handle_experimental_write(
+        &mut self,
+        path: &str,
+        expected_serial: Option<&str>,
+        model: ModelId,
+        id: &str,
+        value: i32,
+        from_mode: &str,
+    ) -> Result<ExperimentalOutcome, ExperimentalFailure> {
+        let selected = self.select_device(Some(path), expected_serial, false).map_err(ExperimentalFailure::NotSent)?;
+        if selected.model != model {
+            return Err(ExperimentalFailure::NotSent(DaemonError::from_hid(HidError::ModelMismatch)));
+        }
+        if !moncontrol_protocol::short_models::write::supports(selected.model, id) {
+            return Err(ExperimentalFailure::NotSent(DaemonError::Refused(Refusal::ReadOnlyModel { model: selected.model })));
+        }
+        let write = self.transport.experimental_write(path, expected_serial, model, id, value, from_mode).map_err(|e| match e {
+            ExperimentalError::Refused(r) => ExperimentalFailure::NotSent(DaemonError::Refused(r)),
+            ExperimentalError::Hid(e) => ExperimentalFailure::NotSent(DaemonError::from_hid(e)),
+            ExperimentalError::Unverified(e) => ExperimentalFailure::Unverified(e.to_string()),
+        })?;
+        // The whole state for display: the write itself read only what it checks.
+        let read = match self.transport.read_device(path) {
+            Ok(raw) => {
+                let read = device_read_from_raw(raw);
+                self.observe(&read, false);
+                self.emit(DaemonEvent::DeviceUpdated(read.clone()));
+                Some(read)
+            }
+            Err(e) => {
+                log::warn!("reading the monitor after an experimental write failed: {e}");
+                None
+            }
+        };
+        self.defer_watch_after_write();
+        Ok(ExperimentalOutcome { write, read })
     }
 
     fn handle_request(

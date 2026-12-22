@@ -208,6 +208,20 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
         await capture(app, `.nsh/out/short-${name}/${page}-end.png`);
       }
     }
+    // Experimental writes: the switch, then the two controls it opens. In memory only.
+    await app.press("id:nav-preferences");
+    await app.waitFor("id:experimental-writes");
+    // The warning is the system's own dialog, so no picture shows it.
+    app.onDialog(() => (shot.locale === "zh-CN" ? "打开" : "Turn on"));
+    await app.press("id:experimental-writes >> role:switch");
+    await app.wait(400);
+    await app.scroll("id:page-scroll", 4000);
+    await app.wait(300);
+    await capture(app, `.nsh/out/short-${name}/experimental-on.png`);
+    await app.press("id:nav-modes");
+    await app.waitFor("id:brightness >> role:adjustable");
+    await app.wait(400);
+    await capture(app, `.nsh/out/short-${name}/modes-experimental.png`);
   }, 120000);
 }
 

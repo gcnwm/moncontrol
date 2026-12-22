@@ -23,7 +23,8 @@ They have no combined report: `Monitor::read_reports` asks for each setting in G
 doesn't answer is unavailable, never a default. Their OSD menus are unknown, so the app applies none of the
 MPG 322UR QD-OLED X24's hiding rules, notes or option names to them (`osd::menus_known`).
 A model whose `ModelInfo::writable` is false is only read: every planner refuses (`ReadOnlyModel`), no profile
-is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`).
+is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`). The one exception is
+an owner's experimental write to a short-command model in a development build (see "Experimental writes" below).
 `ModelInfo::usb_ids` lists candidates only. `Monitor::open` reads the
 device-reported GI model index (`5800140\r`) and refuses (`UnknownModel`) one not registered for that USB ID.
 `moncontrol probe` alone also reads unregistered models, by `CommandType` from the fixed `short::READS`; keep that
@@ -39,6 +40,7 @@ crates/
     src/model.rs                Model registry (ModelId, ModelInfo, MODELS) + dispatch.
     src/short.rs                GI's one-setting read commands (fixed list) + decoder, for `probe`.
     src/short_models.rs         The read-only short-command models: read lists, catalog, decoder.
+    src/short_models/write.rs   Experimental writes to them, in development builds only.
     src/models/mpg322ur_x24/    MPG322UR X24: codec, fields, behavior, settings, planner, reminder.
   moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
@@ -85,6 +87,26 @@ Every change to write planning must preserve all seven invariants (read `plan.rs
 5. **No two-step writes.** If `pre_send_sync` requests a preliminary write, refuse (`PreliminaryWriteRequired`).
 6. **Re-read and verify after sending.** `Monitor::apply` writes, waits, re-reads stably, and runs `ModelId::verify`.
 7. **No raw bytes from the UI.** The app's device layer only calls planners; never add a raw-byte path.
+
+### Experimental writes (#121)
+
+An owner of a read-only short-command model may try Brightness and Contrast in a **development build** (a debug
+build, or `MONCONTROL_UPDATE_CHANNEL=dev`; `short_models::write::ENABLED`). Stable builds refuse in the planner. It is
+off by default, turned on per model in Preferences after a warning, and in-process only: no IPC request and no CLI
+command. This is how a first verified write can happen without one on record; `writable` stays false, and
+admitting a setting for everyone still needs the evidence below. The invariants, for one short command:
+
+1. The monitor is of the model the owner turned this on for (`ModelMismatch`). The UART version,
+   mode, HDR, Brightness and Contrast are read twice under one lock and must match.
+2. Only `short_models::write::SETTINGS`, inside the catalog's domain. Add nothing that is hard to set back: input
+   source, KVM, PD charging, OLED Care and everything else stay refused. Combined-report models are never offered it.
+3. HDR must be reported and off (`HdrUnknown` / `NotAvailableInHdr`).
+4. The mode must be known and be the one the user saw. One command changes one setting, so there is no side effect to
+   review; the owner confirms the warning instead. `moncontrol-hid` sends only a planner-made `ShortWrite`.
+5. One command, sent once, never resent.
+6. It is read back, twice in a row as expected (a monitor may put the old value back), and the mode, HDR
+   and the other setting must be unchanged. The `5600+` acknowledgement proves nothing. Any difference, or no read-back, turns experimental writes off for that model.
+7. The app passes a setting and a value, never bytes. Every result goes into the diagnostic report.
 
 ## Build and test
 

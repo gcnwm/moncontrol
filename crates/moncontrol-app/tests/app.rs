@@ -2,7 +2,7 @@
 //! MPG 322UR QD-OLED X24 state. Writes go through the protocol planner exactly as on the device.
 
 use moncontrol_app::cli_install::{set_installer, CliInstallError, CliInstallStatus, CliInstaller};
-use moncontrol_app::device::{
+use moncontrol_app::device::{ExperimentalSet,
     set_backend, DeviceBackend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome,
 };
 use moncontrol_app::notifications::{
@@ -10,7 +10,7 @@ use moncontrol_app::notifications::{
 };
 use moncontrol_app::store::reminder_notification_id;
 use moncontrol_app::{App, MainPreview, TrayPanelPreview};
-use moncontrol_daemon::{DaemonDeviceRead, DaemonEvent, PendingReminder, ProbeBatch, ProbeCandidate, ProbeReply, ReminderClearReason};
+use moncontrol_daemon::{ExperimentalWrite, DaemonDeviceRead, DaemonEvent, PendingReminder, ProbeBatch, ProbeCandidate, ProbeReply, ReminderClearReason};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Confirmation, Context, Reviewed};
 use moncontrol_protocol::profiles::{import_profile_backup, ModeProfile};
@@ -81,6 +81,14 @@ impl Gate {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Experiment {
+    Works,
+    /// Acknowledged, but the value stays.
+    Ignored,
+    Unverified,
+}
+
 /// A monitor in memory: writes are planned by the protocol crate and their expected values
 /// become the new state.
 struct FakeBackend {
@@ -112,6 +120,9 @@ struct FakeBackend {
     protect_gate: Mutex<Option<Arc<Gate>>>,
     set_error_once: Mutex<Option<DeviceError>>,
     protect_error_once: Mutex<Option<DeviceError>>,
+    /// What becomes of experimental writes; every one asked, by setting and value.
+    experiment: Mutex<Experiment>,
+    experiments: Mutex<Vec<(String, i32)>>,
     /// The model `read` reports.
     model: Mutex<ModelId>,
     identity: Mutex<(String, Option<String>)>,
@@ -177,6 +188,8 @@ impl FakeBackend {
             protect_gate: Mutex::new(None),
             set_error_once: Mutex::new(None),
             protect_error_once: Mutex::new(None),
+            experiment: Mutex::new(Experiment::Works),
+            experiments: Mutex::new(Vec::new()),
             model: Mutex::new(MODEL),
             identity: Mutex::new(("/fake/x24-0".into(), Some("SN001".into()))),
             emit_updates: AtomicBool::new(false),
@@ -416,6 +429,31 @@ impl DeviceBackend for FakeBackend {
             return Err(DeviceError::Timeout);
         }
         Ok(outcome)
+    }
+    fn experimental_set(&self, _: &DeviceTarget, model: ModelId, id: &str, value: i32, from_mode: &str) -> Result<ExperimentalSet, DeviceError> {
+        self.experiments.lock().unwrap().push((id.to_owned(), value));
+        assert_eq!(model, *self.model.lock().unwrap());
+        let ModelId::Short(m) = *self.model.lock().unwrap() else { return Err(DeviceError::Unsupported) };
+        let mut state = self.state.lock().unwrap();
+        let write = m.plan_experimental(&state.0, id, value, from_mode)?;
+        let before = state.0.clone();
+        let experiment = *self.experiment.lock().unwrap();
+        if experiment != Experiment::Ignored {
+            let frame = write.frame();
+            *state.0.as_chunks_mut::<11>().0.iter_mut().find(|c| c[..7] == frame[..7]).unwrap() = frame;
+        }
+        if experiment == Experiment::Unverified {
+            return Err(DeviceError::Unverified("no answer".into()));
+        }
+        let done = ExperimentalWrite {
+            from: write.from(),
+            to: value,
+            read_back: write.read_back(&state.0),
+            acknowledged: true,
+            unexpected: write.unexpected(&before, &state.0),
+        };
+        drop(state);
+        Ok(ExperimentalSet { write: done, read: Some(self.snapshot()) })
     }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError> {
         let gate = self.protect_gate.lock().unwrap().clone();
@@ -2612,7 +2650,7 @@ fn a_read_only_model_shows_one_based_levels() -> Result<(), String> {
     app.wait_for("id:static_screen_level >> text:3")?;
     app.wait_for("id:auto_dim_level >> text:6")?;
     app.wait_for("id:multi_logo_level >> text:Level 1")?;
-    assert_eq!(app.screen().count("id:static_screen_level >> role:slider")?, 0, "read-only");
+    assert_eq!(app.screen().count("id:static_screen_level >> role:adjustable")?, 0, "read-only");
     assert_eq!(backend.write_count(), 0);
     Ok(())
 }
@@ -2706,7 +2744,7 @@ fn a_short_command_model_shows_only_what_it_reported() -> Result<(), String> {
     app.wait_for("id:pip_pbp_mode >> text:PIP")?;
     app.press("id:nav-general")?;
     app.wait_for("id:navi_key_up >> text:0")?;
-    assert_eq!(app.screen().count("role:slider")?, 0, "read-only");
+    assert_eq!(app.screen().count("role:adjustable")?, 0, "read-only");
     assert_eq!(app.screen().count("role:switch")?, 0, "read-only");
     assert_eq!(backend.write_count(), 0);
     Ok(())
@@ -6154,5 +6192,149 @@ fn a_diagnostic_report_lists_panel_protect_and_reminder_replies() -> Result<(), 
     for line in ["start Panel Protect: failed: lost <removed>", "start Panel Protect: sent", "answer the Panel Protect reminder: Cancel: sent, accepted"] {
         assert!(report.contains(&format!("{line}\n")), "{line}: {report}");
     }
+    Ok(())
+}
+
+/// A read-only MPG 271QRX QD-OLED in User mode, brightness and contrast 70, with `hdr`'s answer.
+fn short_monitor(backend: &FakeBackend, hdr: &[u8; 3]) {
+    let m = moncontrol_protocol::short_models::ShortModel::Mpg271qrx;
+    let mut values = b"5b00150V21\r".to_vec();
+    for &id in m.reads(Some(21)) {
+        values.extend(b"5b");
+        values.extend(&moncontrol_protocol::short::by_id(id).unwrap().query[2..7]);
+        values.extend(match id {
+            16 | 17 => b"070",
+            83 => hdr,
+            _ => b"000",
+        });
+        values.push(b'\r');
+    }
+    *backend.model.lock().unwrap() = ModelId::Short(m);
+    *backend.state.lock().unwrap() = (values, Vec::new());
+}
+
+fn experimental_storage(on: bool) -> Arc<MemoryStorage> {
+    let models = if on { r#"["mpg271qrx_qd_oled"]"# } else { "[]" };
+    MemoryStorage::new([("prefs_v1".to_owned(), format!(r#"{{"language":"en","experimental_models":{models}}}"#))])
+}
+
+fn step_up(app: &mut Headless, id: &str) -> Result<(), String> {
+    let slider = app.screen().press_target(&format!("id:{id} >> role:adjustable"))?.ok_or("no slider")?;
+    app.engine().control().dispatch_event(
+        slider,
+        nsh_core::EventKind::AccessibilityAction,
+        nsh_core::EventPayload::Map(vec![("actionName", nsh_core::PayloadValue::Str("increment".into()))]),
+    );
+    app.idle(Duration::from_millis(100)).map(|_| ())
+}
+
+#[test]
+fn experimental_writes_wait_for_a_confirmed_warning() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    short_monitor(&backend, b"000");
+    let storage = experimental_storage(false);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness >> text:70")?;
+    assert_eq!(app.screen().count("role:adjustable")?, 0, "off by default");
+
+    app.press("id:nav-preferences")?;
+    app.on_dialog(|d| {
+        assert!(d.message.as_deref().is_some_and(|m| m.contains("MSI MPG271QRX QD OLED") && m.contains("never changed")), "{:?}", d.message);
+        DialogAnswer::Press("Cancel".to_owned())
+    });
+    app.press("id:experimental-writes >> role:switch")?;
+    app.idle(Duration::from_millis(200))?;
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness >> text:70")?;
+    assert_eq!(app.screen().count("role:adjustable")?, 0, "canceled");
+
+    app.press("id:nav-preferences")?;
+    app.on_dialog(|_| DialogAnswer::Press("Turn on".to_owned()));
+    app.press("id:experimental-writes >> role:switch")?;
+    app.idle(Duration::from_millis(200))?;
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness >> role:adjustable")?;
+    assert_eq!(app.screen().count("role:adjustable")?, 2, "brightness and contrast only");
+    assert!(backend.experiments.lock().unwrap().is_empty());
+
+    step_up(&mut app, "brightness")?;
+    app.wait_until("one write", Duration::from_secs(3), |_| backend.experiments.lock().unwrap().len() == 1)?;
+    app.wait_for("id:brightness >> text:71")?;
+    assert_eq!(*backend.experiments.lock().unwrap(), [("brightness".to_owned(), 71)]);
+    assert_eq!(backend.write_count(), 0, "the combined-report path is never used");
+
+    app.press("role:button[Preferences]")?;
+    app.press("id:diagnostic-report")?;
+    let report = report_text(&mut app)?;
+    assert!(report.contains("experimental: set brightness = 71 in mode user: was 70, acknowledged, read back 71, as expected\n"), "{report}");
+    assert!(report.contains("mode user, experimental writes on\n"), "{report}");
+    Ok(())
+}
+
+#[test]
+fn an_experiment_that_goes_wrong_turns_itself_off() -> Result<(), String> {
+    for (experiment, found) in [(Experiment::Ignored, "text:/Sent 71, but the monitor reads 70/"), (Experiment::Unverified, "id:brightness >> text:71")] {
+        let (_guard, backend) = acquire_backend();
+        short_monitor(&backend, b"000");
+        *backend.experiment.lock().unwrap() = experiment;
+        let mut app = start_with_storage(windowed_root::<MainPreview>(), experimental_storage(true), Clock::system());
+        app.press("id:nav-modes")?;
+        app.wait_for("id:brightness >> role:adjustable")?;
+        step_up(&mut app, "brightness")?;
+        app.wait_for("text:/Trying changes is now off/")?;
+        app.wait_for_gone("role:adjustable", Duration::from_secs(3))?;
+        app.wait_for(found)?;
+        assert_eq!(backend.experiments.lock().unwrap().len(), 1, "never resent");
+        app.press("id:nav-preferences")?;
+        app.press("id:diagnostic-report")?;
+        let report = report_text(&mut app)?;
+        let line = if experiment == Experiment::Ignored { "read back 70, NOT as expected: Brightness" } else { "sent, but not read back: no answer" };
+        assert!(report.contains(line), "{report}");
+        drop(app);
+    }
+    Ok(())
+}
+
+#[test]
+fn experimental_writes_need_hdr_known_and_off() -> Result<(), String> {
+    for (hdr, reason) in [(b"001", "Not available while HDR is on."), (b"009", "The monitor doesn't report its HDR state.")] {
+        let (_guard, backend) = acquire_backend();
+        short_monitor(&backend, hdr);
+        let mut app = start_with_storage(windowed_root::<MainPreview>(), experimental_storage(true), Clock::system());
+        app.press("id:nav-modes")?;
+        app.wait_for(&format!("id:brightness >> text:{reason}"))?;
+        assert!(app.screen().press_target("id:brightness >> role:adjustable")?.is_none(), "disabled");
+        assert!(step_up(&mut app, "brightness").is_err());
+        assert!(backend.experiments.lock().unwrap().is_empty());
+        drop(app);
+    }
+    Ok(())
+}
+
+#[test]
+fn experimental_writes_need_a_recognized_mode() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    short_monitor(&backend, b"000");
+    let mode = moncontrol_protocol::short::by_id(50).unwrap().query;
+    backend.state.lock().unwrap().0.as_chunks_mut::<11>().0.iter_mut().find(|c| c[2..7] == mode[2..7]).unwrap()[7..10].copy_from_slice(b"999");
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), experimental_storage(true), Clock::system());
+    app.press("id:nav-modes")?;
+    app.wait_for("id:brightness >> text:The monitor's current mode isn't recognized.")?;
+    assert!(step_up(&mut app, "brightness").is_err(), "disabled");
+    assert!(backend.experiments.lock().unwrap().is_empty());
+    Ok(())
+}
+
+/// Combined-report models rewrite 256 bytes on every change: they are never offered this.
+#[test]
+fn other_models_are_not_offered_experimental_writes() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    *backend.model.lock().unwrap() = ModelId::Mpg271qrQdOledX50;
+    *backend.state.lock().unwrap() = fixtures::mpg271qr_qd_oled_x50();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-preferences")?;
+    app.wait_for("id:diagnostic-report")?;
+    assert_eq!(app.screen().count("id:experimental-writes")?, 0);
     Ok(())
 }

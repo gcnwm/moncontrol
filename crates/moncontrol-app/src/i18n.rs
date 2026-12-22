@@ -299,6 +299,17 @@ keys! {
     ChannelDev => "开发版", "Development";
     ChannelHint => "开发版每天发布。切回稳定版不会降级，将在下一个稳定版发布时更新。", "Development builds are published daily. Switching back to Stable doesn't downgrade: you get the next stable release.";
     // Preferences: the diagnostic report (#120).
+    Experimental => "实验性功能", "Experimental";
+    ExperimentalWrites => "试改亮度和对比度", "Try changing brightness and contrast";
+    ExperimentalWritesHint => "仅限 {model}。打开后可在“模式”页和托盘面板中更改。", "For {model} only. Change them on the Modes page or in the tray panel.";
+    ExperimentalConfirmTitle => "在这台显示器上试验更改？", "Try changes on this monitor?";
+    ExperimentalConfirmBody => "MonControl 从未在 {model} 上更改过设置，结果可能与预期不同。请先记下显示器菜单中当前的亮度和对比度，以便改回。\n\n每次更改后都会读回核对。结果不符时，此开关会自动关闭。", "MonControl has never changed a setting on {model}, so the result may not be what you expect. First note the current brightness and contrast in the monitor's own menu, so you can set them back.\n\nEach change is read back. If the result differs, this turns itself off.";
+    ExperimentalConfirm => "打开", "Turn on";
+    ExperimentalHdrUnknown => "显示器未报告 HDR 状态。", "The monitor doesn't report its HDR state.";
+    ExperimentalModeUnknown => "无法识别显示器当前的模式。", "The monitor's current mode isn't recognized.";
+    ExperimentalDiffers => "已发送 {value}，但显示器读回 {found}。自动亮度等功能可能会阻止更改。", "Sent {value}, but the monitor reads {found}. A feature such as automatic brightness may prevent the change.";
+    ExperimentalUnexpected => "显示器的读回结果与预期不同。", "The monitor read back something unexpected.";
+    ExperimentalStopped => "已关闭试验性更改。诊断报告中有详细结果。", "Trying changes is now off. A diagnostic report has the details.";
     Diagnostics => "诊断", "Diagnostics";
     DiagnosticReport => "诊断报告", "Diagnostic report";
     DiagnosticReportHint => "汇总版本、显示器读数和日志，供提交 GitHub issue 时使用。", "Gathers versions, monitor readings and the log for a GitHub issue.";

@@ -186,12 +186,12 @@ fn short_snapshot<G>(
     Ok(values)
 }
 
-fn copy_body(slot: &mut [u8], raw: &[u8]) {
+pub(crate) fn copy_body(slot: &mut [u8], raw: &[u8]) {
     slot.copy_from_slice(&raw.strip_prefix(&[1]).unwrap_or(raw)[..11]);
 }
 
 /// One 64-byte report exchange, so tests can script a monitor.
-trait ShortIo {
+pub(crate) trait ShortIo {
     fn send(&self, report: &[u8; SHORT_LEN]) -> Result<(), HidError>;
     /// One input report, or an empty one after `timeout`.
     fn receive(&self, timeout: Duration) -> Result<Vec<u8>, HidError>;
@@ -210,23 +210,38 @@ impl ShortIo for hidapi::HidDevice {
     }
 }
 
-/// Send `query` and wait for a report `accept` takes. `None` when none arrives in time.
-fn ask(
+/// [`drain`], then [`send_and_wait`].
+pub(crate) fn ask(
     io: &impl ShortIo,
-    query: &[u8; 8],
+    query: &[u8],
     timeout: Duration,
     accept: impl Fn(&[u8]) -> bool,
 ) -> Result<Option<Vec<u8>>, HidError> {
-    // Replies left over from an earlier command, or from another program's.
+    drain(io)?;
+    send_and_wait(io, query, timeout, accept)
+}
+
+/// Drop replies left over from an earlier command, or from another program's.
+pub(crate) fn drain(io: &impl ShortIo) -> Result<(), HidError> {
     // Systems queue at most 64; the limit only keeps a chattering device from looping forever.
     for _ in 0..=64 {
         if io.receive(Duration::ZERO)?.is_empty() {
             break;
         }
     }
+    Ok(())
+}
+
+/// Send `query` once and wait for a report `accept` takes. `None` when none arrives in time.
+pub(crate) fn send_and_wait(
+    io: &impl ShortIo,
+    query: &[u8],
+    timeout: Duration,
+    accept: impl Fn(&[u8]) -> bool,
+) -> Result<Option<Vec<u8>>, HidError> {
     let mut tx = [0u8; SHORT_LEN];
     tx[0] = 0x01;
-    tx[1..9].copy_from_slice(query);
+    tx[1..=query.len()].copy_from_slice(query);
     io.send(&tx)?;
     let start = Instant::now();
     while let Some(left) = timeout.checked_sub(start.elapsed()).filter(|t| !t.is_zero()) {

@@ -35,6 +35,8 @@ mod probe;
 pub use probe::{
     PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply, probe, probe_candidates,
 };
+mod experimental;
+pub use experimental::{ExperimentalError, ExperimentalWrite};
 mod probe_report;
 pub use probe_report::{ProbeAnswer, ProbeReport, ProbeRow};
 
