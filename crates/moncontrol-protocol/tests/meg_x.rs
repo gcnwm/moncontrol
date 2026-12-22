@@ -573,7 +573,7 @@ fn catalog_is_the_full_mpg322ur_qd_oled_x24_catalog_all_blocked() {
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
         assert_eq!(s.evidence, Evidence::UiDomain, "{}", s.id);
         assert!(s.notes.is_empty(), "{}", s.id);
-        assert_eq!(s.domain != shared.domain, s.id == "mode", "{}", s.id);
+        assert_eq!(s.domain != shared.domain, matches!(s.id, "mode" | "screen_size"), "{}", s.id);
     }
 }
 

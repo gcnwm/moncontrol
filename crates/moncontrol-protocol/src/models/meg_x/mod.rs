@@ -48,16 +48,21 @@ const MODE_DOMAIN: Domain = Domain::Enum {
     ],
 };
 
+/// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
+const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
+    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")],
+};
+
 static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
     settings::SETTINGS
         .iter()
         .zip(settings::TARGETS)
         .map(|(s, &t)| {
             let info = SettingInfo {
-                domain: if s.id == "mode" {
-                    MODE_DOMAIN
-                } else {
-                    s.domain
+                domain: match s.id {
+                    "mode" => MODE_DOMAIN,
+                    "screen_size" => SCREEN_SIZE_DOMAIN,
+                    _ => s.domain,
                 },
                 risk: Risk::Blocked,
                 evidence: Evidence::UiDomain,

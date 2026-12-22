@@ -609,8 +609,10 @@ pub fn setting_note(id: &str, lang: Lang) -> Option<&'static str> {
 /// The label of option `value` of setting `id` (enum domains), else the number the OSD shows.
 pub fn option_label(id: &str, value: i32, lang: Lang) -> String {
     use moncontrol_protocol::catalog::Domain;
-    let setting = moncontrol_protocol::MODELS.iter().flat_map(|m| m.id.catalog()).find(|s| s.id == id);
-    let en = setting.and_then(|s| match s.domain {
+    let mut settings = moncontrol_protocol::MODELS.iter().flat_map(|m| m.id.catalog()).filter(|s| s.id == id);
+    let setting = settings.clone().next();
+    // Models offer different options, so take the first one that names this value.
+    let en = settings.find_map(|s| match s.domain {
         Domain::Enum { options } => options.iter().find(|(v, _)| *v == value).map(|(_, l)| *l),
         Domain::Bool => Some(if value == 0 { "Off" } else { "On" }),
         _ => None,
@@ -698,6 +700,22 @@ mod tests {
             assert_eq!(option_label("mode", 8, lang), "sRGB");
         }
         assert_eq!(setting_label("mprt", Lang::Zh), "SLMB", "the OSD's name for the anti-blur switch");
+    }
+
+    #[test]
+    fn options_only_some_models_have_are_named() {
+        use moncontrol_protocol::catalog::Domain;
+        for lang in [Lang::En, Lang::Zh] {
+            assert_eq!(option_label("screen_size", 3, lang), "1:1");
+            assert_eq!(option_label("screen_size", 4, lang), "21:9");
+            for s in moncontrol_protocol::MODELS.iter().flat_map(|m| m.id.catalog()) {
+                let Domain::Enum { options } = s.domain else { continue };
+                for &(v, name) in options {
+                    let label = option_label(s.id, v, lang);
+                    assert!(label != v.to_string() || name == label, "{} {v} shows as a number", s.id);
+                }
+            }
+        }
     }
 
     #[test]

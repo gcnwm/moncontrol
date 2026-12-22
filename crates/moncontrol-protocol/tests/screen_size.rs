@@ -1,6 +1,7 @@
 //! Screen Size 24.5" / 27" (values 7 / 8) on states captured from the OSD (2026-11-29).
 
-use moncontrol_protocol::model::ModelId;
+use moncontrol_protocol::catalog::Domain;
+use moncontrol_protocol::model::{ModelId, MODELS};
 use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, verify};
 use moncontrol_protocol::models::mpg322ur_x24::Payload;
 use moncontrol_protocol::plan::{Context, Plan, Refusal};
@@ -136,4 +137,26 @@ fn adaptive_sync_on_from_27_resets_screen_size() {
     let plan = plan_set(&v, &s, SDR, "adaptive_sync", 1, true).unwrap();
     assert!(effects(&plan).contains(&("screen_size", 8, 0)), "{:?}", plan.effects);
     assert_eq!(plan.expected_values[70], 0x30);
+}
+
+/// GI 0.1.4.11's `ScreenSizeItemConverter.ScreenSizeItemList` and `ItemConvertToValue`, per model.
+/// The MPG 322UR QD-OLED X24 is the exception: its list is what may be written, without 1:1.
+#[test]
+fn every_model_lists_its_own_screen_sizes() {
+    for m in MODELS {
+        let expected: &[i32] = match m.gi_model_index {
+            135 | 144 => &[0, 1, 2, 3, 7],
+            137 | 145 | 153 => &[0, 1, 2, 3, 4],
+            147 | 149 => &[0, 1, 2, 3, 5, 7, 8],
+            142 => &[0, 1, 2, 5, 7, 8],
+            other => panic!("add GI's screen sizes for model {other}"),
+        };
+        let size = m.id.catalog().iter().find(|s| s.id == "screen_size").unwrap();
+        let Domain::Enum { options } = size.domain else { panic!("{}: not an enum", m.key) };
+        assert_eq!(options.iter().map(|&(v, _)| v).collect::<Vec<_>>(), expected, "{}", m.key);
+        for &(v, label) in options {
+            let name = ["Auto", "4:3", "16:9", "1:1", "21:9", "16:10 (forced)", "", "24.5\"", "27\""][v as usize];
+            assert_eq!(label, name, "{}", m.key);
+        }
+    }
 }
