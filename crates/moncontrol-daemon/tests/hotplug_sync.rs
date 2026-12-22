@@ -197,3 +197,27 @@ fn unstable_list_order_is_not_a_topology_change_and_multiple_devices_are_not_rea
     assert!(rx.try_recv().is_err());
     assert_eq!(fake.counts().1, 0);
 }
+
+#[test]
+fn unsupported_reminder_poll_learns_model_once() {
+    let fake = Fake::single();
+    fake.edit(|s| s.model_on_open = Some(moncontrol_protocol::model::ModelId::Mpg271qrQdOledX50));
+    let (host, _) = start(&fake);
+    host.handle().set_reminders_enabled(true).unwrap();
+    wait(|| fake.counts().0 >= 4);
+    assert_eq!(fake.edit(|s| s.polls), 1);
+}
+
+#[test]
+fn learning_model_preserves_observation_across_topology_change() {
+    let fake = Fake::single();
+    let model = moncontrol_protocol::model::ModelId::Mpg271qrQdOledX50;
+    fake.edit(|s| s.model_on_open = Some(model));
+    let (host, rx) = start(&fake);
+    host.handle().read(None).unwrap();
+    host.handle().set_watch_mode(WatchMode::Active).unwrap();
+    wait(|| fake.counts().1 >= 4);
+    host.handle().set_watch_mode(WatchMode::Off).unwrap();
+    assert!(matches!(rx.try_recv(), Ok(DaemonEvent::DevicesChanged(devices)) if devices[0].model == model));
+    assert!(rx.try_recv().is_err());
+}

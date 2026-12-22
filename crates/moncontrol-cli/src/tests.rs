@@ -54,6 +54,7 @@ struct FakeState {
     order: Vec<String>,
     devices: HashMap<String, FakeDevice>,
     calls: FakeCalls,
+    open_results: HashMap<String, Option<ModelId>>,
 }
 
 #[derive(Clone)]
@@ -74,6 +75,7 @@ impl FakeCliBackend {
                 order: Vec::new(),
                 devices: HashMap::new(),
                 calls: FakeCalls::default(),
+                open_results: HashMap::new(),
             })),
         }
     }
@@ -180,7 +182,7 @@ impl CliBackend for FakeCliBackend {
         let dev = st.devices.get(path).ok_or(HidError::NotFound)?;
         Ok(FakeCliMonitor {
             path: path.to_owned(),
-            model: dev.info.model,
+            model: st.open_results.get(path).copied().unwrap_or(Some(dev.info.model)).ok_or(HidError::NotFound)?,
             state: Arc::clone(&self.state),
         })
     }
@@ -717,6 +719,24 @@ fn device_selection_multiple_single_and_missing() {
     assert_eq!(vc["snapshot"]["mode"], "user");
     assert_eq!(backend.calls().1, 1);
     assert_eq!(backend.calls().2, vec!["/fake/mon-b"]);
+}
+
+#[test]
+fn list_uses_opened_model_and_keeps_unavailable_devices() {
+    let backend = FakeCliBackend::empty();
+    backend.add_x24("one", None);
+    backend.add_x24("two", None);
+    let learned = ModelId::Mpg271qrQdOledX50;
+    backend.state.lock().unwrap().open_results.extend([
+        ("one".into(), Some(learned)),
+        ("two".into(), None),
+    ]);
+    let out = run(&backend, &["list", "--json"]);
+    assert_eq!(out.code, 0);
+    let json = parse_single_json(&out);
+    assert_eq!(json["devices"][0]["model_key"], learned.info().key);
+    assert_eq!(json["devices"][1]["model_key"], ModelId::Mpg322urQdOledX24.info().key);
+    assert_eq!(backend.calls().2, ["one", "two"]);
 }
 
 #[test]

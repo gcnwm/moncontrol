@@ -74,6 +74,7 @@ pub struct State {
     pub detached: Option<RawDeviceRead>,
     pub writes: usize,
     pub polls: usize,
+    pub model_on_open: Option<ModelId>,
     pub replies: usize,
     pub reminder: bool,
 }
@@ -111,6 +112,11 @@ impl HardwareTransport for Fake {
     fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError> {
         self.edit(|state| {
             state.reads.push(Instant::now());
+            if let Some(model) = state.model_on_open
+                && let Some(device) = state.devices.iter_mut().find(|d| d.info.path == path)
+            {
+                device.info.model = model;
+            }
             if state.detach_on_read {
                 state.detach_on_read = false;
                 state.devices.clear();
@@ -172,8 +178,16 @@ impl HardwareTransport for Fake {
     fn poll_reminder(&self, path: &str) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
         self.edit(|state| {
             state.polls += 1;
+            if let Some(model) = state.model_on_open
+                && let Some(device) = state.devices.iter_mut().find(|d| d.info.path == path)
+            {
+                device.info.model = model;
+            }
             let info = state.devices.iter().find(|read| read.info.path == path)
                 .ok_or(HidError::NotFound)?.info.clone();
+            if !info.model.info().panel_protect {
+                return Err(HidError::Unsupported);
+            }
             let frame = if std::mem::take(&mut state.reminder) { b"6b00;30001\r" } else { b"6b00;30000\r" };
             let mut raw = vec![0; 63];
             raw[..frame.len()].copy_from_slice(frame);

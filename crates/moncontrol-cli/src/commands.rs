@@ -254,7 +254,12 @@ fn render_list(devices: &[DeviceInfo], json_mode: bool) -> Result<CommandOutcome
 }
 
 fn cmd_list<B: CliBackend>(backend: &B, json_mode: bool) -> Result<CommandOutcome, CliError> {
-    let devices = backend.list().map_err(CliError::from_hid)?;
+    let mut devices = backend.list().map_err(CliError::from_hid)?;
+    for device in &mut devices {
+        if let Ok(monitor) = backend.open(&device.path) {
+            device.model = monitor.model();
+        }
+    }
     render_list(&devices, json_mode)
 }
 
