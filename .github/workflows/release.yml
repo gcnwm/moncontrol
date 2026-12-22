@@ -73,7 +73,10 @@ jobs:
           key: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Only suites that run without private research/ data. App flows use synthetic reports.
       - run: cargo test --locked --workspace --lib
+      - run: cargo test --locked -p moncontrol-app --test app
+      - run: cargo test --locked -p moncontrol-app --test single_instance
       - run: cargo test --locked -p moncontrol-app --test packaging
       - run: cargo test --locked -p moncontrol-protocol --test repo_rules
       - run: nsh check
