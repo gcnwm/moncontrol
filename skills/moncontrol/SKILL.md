@@ -43,7 +43,7 @@ When the MonControl desktop app is running, `moncontrol` automatically routes de
   ```sh
   moncontrol show --json
   ```
-- Report a monitor MonControl doesn't support yet (`error.kind == "unknown_model"`), for a GitHub issue. It only reads, takes about 20 seconds, and leaves out serial numbers:
+- Report a monitor MonControl doesn't support yet (`error.kind` is `unknown_model`, or `model_mismatch` with a message that says so while the app is running), for a GitHub issue. It only reads, takes about 20 seconds, and leaves out serial numbers:
   ```sh
   moncontrol probe
   ```

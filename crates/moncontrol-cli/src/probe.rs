@@ -75,7 +75,11 @@ pub fn run_probe(
 }
 
 fn render(c: &ProbeCandidate, all: &ProbeBatch, pause: bool, stopped: bool, json_mode: bool) -> CommandOutcome {
-    let model = all.model_index.and_then(|i| by_gi_index(i64::from(i)));
+    // As `Monitor::open` decides it: a known model on another USB ID isn't supported yet.
+    let model = all
+        .model_index
+        .and_then(|i| by_gi_index(i64::from(i)))
+        .filter(|m| m.matches_usb(c.vendor_id, c.product_id, c.interface));
     let rows: Vec<_> = all
         .replies
         .iter()

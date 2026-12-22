@@ -58,6 +58,7 @@ struct FakeState {
     calls: FakeCalls,
     open_results: HashMap<String, Option<ModelId>>,
     candidates: Vec<ProbeCandidate>,
+    probe_index: u8,
     probe_replies: HashMap<u16, Vec<u8>>,
     probed: Vec<(String, Vec<u16>, bool)>,
 }
@@ -82,6 +83,7 @@ impl FakeCliBackend {
                 calls: FakeCalls::default(),
                 open_results: HashMap::new(),
                 candidates: Vec::new(),
+                probe_index: 110,
                 probe_replies: HashMap::new(),
                 probed: Vec::new(),
             })),
@@ -207,7 +209,7 @@ impl CliBackend for FakeCliBackend {
             .map(|id| ProbeReply { id: *id, raw: st.probe_replies.get(id).cloned().unwrap_or_default() })
             .collect();
         // With no replies at all the monitor is gone, so it doesn't answer the model query either.
-        let model_index = (!st.probe_replies.is_empty()).then_some(110);
+        let model_index = (!st.probe_replies.is_empty()).then_some(st.probe_index);
         Ok(ProbeBatch { model_index, uart_version: Some(21), replies, elapsed: Duration::from_millis(10) })
     }
 }
@@ -391,6 +393,16 @@ fn probe_picks_only_an_msi_usb_id_by_itself() {
     set(Vec::new());
     assert_eq!(run(&backend, &["probe"]).code, 1);
     assert!(probed().is_empty());
+}
+
+#[test]
+fn probe_calls_a_model_supported_only_on_its_own_usb_id() {
+    let backend = unsupported_monitor();
+    backend.state.lock().unwrap().probe_index = 142;
+    let model = || parse_single_json(&run(&backend, &["probe", "--json"]))["model"].clone();
+    assert_eq!(model(), "mpg322ur_qd_oled_x24");
+    backend.state.lock().unwrap().candidates[0].product_id = 0x3FA3;
+    assert_eq!(model(), Value::Null, "Monitor::open refuses this pair");
 }
 
 #[test]
