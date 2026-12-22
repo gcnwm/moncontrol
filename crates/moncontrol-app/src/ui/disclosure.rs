@@ -13,10 +13,9 @@ use super::form::{divided, FormItem};
 use super::icon::{icon, IconName, IconSize};
 use super::motion::{self, BASE, INSTANT};
 use super::tokens::{self, H_SM, S1, S2, S3};
-use nsh_base::{collapsible, theme, CollapsibleElement};
+use nsh_base::{button, collapsible, theme, CollapsibleElement};
 use nsh_core::element::Spring;
 use nsh_core::prelude::*;
-use nsh_core::AccessibilityState;
 
 /// The reveal's spring: a `BASE` response, critically damped (a height must not overshoot).
 fn reveal() -> Spring {
@@ -61,15 +60,12 @@ pub fn disclosure(
     on_toggle: impl Fn(bool) + 'static,
     content: impl IntoElement,
 ) -> CollapsibleElement {
-    // A pressable view in the button role (not `nsh_base::button`, whose root owns its
-    // accessibility state): it says its expanded state, as `Collapsible` asks of its trigger.
     let title = std::rc::Rc::new(title);
     let name = title.clone();
-    let header = view()
-        .role(AccessibilityRole::Button)
-        .label(move || name())
-        .accessibility_state(move || AccessibilityState { expanded: Some(open()), ..AccessibilityState::default() })
-        .on_press(move || on_toggle(!open()))
+    let header = button()
+        .accessibility_label(Prop::bind(move || Some(name())))
+        .expanded(Prop::bind(move || Some(open())))
+        .on_press(move |_: &()| on_toggle(!untracked(open)))
         .flex_row()
         .items_center()
         .gap(px(S2))

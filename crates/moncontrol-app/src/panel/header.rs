@@ -21,7 +21,7 @@ pub fn header() -> impl IntoElement {
                 .gap(px(ui::tokens::S2))
                 .child(
                     text(move || SharedString::from(s.info().map_or_else(|| t(Key::NotConnected), |i| i.short_name)))
-                        .text_base()
+                        .text_size(ui::tokens::subtitle_size())
                         .font_weight(FontWeight::MEDIUM)
                         .number_of_lines(1)
                         .role(AccessibilityRole::Header),
@@ -156,7 +156,7 @@ fn since_clean() -> impl IntoElement {
             let l = label();
             untracked(|| {
                 let enter = motion().entering(ui::motion::rise_in(ui::motion::D1, ui::motion::BASE));
-                text(l).text_xs().tabular_nums().text_color(move || theme().muted_foreground).bind_motion(&enter).into_element()
+                text(l).text_size(ui::tokens::caption_size()).tabular_nums().text_color(move || theme().muted_foreground).bind_motion(&enter).into_element()
             })
         }))
 }

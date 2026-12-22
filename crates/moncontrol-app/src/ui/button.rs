@@ -99,7 +99,7 @@ pub fn btn_with(
     let el = button()
         .disabled(disabled.into())
         .on_press(move |_: &()| on_press())
-        .h(px(h))
+        .min_h(px(h))
         .px(px(px_))
         .flex_row()
         .items_center()

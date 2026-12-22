@@ -162,7 +162,7 @@ pub fn tab_strip<T: Copy + PartialEq + 'static>(
                         .items_center()
                         .justify_center()
                         .gap(px(S1))
-                        .h(px(H_SM))
+                        .min_h(px(H_SM))
                         .min_w(px(TAB_MIN_W))
                         .px(px(S3))
                         .rounded(tokens::radius_inset)

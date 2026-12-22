@@ -275,11 +275,11 @@ fn preview_row(
             .min_h(px(ui::tokens::ROW))
             .child(check)
             .child(view().flex_1())
-            .child(text(summary_text).text_xs().text_color(move || theme().muted_foreground)),
+            .child(text(summary_text).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)),
         RowStatus::Source(key) => preview_row_with_status(
             check,
             summary_text,
-            text(move || t(key)).text_xs().text_color(move || theme().muted_foreground).into_element(),
+            text(move || t(key)).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground).into_element(),
         ),
         RowStatus::Badge(key, variant) => preview_row_with_status(
             check,
@@ -296,7 +296,7 @@ fn preview_row_with_status(
     status_el: AnyElement,
 ) -> View {
     view()
-        .gap(px(2.0))
+        .gap(px(ui::tokens::S0))
         .py(px(ui::tokens::S1))
         .min_h(px(ui::tokens::ROW))
         .child(
@@ -310,8 +310,8 @@ fn preview_row_with_status(
         )
         .child(
             text(summary_text)
-                .pl(px(24.0))
-                .text_xs()
+                .pl(px(ui::tokens::S6))
+                .text_size(ui::tokens::caption_size())
                 .text_color(move || theme().muted_foreground),
         )
 }
