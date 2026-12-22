@@ -7,7 +7,7 @@
 
 pub mod codec;
 
-use crate::catalog::{Evidence, Risk, SettingInfo, SettingView};
+use crate::catalog::{Domain, Evidence, Risk, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
 use crate::models::mpg322ur_x24::plan::{read_setting, setting_available};
@@ -21,6 +21,11 @@ const NOT_ON_THIS_MODEL: &[&str] = &[
     "corner_uniformity",   // 193
 ];
 
+/// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
+const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
+    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")],
+};
+
 /// Shared domains and labels are for display only. No writes are evidenced for this model.
 static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
     mpg322ur_settings::SETTINGS
@@ -29,6 +34,7 @@ static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
         .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
         .map(|(s, &t)| {
             let info = SettingInfo {
+                domain: if s.id == "screen_size" { SCREEN_SIZE_DOMAIN } else { s.domain },
                 risk: Risk::Blocked,
                 evidence: Evidence::UiDomain,
                 notes: "",

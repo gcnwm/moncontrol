@@ -3,7 +3,7 @@
 //! Extra fields without evidenced domains are parsed into the profile only.
 pub mod codec;
 
-use crate::catalog::{Evidence, Risk, SettingInfo, SettingView};
+use crate::catalog::{Domain, Evidence, Risk, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
 use crate::models::mpg322ur_x24::plan::{read_setting, setting_available};
@@ -29,6 +29,11 @@ const NOT_ON_THIS_MODEL: &[&str] = &[
     "corner_uniformity",
 ];
 
+/// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
+const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
+    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (5, "16:10 (forced)"), (7, "24.5\""), (8, "27\"")],
+};
+
 /// The MPG 322UR QD-OLED X24 catalog restricted to fields this model reads, every entry `Blocked`:
 /// values are shown, never written. Domains and labels are the MPG 322UR QD-OLED X24's (same GI
 /// profile fields); they only shape how a value is displayed here, and widening any of them for
@@ -40,6 +45,7 @@ static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
         .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
         .map(|(s, &t)| {
             let info = SettingInfo {
+                domain: if s.id == "screen_size" { SCREEN_SIZE_DOMAIN } else { s.domain },
                 risk: Risk::Blocked,
                 evidence: Evidence::UiDomain,
                 notes: "",

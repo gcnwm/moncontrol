@@ -74,6 +74,11 @@ const NOT_ON_THIS_MODEL: &[&str] = &[
     "corner_uniformity",
 ];
 
+/// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
+const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
+    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (5, "16:10 (forced)"), (7, "24.5\""), (8, "27\"")],
+};
+
 static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
     settings::SETTINGS
         .iter()
@@ -81,10 +86,10 @@ static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
         .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
         .map(|(s, &t)| {
             let info = SettingInfo {
-                domain: if s.id == "mode" {
-                    MODE_DOMAIN
-                } else {
-                    s.domain
+                domain: match s.id {
+                    "mode" => MODE_DOMAIN,
+                    "screen_size" => SCREEN_SIZE_DOMAIN,
+                    _ => s.domain,
                 },
                 risk: Risk::Blocked,
                 evidence: Evidence::UiDomain,
