@@ -144,7 +144,7 @@ Packaging templates live in `packaging/`; offline tests in
 not built in CI and have no OTA; `package.sh` still packages them locally.
 
 - **stable**: a `vX.Y.Z` tag, which must equal `nsh.json`'s version, becomes a GitHub Release.
-- **dev**: a daily scheduled run (19:17 UTC) replaces the assets of the rolling `dev` prerelease,
+- **dev**: a daily scheduled run (05:30 UTC) replaces the assets of the rolling `dev` prerelease,
   but only when the published dev `latest.json` doesn't already offer this commit's version
   (uploaded last, so a failed publish is retried); otherwise only the `version` job runs. A
   manual run on `main` (`gh workflow run release.yml --ref main`) publishes at once. Merging a PR
