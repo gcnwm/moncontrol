@@ -1,0 +1,34 @@
+name: Monitor report / 型号报告
+description: Your MSI monitor isn't supported yet, or a reading is wrong. / 显示器尚未支持，或读数不对。
+title: "Monitor: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Monitor model / 显示器型号
+      description: The full name on the box or the back of the monitor. Leave out the serial number. / 包装或机身背面的完整型号，不要填写序列号。
+      placeholder: MSI MPG 322UR QD-OLED X24
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostic report / 诊断报告
+      description: In MonControl, open Preferences > Diagnostic report, then Copy. Or run `moncontrol probe`. Read it before you paste it. / 在 MonControl 的偏好设置中生成诊断报告并复制，或运行 `moncontrol probe`。粘贴前请先查看内容。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: osd
+    attributes:
+      label: What the monitor's own menu shows / 显示器菜单中的实际值
+      description: Settings that MonControl shows wrong or doesn't show, with their values in the monitor's menu. Photos help. / MonControl 显示错误或缺少的设置，以及它们在显示器菜单中的值。可附照片。
+  - type: dropdown
+    id: gi
+    attributes:
+      label: Does MSI Gaming Intelligence work with this monitor? / MSI Gaming Intelligence 能控制这台显示器吗？
+      options:
+        - "Yes / 能"
+        - "No / 不能"
+        - "I haven't tried / 没试过"

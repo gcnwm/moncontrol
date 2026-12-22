@@ -94,6 +94,7 @@ pub fn form_dialog(
                 view()
                     .w(tokens::with_text(width))
                     .max_w(relative(1.0))
+                    .max_h(relative(1.0))
                     .p(px(S6))
                     .gap(px(S4))
                     .rounded(tokens::radius_lg)

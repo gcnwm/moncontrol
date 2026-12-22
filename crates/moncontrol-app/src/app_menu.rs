@@ -15,7 +15,7 @@ use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
 const WEBSITE: &str = "https://github.com/gcnwm/moncontrol";
-const NEW_ISSUE: &str = "https://github.com/gcnwm/moncontrol/issues/new";
+pub const NEW_ISSUE: &str = "https://github.com/gcnwm/moncontrol/issues/new/choose";
 
 /// Shows the menu and keeps it current: its language, the page shown (checked in Go) and whether
 /// there are profiles to back up.

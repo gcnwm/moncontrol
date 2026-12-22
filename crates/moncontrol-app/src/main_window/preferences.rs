@@ -1,6 +1,6 @@
 //! Preferences: language, whether the app keeps running after its window closes and opens at
 //! login, updates (macOS and Windows), confirmations, what the tray panel shows (and how it is
-//! laid out), and the optional command-line tool.
+//! laid out), the optional command-line tool, and the diagnostic report.
 
 use crate::cli_install::{self, CliInstallStatus};
 use crate::i18n::{self, setting_label, t, tf, Key};
@@ -507,5 +507,6 @@ pub fn page() -> impl IntoElement {
         ).into_element(),
         quick_controls_section().into_element(),
         cli_tool_card().into_element(),
+        super::diagnostics::section().into_element(),
     ])
 }

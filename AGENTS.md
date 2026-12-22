@@ -44,6 +44,7 @@ crates/
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
   moncontrol-cli/               `moncontrol` binary. Routes via App IPC when running; dry-run unless --apply.
   moncontrol-app/               NSH tray + main window app hosting `moncontrol-daemon`.
+    src/diagnostics.rs          The diagnostic report: user-made, redacted, never sent by the app.
 skills/                         Shipped MonControl agent skill.
 research/                       (gitignored, NAS-synced) RE artefacts, golden vectors, captures, vendor refs.
 ```

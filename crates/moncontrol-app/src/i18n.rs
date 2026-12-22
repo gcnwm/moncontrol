@@ -298,6 +298,22 @@ keys! {
     ChannelStable => "稳定版", "Stable";
     ChannelDev => "开发版", "Development";
     ChannelHint => "开发版每天发布。切回稳定版不会降级，将在下一个稳定版发布时更新。", "Development builds are published daily. Switching back to Stable doesn't downgrade: you get the next stable release.";
+    // Preferences: the diagnostic report (#120).
+    Diagnostics => "诊断", "Diagnostics";
+    DiagnosticReport => "诊断报告", "Diagnostic report";
+    DiagnosticReportHint => "汇总版本、显示器读数和日志，供提交 GitHub issue 时使用。", "Gathers versions, monitor readings and the log for a GitHub issue.";
+    DiagnosticCreate => "生成…", "Create…";
+    DiagnosticPrivacy => "报告不会自动发送，已去除序列号、用户名和个人文件夹路径。分享前请先查看内容。", "Nothing is sent. Serial numbers, your user name and your home folder are left out. Read it before you share it.";
+    DiagnosticReading => "正在读取显示器：{done}/{total}", "Reading the monitor: {done} of {total}";
+    DiagnosticPreparing => "正在生成报告", "Preparing the report";
+    DiagnosticOpenIssue => "打开 GitHub issue", "Open GitHub issue";
+    DiagnosticSave => "保存…", "Save…";
+    DiagnosticCopy => "复制", "Copy";
+    DiagnosticCopied => "已复制", "Copied";
+    DiagnosticCopyFailed => "无法复制。请选中文本后手动复制。", "Couldn't copy. Select the text and copy it yourself.";
+    DiagnosticSaved => "已保存", "Saved";
+    DiagnosticSaveFailed => "无法保存：{error}", "Couldn't save: {error}";
+    DiagnosticOpenFailed => "无法打开浏览器。请访问 {url}", "Couldn't open the browser. Go to {url}";
     // Modes: saved-copy sync status (`store::ModeSync`, #12).
     ModeSynced => "已同步", "Synced";
     ModeSaved => "已保存", "Saved";

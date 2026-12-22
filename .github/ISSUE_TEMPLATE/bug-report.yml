@@ -1,0 +1,23 @@
+name: Bug report / 故障报告
+description: Something in MonControl doesn't work. / MonControl 出现问题。
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 发生了什么
+      description: What you did, what you expected, and what happened instead. / 做了什么、预期结果和实际结果。
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostic report / 诊断报告
+      description: In MonControl, open Preferences > Diagnostic report, then Copy. Make it soon after the problem, before you quit the app. Read it before you paste it. / 在 MonControl 的偏好设置中生成诊断报告并复制。请在出现问题后、退出应用前生成，粘贴前请先查看内容。
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version and system / 版本和系统
+      description: Only if you can't attach a report. / 仅在无法附上报告时填写。
+      placeholder: MonControl 0.1.0, macOS 27

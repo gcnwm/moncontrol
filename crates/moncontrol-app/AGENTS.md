@@ -123,6 +123,13 @@ for prerequisites and signing hooks.
 - **Development runs:** bare `cargo run` and `nsh run` have no packaged updater config, so the
   check finds nothing.
 
+## Diagnostic report (`src/diagnostics.rs`)
+
+Made only when the user asks (Preferences) and never sent by the app; "Open GitHub issue" opens the forms in
+`.github/ISSUE_TEMPLATE/` with nothing in the URL. It reads the monitor through `DeviceBackend::probe` only. Anything
+free-form added to it (log lines, error messages) must go through `Redactor`. `diagnostics::noted` wraps every setting
+write and mode switch the store sends, and `noted_command` Panel Protect and reminder replies; a new write path needs one too.
+
 ## Layout (main window)
 
 - The sidebar mirrors the monitor's OSD: Overview (usage, Panel Protect, all OLED Care settings),

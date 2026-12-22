@@ -3,6 +3,7 @@
 //! commands at its end, and the current page in a scroll.
 
 mod category;
+mod diagnostics;
 #[cfg(debug_assertions)]
 mod gallery;
 mod modes;

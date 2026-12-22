@@ -7,6 +7,7 @@
 //! a mode switch (one at a time) waits for it instead and then goes first (`end_busy`).
 
 use crate::device::{backend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome};
+use crate::diagnostics::{noted, noted_command};
 use crate::i18n::{self, setting_label, t, tf, Key, Lang};
 use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
@@ -1264,7 +1265,12 @@ impl Store {
                 let model = still_pending.model;
                 let event = still_pending.event;
                 let res =
-                    blocking(move || backend().reply_reminder(id, &path, event, reply)).await;
+                    blocking(move || {
+                        noted_command(format!("answer the Panel Protect reminder: {reply:?}"), backend().reply_reminder(id, &path, event, reply), |accepted| {
+                            if *accepted { "sent, accepted" } else { "sent, not acknowledged" }
+                        })
+                    })
+                    .await;
                 this.reminder_reply_in_flight.with(|set| {
                     set.remove(&id);
                 });
@@ -1604,7 +1610,7 @@ impl Store {
     }
 
     /// The connected model and the recognized mode on screen, while established.
-    fn current_key(&self) -> Option<(ModelId, &'static str)> {
+    pub fn current_key(&self) -> Option<(ModelId, &'static str)> {
         if !self.established.with(|e| *e) {
             return None;
         }
@@ -2087,7 +2093,7 @@ impl Store {
         let this = self;
         let t1 = target.clone();
         let row = Some((id, ticket));
-        let first = blocking(move || backend().set(t1.as_ref(), id, value, None)).await.map_err(|e| e.to_string());
+        let first = blocking(move || noted(format!("set {id} = {value}"), backend().set(t1.as_ref(), id, value, None))).await.map_err(|e| e.to_string());
         let ok = matches!(first, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
         let Some(mut review) = this.finish_write(first, row, aim.pinned) else {
             return WriteEnd::Done(ok);
@@ -2118,7 +2124,7 @@ impl Store {
             // nothing and returns the new plan, which is asked again.
             let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(review.from_mode) };
             let t2 = target.clone();
-            let second = blocking(move || backend().set(t2.as_ref(), id, value, Some(&reviewed))).await.map_err(|e| e.to_string());
+            let second = blocking(move || noted(format!("set {id} = {value}"), backend().set(t2.as_ref(), id, value, Some(&reviewed)))).await.map_err(|e| e.to_string());
             let ok = matches!(second, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
             match this.finish_write(second, row, aim.pinned) {
                 Some(new_review) => review = new_review,
@@ -2214,7 +2220,7 @@ impl Store {
         let from_mode = self.starting_mode(&req);
         self.writing.set(Some("mode"));
         let (p1, t1) = (profile.clone(), target.clone());
-        let first = blocking(move || backend().switch_mode(t1.as_ref(), &p1, None)).await.map_err(|e| e.to_string());
+        let first = blocking(move || noted(format!("switch to mode {mode}"), backend().switch_mode(t1.as_ref(), &p1, None))).await.map_err(|e| e.to_string());
         let reviewed = self.settle(first, None, Some(from_mode), Some(&profile));
         self.end_busy();
         let Some(mut review) = reviewed else { return };
@@ -2271,7 +2277,7 @@ impl Store {
             // monitor or the copy changed meanwhile it sends nothing and the new plan is asked.
             let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(from_mode) };
             let (p2, t2) = (profile.clone(), target.clone());
-            let second = blocking(move || backend().switch_mode(t2.as_ref(), &p2, Some(&reviewed))).await.map_err(|e| e.to_string());
+            let second = blocking(move || noted(format!("switch to mode {mode}"), backend().switch_mode(t2.as_ref(), &p2, Some(&reviewed)))).await.map_err(|e| e.to_string());
             let again = self.settle(second, None, Some(from_mode), Some(&profile));
             self.end_busy();
             match again {
@@ -2339,7 +2345,7 @@ impl Store {
         if !self.try_begin_write() {
             return;
         }
-        let result = blocking(move || backend().panel_protect(target.as_ref())).await;
+        let result = blocking(move || noted_command("start Panel Protect".into(), backend().panel_protect(target.as_ref()), |()| "sent")).await;
         match result {
             Ok(Ok(())) => {
                 let now = unix_ms() as u64;

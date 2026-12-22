@@ -1006,6 +1006,10 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
             other => panic!("{ids:?}: {other:?}"),
         }
     }
+    // The app asks in-process, under the same rule.
+    assert!(matches!(host.handle().probe_candidates(), Err(DaemonError::Unsupported { .. })));
+    assert!(matches!(host.handle().probe("/fake/x24-0", &[16], true), Err(DaemonError::Unsupported { .. })));
+    assert!(matches!(host.handle().probe("/fake/x24-0", &[28], true), Err(DaemonError::InvalidRequest { .. })));
 
     host.shutdown();
 }

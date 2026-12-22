@@ -4,6 +4,7 @@ mod app_menu;
 pub mod cli_install;
 pub mod controls;
 pub mod device;
+pub mod diagnostics;
 #[cfg(any(target_os = "macos", test))]
 mod dock;
 pub mod i18n;

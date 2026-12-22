@@ -270,3 +270,30 @@ for (const scheme of ["light", "dark"] as const) {
 }
 
 // Windows' Mica, Acrylic and caption buttons need a Windows host: this file only runs them there.
+
+// Preferences' diagnostic report over the page: its text once the demo monitor was read, then the
+// note after a copy. The demo monitor answers the probe at once.
+for (const shot of matrix.filter((s) => s.width !== 1440)) {
+  const name = `${shot.platform}-${shot.locale}-${shot.scheme}-${shot.width}`;
+  const run = hostPlatform() === shot.platform ? test : test.skip;
+  run(`diagnostic report ${name}`, async () => {
+    const app = await open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height, storage: { __moncontrol_ephemeral_profiles: "1" } });
+    await app.setViewport(shot.width, shot.height);
+    await app.waitFor("id:nav-preferences");
+    await app.press("id:nav-preferences");
+    await app.waitFor("id:diagnostic-report");
+    await app.press("id:diagnostic-report");
+    await app.waitFor("id:diagnostic-text");
+    await app.wait(800);
+    await capture(app, `.nsh/out/${name}/diagnostic-report.png`);
+    await app.press(shot.locale === "zh-CN" ? "role:button[复制]" : "role:button[Copy]");
+    await app.waitFor(shot.locale === "zh-CN" ? "text:已复制" : "text:Copied");
+    await app.wait(400);
+    await capture(app, `.nsh/out/${name}/diagnostic-report-copied.png`);
+    await app.keyboard.press("escape");
+    await app.waitFor("id:diagnostic-text", { state: "gone" });
+    await app.scroll("id:page-scroll", 4000);
+    await app.wait(400);
+    await capture(app, `.nsh/out/${name}/preferences-diagnostics.png`);
+  }, 60000);
+}
