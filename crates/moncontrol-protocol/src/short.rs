@@ -1,8 +1,9 @@
 //! GI's short read commands: one setting per 64-byte report.
 //!
 //! Monitors without the combined report answer only these. Each query is `58` + a 5-byte command
-//! code + CR; the answer is `5b` + the same code + three value bytes + CR, or `6b00;3…` when the
-//! monitor has no such setting. Evidence: GI 0.1.4.11 (`Nuvoton.GetReturnValue`,
+//! code + CR; the answer is `5b` + the same code + three value bytes + CR. The MPG 322UR QD-OLED X24
+//! stays silent about a setting it doesn't have. `6b00;3…` isn't a refusal: it answers the Panel
+//! Protect poll (`6800;30`), which another program may have sent. Evidence: GI 0.1.4.11 (`Nuvoton.GetReturnValue`,
 //! `ProfileInfo.BuildGetCommand`, `GlobalSetting.GetCmds`), checked against the
 //! MPG 322UR QD-OLED X24's replies (`tests/short.rs`).
 //!
@@ -38,14 +39,10 @@ pub enum ShortValue {
     Number(i32),
     Bytes([u8; 3]),
     Mode([u8; 2]),
-    /// `6b00;3…`: the monitor has no value for this command.
-    Refused,
 }
 
 /// UART version read, CommandType 62: `5b00150V20` is version 20.
 pub const UART_VERSION_QUERY: &[u8; 8] = b"5800150\r";
-
-const REFUSED_PREFIX: &[u8] = b"6b00;3";
 
 const fn c(id: u16, name: &'static str, query: &'static [u8; 8], kind: ValueKind) -> ShortRead {
     ShortRead { id, name, query, kind }
@@ -170,11 +167,6 @@ fn value_bytes(query: &[u8; 8], raw: &[u8]) -> Option<[u8; 3]> {
     }
 }
 
-/// Whether `raw` is the monitor's refusal. It doesn't say which command it answers.
-pub fn is_refusal(raw: &[u8]) -> bool {
-    raw.strip_prefix(&[0x01]).unwrap_or(raw).starts_with(REFUSED_PREFIX)
-}
-
 /// The UART version in an answer to [`UART_VERSION_QUERY`].
 pub fn decode_uart_version(raw: &[u8]) -> Option<u8> {
     match value_bytes(UART_VERSION_QUERY, raw)? {
@@ -192,9 +184,6 @@ impl ShortRead {
 
     /// Decode an answer. `None` when it is malformed or answers another command.
     pub fn decode(&self, raw: &[u8]) -> Option<ShortValue> {
-        if is_refusal(raw) {
-            return Some(ShortValue::Refused);
-        }
         let v = value_bytes(self.query, raw)?;
         if self.kind == Mode {
             return Some(ShortValue::Mode([v[1], v[2]]));

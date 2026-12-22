@@ -8,6 +8,7 @@ use moncontrol_protocol::model::{by_gi_index, by_usb};
 use moncontrol_protocol::short::{by_id, ShortValue, READS};
 use serde_json::{json, Value};
 use std::fmt::Write as _;
+use std::io::IsTerminal as _;
 use std::time::Duration;
 
 /// The monitor to probe: the one named, or the only one with an MSI USB ID.
@@ -59,8 +60,10 @@ pub fn run_probe(
 ) -> Result<CommandOutcome, CliError> {
     let mut all = ProbeBatch { model_index: None, uart_version: None, replies: Vec::new(), elapsed: Duration::ZERO };
     let mut stopped = false;
+    let progress = Progress::start();
     for reads in READS.chunks(PROBE_BATCH) {
         let ids: Vec<u16> = reads.iter().map(|r| r.id).collect();
+        progress.show(all.replies.len());
         let batch = read(&ids)?;
         stopped = batch.model_index.is_none() && batch.replies.iter().all(|r| r.raw.is_empty());
         all.model_index = all.model_index.or(batch.model_index);
@@ -71,7 +74,32 @@ pub fn run_probe(
             break;
         }
     }
+    drop(progress);
     Ok(render(chosen, &all, pause, stopped, json_mode))
+}
+
+/// A line on an interactive stderr, since a probe takes long enough to look stuck. It is erased
+/// when dropped, so neither a report nor an error is printed after it.
+struct Progress(bool);
+
+impl Progress {
+    fn start() -> Self {
+        Self(std::io::stderr().is_terminal())
+    }
+
+    fn show(&self, done: usize) {
+        if self.0 {
+            eprint!("\rReading {done}/{} settings...", READS.len());
+        }
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        if self.0 {
+            eprint!("\r\x1b[K");
+        }
+    }
 }
 
 fn render(c: &ProbeCandidate, all: &ProbeBatch, pause: bool, stopped: bool, json_mode: bool) -> CommandOutcome {
@@ -88,7 +116,6 @@ fn render(c: &ProbeCandidate, all: &ProbeBatch, pause: bool, stopped: bool, json
             let (status, value) = match read.decode(&reply.raw) {
                 _ if reply.raw.is_empty() => ("no_reply", Value::Null),
                 None => ("malformed", Value::Null),
-                Some(ShortValue::Refused) => ("refused", Value::Null),
                 Some(ShortValue::Number(n)) => ("value", json!(n)),
                 Some(ShortValue::Bytes(b)) => ("value", json!(b)),
                 Some(ShortValue::Mode(m)) => ("value", json!(m.escape_ascii().to_string())),

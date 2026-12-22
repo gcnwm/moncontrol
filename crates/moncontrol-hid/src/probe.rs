@@ -13,15 +13,14 @@ use moncontrol_protocol::short::{self, ShortRead, UART_VERSION_QUERY};
 use std::time::{Duration, Instant};
 
 /// Most commands in one batch. With a full wait for the lock (3 s) and no answer to anything,
-/// not even the model and UART version, a batch takes about 11 s; the daemon allows 12 s.
+/// not even the model and UART version, a batch takes about 6 s; the daemon allows 12 s.
 pub const PROBE_BATCH: usize = 3;
 
 /// GI waits this long before each read (`CMDExecutor.Run`). Whether monitors need it is unknown.
 const PAUSE: Duration = Duration::from_millis(100);
-/// GI's timeout for one short exchange (`MSILedDll`).
-const ANSWER_TIMEOUT: Duration = Duration::from_millis(1500);
-/// GI asks up to three times before it takes a refusal as the answer.
-const ATTEMPTS: usize = 3;
+/// A monitor is silent about settings it doesn't have, so every one of them costs this long. The
+/// MPG 322UR QD-OLED X24 answers within 15 ms (2026-12-22); GI waits 1500 ms.
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The other USB IDs GI accepts (`MonitorHelper.supportDevList`). They aren't MSI's own, so a
 /// device with one is probed only when the user names it.
@@ -142,7 +141,7 @@ fn ask(
     timeout: Duration,
     accept: impl Fn(&[u8]) -> bool,
 ) -> Result<Option<Vec<u8>>, HidError> {
-    // A refusal doesn't name its command, so a late one must not be taken for this answer.
+    // Replies left over from an earlier command, or from another program's.
     for _ in 0..16 {
         if io.receive(Duration::ZERO)?.is_empty() {
             break;
@@ -174,23 +173,15 @@ fn probe_with(
     })?
     .and_then(|raw| parse_model_response(&raw).ok());
     let uart_version = ask(io, UART_VERSION_QUERY, timeout, |raw| {
-        short::is_refusal(raw) || short::decode_uart_version(raw).is_some()
+        short::decode_uart_version(raw).is_some()
     })?
     .and_then(|raw| short::decode_uart_version(&raw));
 
     let start = Instant::now();
     let mut replies = Vec::with_capacity(reads.len());
     for read in reads {
-        let mut raw = Vec::new();
-        for _ in 0..ATTEMPTS {
-            std::thread::sleep(pause);
-            raw = ask(io, read.query, timeout, |raw| read.is_answer(raw) || short::is_refusal(raw))?
-                .unwrap_or_default();
-            // No answer already took the whole timeout; only a refusal is asked again.
-            if !short::is_refusal(&raw) {
-                break;
-            }
-        }
+        std::thread::sleep(pause);
+        let raw = ask(io, read.query, timeout, |raw| read.is_answer(raw))?.unwrap_or_default();
         let body = raw.strip_prefix(&[0x01]).unwrap_or(&raw);
         let len = body.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
         replies.push(ProbeReply { id: read.id, raw: body[..len].to_vec() });
@@ -205,7 +196,8 @@ mod tests {
     use std::collections::VecDeque;
 
     const BRIGHTNESS: &[u8] = b"5b00400100\r";
-    const REFUSED: &[u8] = b"6b00;30000\r";
+    /// Answers the Panel Protect poll, which Gaming Intelligence may be sending.
+    const REMINDER: &[u8] = b"6b00;30000\r";
 
     /// A query and its answers, in order.
     type Script = (&'static [u8], VecDeque<&'static [u8]>);
@@ -282,13 +274,11 @@ mod tests {
     }
 
     #[test]
-    fn a_late_refusal_is_not_taken_for_the_next_answer() {
-        let io = FakeMonitor::default().on(b"5800400\r", &[BRIGHTNESS]);
-        io.queue.borrow_mut().push_back(report(REFUSED));
+    fn a_stale_reply_is_not_taken_for_a_fresh_answer() {
+        let io = FakeMonitor::supported().on(b"5800400\r", &[BRIGHTNESS]);
         let read = short::by_id(16).unwrap();
-        let answer = ask(&io, read.query, Duration::from_millis(15), |raw| {
-            read.is_answer(raw) || short::is_refusal(raw)
-        });
+        io.queue.borrow_mut().push_back(report(b"5b00400070\r"));
+        let answer = ask(&io, read.query, Duration::from_millis(15), |raw| read.is_answer(raw));
         assert_eq!(answer.unwrap(), Some(report(BRIGHTNESS)));
     }
 
@@ -299,15 +289,12 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_is_asked_again_and_silence_is_not() {
-        let io = FakeMonitor::supported()
-            .on(b"5800400\r", &[REFUSED, BRIGHTNESS])
-            .on(b"5800220\r", &[REFUSED, REFUSED, REFUSED, REFUSED]);
-        let batch = run(&io, &[16, 3, 17]);
-        assert_eq!(batch.replies[0].raw, BRIGHTNESS);
-        assert_eq!(batch.replies[1].raw, REFUSED);
-        assert_eq!(batch.replies[2].raw, b"");
-        assert_eq!((io.sends_of(b"5800400\r"), io.sends_of(b"5800220\r"), io.sends_of(b"5800410\r")), (2, 3, 1));
+    fn a_reminder_reply_is_not_an_answer() {
+        let io = FakeMonitor::supported().on(b"5800400\r", &[REMINDER]).on(b"5800410\r", &[b"5b00410070\r"]);
+        let batch = run(&io, &[16, 17]);
+        assert_eq!(batch.replies[0].raw, b"");
+        assert_eq!(batch.replies[1].raw, b"5b00410070\r");
+        assert_eq!(io.sends_of(b"5800400\r"), 1, "a silent command isn't asked again");
     }
 
     #[test]

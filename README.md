@@ -45,7 +45,7 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 
 Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.
 
-**Is your MSI monitor missing?** Run `moncontrol probe` and paste its output into a [GitHub issue](https://github.com/gcnwm/moncontrol/issues). It only reads settings, takes about 20 seconds, and leaves out serial numbers.
+**Is your MSI monitor missing?** Run `moncontrol probe` and paste its output into a [GitHub issue](https://github.com/gcnwm/moncontrol/issues). It only reads settings, takes up to a minute, and leaves out serial numbers.
 
 **Other MSI Gaming Intelligence monitors:** USB HID captures indicate that other MSI monitors supported by Gaming Intelligence use the same HID feature-report transport architecture. MonControl isolates all model-specific byte layouts, value domains, and interlock rules behind `moncontrol-protocol`'s model registry (`ModelId`, `ModelInfo`, `MODELS`), so the daemon, CLI, and desktop app do not need model-specific code. Additional models are only enabled once their report offsets, legal value domains, and interlocks are verified from captures and live read-back.
 

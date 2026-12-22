@@ -316,12 +316,12 @@ fn candidate(path: &str, vendor_id: u16, product_id: u16, msi: bool) -> ProbeCan
     ProbeCandidate { path: path.to_owned(), product: Some("MSI Monitor".to_owned()), vendor_id, product_id, interface: 0, msi }
 }
 
-/// An MPG 271QRX QD-OLED (index 110), which has no `ModelId`. It refuses what it has no value for.
+/// An MPG 271QRX QD-OLED (index 110), which has no `ModelId`. It sends malformed replies unless told otherwise.
 fn unsupported_monitor() -> FakeCliBackend {
     let backend = FakeCliBackend::empty();
     let mut st = backend.state.lock().unwrap();
     st.candidates = vec![candidate("/fake/secret-path", 0x1462, 0x3FA4, true)];
-    st.probe_replies = READS.iter().map(|r| (r.id, b"6b00;30000\r".to_vec())).collect();
+    st.probe_replies = READS.iter().map(|r| (r.id, b"malformed".to_vec())).collect();
     st.probe_replies.insert(16, b"5b00400070\r".to_vec());
     st.probe_replies.insert(17, b"garbage".to_vec());
     st.probe_replies.insert(18, Vec::new());
@@ -348,7 +348,6 @@ fn probe_reports_an_unsupported_monitor_without_identifying_it() {
     }));
     assert_eq!(reply(40)["value"], serde_json::json!([96, 97, 100]));
     assert_eq!(reply(50)["value"], "11");
-    assert_eq!(reply(1)["status"], "refused");
     assert_eq!(reply(17)["status"], "malformed");
     assert_eq!(reply(18)["status"], "no_reply");
 
@@ -413,7 +412,7 @@ fn probe_reads_on_past_silent_commands() {
     assert_eq!(v["stopped_early"], false);
     let replies = v["replies"].as_array().unwrap();
     assert_eq!(replies.len(), READS.len());
-    assert_eq!((&replies[0]["status"], &replies[97]["status"]), (&"no_reply".into(), &"refused".into()));
+    assert_eq!((&replies[0]["status"], &replies[97]["status"]), (&"no_reply".into(), &"malformed".into()));
 }
 
 #[test]
