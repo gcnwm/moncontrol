@@ -19,7 +19,7 @@ pub use ipc::{
     default_endpoint, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
     ENV_IPC_ENDPOINT,
 };
-pub use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport, ReminderReplyOutcome};
+pub use moncontrol_hid::{DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport, ReminderReplyOutcome};
 pub use service::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 pub use transport::{
     AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError,
@@ -86,6 +86,21 @@ impl Default for DaemonConfig {
             hotplug_max_interval: DEFAULT_HOTPLUG_MAX_INTERVAL,
         }
     }
+}
+
+/// An experimental write that was read back ([`DaemonHandle::experimental_write`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExperimentalOutcome {
+    pub write: ExperimentalWrite,
+    /// The whole state afterwards; `None` when only this last read failed.
+    pub read: Option<DaemonDeviceRead>,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExperimentalFailure {
+    NotSent(DaemonError),
+    /// Sent, or possibly sent, and not read back.
+    Unverified(String),
 }
 
 struct SharedRuntime {
@@ -332,6 +347,28 @@ impl DaemonHandle {
         self.sender.panel_protect_manual(
             path.map(str::to_owned),
             expected_serial.map(str::to_owned),
+        )
+    }
+
+    /// Try one setting on a read-only short-command model, in development builds only
+    /// (in-process only; not exposed over IPC). `model` is the one the owner turned this on for, and
+    /// `from_mode` the picture mode they saw; another monitor or mode is refused.
+    pub fn experimental_write(
+        &self,
+        path: &str,
+        expected_serial: Option<&str>,
+        model: ModelId,
+        id: &str,
+        value: i32,
+        from_mode: &str,
+    ) -> Result<ExperimentalOutcome, ExperimentalFailure> {
+        self.sender.experimental_write(
+            path.to_owned(),
+            expected_serial.map(str::to_owned),
+            model,
+            id.to_owned(),
+            value,
+            from_mode.to_owned(),
         )
     }
 

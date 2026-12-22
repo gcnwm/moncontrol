@@ -442,6 +442,48 @@ fn cli_tool_card() -> impl IntoElement {
     .test_id("cli-tool-card")
 }
 
+/// Development builds, with a read-only short-command model connected: the switch that lets its
+/// owner try the first writes. Turning it on is confirmed; it stays off until then.
+fn experimental_section() -> impl IntoElement {
+    let s = store();
+    let model = move || s.info().map_or("", |i| i.name);
+    let change = move |on: bool| {
+        if !on {
+            s.set_experimental(false);
+            return;
+        }
+        let Some(asked) = untracked(|| s.model()) else { return };
+        let body = tf(Key::ExperimentalConfirmBody, &[("model", untracked(model))]);
+        spawn(async move {
+            let answer = ui::ask(ui::Confirm {
+                title: t(Key::ExperimentalConfirmTitle).into(),
+                body,
+                confirm: ("on", t(Key::ExperimentalConfirm).into()),
+                destructive: false,
+                cancel: ("cancel", t(Key::Cancel).into()),
+            })
+            .await;
+            // The warning was about the model it named.
+            if answer.as_deref() == Some("on") && untracked(|| s.model()) == Some(asked) {
+                s.set_experimental(true);
+            }
+        });
+    };
+    ui::form_group(
+        Some(ui::txt(|| t(Key::Experimental).into())),
+        [ui::row(
+            0,
+            None,
+            || t(Key::ExperimentalWrites).into(),
+            Some(Box::new(move || tf(Key::ExperimentalWritesHint, &[("model", model())]).into())),
+            ui::toggle_switch(Prop::bind(move || s.experimental_on()), || t(Key::ExperimentalWrites).into(), false, change),
+        )
+        .test_id("experimental-writes")
+        .into_element()],
+        None,
+    )
+}
+
 pub fn page() -> impl IntoElement {
     let s = store();
     let lang_value = move || match s.prefs().language.as_str() {
@@ -507,6 +549,7 @@ pub fn page() -> impl IntoElement {
         ).into_element(),
         quick_controls_section().into_element(),
         cli_tool_card().into_element(),
+        when(move || s.experimental_offered(), experimental_section).into_element(),
         super::diagnostics::section().into_element(),
     ])
 }
