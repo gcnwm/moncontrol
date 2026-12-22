@@ -317,6 +317,7 @@ impl ServiceWorker {
                     probe_schedule: VecDeque::new(),
                     known_devices: None,
                     last_observed: HashMap::new(),
+                    short_sync_after: None,
                     poll_active: worker_poll_active,
                     reminder_enabled: false,
                     next_poll: Instant::now(),
@@ -376,6 +377,7 @@ struct WorkerState<T: HardwareTransport> {
     probe_schedule: VecDeque<Instant>,
     known_devices: Option<Vec<DaemonDeviceInfo>>,
     last_observed: HashMap<String, ObservedDevice>,
+    short_sync_after: Option<Instant>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -384,7 +386,7 @@ struct ObservedDevice {
     model: ModelId,
     values: Vec<u8>,
     status: Vec<u8>,
-    hdr: bool,
+    hdr: Option<bool>,
 }
 
 impl From<&DaemonDeviceRead> for ObservedDevice {
@@ -910,6 +912,9 @@ impl<T: HardwareTransport> WorkerState<T> {
     }
 
     fn observe(&mut self, read: &DaemonDeviceRead, emit_changes: bool) {
+        if matches!(read.model, ModelId::Short(_)) {
+            self.short_sync_after = Some(Instant::now() + Duration::from_secs(30));
+        }
         let observed = ObservedDevice::from(read);
         if self.last_observed.get(&read.path) != Some(&observed) {
             self.last_observed.insert(read.path.clone(), observed);
@@ -960,6 +965,9 @@ impl<T: HardwareTransport> WorkerState<T> {
         let changed = self.known_devices.as_ref() != Some(&canonical);
         if changed {
             self.last_observed.retain(|path, old| devices.iter().any(|d| d.path == *path && d.serial == old.serial && d.model == old.model));
+            if self.last_observed.is_empty() {
+                self.short_sync_after = None;
+            }
             self.known_devices = Some(canonical.clone());
             self.reset_backoffs();
             if had_baseline && emit_changes {
@@ -983,6 +991,12 @@ impl<T: HardwareTransport> WorkerState<T> {
     }
 
     fn sync_device_state(&mut self, dev: &DeviceInfo) {
+        // Keep enumerating for hotplug at the usual cadence. Only throttle the costly sweep.
+        if matches!(dev.model, ModelId::Short(_))
+            && self.short_sync_after.is_some_and(|t| Instant::now() < t)
+        {
+            return;
+        }
         match self.transport.read_device(&dev.path) {
             Ok(raw) => {
                 self.read_error_backoff = None;
@@ -1295,7 +1309,7 @@ fn device_read_from_applied(applied: AppliedDeviceRead) -> DaemonDeviceRead {
         model: applied.info.model,
         values: applied.values,
         status: applied.status,
-        hdr: applied.hdr,
+        hdr: Some(applied.hdr),
     }
 }
 

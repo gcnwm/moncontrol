@@ -145,6 +145,10 @@ fn adaptive_sync_on_from_27_resets_screen_size() {
 fn every_model_lists_its_own_screen_sizes() {
     for m in MODELS {
         let expected: &[i32] = match m.gi_model_index {
+            110 | 127 => &[0, 1, 2, 3, 5, 7],
+            111 | 125 | 126 | 128 => &[0, 1, 2, 3, 5, 7, 8],
+            117 => &[0, 1, 2, 3, 4, 7, 8],
+            124 => &[0, 1, 2, 3, 6, 7, 8],
             135 | 144 => &[0, 1, 2, 3, 7],
             137 | 145 | 153 => &[0, 1, 2, 3, 4],
             147 | 149 => &[0, 1, 2, 3, 5, 7, 8],
@@ -156,6 +160,11 @@ fn every_model_lists_its_own_screen_sizes() {
         assert_eq!(options.iter().map(|&(v, _)| v).collect::<Vec<_>>(), expected, "{}", m.key);
         for &(v, label) in options {
             let name = ["Auto", "4:3", "16:9", "1:1", "21:9", "16:10 (forced)", "", "24.5\"", "27\""][v as usize];
+            let name = match (m.id, v) {
+                (ModelId::Short(_), 5) => "16:10",
+                (ModelId::Short(_), 6) => "32:9",
+                _ => name,
+            };
             assert_eq!(label, name, "{}", m.key);
         }
     }

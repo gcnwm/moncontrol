@@ -326,6 +326,7 @@ where
     R: FnMut() -> Result<(Report, Report), HidError>,
     S: FnMut(Duration),
 {
+    if matches!(model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
     if plan.model != model {
         return Err(HidError::ModelMismatch);
     }
@@ -527,6 +528,7 @@ impl Monitor {
         deadline: Duration,
         what: &'static str,
     ) -> Result<Report, HidError> {
+        if matches!(self.model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
         let mut tx = [0u8; FEATURE_LEN];
         tx[0] = REPORT_ID;
         tx[1..].copy_from_slice(request);
@@ -643,6 +645,7 @@ impl Monitor {
     }
 
     fn read_hdr_locked(&self) -> Result<bool, HidError> {
+        if matches!(self.model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
         self.send_short(HDR_QUERY)?;
         let start = Instant::now();
         let deadline = Duration::from_millis(1500);
@@ -670,6 +673,7 @@ impl Monitor {
                 raw: payload.to_vec(),
             });
         }
+        if matches!(self.model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
         let mut tx = [0u8; FEATURE_LEN];
         tx[0] = REPORT_ID;
         tx[1..].copy_from_slice(payload);
@@ -1459,6 +1463,19 @@ mod tests {
         r[72] = brightness;
         r[VALUES_CR] = b'\r';
         r
+    }
+
+    #[test]
+    fn short_models_never_reach_the_feature_writer() {
+        for index in [110, 111, 117, 124, 125, 126, 127, 128] {
+            for pid in [0x3fa3, 0x3fa4] {
+                let model = model_for(0x1462, pid, 0, index).unwrap();
+                let mut plan = make_plan(b'1', b'2');
+                plan.model = model;
+                let result = apply_plan_with(model, &plan, |_| panic!("sent"), || panic!("read"), |_| panic!("wait"));
+                assert!(matches!(result, Err(HidError::Unsupported)));
+            }
+        }
     }
 
     fn make_plan(from_byte: u8, to_byte: u8) -> Plan {

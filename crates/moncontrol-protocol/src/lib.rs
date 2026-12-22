@@ -17,6 +17,7 @@ pub mod plan;
 pub mod profiles;
 pub mod reminder;
 pub mod short;
+pub mod short_models;
 
 pub use catalog::SettingView;
 pub use error::CodecError;

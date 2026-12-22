@@ -85,8 +85,7 @@ impl CliMonitor for HidMonitor {
     }
 
     fn read_stable(&self) -> Result<(Vec<u8>, Vec<u8>), HidError> {
-        let (v, s) = self.0.read_stable()?;
-        Ok((v.to_vec(), s.to_vec()))
+        self.0.read_reports()
     }
 
     fn read_hdr(&self) -> Result<bool, HidError> {

@@ -639,6 +639,9 @@ pub fn page() -> impl IntoElement {
                 };
                 // What the current mode leaves out (hidden, not greyed: this page only).
                 let hide: Hide = std::rc::Rc::new(move |id: &str| {
+                    if !osd::menus_known(model) {
+                        return false;
+                    }
                     let sensor = s.value("ai_light_sensor") == Some(1);
                     s.mode().is_some_and(|m| osd::hidden_in_mode(m, sensor)(id))
                 });

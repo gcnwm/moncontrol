@@ -21,7 +21,7 @@ pub struct RawDeviceRead {
     pub info: DeviceInfo,
     pub values: Vec<u8>,
     pub status: Vec<u8>,
-    pub hdr: bool,
+    pub hdr: Option<bool>,
 }
 
 /// Stable values + status reports without an HDR query (used by `ReadReports` / `dump`).
@@ -75,6 +75,7 @@ pub trait HardwareTransport: Send + 'static {
     type ReminderHandle;
 
     fn list(&self) -> Result<Vec<DeviceInfo>, HidError>;
+
     fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError>;
     fn read_reports(&self, path: &str) -> Result<RawReportsRead, HidError>;
 
@@ -366,10 +367,14 @@ impl HardwareTransport for HidTransport {
             path,
             |p| Monitor::open(Some(p)),
             |m| {
+                if let ModelId::Short(short) = m.model {
+                    let (values, status) = m.read_reports()?;
+                    return Ok(RawDeviceRead { info: m.info.clone(), hdr: short.hdr(&values), values, status });
+                }
                 let (values, status, hdr) = m.transaction(|tx| {
                     let (v, s) = tx.read_stable()?;
                     let h = tx.read_hdr()?;
-                    Ok((v.to_vec(), s.to_vec(), h))
+                    Ok((v.to_vec(), s.to_vec(), Some(h)))
                 })?;
                 Ok(RawDeviceRead {
                     info: m.info.clone(),
@@ -387,11 +392,11 @@ impl HardwareTransport for HidTransport {
             path,
             |p| Monitor::open(Some(p)),
             |m| {
-                let (values, status) = m.read_stable()?;
+                let (values, status) = m.read_reports()?;
                 Ok(RawReportsRead {
                     info: m.info.clone(),
-                    values: values.to_vec(),
-                    status: status.to_vec(),
+                    values,
+                    status,
                 })
             },
             is_fatal_hid_error,
@@ -434,6 +439,9 @@ impl HardwareTransport for HidTransport {
                         if deadline.is_some_and(|d| Instant::now() >= d) {
                             return Ok(Err(PlanTxError::DeadlineExceeded));
                         }
+                        if matches!(tx.model(), ModelId::Short(_)) {
+                            return Ok(Err(PlanTxError::Refused(Refusal::ReadOnlyModel { model: tx.model() })));
+                        }
                         let (values, status) = tx.read_stable()?;
                         let hdr = match tx.read_hdr() {
                             Ok(h) => Some(h),
@@ -452,7 +460,7 @@ impl HardwareTransport for HidTransport {
                             info: tx.info().clone(),
                             values: values_vec,
                             status: status_vec,
-                            hdr: hdr == Some(true),
+                            hdr,
                         };
 
                         if plan.wire_changes.is_empty() {

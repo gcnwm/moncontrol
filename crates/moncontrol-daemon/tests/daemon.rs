@@ -228,7 +228,7 @@ impl HardwareTransport for FakeTransport {
             info: dev.info.clone(),
             values: dev.values.clone(),
             status: dev.status.clone(),
-            hdr: dev.hdr,
+            hdr: Some(dev.hdr),
         })
     }
 
@@ -275,9 +275,9 @@ impl HardwareTransport for FakeTransport {
             info: dev.info.clone(),
             values: dev.values.clone(),
             status: dev.status.clone(),
-            hdr: dev.hdr,
+            hdr: Some(dev.hdr),
         };
-        let hdr = (!dev.unknown_hdr).then_some(pre_read.hdr);
+        let hdr = (!dev.unknown_hdr).then_some(dev.hdr);
         let plan = plan_fn(model, &pre_read.values, &pre_read.status, hdr)
             .map_err(PlanTxError::Refused)?;
 
@@ -524,7 +524,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
         other => panic!("unexpected response: {other:?}"),
     };
     assert_eq!(read.model, ModelId::Mpg322urQdOledX24);
-    assert!(!read.hdr);
+    assert_eq!(read.hdr, Some(false));
     assert_eq!(read.values.len(), 256);
 
     // Dry-run does zero writes and emits no DeviceUpdated.

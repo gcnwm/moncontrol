@@ -16,6 +16,11 @@ Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `mode
 and **MSI MAG401QR20** (GI model 153; `models::mag401qr20`, #107).
 The last six have no owner-reported USB ID, so their candidates are MSI's two GI IDs
 `1462:3FA3` and `1462:3FA4`, interface 0.
+Read-only by short commands (`short_models`, #114): MPG271QRX, MPG321URX, MPG341CQPX, MPG491CQPX, MPG321CURX,
+MPG322URX, MPG272URX and MPG321URXW QD OLED (GI models 110, 111, 117, 124–128), with the same two candidate IDs.
+They have no combined report: `Monitor::read_reports` asks for each setting in GI's own load list, and one the monitor
+doesn't answer is unavailable, never a default. Their OSD menus are unknown, so the app applies none of the
+MPG 322UR QD-OLED X24's hiding rules, notes or option names to them (`osd::menus_known`).
 A model whose `ModelInfo::writable` is false is only read: every planner refuses (`ReadOnlyModel`), no profile
 is captured, and `moncontrol-hid` rejects any payload for it (`ModelId::check_write_payload`).
 `ModelInfo::usb_ids` lists candidates only. `Monitor::open` reads the
@@ -32,6 +37,7 @@ crates/
   moncontrol-protocol/          Pure protocol models. No I/O. Start here.
     src/model.rs                Model registry (ModelId, ModelInfo, MODELS) + dispatch.
     src/short.rs                GI's one-setting read commands (fixed list) + decoder, for `probe`.
+    src/short_models.rs         The read-only short-command models: read lists, catalog, decoder.
     src/models/mpg322ur_x24/    MPG322UR X24: codec, fields, behavior, settings, planner, reminder.
   moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
@@ -175,7 +181,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
-- **App ownership / IPC v14** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
+- **App ownership / IPC v15** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
   v7 added the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal;
   v8 added the read-only MPG 341CQR QD-OLED X36 model key;
   v9 added the read-only MAG271KPD7 model key;
@@ -183,7 +189,8 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   v11 added the read-only MEG X model key and its `moba` / `arpg` / `brg` picture-mode keys;
   v12 added the read-only MPGOLED322URDY24 model key;
   v13 added the read-only MAG401QR20 model key;
-  v14 adds the read-only `ProbeCandidates` / `Probe` requests):
+  v14 added the read-only `ProbeCandidates` / `Probe` requests;
+  v15 adds the short-command model keys and their picture modes, and `hdr` may be null: not reported):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.

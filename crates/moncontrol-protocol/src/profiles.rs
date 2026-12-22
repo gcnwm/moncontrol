@@ -72,6 +72,7 @@ pub fn import_gi_export(json: &str) -> Result<Vec<ImportedProfile>, ImportError>
         // Profiles only feed mode switches, which a read-only model refuses.
         ModelId::Mpg271qrQdOledX50
         | ModelId::Mpg341cqrQdOledX36
+        | ModelId::Short(_)
         | ModelId::Mag401qr20
         | ModelId::Mag271kpd7
         | ModelId::Mag322urd16

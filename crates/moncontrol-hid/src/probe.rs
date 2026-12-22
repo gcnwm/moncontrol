@@ -114,6 +114,82 @@ impl Monitor {
     }
 }
 
+impl Monitor {
+    /// Read for display or dump only. Write transactions still require stable combined reports.
+    pub fn read_reports(&self) -> Result<(Vec<u8>, Vec<u8>), HidError> {
+        let model::ModelId::Short(m) = self.model else {
+            let (v, s) = self.read_stable()?;
+            return Ok((v.to_vec(), s.to_vec()));
+        };
+        let values = short_snapshot(&self.dev, m, Duration::from_millis(100), |wait| self.lock.acquire(wait))?;
+        Ok((values, Vec::new()))
+    }
+}
+
+fn short_snapshot<G>(
+    io: &impl ShortIo,
+    m: moncontrol_protocol::short_models::ShortModel,
+    timeout: Duration,
+    lock: impl Fn(Duration) -> Result<G, HidError>,
+) -> Result<Vec<u8>, HidError> {
+    // Share one contention budget across all batches. Never hold the lock while yielding.
+    let start = Instant::now();
+    let budget = Duration::from_millis(6800);
+    let remaining = || budget.checked_sub(start.elapsed())
+        .filter(|&left| left >= timeout)
+        .ok_or(HidError::Timeout { what: "short snapshot" });
+    let acquire = || lock(remaining()?.min(LOCK_TIMEOUT));
+    let mut values = vec![0; 11];
+    {
+        let _guard = acquire()?;
+        for attempt in 0..2 {
+            remaining()?;
+            let answer = ask(io, UART_VERSION_QUERY, timeout, |raw| {
+                raw.strip_prefix(&[1]).unwrap_or(raw).starts_with(b"5b00150")
+            })?;
+            if let Some(raw) = answer {
+                if short::decode_uart_version(&raw).is_some() {
+                    copy_body(&mut values, &raw);
+                }
+                break;
+            }
+            if attempt == 1 {
+                return Err(HidError::Timeout { what: "UART version" });
+            }
+        }
+    }
+    let ids = m.reads(short::decode_uart_version(&values));
+    values.resize(11 * (1 + ids.len()), 0);
+    // Every setting once, then the silent ones again: a reply can get lost. A monitor lacking many
+    // settings is silent about each, so the second round ends with the budget instead of failing.
+    let mut silent: Vec<usize> = (0..ids.len()).collect();
+    for round in 0..2 {
+        for batch in std::mem::take(&mut silent).chunks(2) {
+            std::thread::sleep(Duration::from_millis(1));
+            let _guard = match acquire() {
+                Err(HidError::Timeout { .. } | HidError::Busy) if round == 1 => return Ok(values),
+                guard => guard?,
+            };
+            for &i in batch {
+                if round == 1 && remaining().is_err() {
+                    return Ok(values);
+                }
+                remaining()?;
+                let read = short::by_id(ids[i]).ok_or(HidError::Unsupported)?;
+                match ask(io, read.query, timeout, |r| read.decode(r).is_some())? {
+                    Some(raw) => copy_body(&mut values[11 * (1 + i)..][..11], &raw),
+                    None => silent.push(i),
+                }
+            }
+        }
+    }
+    Ok(values)
+}
+
+fn copy_body(slot: &mut [u8], raw: &[u8]) {
+    slot.copy_from_slice(&raw.strip_prefix(&[1]).unwrap_or(raw)[..11]);
+}
+
 /// One 64-byte report exchange, so tests can script a monitor.
 trait ShortIo {
     fn send(&self, report: &[u8; SHORT_LEN]) -> Result<(), HidError>;
@@ -218,7 +294,7 @@ mod tests {
         }
 
         fn supported() -> Self {
-            Self::default().on(b"5800140\r", &[b"5b0014000\x9e\r"]).on(b"5800150\r", &[b"5b00150V21\r"])
+            Self::default().on(b"5800140\r", &[b"5b0014000\xa0\r"]).on(b"5800150\r", &[b"5b00150V21\r"])
         }
 
         fn sends_of(&self, query: &[u8]) -> usize {
@@ -255,6 +331,71 @@ mod tests {
         }
     }
 
+    #[test]
+    fn snapshot_batches_only_scheduled_reads_and_stops_on_missing_uart() {
+        use moncontrol_protocol::short_models::ShortModel;
+        let m = ShortModel::Mpg271qrx;
+        let timeout = Duration::from_millis(2);
+        let io = FakeMonitor::default().on(UART_VERSION_QUERY, &[b"5b00150V??\r"]);
+        let values = short_snapshot(&io, m, timeout, |_| Ok(())).unwrap();
+        assert_eq!(values, vec![0; 11]);
+        assert_eq!(io.sent.borrow().len(), 1);
+
+        let silent = FakeMonitor::default();
+        assert!(matches!(short_snapshot(&silent, m, timeout, |_| Ok(())), Err(HidError::Timeout { what: "UART version" })));
+        assert_eq!(silent.sends_of(UART_VERSION_QUERY), 2);
+
+        let io = FakeMonitor::default()
+            .on(UART_VERSION_QUERY, &[b"", b"5b00150V21\r"])
+            .on(b"5800400\r", &[b"", BRIGHTNESS])
+            .on(b"5800410\r", &[BRIGHTNESS])
+            .on(b"5800420\r", &[b"5b00402009!"]);
+        let locks = std::cell::Cell::new(0);
+        let values = short_snapshot(&io, m, timeout, |_| {
+            locks.set(locks.get() + 1);
+            Ok(())
+        }).unwrap();
+        let ids = m.reads(Some(21));
+        // Brightness lost its first reply; everything else stays silent.
+        assert_eq!(locks.get(), 1 + 2 * ids.len().div_ceil(2));
+        let sent = io.sent.borrow();
+        assert_eq!(sent.len(), 2 + 2 * ids.len());
+        for round in sent[2..].chunks(ids.len()) {
+            assert!(round.iter().zip(ids).all(|(q, &id)| q == short::by_id(id).unwrap().query));
+        }
+        let snap = m.snapshot(&values, &[]).unwrap();
+        let available: Vec<_> = snap.settings.iter().filter(|s| s.available).map(|s| (s.id, s.value)).collect();
+        assert_eq!(available, [("brightness", 100)]);
+    }
+
+    #[test]
+    fn a_busy_monitor_in_the_second_round_keeps_the_first() {
+        use moncontrol_protocol::short_models::ShortModel;
+        let m = ShortModel::Mpg271qrx;
+        let io = FakeMonitor::default().on(UART_VERSION_QUERY, &[b"5b00150V21\r"]).on(b"5800400\r", &[BRIGHTNESS]);
+        let first_round = 1 + m.reads(Some(21)).len().div_ceil(2);
+        let locks = std::cell::Cell::new(0);
+        let values = short_snapshot(&io, m, Duration::from_millis(2), |_| {
+            locks.set(locks.get() + 1);
+            if locks.get() > first_round { Err(HidError::Busy) } else { Ok(()) }
+        }).unwrap();
+        assert_eq!(locks.get(), first_round + 1);
+        assert!(m.snapshot(&values, &[]).unwrap().settings.iter().any(|s| s.id == "brightness" && s.available));
+    }
+
+    /// Asking each of these again would take twice the budget.
+    #[test]
+    fn a_mostly_silent_monitor_is_still_read() {
+        use moncontrol_protocol::short_models::ShortModel;
+        let m = ShortModel::Mpg271qrx;
+        let io = FakeMonitor::default().on(UART_VERSION_QUERY, &[b"5b00150V21\r"]).on(b"5800400\r", &[BRIGHTNESS]);
+        let start = Instant::now();
+        let values = short_snapshot(&io, m, Duration::from_millis(90), |_| Ok(())).unwrap();
+        assert!(start.elapsed() < Duration::from_millis(7500), "{:?}", start.elapsed());
+        let snap = m.snapshot(&values, &[]).unwrap();
+        assert!(snap.settings.iter().any(|s| s.id == "brightness" && s.available));
+    }
+
     fn run(io: &FakeMonitor, ids: &[u16]) -> ProbeBatch {
         probe_with(io, &batch_reads(ids).unwrap(), Duration::ZERO, Duration::from_millis(15)).unwrap()
     }
@@ -265,7 +406,7 @@ mod tests {
             .on(b"5800400\r", &[BRIGHTNESS])
             .on(b"5800434\r", &[b"5b00434\x90\x91\x94\r"]);
         let batch = run(&io, &[16, 40]);
-        assert_eq!(batch.model_index, Some(110), "MPG 271QRX QD-OLED, which has no ModelId");
+        assert_eq!(batch.model_index, Some(112), "unregistered model");
         assert_eq!(batch.uart_version, Some(21));
         assert_eq!(batch.replies, [
             ProbeReply { id: 16, raw: BRIGHTNESS.to_vec() },

@@ -43,6 +43,18 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 | **MSI MAG401QR20** | `mag401qr20` | `1462:3FA3`、`1462:3FA4`（尚无用户报告实际 ID，仅列出 Gaming Intelligence 中 MSI 自有的两个 ID） | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
 | **MSI MAG322URD16** | `mag322urd16` | `1462:3FA3`、`1462:3FA4`（尚无用户报告实际 ID，仅列出 Gaming Intelligence 中 MSI 自有的两个 ID） | HID 0 | 只读：可查看设置，任何更改都会被拒绝；尚未在实机上测试 |
 
+**以下型号同样只读，尚未在实机上测试：** 它们每次只能查询一项设置，完整读取需要几秒；显示器没有回应的设置显示为“—”。
+尚无用户报告实际 USB ID，暂按 Gaming Intelligence 自有的 `1462:3FA3` 和 `1462:3FA4`（HID 0）识别。
+
+- MSI MPG271QRX QD OLED (`mpg271qrx_qd_oled`)
+- MSI MPG321URX QD OLED (`mpg321urx_qd_oled`)
+- MSI MPG341CQPX QD OLED (`mpg341cqpx_qd_oled`)
+- MSI MPG491CQPX QD OLED (`mpg491cqpx_qd_oled`)
+- MSI MPG321CURX QD OLED (`mpg321curx_qd_oled`)
+- MSI MPG322URX QD OLED (`mpg322urx_qd_oled`)
+- MSI MPG272URX QD OLED (`mpg272urx_qd_oled`)
+- MSI MPG321URXW QD OLED (`mpg321urxw_qd_oled`)
+
 多个型号共用同一个 USB ID，MonControl 依据显示器上报的型号编号来识别型号。
 
 **没有你的 MSI 显示器？** 运行 `moncontrol probe`，把输出贴到 [GitHub issue](https://github.com/gcnwm/moncontrol/issues) 里。它只读取设置，最多约一分钟，输出不含序列号。

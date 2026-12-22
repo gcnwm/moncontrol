@@ -34,6 +34,11 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 | General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
 | Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language; Startup and background (keep running, open at login); Updates (macOS and Windows: version and last check with Check Now, check automatically, update channel); Confirmations (confirm before switching picture mode); Quick controls (the tray arranger, title + hint); command-line tool |
 
+- **Short-command models** (`osd::menus_known` is false, #114): their menus are unknown, so each setting has a place
+  beside its nearest relative above, nothing is hidden by mode or parent value, and none of the notes, reasons or
+  option names seen on the MPG 322UR QD-OLED X24 is used. A value whose meaning is unknown is shown as its number,
+  a setting the monitor didn't answer for as "—". Readings (`osd::READINGS`: refresh rate, HDR state, panel
+  resolution type) don't say "Change this on the monitor."
 - OSD items without a catalog entry are not shown: OLED Anti-Flicker PRO, OSD Language, Navi Key,
   Service Info., Reset All, PIP Sub Input / Display Swap / Audio Swap (catalog gaps in
   `research/docs/GI_PARITY.md`). The OSD's SLMB is the catalog's `mprt` (offset 34, Gaming

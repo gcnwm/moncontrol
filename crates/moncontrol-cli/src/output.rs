@@ -278,6 +278,7 @@ pub fn format_domain(domain: Domain, ui_offset: i32) -> String {
         std::cmp::Ordering::Equal => None,
     };
     match domain {
+        Domain::Numeric => "number".to_owned(),
         Domain::Bool => "on/off (0=Off, 1=On)".to_owned(),
         Domain::Range { min, max } => {
             if let Some(note) = offset_note() {
@@ -325,7 +326,7 @@ pub fn format_setting_value(domain: Domain, value: i32, ui_value: i32) -> String
                 value.to_string()
             }
         }
-        Domain::Range { .. } | Domain::Position { .. } | Domain::Color => {
+        Domain::Numeric | Domain::Range { .. } | Domain::Position { .. } | Domain::Color => {
             if has_offset {
                 format!("{ui_value} (set: {value})")
             } else {
