@@ -321,6 +321,20 @@ fn status_reads_exactly_the_il_items() {
     }
 }
 
+/// GI's `ScreenSizeItemConverter.ScreenSizeItemList(153)`. The status report flags the same five.
+#[test]
+fn screen_size_names_every_ratio_this_model_offers() {
+    let catalog = MAG401QR20.catalog();
+    let size = catalog.iter().find(|s| s.id == "screen_size").unwrap();
+    let Domain::Enum { options } = size.domain else {
+        panic!("screen_size must be an enum");
+    };
+    assert_eq!(
+        options,
+        [(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")]
+    );
+}
+
 #[test]
 fn pip_action_buttons_follow_the_device_switches() {
     let swap = Profile::find_cmd("PIPPBP.DisplaySwitch").unwrap();

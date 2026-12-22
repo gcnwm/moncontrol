@@ -40,6 +40,17 @@ const MODE_DOMAIN: Domain = Domain::Enum {
     ],
 };
 
+/// GI's `ScreenSizeItemConverter.ScreenSizeItemList(153)`: the same five the status report flags.
+const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
+    options: &[
+        (0, "Auto"),
+        (1, "4:3"),
+        (2, "16:9"),
+        (3, "1:1"),
+        (4, "21:9"),
+    ],
+};
+
 /// MPG 322UR QD-OLED X24 catalog entries whose fields the MAG401QR20 never reads.
 const NOT_ON_THIS_MODEL: &[&str] = &[
     "presence_sensing",
@@ -84,10 +95,10 @@ static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
         .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
         .map(|(s, &t)| {
             let info = SettingInfo {
-                domain: if s.id == "mode" {
-                    MODE_DOMAIN
-                } else {
-                    s.domain
+                domain: match s.id {
+                    "mode" => MODE_DOMAIN,
+                    "screen_size" => SCREEN_SIZE_DOMAIN,
+                    _ => s.domain,
                 },
                 risk: Risk::Blocked,
                 evidence: Evidence::UiDomain,
