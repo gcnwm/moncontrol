@@ -40,6 +40,7 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 | **MSI MAG271KPD7** | `mag271kpd7` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 | **MSI MEG X** | `meg_x` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 | **MSI MPGOLED322URDY24** | `mpgoled322urdy24` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
+| **MSI MAG401QR20** | `mag401qr20` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 | **MSI MAG322URD16** | `mag322urd16` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 
 Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.

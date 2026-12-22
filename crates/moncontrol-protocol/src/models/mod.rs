@@ -3,6 +3,7 @@
 
 pub mod mag271kpd7;
 pub mod mag322urd16;
+pub mod mag401qr20;
 pub mod meg_x;
 pub mod mpgoled322urdy24;
 pub mod mpg271qr_qd_oled_x50;

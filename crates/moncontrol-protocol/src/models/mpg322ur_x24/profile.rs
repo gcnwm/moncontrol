@@ -43,6 +43,8 @@ impl ModeList {
 pub struct Profile {
     /// `ProfileInfo.Type`: the picture mode this profile belongs to (encoded at byte 71).
     pub mode: Mode,
+    /// Gaming.HDMIConsoleMode (MAG401QR20 only), outside the MPG 322UR QD-OLED X24 command table.
+    pub hdmi_console_mode: CmdState,
     cmds: Vec<CmdState>,
     nums: Vec<i32>,
 }
@@ -52,6 +54,7 @@ impl Profile {
     pub fn new(mode: Mode) -> Self {
         Self {
             mode,
+            hdmi_console_mode: CmdState { value: 0, enabled: true, visible: true },
             cmds: CMD_FIELDS
                 .iter()
                 .map(|f| CmdState { value: f.default, enabled: f.default_enabled, visible: f.default_visible })

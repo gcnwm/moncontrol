@@ -8,7 +8,7 @@ use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::models::{
     mag271kpd7, mag322urd16, meg_x, mpg271qr_qd_oled_x50, mpg322ur_x24, mpg341cqr_qd_oled_x36,
-    mpgoled322urdy24,
+    mag401qr20, mpgoled322urdy24,
 };
 use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
@@ -25,6 +25,7 @@ pub enum ModelId {
     Mag322urd16,
     MegX,
     Mpgoled322urdy24,
+    Mag401qr20,
 }
 
 /// A USB HID identity: vendor/product ID and hidapi's `interface_number` (0 also for a single-interface device).
@@ -168,6 +169,17 @@ pub static MODELS: &[ModelInfo] = &[
         panel_protect: false,
         writable: false,
     },
+    // No owner-reported USB ID yet (#107). Require index 153 on one of MSI's two GI IDs.
+    ModelInfo {
+        id: ModelId::Mag401qr20,
+        key: "mag401qr20",
+        name: "MSI MAG401QR20",
+        short_name: "MAG401QR20",
+        gi_model_index: 153,
+        usb_ids: MSI_GI_USB_IDS,
+        panel_protect: false,
+        writable: false,
+    },
 ];
 
 /// The first registered model listing this USB ID. Several models can share one, so this is
@@ -216,6 +228,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::settings(),
             ModelId::Mpg341cqrQdOledX36 => mpg341cqr_qd_oled_x36::settings(),
             ModelId::Mag271kpd7 => mag271kpd7::settings(),
+            ModelId::Mag401qr20 => mag401qr20::settings(),
             ModelId::Mag322urd16 => mag322urd16::settings(),
             ModelId::MegX => meg_x::settings(),
             ModelId::Mpgoled322urdy24 => mpgoled322urdy24::settings(),
@@ -230,6 +243,7 @@ impl ModelId {
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mpgoled322urdy24 => &mpg322ur_x24::Mode::KEYS,
             ModelId::Mag271kpd7 => &mag271kpd7::MODE_KEYS,
+            ModelId::Mag401qr20 => &mag401qr20::MODE_KEYS,
             ModelId::Mag322urd16 => &mag322urd16::MODE_KEYS,
             ModelId::MegX => &meg_x::MODE_KEYS,
         }
@@ -247,6 +261,9 @@ impl ModelId {
             ModelId::Mag271kpd7 => mpg322ur_x24::Mode::resolve_key(input)
                 .map(|m| m.key())
                 .filter(|k| mag271kpd7::MODE_KEYS.contains(k)),
+            ModelId::Mag401qr20 => mpg322ur_x24::Mode::resolve_key(input)
+                .map(|m| m.key())
+                .filter(|k| mag401qr20::MODE_KEYS.contains(k)),
             ModelId::Mag322urd16 => mpg322ur_x24::Mode::resolve_key(input)
                 .map(|m| m.key())
                 .filter(|k| mag322urd16::MODE_KEYS.contains(k)),
@@ -261,6 +278,7 @@ impl ModelId {
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => mpg322ur_x24::Mode::KEY_ALIASES,
@@ -275,6 +293,7 @@ impl ModelId {
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => mpg322ur_x24::settings::MODE_SCOPED,
@@ -289,6 +308,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => &[],
@@ -302,6 +322,7 @@ impl ModelId {
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -317,6 +338,7 @@ impl ModelId {
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => mpg322ur_x24::settings::disabled_in_hdr(id),
@@ -331,6 +353,7 @@ impl ModelId {
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => mpg322ur_x24::settings::refused_in_hdr(id),
@@ -345,6 +368,7 @@ impl ModelId {
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => mpg322ur_x24::settings::parent_gates(id),
@@ -369,6 +393,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -386,6 +411,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_values_report(v),
             ModelId::Mpg341cqrQdOledX36 => mpg341cqr_qd_oled_x36::codec::check_values_report(v),
             ModelId::Mag271kpd7 => mag271kpd7::codec::check_values_report(v),
+            ModelId::Mag401qr20 => mag401qr20::codec::check_values_report(v),
             ModelId::Mag322urd16 => mag322urd16::codec::check_values_report(v),
             ModelId::MegX => meg_x::codec::check_values_report(v),
             ModelId::Mpgoled322urdy24 => mpgoled322urdy24::codec::check_values_report(v),
@@ -400,6 +426,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50 => mpg271qr_qd_oled_x50::codec::check_status_report(s),
             ModelId::Mpg341cqrQdOledX36 => mpg341cqr_qd_oled_x36::codec::check_status_report(s),
             ModelId::Mag271kpd7 => mag271kpd7::codec::check_status_report(s),
+            ModelId::Mag401qr20 => mag401qr20::codec::check_status_report(s),
             ModelId::Mag322urd16 => mag322urd16::codec::check_status_report(s),
             ModelId::MegX => meg_x::codec::check_status_report(s),
             ModelId::Mpgoled322urdy24 => mpgoled322urdy24::codec::check_status_report(s),
@@ -417,6 +444,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -430,12 +458,13 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24 => Ok(mpg322ur_x24::plan::hdr_from_status(
                 mpg322ur_x24_report(status)?,
             )),
-            // None of the other read-only models reads 115, and neither MAG model reads 26.
+            // None of the other read-only models reads 115, and no MAG model reads 26.
             // MEG X and MPGOLED322URDY24 read 26 and 115 like the X24, but their HDR encodings are
             // evidenced only on the X24.
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -512,6 +541,19 @@ impl ModelId {
                     settings: mag271kpd7::snapshot(v, s)?,
                 })
             }
+            ModelId::Mag401qr20 => {
+                let (v, s) = (mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?);
+                let (p, modes) = mag401qr20::load_state(v, s)?;
+                Ok(Snapshot {
+                    mode: p.mode.key(),
+                    available_modes: modes
+                        .iter()
+                        .filter(|(_, on)| *on)
+                        .map(|(m, _)| m.key())
+                        .collect(),
+                    settings: mag401qr20::snapshot(v, s)?,
+                })
+            }
             ModelId::Mag322urd16 => {
                 let (v, s) = (mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?);
                 let (p, modes) = mag322urd16::load_state(v, s)?;
@@ -558,6 +600,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -604,6 +647,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -764,6 +808,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -787,9 +832,12 @@ impl ModelId {
                 mpg271qr_qd_oled_x50::recognized_mode(mpg322ur_x24_report(values).ok()?)
                     .map(|m| m.key())
             }
-            // 144 and 147 decode byte 71 like 142, but their list has no Premium Color or Adobe RGB.
+            // 144, 147 and 153 decode byte 71 like 142, but their list has no Premium Color or Adobe RGB.
             ModelId::Mag271kpd7 => {
                 mag271kpd7::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
+            }
+            ModelId::Mag401qr20 => {
+                mag401qr20::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
             }
             ModelId::Mag322urd16 => {
                 mag322urd16::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
@@ -807,6 +855,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => None,
@@ -821,6 +870,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => None,
@@ -845,6 +895,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -862,6 +913,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => None,
@@ -875,6 +927,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => None,
@@ -892,6 +945,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => {
@@ -907,6 +961,7 @@ impl ModelId {
             ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
             | ModelId::Mag271kpd7
+            | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
             | ModelId::Mpgoled322urdy24 => false,

@@ -16,8 +16,9 @@ use std::fmt;
 /// and the `read_only_model` refusal; v8 added the MPG 341CQR QD-OLED X36 model key;
 /// v9 added the read-only MAG271KPD7 model key.
 /// v10 added the MAG322URD16 model key; v11 added the read-only MEG X model key and its MOBA,
-/// ARPG and BRG picture-mode keys. v12 adds the read-only MPGOLED322URDY24 model key.
-pub const PROTOCOL_VERSION: u32 = 12;
+/// ARPG and BRG picture-mode keys. v12 added the read-only MPGOLED322URDY24 model key.
+/// v13 adds the read-only MAG401QR20 model key.
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -656,7 +657,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 12);
+        assert_eq!(decoded.protocol_version, 13);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {
@@ -823,6 +824,9 @@ mod tests {
             },
             Refusal::ReadOnlyModel {
                 model: ModelId::Mpg341cqrQdOledX36,
+            },
+            Refusal::ReadOnlyModel {
+                model: ModelId::Mag401qr20,
             },
             Refusal::ReadOnlyModel {
                 model: ModelId::Mag271kpd7,
