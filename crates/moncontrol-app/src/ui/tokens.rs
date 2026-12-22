@@ -37,9 +37,13 @@ pub const CONTENT_MAX_W: f32 = 760.0;
 pub const TITLE_BAR_H: f32 = 40.0;
 /// Trailing control lane of a row, widest.
 pub const CONTROL_LANE_W: f32 = 280.0;
+/// The label width a row keeps beside its control when text is enlarged ([`label_min_w`]).
+pub const LABEL_MIN_W: f32 = 88.0;
 /// Screen-position preview and its four-digit coordinate fields.
 pub const PREVIEW_W: f32 = CONTROL_LANE_W;
 pub const COORD_W: f32 = 52.0;
+/// Both coordinate fields with their names and gaps, at the default text size.
+pub const COORDINATES_W: f32 = 2.0 * (COORD_W + S4 + S0) + S2;
 pub const RETICLE_SM: f32 = 14.0;
 pub const RETICLE_MD: f32 = 18.0;
 pub const RETICLE_LG: f32 = 22.0;
@@ -102,6 +106,13 @@ pub fn radius_sm() -> Points {
 /// user's text grows (Windows scales text up to 225%), so the digits never clip.
 pub fn with_text(at_100: f32) -> impl Fn() -> Points + Copy + 'static {
     move || px(at_100 * font_scale().max(1.0))
+}
+
+/// The least width a row leaves its label before its control moves to a line of its own: none at
+/// the default text size, where every row is laid out to fit, and `at_100` scaled once the
+/// user's text is larger.
+pub fn label_min_w(at_100: f32) -> impl Fn() -> Points + Copy + 'static {
+    move || if font_scale() > 1.0 { px(at_100 * font_scale()) } else { px(0.0) }
 }
 
 // ---- Type scale (the backend supplies SF, Segoe UI or the desktop's font) ----------------

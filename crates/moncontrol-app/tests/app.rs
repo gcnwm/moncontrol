@@ -2410,6 +2410,12 @@ fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
     app.press("id:nav-modes")?;
     app.wait_for("id:tab-user")?;
     assert_eq!(height(&app, "id:tab-user"), 24.0, "the default size keeps its height");
+    let middle = |sel: &str| {
+        let b = app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("no {sel}")).bounds;
+        b.origin.y.0 + b.size.height.0 / 2.0
+    };
+    let (row, label) = (middle("id:brightness"), middle("id:brightness >> text:Brightness"));
+    assert!((row - label).abs() <= 1.0, "a row's label is centred: {label} in {row}");
     app.set_environment("text at 225%", |e| e.font_scale = 2.25)?;
     app.idle(Duration::from_millis(200))?;
     assert!(height(&app, "id:tab-user") > 24.0, "the tab grew");
@@ -2427,6 +2433,7 @@ fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
         app.wait_for(marker)?;
         app.idle(Duration::from_millis(300))?;
         assert_eq!(clipped_texts(&app), Vec::<String>::new(), "{page}");
+        assert_eq!(overlapping_texts(&app), Vec::<String>::new(), "{page}");
     }
 
     let mut panel = start_on(Os::Windows, windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
@@ -2434,6 +2441,100 @@ fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
     panel.set_environment("text at 225%", |e| e.font_scale = 2.25)?;
     panel.idle(Duration::from_millis(300))?;
     assert_eq!(clipped_texts(&panel), Vec::<String>::new(), "tray panel");
+    assert_eq!(overlapping_texts(&panel), Vec::<String>::new(), "tray panel");
+    Ok(())
+}
+
+/// Whether the views `a` and `b` name share any room.
+fn overlap(app: &Headless, a: &str, b: &str) -> bool {
+    let of = |sel: &str| app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("no {sel}")).bounds;
+    let (a, b) = (of(a), of(b));
+    let apart = |a0: f32, a1: f32, b0: f32, b1: f32| a0 + a1 <= b0 + 0.5 || b0 + b1 <= a0 + 0.5;
+    !(apart(a.origin.x.0, a.size.width.0, b.origin.x.0, b.size.width.0)
+        || apart(a.origin.y.0, a.size.height.0, b.origin.y.0, b.size.height.0))
+}
+
+/// Pairs of texts drawn over each other, anywhere on the page. A list that scrolls inside the
+/// page hides what lies outside it, so only the part inside counts.
+fn overlapping_texts(app: &Headless) -> Vec<String> {
+    let nodes = app.screen().layout_nodes();
+    let by_id: std::collections::HashMap<_, _> = nodes.iter().map(|n| (n.id, n)).collect();
+    let shown = |n: &nsh_testing::LayoutNode| {
+        let mut b = n.bounds;
+        let (mut list, mut parent) = (None, by_id.get(&n.parent));
+        while let Some(p) = parent {
+            if p.scroll.is_some() {
+                // `list` has a scroll around it, so it isn't the page's own.
+                if let Some(l) = list.replace(p.bounds) {
+                    let bottom = (b.origin.y.0 + b.size.height.0).min(l.origin.y.0 + l.size.height.0);
+                    b.origin.y = px(b.origin.y.0.max(l.origin.y.0));
+                    b.size.height = px((bottom - b.origin.y.0).max(0.0));
+                }
+            }
+            parent = by_id.get(&p.parent);
+        }
+        b
+    };
+    let texts: Vec<_> = nodes
+        .iter()
+        .filter(|n| !n.hidden)
+        .filter_map(|n| Some((shown(n), n.text.as_ref()?.text.text.to_string())))
+        .filter(|(b, t)| !t.is_empty() && b.size.width.0 > 1.0)
+        .collect();
+    let mut out = Vec::new();
+    for (i, (a, at)) in texts.iter().enumerate() {
+        for (b, bt) in &texts[i + 1..] {
+            let w = (a.origin.x.0 + a.size.width.0).min(b.origin.x.0 + b.size.width.0) - a.origin.x.0.max(b.origin.x.0);
+            let h = (a.origin.y.0 + a.size.height.0).min(b.origin.y.0 + b.size.height.0) - a.origin.y.0.max(b.origin.y.0);
+            if w > 1.0 && h > 1.0 {
+                out.push(format!("{at:?} / {bt:?}: {w} x {h}"));
+            }
+        }
+    }
+    out
+}
+
+/// At 225% in the smallest window the wider digit fields still have room of their own: the
+/// crosshair's Y field is clear of the preview, whose press would move the crosshair, and the
+/// timer's fields are clear of their labels.
+#[test]
+fn digit_fields_keep_clear_of_their_neighbours_at_the_largest_text_size() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_on(Os::Windows, windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.set_viewport(Size::new(px(760.0), px(520.0)))?;
+    app.set_environment("text at 225%", |e| e.font_scale = 2.25)?;
+    app.press("id:nav-ai")?;
+    app.wait_for("id:crosshair")?;
+    if !app.screen().matches("id:crosshair-position")? {
+        app.press("id:crosshair >> role:switch")?;
+    }
+    app.wait_for("id:crosshair-position")?;
+    app.idle(Duration::from_millis(400))?;
+    let before = backend.write_count();
+    for coord in ["id:crosshair-coord-x", "id:crosshair-coord-y"] {
+        assert!(!overlap(&app, coord, "id:crosshair-preview"), "{coord} lies under the preview");
+    }
+    assert!(!overlap(&app, "id:crosshair-coord-x", "id:crosshair-coord-y"));
+    app.press("id:crosshair-coord-y >> role:button")?;
+    app.wait_for("id:crosshair-coord-y >> role:textbox")?;
+    assert_eq!(backend.write_count(), before, "opening the field writes nothing");
+
+    app.press("id:nav-gaming")?;
+    app.press("id:alarm_clock_preset >> text:Edit durations…")?;
+    app.wait_for("text:Duration 1")?;
+    app.idle(Duration::from_millis(400))?;
+    let fields: Vec<_> = app.screen().layout_nodes().into_iter().filter(|n| n.kind == nsh_core::ViewKind::Input && !n.hidden).collect();
+    assert_eq!(fields.len(), 8, "four durations of two fields");
+    for n in 1..=4 {
+        let label = app.screen().layout(&format!("text:Duration {n}"))?.ok_or("no label")?.bounds;
+        for f in &fields {
+            let f = f.bounds;
+            let same_line = f.origin.y.0 < label.origin.y.0 + label.size.height.0 && label.origin.y.0 < f.origin.y.0 + f.size.height.0;
+            assert!(!same_line || f.origin.x.0 >= label.origin.x.0 + label.size.width.0, "a field covers Duration {n}");
+        }
+    }
+    let save = app.screen().layout("role:button[Save]")?.ok_or("no Save")?.bounds;
+    assert!(save.origin.y.0 + save.size.height.0 <= 520.0, "Save is inside the window: {save:?}");
     Ok(())
 }
 

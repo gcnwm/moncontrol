@@ -286,9 +286,11 @@ pub fn crosshair_position_row(ids: [&'static str; 2], level: u8) -> Option<ui::F
     let reason = description(ids[0], false);
     let row = view()
         .test_id("crosshair-position")
-        .flex_row().items_center().gap(px(ui::tokens::S3))
+        // With enlarged text the preview takes the next line: a press on it moves the crosshair,
+        // so it never lies over the coordinate fields.
+        .flex_row().flex_wrap().content_center().items_center().justify_end().gap(px(ui::tokens::S3))
         .py(px(ui::tokens::S2)).pl(px(f32::from(level) * ui::tokens::INDENT))
-        .child(view().flex_1().min_w(px(0.0)).gap(px(ui::tokens::S2))
+        .child(view().flex_1().min_w(ui::tokens::label_min_w(ui::tokens::COORDINATES_W)).gap(px(ui::tokens::S2))
             .child(text(move || t(Key::CrosshairPosition)).text_size(ui::tokens::body_size()))
             .child(when(move || error().is_none() && !reason().is_empty(), move || {
                 text(description(ids[0], false)).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)

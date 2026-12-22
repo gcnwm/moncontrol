@@ -3,7 +3,7 @@
 
 use super::icon::{icon, IconName, IconSize};
 use super::motion::{self, D1, FAST, SLOW};
-use super::tokens::{self, CONTROL_LANE_W, H_XS, ICON_SM, INDENT, ROW, S0, S1, S2, S3, S4, S6};
+use super::tokens::{self, CONTROL_LANE_W, H_XS, ICON_SM, INDENT, LABEL_MIN_W, ROW, S0, S1, S2, S3, S4, S6};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -39,7 +39,11 @@ pub fn row_with_error(
     };
     view()
         .flex_row()
+        // With enlarged text a control that no longer fits beside its label takes the next line.
+        .flex_wrap()
+        .content_center()
         .items_center()
+        .justify_end()
         .gap(px(S3))
         .min_h(px(ROW))
         .py(px(S1))
@@ -48,7 +52,7 @@ pub fn row_with_error(
         .child(
             view()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w(tokens::label_min_w(LABEL_MIN_W))
                 .gap(px(S0))
                 .child(text(label).text_size(tokens::body_size()).number_of_lines(2))
                 .child(description.map(|d| {
@@ -72,7 +76,7 @@ pub fn row_with_error(
                     })
                 })),
         )
-        .child(view().flex_shrink_0().max_w(px(CONTROL_LANE_W)).items_end().child(trailing))
+        .child(view().flex_shrink_0().max_w(tokens::with_text(CONTROL_LANE_W)).items_end().child(trailing))
 }
 
 /// A card surface (`radius-lg`, card background, hairline border).

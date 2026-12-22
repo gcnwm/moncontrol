@@ -92,7 +92,8 @@ pub fn form_dialog(
             .child(view().absolute().inset_0().bg(tokens::scrim).bind_motion(&scrim).accessibility_elements_hidden(true))
             .child(
                 view()
-                    .w(px(width))
+                    .w(tokens::with_text(width))
+                    .max_w(relative(1.0))
                     .p(px(S6))
                     .gap(px(S4))
                     .rounded(tokens::radius_lg)
