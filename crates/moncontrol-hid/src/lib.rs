@@ -126,6 +126,7 @@ pub struct DeviceInfo {
     pub path: String,
     pub serial: Option<String>,
     pub product: Option<String>,
+    /// USB candidate until this process successfully opens the device.
     pub model: ModelId,
 }
 
@@ -142,18 +143,55 @@ fn supported(api: &hidapi::HidApi) -> impl Iterator<Item = (&hidapi::DeviceInfo,
     })
 }
 
-/// Every connected monitor whose USB identity is registered in the model registry.
-/// macOS lists one entry per top-level HID usage of the same interface; those share a path
-/// and are reported once.
-pub fn list() -> Result<Vec<DeviceInfo>, HidError> {
-    let api = hidapi::HidApi::new()?;
-    let mut out: Vec<DeviceInfo> = Vec::new();
-    for (_, info) in supported(&api) {
-        if out.iter().all(|d| d.path != info.path) {
+struct LearnedModel {
+    usb: (u16, u16),
+    serial: Option<String>,
+    model: ModelId,
+}
+
+#[derive(Default)]
+struct ModelCache(std::collections::BTreeMap<String, LearnedModel>);
+
+static MODELS: std::sync::Mutex<ModelCache> =
+    std::sync::Mutex::new(ModelCache(std::collections::BTreeMap::new()));
+
+impl ModelCache {
+    fn remember(&mut self, usb: (u16, u16), info: &DeviceInfo) {
+        self.0.insert(info.path.clone(), LearnedModel {
+            usb,
+            serial: info.serial.clone(),
+            model: info.model,
+        });
+    }
+
+    fn listed(&mut self, devices: impl Iterator<Item = ((u16, u16), DeviceInfo)>) -> Vec<DeviceInfo> {
+        let mut out = Vec::<DeviceInfo>::new();
+        for (usb, mut info) in devices {
+            if out.iter().any(|d| d.path == info.path) {
+                continue;
+            }
+            if let Some(entry) = self.0.get(&info.path) {
+                if entry.usb == usb && entry.serial == info.serial {
+                    info.model = entry.model;
+                } else {
+                    self.0.remove(&info.path);
+                }
+            }
             out.push(info);
         }
+        self.0.retain(|path, _| out.iter().any(|d| d.path == *path));
+        out
     }
-    Ok(out)
+}
+
+/// Every connected monitor whose USB identity is registered in the model registry.
+/// macOS lists one entry per top-level HID usage of the same interface; those share a path
+/// and are reported once. Enumeration never opens devices. The model is a USB candidate
+/// until a successful [`Monitor::open`] in this process identifies the monitor.
+pub fn list() -> Result<Vec<DeviceInfo>, HidError> {
+    let api = hidapi::HidApi::new()?;
+    let devices = supported(&api).map(|(d, info)| ((d.vendor_id(), d.product_id()), info));
+    Ok(MODELS.lock().unwrap_or_else(|e| e.into_inner()).listed(devices))
 }
 
 /// Result of [`Monitor::apply`] / [`MonitorTx::apply`]: the stable post-write reports and the
@@ -450,6 +488,8 @@ impl Monitor {
         let model = model_for(d.vendor_id(), d.product_id(), d.interface_number(), index)?;
         monitor.model = model;
         monitor.info.model = model;
+        MODELS.lock().unwrap_or_else(|e| e.into_inner())
+            .remember((d.vendor_id(), d.product_id()), &monitor.info);
         Ok(monitor)
     }
 
@@ -1364,6 +1404,35 @@ mod lock {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn listed_model_requires_continuous_matching_identity() {
+        let usb = (0x1462, 0x3fa4);
+        let candidate = ModelId::Mpg322urQdOledX24;
+        let learned = ModelId::Mpg271qrQdOledX50;
+        let info = super::DeviceInfo {
+            path: "one".into(),
+            serial: Some("serial".into()),
+            product: None,
+            model: candidate,
+        };
+        let mut cache = super::ModelCache::default();
+        let opened = super::DeviceInfo { model: learned, ..info.clone() };
+        for replacement in [
+            vec![],
+            vec![(usb, super::DeviceInfo { path: "two".into(), ..info.clone() })],
+            vec![(usb, super::DeviceInfo { serial: None, ..info.clone() })],
+            vec![((usb.0, 0x3fa3), info.clone())],
+            vec![((0, usb.1), info.clone())],
+        ] {
+            cache.remember(usb, &opened);
+            for _ in 0..2 {
+                assert_eq!(cache.listed(std::iter::once((usb, info.clone())))[0].model, learned);
+            }
+            assert!(cache.listed(replacement.into_iter()).iter().all(|d| d.model == candidate));
+            assert_eq!(cache.listed(std::iter::once((usb, info.clone())))[0].model, candidate);
+        }
+    }
+
     use super::{
         HidError, Report, WriteAck, apply_plan_with, model_for, parse_hdr_response,
         parse_model_response, poll_reminder_with,
