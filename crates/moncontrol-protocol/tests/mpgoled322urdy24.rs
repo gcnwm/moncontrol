@@ -1,4 +1,5 @@
-//! MPGOLED322URDY24 (GI model 149): synthetic reports against the GI 0.1.4.9 IL and write refusals.
+//! MPGOLED322URDY24 (GI model 149): synthetic reports against the GI IL (0.1.4.9;
+//! RGB Brightness from 0.1.4.11) and write refusals.
 
 use moncontrol_protocol::catalog::{Domain, Evidence, Risk};
 use moncontrol_protocol::error::CodecError;
@@ -12,7 +13,7 @@ use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply, ReminderReplyE
 const MPGOLED322URDY24: ModelId = ModelId::Mpgoled322urdy24;
 const X24: ModelId = ModelId::Mpg322urQdOledX24;
 
-// SyncDataToProfile by field path. RGB Brightness (133) map separately.
+// SyncDataToProfile by field path.
 const ONE: &[(&str, usize)] = &[
     ("Gaming.AICrosshairSwitch", 6),
     ("Gaming.Crosshair", 7),
@@ -80,6 +81,7 @@ const ONE: &[(&str, usize)] = &[
     ("MSIOLEDCare.AutoDIMControl", 127),
     ("Global.PowerLED", 131),
     ("Global.MysticLight", 132),
+    ("Global.RGBBrightness", 133),
     ("Global.Transparency", 143),
     ("Global.OSDTimerOut", 144),
     ("Global.UltraLowPower", 145),
@@ -240,24 +242,14 @@ fn hdr_brightness_is_unavailable_when_its_status_disables_it_even_under_eotf_boo
     assert_eq!(snapshot_value(&v, "hdr_brightness"), 65);
 }
 
+/// GI 0.1.4.11 reads the percentage its `SetLongCommand` has always sent at 133. 0.1.4.9 read it
+/// as a 0-4 step, so every percentage came back as 20.
 #[test]
-fn rgb_brightness_maps_the_device_step_to_percent() {
-    for (byte, percent) in [
-        (b'0', 20),
-        (b'1', 40),
-        (b'2', 60),
-        (b'3', 80),
-        (b'4', 100),
-        (b'5', 20),
-        (0xff, 20),
-    ] {
+fn rgb_brightness_is_the_percentage_gi_sends() {
+    for percent in [20, 40, 60, 80, 100] {
         let mut v = values();
-        v[133] = byte;
-        assert_eq!(
-            get(&load_state(&v, &status()).unwrap(), "Global.RGBBrightness"),
-            percent
-        );
-        assert_eq!(snapshot_value(&v, "rgb_brightness"), percent);
+        v[133] = b'0' + percent;
+        assert_eq!(snapshot_value(&v, "rgb_brightness"), i32::from(percent));
     }
 }
 
@@ -294,7 +286,6 @@ fn ai_care_active_mode_is_read_only_with_the_sensor_on() {
 fn bytes_outside_the_il_table_are_never_read() {
     let mut read = [false; 256];
     read[..6].fill(true);
-    read[133] = true; // RGB brightness
     read[241..245].fill(true); // screen position
     read[253] = true; // terminator
     for &(_, at) in ONE.iter().chain(SELECTED_INDEX) {

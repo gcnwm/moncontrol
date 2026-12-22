@@ -1,4 +1,5 @@
-//! MSI MPGOLED322URDY24 (GI Temp149). Only the device-reported index identifies this model.
+//! MSI MPGOLED322URDY24 (GI model 149, `Temp149` in GI 0.1.4.9 and `MPG_OLED_322URDY24`
+//! in 0.1.4.11). Only the device-reported index identifies this model.
 //! Extra fields without evidenced domains are parsed into the profile only.
 pub mod codec;
 

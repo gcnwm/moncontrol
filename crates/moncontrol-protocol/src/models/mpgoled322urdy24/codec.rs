@@ -1,4 +1,5 @@
-//! Port of the read side of Gaming Intelligence 0.1.4.9's `Behavior.Model.MPGOLED322URDY24`.
+//! Port of the read side of Gaming Intelligence 0.1.4.9's `Behavior.Model.MPGOLED322URDY24`,
+//! with RGB Brightness as 0.1.4.11 reads it.
 //! Static IL evidence: `research/docs/gi-model-families-2026-12-10.md`.
 
 use crate::error::CodecError;
@@ -144,15 +145,8 @@ pub fn parse_values(p: &mut Profile, v: &Payload) -> Result<(), CodecError> {
     s(p, MSIOLEDCARE_AUTO_DIMCONTROL, 127);
     s(p, GLOBAL_POWER_LED, 131);
     s(p, GLOBAL_MYSTIC_LIGHT, 132);
-    let brightness = match undef(v[133]) {
-        1 => 40,
-        2 => 60,
-        3 => 80,
-        4 => 100,
-        _ => 20,
-    };
-    sync(p, GLOBAL_RGBBRIGHTNESS, brightness);
-
+    // GI 0.1.4.11. 0.1.4.9 read a 0-4 step here, though it always sent the percentage.
+    s(p, GLOBAL_RGBBRIGHTNESS, 133);
     p.set_num(GLOBAL_OSDPOSITION_X, digits4(v, 134));
     p.set_num(GLOBAL_OSDPOSITION_Y, digits4(v, 138));
     s(p, GLOBAL_TRANSPARENCY, 143);
