@@ -578,11 +578,15 @@ mod demo {
         }
 
         fn from_snapshot(base: &str) -> Option<Self> {
-            if base == "mpg271qrx_qd_oled" {
-                let m = moncontrol_protocol::short_models::ShortModel::Mpg271qrx;
-                let mut values = b"5b00150V21\r".to_vec();
-                for &id in m.reads(Some(21)) {
-                    // Made up: no reply of this model has been captured. MPRT and HDCR stay silent.
+            // Any short-command model by its key, on firmware past GI's last version branch.
+            let short = moncontrol_protocol::MODELS.iter().filter(|m| m.key == base).find_map(|m| match m.id {
+                ModelId::Short(short) => Some(short),
+                _ => None,
+            });
+            if let Some(m) = short {
+                let mut values = b"5b00150V70\r".to_vec();
+                for &id in m.reads(Some(70)) {
+                    // Made up: no reply of these models has been captured. MPRT and HDCR stay silent.
                     let value: &[u8; 3] = match id {
                         5 | 14 => {
                             values.extend_from_slice(&[0; 11]);
@@ -592,7 +596,10 @@ mod demo {
                         20 | 150 => b"002",
                         25 | 120 => b"020",
                         40 => b"\x90\x91\x94",
-                        50 | 1 | 19 | 92 | 94 | 105 | 118 | 136 | 138 | 140 => b"001",
+                        // One raw byte per color, 50 above the 0x30 offset.
+                        158 | 159 | 161 | 162 => b"\x62\x62\x62",
+                        157 | 160 => b"050",
+                        50 | 1 | 3 | 19 | 92 | 94 | 105 | 118 | 136 | 138 | 140 => b"001",
                         65 => b"360",
                         125 => b"006",
                         _ => b"000",
@@ -729,6 +736,11 @@ mod demo {
             assert_eq!(snap.settings.iter().find(|s| s.id == "brightness").unwrap().value, 70);
             assert!(demo.set(None, "brightness", 60, None).is_err());
             assert_eq!(demo.read().unwrap().values, read.values);
+            for m in moncontrol_protocol::MODELS.iter().filter(|m| matches!(m.id, ModelId::Short(_))) {
+                let read = DemoBackend::from_snapshot(m.key).unwrap().read().unwrap();
+                assert_eq!(read.model, m.id);
+                assert_eq!(m.id.snapshot(&read.values, &read.status).unwrap().mode, "fps", "{}", m.key);
+            }
         }
 
         #[test]

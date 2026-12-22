@@ -47,14 +47,11 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 takes a few seconds, and a setting the monitor doesn't answer for shows as "—". Their USB IDs are assumed to be
 `1462:3FA3` or `1462:3FA4` (HID 0), Gaming Intelligence's own two.
 
-- MSI MPG271QRX QD OLED (`mpg271qrx_qd_oled`)
-- MSI MPG321URX QD OLED (`mpg321urx_qd_oled`)
-- MSI MPG341CQPX QD OLED (`mpg341cqpx_qd_oled`)
-- MSI MPG491CQPX QD OLED (`mpg491cqpx_qd_oled`)
-- MSI MPG321CURX QD OLED (`mpg321curx_qd_oled`)
-- MSI MPG322URX QD OLED (`mpg322urx_qd_oled`)
-- MSI MPG272URX QD OLED (`mpg272urx_qd_oled`)
-- MSI MPG321URXW QD OLED (`mpg321urxw_qd_oled`)
+- **MPG:** MPG242RX60N, MPG271QRX QD OLED, MPG272URX QD OLED, MPG273CQR, MPG273CQR QD, MPG273CQRX QD, MPG274URDFWE16M, MPG274URF QD, MPG275CQRXF, MPG321CURX QD OLED, MPG321QRF QD, MPG321UR QD, MPG321UR QD Xbox Edition, MPG321URX QD OLED, MPG321URXW QD OLED, MPG322URX QD OLED, MPG323CQR, MPG325CQRXF, MPG341CQPX QD OLED, MPG341QR, MPG345CQR QD, MPG346CQRFX24, MPG491CQP QD OLED, MPG491CQPX QD OLED
+- **MEG:** MEG342C QD OLED
+- **MAG:** MAG272URDFE16, MAG273CQR, MAG274QRF QD E2, MAG274QRF QD E2 MH, MAG274UPF, MAG275CQRF QD, MAG275CQRF QD E2, MAG275CQRXF, MAG321QR QD, MAG322UPF, MAG322URDFE16, MAG323UPF, MAG325CQRF QD, MAG325CQRF QD E2, MAG325CQRXF, MAG341CQP QD OLED, MAG401QR
+
+A model's key is its name in lower case with underscores, such as `mpg271qrx_qd_oled`.
 
 Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.
 

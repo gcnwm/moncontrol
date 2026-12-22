@@ -92,17 +92,17 @@ impl FakeCliBackend {
         }
     }
 
-    fn short_monitor() -> Self {
+    fn short_monitor(m: moncontrol_protocol::short_models::ShortModel) -> Self {
         let backend = FakeCliBackend::single_x24();
         {
             let mut state = backend.state.lock().unwrap();
             let dev = state.devices.get_mut("/fake/x24-0").unwrap();
-            let m = moncontrol_protocol::short_models::ShortModel::Mpg271qrx;
             dev.info.model = ModelId::Short(m);
             dev.values = b"5b00150V21\r".to_vec();
             dev.status.clear();
             for &id in m.reads(Some(21)) {
                 dev.values.extend_from_slice(match id {
+                    158 => b"5b004;0123\r",
                     40 => b"5b00434123\r",
                     125 => b"5b00;23002\r",
                     16 => b"5b00400070\r",
@@ -897,8 +897,18 @@ fn device_selection_multiple_single_and_missing() {
 }
 
 #[test]
+fn short_color_channels_are_read_only_in_the_direct_cli() {
+    let backend = FakeCliBackend::short_monitor(moncontrol_protocol::short_models::ShortModel::Mpg242rx60n);
+    let result = run(&backend, &["get", "saturation_g", "--json"]);
+    assert_eq!(parse_single_json(&result)["setting"]["value"], 2);
+    let refusal = run(&backend, &["set", "saturation_g", "20", "--apply", "--json"]);
+    assert!(refusal.stdout.contains("read_only_model"), "{}", refusal.stdout);
+    assert_eq!(backend.calls().5, 0);
+}
+
+#[test]
 fn short_get_uses_shared_ids_and_never_issues_a_second_hdr_query() {
-    let backend = FakeCliBackend::short_monitor();
+    let backend = FakeCliBackend::short_monitor(moncontrol_protocol::short_models::ShortModel::Mpg271qrx);
     for (id, value, ui) in [("color_r",1,1), ("color_g",2,2), ("color_b",3,3), ("static_screen_level",2,3)] {
         let result = run(&backend, &["get", id, "--json"]);
         let json = parse_single_json(&result);
@@ -1567,42 +1577,45 @@ mod ipc_routing_tests {
 
     #[test]
     fn short_model_reads_and_refusals_match_over_ipc() {
-        let tmp = TempCliEndpoint::new("short");
-        let backend = FakeCliBackend::short_monitor();
-        let fallback = FakeCliBackend::empty();
-        let host = DaemonHost::start(
-            DaemonConfig { endpoint: Some(tmp.endpoint.clone()), enable_ipc: true, ..Default::default() },
-            CliFakeTransport { backend: backend.clone() }, |_| {},
-        ).unwrap();
-        for args in [&["show", "--json"][..], &["list","--json"], &["get","brightness","--json"],
-            &["dump","--json"], &["set","brightness","65","--apply","--json"]] {
-            let direct = run(&backend, args);
-            let ipc = run_ep(&tmp.endpoint, &fallback, args);
-            assert_eq!(direct.code, ipc.code, "{}", ipc.stdout);
-            if args[0] == "set" {
-                assert_ne!(direct.code, 0);
-                for result in [direct, ipc] {
-                    assert!(result.stdout.contains("read_only_model"), "{}", result.stdout);
-                }
-            } else {
-                assert_eq!(direct.code, 0, "{}", direct.stdout);
-                let json = parse_single_json(&direct);
-                assert_eq!(json, parse_single_json(&ipc));
-                match args[0] {
-                    "show" => {
-                        assert_eq!(json["snapshot"]["mode"], "srgb");
-                        assert_eq!(json["uart_version"], 21);
-                        assert_eq!(json.get("hdr_active"), Some(&Value::Null));
+        use moncontrol_protocol::short_models::ShortModel;
+        for m in [ShortModel::Mpg271qrx, ShortModel::Mpg274urfQd] {
+            let tmp = TempCliEndpoint::new("short");
+            let backend = FakeCliBackend::short_monitor(m);
+            let fallback = FakeCliBackend::empty();
+            let host = DaemonHost::start(
+                DaemonConfig { endpoint: Some(tmp.endpoint.clone()), enable_ipc: true, ..Default::default() },
+                CliFakeTransport { backend: backend.clone() }, |_| {},
+            ).unwrap();
+            for args in [&["show", "--json"][..], &["list","--json"], &["get","brightness","--json"],
+                &["dump","--json"], &["set","brightness","65","--apply","--json"]] {
+                let direct = run(&backend, args);
+                let ipc = run_ep(&tmp.endpoint, &fallback, args);
+                assert_eq!(direct.code, ipc.code, "{}", ipc.stdout);
+                if args[0] == "set" {
+                    assert_ne!(direct.code, 0);
+                    for result in [direct, ipc] {
+                        assert!(result.stdout.contains("read_only_model"), "{}", result.stdout);
                     }
-                    "get" => assert_eq!(json["setting"]["value"], 70),
-                    "list" => assert_eq!(json["devices"][0]["model"], "mpg271qrx_qd_oled"),
-                    _ => assert_eq!(json["status"], ""),
+                } else {
+                    assert_eq!(direct.code, 0, "{}", direct.stdout);
+                    let json = parse_single_json(&direct);
+                    assert_eq!(json, parse_single_json(&ipc));
+                    match args[0] {
+                        "show" => {
+                            assert_eq!(json["snapshot"]["mode"], "srgb");
+                            assert_eq!(json["uart_version"], 21);
+                            assert_eq!(json.get("hdr_active"), Some(&Value::Null));
+                        }
+                        "get" => assert_eq!(json["setting"]["value"], 70),
+                        "list" => assert_eq!(json["devices"][0]["model"], serde_json::to_value(m).unwrap()),
+                        _ => assert_eq!(json["status"], ""),
+                    }
                 }
             }
+            assert_eq!(backend.calls().5, 0);
+            assert_fallback_untouched(&fallback);
+            host.shutdown();
         }
-        assert_eq!(backend.calls().5, 0);
-        assert_fallback_untouched(&fallback);
-        host.shutdown();
     }
 
     #[test]

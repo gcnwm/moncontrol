@@ -1467,7 +1467,7 @@ mod tests {
 
     #[test]
     fn short_models_never_reach_the_feature_writer() {
-        for index in [110, 111, 117, 124, 125, 126, 127, 128] {
+        for index in [43, 71, 107, 130, 132, 110, 111, 117, 124, 125, 126, 127, 128] {
             for pid in [0x3fa3, 0x3fa4] {
                 let model = model_for(0x1462, pid, 0, index).unwrap();
                 let mut plan = make_plan(b'1', b'2');

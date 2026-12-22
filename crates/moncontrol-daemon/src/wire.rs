@@ -18,8 +18,9 @@ use std::fmt;
 /// v10 added the MAG322URD16 model key; v11 added the read-only MEG X model key and its MOBA,
 /// ARPG and BRG picture-mode keys. v12 added the read-only MPGOLED322URDY24 model key.
 /// v13 added the read-only MAG401QR20 model key. v14 adds the read-only probe requests.
-/// v15 adds short-command model keys, raw short reply slots and nullable HDR.
-pub const PROTOCOL_VERSION: u32 = 15;
+/// v15 added short-command model keys, raw short reply slots and nullable HDR.
+/// v16 adds 34 short-command model keys and calibration modes.
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -730,7 +731,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 15);
+        assert_eq!(decoded.protocol_version, 16);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {
@@ -906,6 +907,9 @@ mod tests {
             },
             Refusal::ReadOnlyModel {
                 model: ModelId::Mag322urd16,
+            },
+            Refusal::ReadOnlyModel {
+                model: ModelId::Short(moncontrol_protocol::short_models::ShortModel::Mpg321urQd),
             },
             Refusal::ReadOnlyModel {
                 model: ModelId::MegX,
