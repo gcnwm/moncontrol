@@ -7,13 +7,15 @@ const INDICES: [i64; 8] = [110, 111, 117, 124, 125, 126, 127, 128];
 
 const NEW: [i64; 34] = [43, 44, 45, 49, 65, 70, 71, 82, 83, 91, 94, 95, 96, 97, 98, 99, 100, 101, 104, 105, 106, 107, 109, 114, 115, 118, 119, 120, 123, 129, 130, 131, 132, 134];
 
+const OLDER: [i64; 61] = [0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 37, 38, 41, 42, 48, 50, 52, 53, 54, 55, 56, 58, 60, 61, 62, 63, 64, 66, 67, 68, 69, 72, 75, 76, 77, 78, 79, 80, 81];
+
 #[test]
 fn every_uart_range_matches_the_gi_extraction() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../research/short-command-0.1.4.11/models_full.json");
     if !path.exists() { return; }
     let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    for index in INDICES.into_iter().chain(NEW) {
+    for index in INDICES.into_iter().chain(NEW).chain(OLDER) {
         let info = by_gi_index(index).unwrap();
         let ModelId::Short(m) = info.id else { panic!() };
         let row = &data[index.to_string()];
@@ -26,7 +28,7 @@ fn every_uart_range_matches_the_gi_extraction() {
             let modes = row["modes"].as_array().unwrap().iter().rev()
                 .find(|r| r[0].as_u64().unwrap() <= u).unwrap();
             let expected: Vec<_> = modes[1].as_array().unwrap().iter()
-                .map(|v| MODE_KEYS[v[0].as_u64().unwrap() as usize]).collect();
+                .map(|v| if v[1] == "HDR" { "hdr_mode" } else { MODE_KEYS[v[0].as_u64().unwrap() as usize] }).collect();
             assert_eq!(m.modes_at(u as u8), expected, "{index} V{u}");
             let r = row["versions"].as_array().unwrap().iter().rev()
                 .find(|r| r["from_uart"].as_u64().unwrap() <= u).unwrap();
@@ -37,7 +39,7 @@ fn every_uart_range_matches_the_gi_extraction() {
 
 #[test]
 fn fixed_reads_and_refusals() {
-    for index in INDICES.into_iter().chain(NEW) {
+    for index in INDICES.into_iter().chain(NEW).chain(OLDER) {
         let info = by_gi_index(index).unwrap();
         let model = info.id;
         let ModelId::Short(m) = model else { panic!() };
@@ -68,7 +70,12 @@ fn fixed_reads_and_refusals() {
         let unknown = m.snapshot(b"5b00150V?7\r", &[]).unwrap();
         assert_eq!(unknown.mode, "unknown");
         assert!(unknown.settings.iter().all(|s| !s.available && !s.writable && s.value == -1));
-        if NEW.contains(&index) { continue; }
+        for key in ["brightness", "contrast"] {
+            use moncontrol_protocol::short_models::write;
+            let hdr = !matches!(index, 0..=6 | 9 | 10 | 12 | 13 | 16 | 29 | 30 | 38 | 48 | 54 | 63 | 64 | 77 | 78);
+            assert_eq!(write::supports(model, key), write::ENABLED && hdr, "{index}");
+        }
+        if !INDICES.contains(&index) { continue; }
         assert_eq!(model.picture_modes(), &["premium_color", "user", "fps", "racing", "rts", "rpg",
             "reader", "cinema", "designer", "srgb", "adobe_rgb", "display_p3", "eco"]);
     }
@@ -426,6 +433,14 @@ fn gi_converter_boundaries_and_screen_sizes() {
 #[test]
 fn new_commands_decode_by_id_and_channel() {
     let cases: &[(u16, &[&str])] = &[
+        (2, &["black_equalizer"]),
+        (6, &["game_latency_free"]),
+        (61, &["aspect_ratio"]),
+        (64, &["free_sync_status"]),
+        (79, &["p1_source"]),
+        (80, &["p2_source"]),
+        (81, &["p3_source"]),
+        (82, &["p4_source"]),
         (3, &["response_time"]), (35, &["pbp_source"]), (49, &["audio_select"]),
         (89, &["eco_friendly"]), (102, &["auto_brightness_control"]),
         (103, &["ambient_rgb_light"]), (104, &["sound_tune"]), (107, &["dp_overclocking"]),
@@ -438,7 +453,7 @@ fn new_commands_decode_by_id_and_channel() {
         (201, &["local_dimming_custom"]),
     ];
     let mut tested = std::collections::HashSet::new();
-    for index in NEW {
+    for index in NEW.into_iter().chain(OLDER) {
         let ModelId::Short(m) = by_gi_index(index).unwrap().id else { panic!() };
         for version in [0, 17, 21, 49, 99] {
             let ids = m.reads(Some(version));
@@ -477,5 +492,65 @@ fn professional_options_follow_the_firmware_mode_list() {
         let domain = snap.settings.iter().find(|s| s.id == "professional_mode").unwrap().domain;
         let Domain::Enum { options } = domain else { panic!() };
         assert_eq!(options.len(), len);
+    }
+}
+
+// GI 0.1.4.11 GetModeList, explicit ConvertByteToModeValue returns and
+// BuildGetCommand + GetCmds. Columns: model, UART start/end (exclusive), modes, replies
+// (00..05, 10..1:), ordered reads. H distinguishes literal HDR from sRGB.
+#[test]
+fn older_firmware_tables_and_converters() {
+    let key = |ch: char| if ch == 'H' { Some("hdr_mode") } else {
+        ch.to_digit(16).map(|n| MODE_KEYS[n as usize])
+    };
+    let mut checked = 0;
+    for line in include_str!("older_short.txt").lines() {
+        let mut fields = line.split_whitespace();
+        let index = fields.next().unwrap().parse().unwrap();
+        let first: u8 = fields.next().unwrap().parse().unwrap();
+        let end: u8 = fields.next().unwrap().parse().unwrap();
+        let modes: Vec<_> = fields.next().unwrap().chars().map(|c| key(c).unwrap()).collect();
+        let replies = fields.next().unwrap();
+        let ids: Vec<u16> = fields.next().unwrap().split(',').map(|n| n.parse().unwrap()).collect();
+        let ModelId::Short(m) = by_gi_index(index).unwrap().id else { panic!() };
+        for u in first..end {
+            assert_eq!(m.reads(Some(u)), ids);
+            assert_eq!(m.modes_at(u), modes);
+            let mut values = format!("5b00150V{u:02}\r5b00120000\r").into_bytes();
+            values.resize(11 * (1 + ids.len()), 0);
+            for (j, ch) in replies.chars().enumerate() {
+                values[19] = if j < 6 { b'0' } else { b'1' };
+                values[20] = b'0' + if j < 6 { j } else { j-6 } as u8;
+                assert_eq!(m.mode(&values), key(ch), "{index} V{u} pair {j}");
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 6100);
+}
+
+#[test]
+fn older_page_domains_and_pip_digit() {
+    // Nuvoton.GetReturnValue 0223 reads only the last digit of command 34, on every model.
+    use moncontrol_protocol::catalog::Domain;
+    for (m, version, id, expected) in [
+        (ShortModel::Mpg27c, 16, "aspect_ratio", &["4:3","16:9"][..]),
+        (ShortModel::Mpg27cq, 21, "screen_size", &["19\"","24\"","4:3","16:9"]),
+        (ShortModel::Mpg341cqr, 21, "screen_size", &["Auto","4:3","16:9","21:9","1:1"]),
+        (ShortModel::Mag301cr, 21, "screen_size", &["Auto","4:3","16:9","21:9"]),
+        (ShortModel::Mag274qrx, 60, "screen_size", &["Auto","4:3","16:9","1:1"]),
+        (ShortModel::Mag274qrx, 61, "screen_size", &["Auto","4:3","16:9","1:1","16:10"]),
+        (ShortModel::Mpg341cqr, 21, "professional_mode", &["User","Reader","Cinema","Designer","HDR"]),
+    ] {
+        let mut values = format!("5b00150V{version:02}\r").into_bytes();
+        values.resize(11 * (1 + m.reads(Some(version)).len()), 0);
+        let snap = m.snapshot(&values, &[]).unwrap();
+        let Domain::Enum { options } = snap.settings.iter().find(|s| s.id == id).unwrap().domain else { panic!() };
+        assert_eq!(options.iter().map(|p| p.1).collect::<Vec<_>>(), expected);
+        if version == 61 { assert_eq!(options.last().unwrap().0, 5); }
+    }
+    for (m, expected) in [(ShortModel::Mpg341cqr, 2), (ShortModel::Mpg341qr, 2)] {
+        let snap = m.snapshot(&fixture(m, &[(34,b"5b00600112\r")]), &[]).unwrap();
+        assert_eq!(snap.settings.iter().find(|s| s.id == "pip_pbp_mode").unwrap().value, expected);
     }
 }

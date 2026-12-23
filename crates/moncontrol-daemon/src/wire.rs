@@ -20,7 +20,8 @@ use std::fmt;
 /// v13 added the read-only MAG401QR20 model key. v14 adds the read-only probe requests.
 /// v15 added short-command model keys, raw short reply slots and nullable HDR.
 /// v16 adds 34 short-command model keys and calibration modes.
-pub const PROTOCOL_VERSION: u32 = 16;
+/// v17 adds 61 older short-command model keys and the hdr_mode preset.
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// Hard cap on any single NDJSON request or response frame (256 KiB).
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;
@@ -731,7 +732,7 @@ mod tests {
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.protocol_version, 16);
+        assert_eq!(decoded.protocol_version, 17);
         assert!(matches!(decoded.request, Request::Activate));
 
         let response = ResponseEnvelope::Ok {

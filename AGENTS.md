@@ -16,9 +16,10 @@ Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `mode
 and **MSI MAG401QR20** (GI model 153; `models::mag401qr20`, #107).
 The last six have no owner-reported USB ID, so their candidates are MSI's two GI IDs
 `1462:3FA3` and `1462:3FA4`, interface 0.
-Read-only by short commands (`short_models`, #114 and #115): the 42 models on GI's newer page (`newPageGI`), listed in
-`README.md`, with the same two candidate IDs. Each is a row of `short_models/data.rs`: read lists, picture modes, mode
-converter and screen sizes, by UART version.
+Read-only by short commands (`short_models`, #114–#116): GI's 103 short-command models, listed in `README.md`, with the
+same two candidate IDs. The 61 older ones (`newPage`, `newPageMPG27CQ`) may use `0416:5020` or `1038:1126` instead; add
+those only once an owner's report confirms one. On some of them GI names mode 8 "HDR", not "sRGB": key `hdr_mode`.
+Each is a row of `short_models/data.rs`: read lists, picture modes, mode converter and screen sizes, by UART version.
 They have no combined report: `Monitor::read_reports` asks for each setting in GI's own load list, and one the monitor
 doesn't answer is unavailable, never a default. Their OSD menus are unknown, so the app applies none of the
 MPG 322UR QD-OLED X24's hiding rules, notes or option names to them (`osd::menus_known`).
@@ -99,7 +100,8 @@ admitting a setting for everyone still needs the evidence below. The invariants,
 1. The monitor is of the model the owner turned this on for (`ModelMismatch`). The UART version,
    mode, HDR, Brightness and Contrast are read twice under one lock and must match.
 2. Only `short_models::write::SETTINGS`, inside the catalog's domain. Add nothing that is hard to set back: input
-   source, KVM, PD charging, OLED Care and everything else stay refused. Combined-report models are never offered it.
+   source, KVM, PD charging, OLED Care and everything else stay refused. Combined-report models are never offered it,
+   nor are short-command models whose read lists have no HDR (83).
 3. HDR must be reported and off (`HdrUnknown` / `NotAvailableInHdr`).
 4. The mode must be known and be the one the user saw. One command changes one setting, so there is no side effect to
    review; the owner confirms the warning instead. `moncontrol-hid` sends only a planner-made `ShortWrite`.
@@ -205,7 +207,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
-- **App ownership / IPC v16** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
+- **App ownership / IPC v17** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
   v7 added the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal;
   v8 added the read-only MPG 341CQR QD-OLED X36 model key;
   v9 added the read-only MAG271KPD7 model key;
@@ -215,7 +217,8 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   v13 added the read-only MAG401QR20 model key;
   v14 added the read-only `ProbeCandidates` / `Probe` requests;
   v15 added the short-command model keys and their picture modes, and `hdr` may be null: not reported;
-  v16 adds 34 more short-command model keys and the `calibration_1`–`calibration_3` picture-mode keys):
+  v16 adds 34 more short-command model keys and the `calibration_1`–`calibration_3` picture-mode keys;
+  v17 adds the 61 older short-command model keys and the `hdr_mode` picture-mode key):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.

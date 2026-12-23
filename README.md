@@ -51,13 +51,23 @@ takes a few seconds, and a setting the monitor doesn't answer for shows as "—"
 - **MEG:** MEG342C QD OLED
 - **MAG:** MAG272URDFE16, MAG273CQR, MAG274QRF QD E2, MAG274QRF QD E2 MH, MAG274UPF, MAG275CQRF QD, MAG275CQRF QD E2, MAG275CQRXF, MAG321QR QD, MAG322UPF, MAG322URDFE16, MAG323UPF, MAG325CQRF QD, MAG325CQRF QD E2, MAG325CQRXF, MAG341CQP QD OLED, MAG401QR
 
+**Older models, also read-only and not yet tested:**
+
+- **MPG:** MPG27C, MPG27CQ, MPG27CQ2, MPG341CQR, MPG341CQRV, MPG343CQR
+- **MAG:** MAG240CR, MAG241C, MAG241CR, MAG245R, MAG245R2, MAG251RX, MAG270CR, MAG271C, MAG271CQP, MAG271CQR, MAG271CR, MAG271QR, MAG271R, MAG271V, MAG271VCR, MAG272, MAG272C, MAG272CQP, MAG272CQR, MAG272CR, MAG272CRX, MAG272QP, MAG272QR, MAG272R, MAG273, MAG2732, MAG273R, MAG273R2, MAG274, MAG2742, MAG274CP, MAG274QRF, MAG274QRF QD, MAG274QRX, MAG274R, MAG274R2, MAG275R, MAG275R2, MAG281URF, MAG281URV, MAG301CR, MAG301CR3, MAG301RF, MAG321CQR, MAG321CURV, MAG321QR, MAG322C, MAG322CQP, MAG322CQR, MAG322CQRV, MAG322CR, MAG324CP
+- **AG:** AG321CQR, AG321CR
+- **PAG:** PAG304CR2
+
+Some of these may use other USB IDs (`0416:5020` or `1038:1126`, which Gaming Intelligence also accepts). MonControl doesn't look for
+those until an owner confirms one, so such a monitor isn't found. If yours isn't, please open a monitor report.
+
 A model's key is its name in lower case with underscores, such as `mpg271qrx_qd_oled`.
 
 Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.
 
 **Do you own one of the models that answer one setting at a time?** In a development build, Preferences > Experimental
 lets you try changing Brightness and Contrast. It is off by default, reads every change back, and turns itself off if the result differs.
-Send us the diagnostic report afterwards: it is what we need to support changes for your model.
+It appears only for models that report their HDR state. Send us the diagnostic report afterwards: it is what we need to support changes for your model.
 
 **Is your MSI monitor missing?** Open a [monitor report](https://github.com/gcnwm/moncontrol/issues/new?template=monitor-report.yml) with the text from Preferences > Diagnostic report, or from `moncontrol probe`. Both only read settings, take up to a minute, and leave out serial numbers. The app never sends the report by itself.
 

@@ -89,6 +89,128 @@ pub enum ShortModel {
     Mpg274urdfwe16m,
     #[serde(rename = "mpg242rx60n")]
     Mpg242rx60n,
+    #[serde(rename = "mpg27c")]
+    Mpg27c,
+    #[serde(rename = "mpg27cq")]
+    Mpg27cq,
+    #[serde(rename = "mag241c")]
+    Mag241c,
+    #[serde(rename = "mag271c")]
+    Mag271c,
+    #[serde(rename = "mag241cr")]
+    Mag241cr,
+    #[serde(rename = "mag271cr")]
+    Mag271cr,
+    #[serde(rename = "mag271cqr")]
+    Mag271cqr,
+    #[serde(rename = "mpg27cq2")]
+    Mpg27cq2,
+    #[serde(rename = "mag321cqr")]
+    Mag321cqr,
+    #[serde(rename = "mag321curv")]
+    Mag321curv,
+    #[serde(rename = "mag271r")]
+    Mag271r,
+    #[serde(rename = "mag322cqrv")]
+    Mag322cqrv,
+    #[serde(rename = "mpg341cqr")]
+    Mpg341cqr,
+    #[serde(rename = "mag271v")]
+    Mag271v,
+    #[serde(rename = "mpg341cqrv")]
+    Mpg341cqrv,
+    #[serde(rename = "mag251rx")]
+    Mag251rx,
+    #[serde(rename = "mag271qr")]
+    Mag271qr,
+    #[serde(rename = "mag272crx")]
+    Mag272crx,
+    #[serde(rename = "mag272cqr")]
+    Mag272cqr,
+    #[serde(rename = "mag272r")]
+    Mag272r,
+    #[serde(rename = "mag272qr")]
+    Mag272qr,
+    #[serde(rename = "mag322cqr")]
+    Mag322cqr,
+    #[serde(rename = "mag322cr")]
+    Mag322cr,
+    #[serde(rename = "mag272c")]
+    Mag272c,
+    #[serde(rename = "mag272")]
+    Mag272,
+    #[serde(rename = "mag270cr")]
+    Mag270cr,
+    #[serde(rename = "mag271cqp")]
+    Mag271cqp,
+    #[serde(rename = "mag272qp")]
+    Mag272qp,
+    #[serde(rename = "mag272cr")]
+    Mag272cr,
+    #[serde(rename = "mag322c")]
+    Mag322c,
+    #[serde(rename = "mag301cr")]
+    Mag301cr,
+    #[serde(rename = "mag273")]
+    Mag273,
+    #[serde(rename = "mag273r")]
+    Mag273r,
+    #[serde(rename = "mag240cr")]
+    Mag240cr,
+    #[serde(rename = "mag274")]
+    Mag274,
+    #[serde(rename = "mag274r")]
+    Mag274r,
+    #[serde(rename = "mag271vcr")]
+    Mag271vcr,
+    #[serde(rename = "mpg343cqr")]
+    Mpg343cqr,
+    #[serde(rename = "mag274qrf")]
+    Mag274qrf,
+    #[serde(rename = "mag274qrf_qd")]
+    Mag274qrfQd,
+    #[serde(rename = "ag321cr")]
+    Ag321cr,
+    #[serde(rename = "ag321cqr")]
+    Ag321cqr,
+    #[serde(rename = "mag324cp")]
+    Mag324cp,
+    #[serde(rename = "pag304cr2")]
+    Pag304cr2,
+    #[serde(rename = "mag272cqp")]
+    Mag272cqp,
+    #[serde(rename = "mag322cqp")]
+    Mag322cqp,
+    #[serde(rename = "mag301rf")]
+    Mag301rf,
+    #[serde(rename = "mag245r")]
+    Mag245r,
+    #[serde(rename = "mag275r")]
+    Mag275r,
+    #[serde(rename = "mag273r2")]
+    Mag273r2,
+    #[serde(rename = "mag301cr3")]
+    Mag301cr3,
+    #[serde(rename = "mag274r2")]
+    Mag274r2,
+    #[serde(rename = "mag2742")]
+    Mag2742,
+    #[serde(rename = "mag2732")]
+    Mag2732,
+    #[serde(rename = "mag321qr")]
+    Mag321qr,
+    #[serde(rename = "mag274qrx")]
+    Mag274qrx,
+    #[serde(rename = "mag245r2")]
+    Mag245r2,
+    #[serde(rename = "mag275r2")]
+    Mag275r2,
+    #[serde(rename = "mag274cp")]
+    Mag274cp,
+    #[serde(rename = "mag281urf")]
+    Mag281urf,
+    #[serde(rename = "mag281urv")]
+    Mag281urv,
 }
 
 // PageFactory.GetModeList and MonitorMode. GI explicitly labels 8 sRGB.
@@ -106,7 +228,7 @@ pub mod write;
 // ConvertByteToModeValue implementations grouped by identical explicit returns.
 // GI returns User on fall-through. Only 00 and 10 actually encode User.
 #[derive(Clone, Copy)]
-enum Converter { Adobe, AlternateAdobe, Eco, DisplayP3, Full, Calibration, V2 }
+enum Converter { Base, Rgb, QdV2, Adobe, AlternateAdobe, Eco, DisplayP3, Full, Calibration, V2 }
 
 impl Converter {
     fn decode(self, pair: [u8; 2]) -> Option<&'static str> {
@@ -115,9 +237,11 @@ impl Converter {
         let index = match (self, pair) {
             (_, [b'0', n @ b'0'..=b'4']) => n - b'0',
             (_, [b'1', b'0']) => 0,
-            (V2, [b'0', b'5']) => 5,
-            (V2, [b'1', n @ b'1'..=b':']) => n - b'1' + 6,
+            (QdV2, [b'1', b':']) => return None,
+            (V2 | QdV2, [b'0', b'5']) => 5,
+            (V2 | QdV2, [b'1', n @ b'1'..=b':']) => n - b'1' + 6,
             (_, [b'1', n @ b'1'..=b'4']) => n - b'1' + 5,
+            (Rgb, [b'1', n @ b'5'..=b'6']) => n - b'5' + 9,
             (Adobe, [b'1', b'5']) | (AlternateAdobe, [b'1', b'7']) => 9,
             (DisplayP3, [b'1', b'6']) => 10,
             (Eco | DisplayP3, [b'1', b'7']) => 11,
@@ -201,7 +325,9 @@ impl ShortModel {
         let ShortValue::Mode(pair) = self.value(values, 50)? else { return None };
         let version = uart(values)?;
         let key = self.converter(version).decode(pair)?;
-        self.modes_at(version).contains(&key).then_some(key)
+        let modes = self.modes_at(version);
+        if key == "srgb" && modes.contains(&"hdr_mode") { return Some("hdr_mode"); }
+        modes.contains(&key).then_some(key)
     }
 
     pub fn snapshot(self, values: &[u8], status: &[u8]) -> Result<Snapshot, CodecError> {
@@ -246,6 +372,9 @@ fn professional(model: ShortModel, version: Option<u8>) -> Domain {
         (0,"User"), (1,"Reader"), (2,"Cinema"), (3,"Designer"), (4,"sRGB"), (5,"ECO"),
     ];
     let modes = model.modes(version);
+    if modes.contains(&"hdr_mode") {
+        return Domain::Enum { options: &[(0,"User"), (1,"Reader"), (2,"Cinema"), (3,"Designer"), (4,"HDR")] };
+    }
     let len = 4 + usize::from(modes.contains(&"srgb")) + usize::from(modes.contains(&"eco"));
     Domain::Enum { options: &OPTIONS[..len] }
 }
@@ -260,6 +389,14 @@ fn screen_size(model: ShortModel, version: Option<u8>) -> Domain {
 // and write evidence do not describe this protocol.
 fn setting(model: ShortModel, id: u16, channel: usize) -> SettingInfo {
     let (key, label, group, ui_offset) = match id {
+        2 => ("black_equalizer", "Black Equalizer", "gaming", 0),
+        6 => ("game_latency_free", "Game Latency Free", "gaming", 0),
+        61 => ("aspect_ratio", "Aspect Ratio", "image", 0),
+        64 => ("free_sync_status", "FreeSync Status", "gaming", 0),
+        79 => ("p1_source", "P1 Source", "pip", 0),
+        80 => ("p2_source", "P2 Source", "pip", 0),
+        81 => ("p3_source", "P3 Source", "pip", 0),
+        82 => ("p4_source", "P4 Source", "pip", 0),
         1 => ("gaming_mode", "Gaming Mode", "gaming", 0),
         5 => ("hdcr", "HDCR", "image", 0),
         7 => shared("refresh_rate_overlay"),
@@ -373,6 +510,8 @@ fn setting(model: ShortModel, id: u16, channel: usize) -> SettingInfo {
         1 => Domain::Enum { options: &[(0,"User"), (1,"FPS"), (2,"Racing"), (3,"RTS"), (4,"RPG")] },
         12 => professional(model, None),
         11 => screen_size(model, None),
+        // AspectRatioItemList default branch 093D.
+        61 => Domain::Enum { options: &[(0,"4:3"), (1,"16:9")] },
         // ProfileInfo.BuildPIPSpecialCMD: 1 selects PIPSource, 2 selects PBPSource.
         34 => Domain::Enum { options: &[(0,"Off"), (1,"PIP"), (2,"PBP")] },
         // Standard GI profile flags (GamingSetting, PerfessionalSetting,

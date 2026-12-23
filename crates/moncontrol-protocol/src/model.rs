@@ -184,6 +184,311 @@ pub static MODELS: &[ModelInfo] = &[
         writable: false,
     },
     ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg27c),
+        key: "mpg27c", name: "MSI MPG27C", short_name: "MPG27C",
+        gi_model_index: 0, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg27cq),
+        key: "mpg27cq", name: "MSI MPG27CQ", short_name: "MPG27CQ",
+        gi_model_index: 1, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag241c),
+        key: "mag241c", name: "MSI MAG241C", short_name: "MAG241C",
+        gi_model_index: 2, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271c),
+        key: "mag271c", name: "MSI MAG271C", short_name: "MAG271C",
+        gi_model_index: 3, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag241cr),
+        key: "mag241cr", name: "MSI MAG241CR", short_name: "MAG241CR",
+        gi_model_index: 4, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271cr),
+        key: "mag271cr", name: "MSI MAG271CR", short_name: "MAG271CR",
+        gi_model_index: 5, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271cqr),
+        key: "mag271cqr", name: "MSI MAG271CQR", short_name: "MAG271CQR",
+        gi_model_index: 6, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg27cq2),
+        key: "mpg27cq2", name: "MSI MPG27CQ2", short_name: "MPG27CQ2",
+        gi_model_index: 9, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag321cqr),
+        key: "mag321cqr", name: "MSI MAG321CQR", short_name: "MAG321CQR",
+        gi_model_index: 10, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag321curv),
+        key: "mag321curv", name: "MSI MAG321CURV", short_name: "MAG321CURV",
+        gi_model_index: 11, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271r),
+        key: "mag271r", name: "MSI MAG271R", short_name: "MAG271R",
+        gi_model_index: 12, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag322cqrv),
+        key: "mag322cqrv", name: "MSI MAG322CQRV", short_name: "MAG322CQRV",
+        gi_model_index: 13, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg341cqr),
+        key: "mpg341cqr", name: "MSI MPG341CQR", short_name: "MPG341CQR",
+        gi_model_index: 14, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271v),
+        key: "mag271v", name: "MSI MAG271V", short_name: "MAG271V",
+        gi_model_index: 16, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg341cqrv),
+        key: "mpg341cqrv", name: "MSI MPG341CQRV", short_name: "MPG341CQRV",
+        gi_model_index: 17, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag251rx),
+        key: "mag251rx", name: "MSI MAG251RX", short_name: "MAG251RX",
+        gi_model_index: 18, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271qr),
+        key: "mag271qr", name: "MSI MAG271QR", short_name: "MAG271QR",
+        gi_model_index: 19, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272crx),
+        key: "mag272crx", name: "MSI MAG272CRX", short_name: "MAG272CRX",
+        gi_model_index: 20, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272cqr),
+        key: "mag272cqr", name: "MSI MAG272CQR", short_name: "MAG272CQR",
+        gi_model_index: 21, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272r),
+        key: "mag272r", name: "MSI MAG272R", short_name: "MAG272R",
+        gi_model_index: 22, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272qr),
+        key: "mag272qr", name: "MSI MAG272QR", short_name: "MAG272QR",
+        gi_model_index: 23, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag322cqr),
+        key: "mag322cqr", name: "MSI MAG322CQR", short_name: "MAG322CQR",
+        gi_model_index: 24, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag322cr),
+        key: "mag322cr", name: "MSI MAG322CR", short_name: "MAG322CR",
+        gi_model_index: 26, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272c),
+        key: "mag272c", name: "MSI MAG272C", short_name: "MAG272C",
+        gi_model_index: 27, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272),
+        key: "mag272", name: "MSI MAG272", short_name: "MAG272",
+        gi_model_index: 28, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag270cr),
+        key: "mag270cr", name: "MSI MAG270CR", short_name: "MAG270CR",
+        gi_model_index: 29, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271cqp),
+        key: "mag271cqp", name: "MSI MAG271CQP", short_name: "MAG271CQP",
+        gi_model_index: 30, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272qp),
+        key: "mag272qp", name: "MSI MAG272QP", short_name: "MAG272QP",
+        gi_model_index: 31, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272cr),
+        key: "mag272cr", name: "MSI MAG272CR", short_name: "MAG272CR",
+        gi_model_index: 32, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag322c),
+        key: "mag322c", name: "MSI MAG322C", short_name: "MAG322C",
+        gi_model_index: 33, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag301cr),
+        key: "mag301cr", name: "MSI MAG301CR", short_name: "MAG301CR",
+        gi_model_index: 34, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag273),
+        key: "mag273", name: "MSI MAG273", short_name: "MAG273",
+        gi_model_index: 36, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag273r),
+        key: "mag273r", name: "MSI MAG273R", short_name: "MAG273R",
+        gi_model_index: 37, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag240cr),
+        key: "mag240cr", name: "MSI MAG240CR", short_name: "MAG240CR",
+        gi_model_index: 38, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274),
+        key: "mag274", name: "MSI MAG274", short_name: "MAG274",
+        gi_model_index: 41, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274r),
+        key: "mag274r", name: "MSI MAG274R", short_name: "MAG274R",
+        gi_model_index: 42, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag271vcr),
+        key: "mag271vcr", name: "MSI MAG271VCR", short_name: "MAG271VCR",
+        gi_model_index: 48, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mpg343cqr),
+        key: "mpg343cqr", name: "MSI MPG343CQR", short_name: "MPG343CQR",
+        gi_model_index: 50, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274qrf),
+        key: "mag274qrf", name: "MSI MAG274QRF", short_name: "MAG274QRF",
+        gi_model_index: 52, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274qrfQd),
+        key: "mag274qrf_qd", name: "MSI MAG274QRF QD", short_name: "MAG274QRF QD",
+        gi_model_index: 53, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Ag321cr),
+        key: "ag321cr", name: "MSI AG321CR", short_name: "AG321CR",
+        gi_model_index: 54, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Ag321cqr),
+        key: "ag321cqr", name: "MSI AG321CQR", short_name: "AG321CQR",
+        gi_model_index: 55, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag324cp),
+        key: "mag324cp", name: "MSI MAG324CP", short_name: "MAG324CP",
+        gi_model_index: 56, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Pag304cr2),
+        key: "pag304cr2", name: "MSI PAG304CR2", short_name: "PAG304CR2",
+        gi_model_index: 58, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag272cqp),
+        key: "mag272cqp", name: "MSI MAG272CQP", short_name: "MAG272CQP",
+        gi_model_index: 60, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag322cqp),
+        key: "mag322cqp", name: "MSI MAG322CQP", short_name: "MAG322CQP",
+        gi_model_index: 61, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag301rf),
+        key: "mag301rf", name: "MSI MAG301RF", short_name: "MAG301RF",
+        gi_model_index: 62, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag245r),
+        key: "mag245r", name: "MSI MAG245R", short_name: "MAG245R",
+        gi_model_index: 63, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag275r),
+        key: "mag275r", name: "MSI MAG275R", short_name: "MAG275R",
+        gi_model_index: 64, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag273r2),
+        key: "mag273r2", name: "MSI MAG273R2", short_name: "MAG273R2",
+        gi_model_index: 66, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag301cr3),
+        key: "mag301cr3", name: "MSI MAG301CR3", short_name: "MAG301CR3",
+        gi_model_index: 67, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274r2),
+        key: "mag274r2", name: "MSI MAG274R2", short_name: "MAG274R2",
+        gi_model_index: 68, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag2742),
+        key: "mag2742", name: "MSI MAG2742", short_name: "MAG2742",
+        gi_model_index: 69, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag2732),
+        key: "mag2732", name: "MSI MAG2732", short_name: "MAG2732",
+        gi_model_index: 72, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag321qr),
+        key: "mag321qr", name: "MSI MAG321QR", short_name: "MAG321QR",
+        gi_model_index: 75, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274qrx),
+        key: "mag274qrx", name: "MSI MAG274QRX", short_name: "MAG274QRX",
+        gi_model_index: 76, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag245r2),
+        key: "mag245r2", name: "MSI MAG245R2", short_name: "MAG245R2",
+        gi_model_index: 77, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag275r2),
+        key: "mag275r2", name: "MSI MAG275R2", short_name: "MAG275R2",
+        gi_model_index: 78, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag274cp),
+        key: "mag274cp", name: "MSI MAG274CP", short_name: "MAG274CP",
+        gi_model_index: 79, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag281urf),
+        key: "mag281urf", name: "MSI MAG281URF", short_name: "MAG281URF",
+        gi_model_index: 80, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
+        id: ModelId::Short(ShortModel::Mag281urv),
+        key: "mag281urv", name: "MSI MAG281URV", short_name: "MAG281URV",
+        gi_model_index: 81, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,
+    },
+    ModelInfo {
         id: ModelId::Short(ShortModel::Mpg273cqr),
         key: "mpg273cqr", name: "MSI MPG273CQR", short_name: "MPG273CQR",
         gi_model_index: 43, usb_ids: MSI_GI_USB_IDS, panel_protect: false, writable: false,

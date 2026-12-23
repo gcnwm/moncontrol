@@ -75,7 +75,7 @@ pub static READS: &[ShortRead] = &[
     c(25, "OSDTimeOut", b"5800820\r", Decimal),
     c(27, "FPSCounterLoc", b"5800251\r", Decimal),
     c(30, "GameTimerCounterLoc", b"5800263\r", Decimal),
-    c(34, "PIPPBPOff", b"5800600\r", Decimal),
+    c(34, "PIPPBPOff", b"5800600\r", LastByte),
     c(35, "PBPSource", b"5800610\r", Decimal),
     c(36, "PIPSource", b"5800620\r", Decimal),
     c(37, "PIPSize", b"5800630\r", Decimal),

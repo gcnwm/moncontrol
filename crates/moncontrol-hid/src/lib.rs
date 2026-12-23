@@ -1471,7 +1471,7 @@ mod tests {
 
     #[test]
     fn short_models_never_reach_the_feature_writer() {
-        for index in [43, 71, 107, 130, 132, 110, 111, 117, 124, 125, 126, 127, 128] {
+        for index in [0, 14, 53, 80, 43, 71, 107, 130, 132, 110, 111, 117, 124, 125, 126, 127, 128] {
             for pid in [0x3fa3, 0x3fa4] {
                 let model = model_for(0x1462, pid, 0, index).unwrap();
                 let mut plan = make_plan(b'1', b'2');
@@ -2191,8 +2191,8 @@ mod tests {
                 Err(HidError::UnknownModel { index: 153 })
             ));
             assert!(matches!(
-                model_for(0x1462, pid, 0, 0),
-                Err(HidError::UnknownModel { index: 0 })
+                model_for(0x1462, pid, 0, 7),
+                Err(HidError::UnknownModel { index: 7 })
             ));
         }
         for (vid, pid) in [(0x0416, 0x5020), (0x1038, 0x1126)] {
