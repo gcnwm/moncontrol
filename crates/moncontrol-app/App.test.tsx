@@ -199,9 +199,11 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
       console.log("short-model: not a short-command demo monitor (set MONCONTROL_DEMO_SNAPSHOT=mpg271qrx_qd_oled)");
       return;
     }
+    let reportsHdr = false;
     for (const page of ["dashboard", "ai", "gaming", "modes", "input", "pip", "general"]) {
       await app.press(`id:nav-${page}`);
       await app.wait(400);
+      if (page === "gaming") reportsHdr = app.count("id:hdr") > 0;
       await capture(app, `.nsh/out/short-${name}/${page}.png`);
       if (long.has(page)) {
         await app.scroll("id:page-scroll", 4000);
@@ -211,7 +213,9 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
     // Models that don't report HDR are never offered experimental writes.
     await app.press("id:nav-preferences");
     await app.waitFor("id:diagnostic-report");
-    if (app.count("id:experimental-writes") === 0) return;
+    const offered = app.count("id:experimental-writes") > 0;
+    if (offered !== reportsHdr) throw new Error(`experimental writes offered: ${offered}, HDR reported: ${reportsHdr}`);
+    if (!offered) return;
     // Experimental writes: the switch, then the two controls it opens. In memory only.
     await app.press("id:nav-preferences");
     await app.waitFor("id:experimental-writes");

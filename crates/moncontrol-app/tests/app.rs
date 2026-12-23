@@ -6197,7 +6197,10 @@ fn a_diagnostic_report_lists_panel_protect_and_reminder_replies() -> Result<(), 
 
 /// A read-only MPG 271QRX QD-OLED in User mode, brightness and contrast 70, with `hdr`'s answer.
 fn short_monitor(backend: &FakeBackend, hdr: &[u8; 3]) {
-    let m = moncontrol_protocol::short_models::ShortModel::Mpg271qrx;
+    short_monitor_of(backend, moncontrol_protocol::short_models::ShortModel::Mpg271qrx, hdr);
+}
+
+fn short_monitor_of(backend: &FakeBackend, m: moncontrol_protocol::short_models::ShortModel, hdr: &[u8; 3]) {
     let mut values = b"5b00150V21\r".to_vec();
     for &id in m.reads(Some(21)) {
         values.extend(b"5b");
@@ -6323,6 +6326,23 @@ fn experimental_writes_need_a_recognized_mode() -> Result<(), String> {
     app.wait_for("id:brightness >> text:The monitor's current mode isn't recognized.")?;
     assert!(step_up(&mut app, "brightness").is_err(), "disabled");
     assert!(backend.experiments.lock().unwrap().is_empty());
+    Ok(())
+}
+
+/// Gaming Intelligence never reads HDR from the MPG27C, so the switch could never work there. The
+/// MPG341CQR, as old, reports it.
+#[test]
+fn only_models_that_report_hdr_are_offered_experimental_writes() -> Result<(), String> {
+    use moncontrol_protocol::short_models::ShortModel;
+    for (model, offered) in [(ShortModel::Mpg27c, 0), (ShortModel::Mpg341cqr, 1)] {
+        let (_guard, backend) = acquire_backend();
+        short_monitor_of(&backend, model, b"000");
+        let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+        app.press("id:nav-preferences")?;
+        app.wait_for("id:diagnostic-report")?;
+        assert_eq!(app.screen().count("id:experimental-writes")?, offered, "{model:?}");
+        drop(app);
+    }
     Ok(())
 }
 
