@@ -803,7 +803,7 @@ fn flows() -> Result<(), String> {
     assert_eq!(expected.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>(), vec![72], "only Brightness: {:?}", expected.wire_changes);
     let writes_before = backend.write_count();
     app.press("label:模式")?;
-    app.on_pick_paths(vec![export.0.clone()])?;
+    app.on_open_dialog(vec![export.0.clone()])?;
     profile_menu(&mut app, "导入 Gaming Intelligence 配置…")?;
     app.wait_for("text:选择要导入的模式")?;
     app.press("text:应用")?;
@@ -976,7 +976,7 @@ fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> 
 
     // Import all 11 modes from GI export.
     let export = fixtures::export_file();
-    app.on_pick_paths(vec![export.0.clone()])?;
+    app.on_open_dialog(vec![export.0.clone()])?;
     profile_menu(&mut app, "Import Gaming Intelligence profiles…")?;
     app.wait_for("text:Choose modes to import")?;
     app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
@@ -1016,7 +1016,7 @@ fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> 
     assert!(!app.screen().accessibility_state("role:button[Back up…]")?.disabled);
 
     let backup_file = TempFile::new("two-modes-backup");
-    app.on_pick_save_path(Some(backup_file.0.clone()))?;
+    app.on_save_dialog(Some(backup_file.0.clone()))?;
     app.press("role:button[Back up…]")?;
     app.wait_for("text:Backed up 2 modes")?;
 
@@ -1034,7 +1034,7 @@ fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> 
     wait_hint(&mut app2, "rts", "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.")?;
 
     let writes_before_restore = backend.write_count();
-    app2.on_pick_paths(vec![backup_file.0.clone()])?;
+    app2.on_open_dialog(vec![backup_file.0.clone()])?;
     profile_menu(&mut app2, "Restore profiles…")?;
     app2.wait_for("text:Choose modes to restore")?;
     app2.wait_for("text:Replace")?;
@@ -1128,7 +1128,7 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
     })
     .to_string();
     std::fs::write(&corrupt_entry_file.0, corrupt_json).map_err(|e| e.to_string())?;
-    app.on_pick_paths(vec![corrupt_entry_file.0.clone()])?;
+    app.on_open_dialog(vec![corrupt_entry_file.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:Profile #2 in the backup is damaged")?;
     assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
@@ -1152,7 +1152,7 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
     })
     .to_string();
     std::fs::write(&duplicate_file.0, dup_json).map_err(|e| e.to_string())?;
-    app.on_pick_paths(vec![duplicate_file.0.clone()])?;
+    app.on_open_dialog(vec![duplicate_file.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:The backup has duplicate profiles for “User”")?;
     assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
@@ -1171,7 +1171,7 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
     })
     .to_string();
     std::fs::write(&bad_version_file.0, bad_ver_json).map_err(|e| e.to_string())?;
-    app.on_pick_paths(vec![bad_version_file.0.clone()])?;
+    app.on_open_dialog(vec![bad_version_file.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:Unsupported backup version (v99)")?;
     assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
@@ -1179,7 +1179,7 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
 
     // Feeding a GI export into Restore profiles… tells the user to use GI import instead.
     let export = fixtures::export_file();
-    app.on_pick_paths(vec![export.0.clone()])?;
+    app.on_open_dialog(vec![export.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:This looks like a Gaming Intelligence export — use “Import Gaming Intelligence profiles…” instead")?;
     assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
@@ -1226,7 +1226,7 @@ fn overwriting_existing_backup_is_atomic_and_leaves_no_temp_files() -> Result<()
 
     app.press("text:Back up profiles…")?;
     app.wait_for("text:Choose modes to back up")?;
-    app.on_pick_save_path(Some(backup_path.clone()))?;
+    app.on_save_dialog(Some(backup_path.clone()))?;
     app.press("role:button[Back up…]")?;
     app.wait_for("text:Backed up 1 modes")?;
 
@@ -1286,7 +1286,7 @@ fn restore_persistence_failure_leaves_memory_and_storage_untouched() -> Result<(
     std::fs::write(&backup_file.0, backup_json).map_err(|e| e.to_string())?;
 
     let writes_before = backend.write_count();
-    app.on_pick_paths(vec![backup_file.0.clone()])?;
+    app.on_open_dialog(vec![backup_file.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:Choose modes to restore")?;
     app.press("role:button[Restore]")?;
@@ -1333,7 +1333,7 @@ fn file_picker_errors_surface_danger_toasts_and_cancel_stays_quiet() -> Result<(
 
     // Cancelling an open dialog (Ok(None)) returns quietly with no preview or new error toast.
     let err_count = app.screen().count("text:/^Couldn't read backup:/")?;
-    app.on_pick_paths(vec![])?;
+    app.on_open_dialog(vec![])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.idle(Duration::from_millis(200))?;
     assert!(!app.shows("Choose modes to restore"), "{}", shot(&app));
@@ -2064,8 +2064,10 @@ fn multi_monitor_reminders_stay_tracked_and_transient_error_preserves_banner() -
     app.wait_until("both notifications shown", Duration::from_secs(3), |_| {
         notifier.shown().len() == 2
     })?;
-    assert!(notifier.shown()[0].body.contains("MPG 322UR X24 (SN-A)"));
-    assert!(notifier.shown()[1].body.contains("MPG 322UR X24 (SN-B)"));
+    // The fake shows each on its own blocking task, so they may arrive in either order.
+    for monitor in ["MPG 322UR X24 (SN-A)", "MPG 322UR X24 (SN-B)"] {
+        assert_eq!(notifier.shown().iter().filter(|n| n.body.contains(monitor)).count(), 1, "{monitor}");
+    }
 
     // Pre-send transient error (Busy) on monitor B keeps banner 102 reviewable (no premature clear!).
     backend.set_reply_error_once(Some(DeviceError::Busy));
@@ -3593,7 +3595,7 @@ fn apply_offers_through_both_real_dialogs() -> Result<(), String> {
     std::fs::write(&backup_file.0, backup).map_err(|e| e.to_string())?;
 
     app.answer_dialogs_myself();
-    app.on_pick_paths(vec![backup_file.0.clone()])?;
+    app.on_open_dialog(vec![backup_file.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:Choose modes to restore")?;
     app.press("role:button[Restore]")?;
@@ -3657,7 +3659,7 @@ fn a_restore_of_an_hdr_blocked_mode_on_screen_says_it_was_skipped() -> Result<()
     let backup_file = TempFile::new("skip-unsupported");
     let backup = moncontrol_protocol::profiles::export_profile_backup(&[copy_with_brightness(&backend, "adobe_rgb", 44)]).map_err(|e| e.to_string())?;
     std::fs::write(&backup_file.0, backup).map_err(|e| e.to_string())?;
-    app.on_pick_paths(vec![backup_file.0.clone()])?;
+    app.on_open_dialog(vec![backup_file.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:Choose modes to restore")?;
     app.press("role:button[Restore]")?;
@@ -4762,7 +4764,7 @@ fn phase2_mode_tab_press_switches_after_the_confirmation() -> Result<(), String>
     wait_selected(&mut app, "user")?;
     // Give RTS a saved copy by importing the GI export (User's copy is offered: cancel it).
     let export = fixtures::export_file();
-    app.on_pick_paths(vec![export.0.clone()])?;
+    app.on_open_dialog(vec![export.0.clone()])?;
     profile_menu(&mut app, "Import Gaming Intelligence profiles…")?;
     app.wait_for("text:Choose modes to import")?;
     app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
@@ -4793,7 +4795,7 @@ fn modes_with_rts_saved() -> Result<Headless, String> {
     app.press("id:nav-modes")?;
     wait_selected(&mut app, "user")?;
     let export = fixtures::export_file();
-    app.on_pick_paths(vec![export.0.clone()])?;
+    app.on_open_dialog(vec![export.0.clone()])?;
     profile_menu(&mut app, "Import Gaming Intelligence profiles…")?;
     app.wait_for("text:Choose modes to import")?;
     app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
@@ -6021,7 +6023,7 @@ fn application_menu_commands_open_the_window_on_their_page() -> Result<(), Strin
     assert!(!app.shows("Choose modes to back up"), "a command taken once does not come back");
 
     // Import and Restore each ask for their file once (nothing is picked).
-    app.on_pick_paths(vec![])?;
+    app.on_open_dialog(vec![])?;
     for (asked, item) in ["Import Gaming Intelligence profiles…", "Restore profiles…"].into_iter().enumerate() {
         choose_app_menu(&mut app, item);
         app.wait_until("the file dialog", Duration::from_secs(3), |s| s.file_requests().len() == asked + 1)?;
@@ -6077,11 +6079,11 @@ fn a_diagnostic_report_is_shown_whole_then_copied_saved_and_never_sent() -> Resu
 
     let dir = TempDir::new("diagnostic-report");
     let path = dir.0.join("report.txt");
-    app.on_pick_save_path(Some(path.clone()))?;
+    app.on_save_dialog(Some(path.clone()))?;
     app.press("role:button[Save…]")?;
     app.wait_for("text:Saved")?;
     assert_eq!(std::fs::read_to_string(&path).map_err(|e| e.to_string())?, report);
-    app.on_pick_save_path(Some(dir.0.join("missing").join("report.txt")))?;
+    app.on_save_dialog(Some(dir.0.join("missing").join("report.txt")))?;
     app.press("role:button[Save…]")?;
     app.wait_for("text:/^Couldn't save: /")?;
 

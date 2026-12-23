@@ -8,7 +8,7 @@ use crate::i18n::{t, tf, Key};
 use crate::ui::{self, Size, Tone, Variant};
 use nsh_base::theme;
 use nsh_core::element::ClipboardWrite;
-use nsh_core::file_dialog::{FileFilter, SaveDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 pub fn section() -> impl IntoElement {
@@ -63,8 +63,8 @@ fn report_dialog(open: Signal<bool>, trigger: ElementRef) -> impl IntoElement {
         let Some(text) = report.get_untracked() else { return };
         spawn(async move {
             let failed = |e: String| say(Tone::Danger, tf(Key::DiagnosticSaveFailed, &[("error", &e)]));
-            let dialog = SaveDialog::new().file_name("moncontrol-report.txt").filter(FileFilter::new("Text", ["txt"]));
-            let path = match pick_save_path(dialog).await {
+            let dialog = file_dialog().file_name("moncontrol-report.txt").filter(FileFilter::new("Text", ["txt"]));
+            let path = match dialog.save_file().await {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
                 Err(e) => return failed(e.to_string()),
