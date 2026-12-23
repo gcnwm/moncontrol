@@ -398,15 +398,19 @@ mod tests {
         assert!(m.snapshot(&values, &[]).unwrap().settings.iter().any(|s| s.id == "brightness" && s.available));
     }
 
-    /// Asking each of these again would take twice the budget.
+    /// One round of these 66 silent reads takes about 4 s and two take more than the 6.8 s budget, so
+    /// it runs out in the second. The first keeps room for the slow timers of a CI machine.
     #[test]
     fn a_mostly_silent_monitor_is_still_read() {
         use moncontrol_protocol::short_models::ShortModel;
         let m = ShortModel::Mpg271qrx;
         let io = FakeMonitor::default().on(UART_VERSION_QUERY, &[b"5b00150V21\r"]).on(b"5800400\r", &[BRIGHTNESS]);
         let start = Instant::now();
-        let values = short_snapshot(&io, m, Duration::from_millis(90), |_| Ok(())).unwrap();
+        let values = short_snapshot(&io, m, Duration::from_millis(60), |_| Ok(())).unwrap();
         assert!(start.elapsed() < Duration::from_millis(7500), "{:?}", start.elapsed());
+        let sent = io.sent.borrow().len();
+        let reads = m.reads(Some(21)).len();
+        assert!((1 + reads..1 + 2 * reads).contains(&sent), "the budget ends in the second round: {sent}");
         let snap = m.snapshot(&values, &[]).unwrap();
         assert!(snap.settings.iter().any(|s| s.id == "brightness" && s.available));
     }
