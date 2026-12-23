@@ -13,7 +13,7 @@ from `src/ui/motion.rs`. Platform differences live only in `src/ui/{material,tok
   usage, picture modes and their profiles, and preferences.
 - The subject is always *the connected monitor*. Titles and capability switches (Panel Protect)
   come from `ModelInfo`; no screen names a model.
-  The current model is the MSI MPG322UR X24 (`short_name` "322UR X24"); "X24" is its
+  The current model is the MSI MPG322UR X24 (`short_name` "MPG 322UR X24"); "X24" is its
   refresh-rate tier, not the model.
 
 ## Information architecture (mirrors the monitor's OSD)
@@ -157,7 +157,7 @@ Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − th
 ```
 ┌────────────────┬───────────────────────────────────────────────┐
 │ ● ● ●          │ Gaming Features                      [— ▢ ✕] │  40pt title bar band
-│ 322UR X24      │                                               │
+│ MPG 322UR X24  │                                               │
 │ ◉ Overview     │  Optix Scope                                  │  group title (sm, medium, header)
 │ Monitor        │  ┌─────────────────────────────────────────┐  │
 │ ▣ AI Navigator │  │ Optix Scope                     [●   ]  │  │  form group (radius-lg, card, hairline)

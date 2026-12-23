@@ -386,7 +386,7 @@ fn registry_identifies_the_mpg341cqr_by_its_reported_index_only() {
         ("mpg341cqr_qd_oled_x36", 137)
     );
     assert_eq!(info.name, "MSI MPG 341CQR QD-OLED X36");
-    assert_eq!(info.short_name, "MPG 341CQR QD-OLED X36");
+    assert_eq!(info.short_name, "MPG 341CQR X36");
     assert_eq!(serde_json::to_value(id).unwrap(), info.key);
     let shared = UsbId {
         vid: 0x1462,

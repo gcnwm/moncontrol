@@ -69,7 +69,7 @@ pub struct ModelInfo {
     pub key: &'static str,
     /// Full marketing name.
     pub name: &'static str,
-    /// UI title.
+    /// UI title: the full name without the brand, and without "QD-OLED" where that makes it too long.
     pub short_name: &'static str,
     /// `MonitorFactory.ModelType` in Gaming Intelligence exports (`ModelIndex`).
     pub gi_model_index: i64,
@@ -97,7 +97,7 @@ pub static MODELS: &[ModelInfo] = &[
         id: ModelId::Mpg322urQdOledX24,
         key: "mpg322ur_qd_oled_x24",
         name: "MSI MPG 322UR QD-OLED X24",
-        short_name: "322UR X24",
+        short_name: "MPG 322UR X24",
         gi_model_index: 142,
         usb_ids: USB_1462_3FA4,
         panel_protect: true,
@@ -110,7 +110,7 @@ pub static MODELS: &[ModelInfo] = &[
         id: ModelId::Mpg271qrQdOledX50,
         key: "mpg271qr_qd_oled_x50",
         name: "MSI MPG 271QR QD-OLED X50",
-        short_name: "MPG 271QR QD-OLED X50",
+        short_name: "MPG 271QR X50",
         gi_model_index: 135,
         usb_ids: USB_1462_3FA4,
         panel_protect: false,
@@ -122,7 +122,7 @@ pub static MODELS: &[ModelInfo] = &[
         id: ModelId::Mpg341cqrQdOledX36,
         key: "mpg341cqr_qd_oled_x36",
         name: "MSI MPG 341CQR QD-OLED X36",
-        short_name: "MPG 341CQR QD-OLED X36",
+        short_name: "MPG 341CQR X36",
         gi_model_index: 137,
         usb_ids: MSI_GI_USB_IDS,
         panel_protect: false,

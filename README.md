@@ -6,7 +6,7 @@ Safe, cross-platform control of supported MSI monitors over USB HID — without 
 
 MonControl provides a native desktop app (tray panel + full OSD-mirrored settings window) and a scriptable CLI (`moncontrol`) with dry-run planning, interlock review, and post-write verification.
 
-> **Screenshots below** are captured from the app connected to a real **MSI MPG 322UR QD-OLED X24** (`322UR X24`).
+> **Screenshots below** are captured from the app connected to a real **MSI MPG 322UR QD-OLED X24**.
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="MonControl Overview, light and dark — OLED Care and Panel Protect" width="88%" />
@@ -34,7 +34,7 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 
 | Model | Protocol Key | USB VID:PID | Interface | Status |
 | --- | --- | --- | --- | --- |
-| **MSI MPG 322UR QD-OLED X24** (`322UR X24`) | `mpg322ur_qd_oled_x24` | `1462:3FA4` | HID 0 | Supported & verified (Windows, macOS) |
+| **MSI MPG 322UR QD-OLED X24** | `mpg322ur_qd_oled_x24` | `1462:3FA4` | HID 0 | Supported & verified (Windows, macOS) |
 | **MSI MPG 271QR QD-OLED X50** | `mpg271qr_qd_oled_x50` | `1462:3FA4` | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 | **MSI MPG 341CQR QD-OLED X36** | `mpg341cqr_qd_oled_x36` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
 | **MSI MAG271KPD7** | `mag271kpd7` | `1462:3FA3`, `1462:3FA4` (not yet reported; MSI's Gaming Intelligence IDs) | HID 0 | Read-only: settings are shown, every change is refused. Not yet tested on the monitor. |
