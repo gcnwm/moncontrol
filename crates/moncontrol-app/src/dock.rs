@@ -1,5 +1,5 @@
-//! NSH 0.10.1 reads accessory startup in nsh-macos-app/lib.rs:126–130 and
-//! nsh-platform-macos/app.rs:207–212,321–346. Its window.rs:2266–2292,2377
+//! NSH 0.11.0 reads accessory startup in nsh-macos-app/lib.rs:141–145 (the policy:
+//! nsh-platform-macos/app.rs:205–212). Its window.rs:2345–2366 (`in_background`)
 //! caches background mode, so never switch a prohibited application.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -23,7 +23,7 @@ pub(crate) use native::*;
 mod native {
     use super::{Policy, policy};
     use nsh_core::prelude::*;
-    // NSH 0.10.1 re-exports these bindings in lib.rs:85–87.
+    // NSH 0.11.0 re-exports these bindings in lib.rs:87–89.
     use nsh_platform_macos::{
         objc2::MainThreadMarker,
         objc2_app_kit::{NSApplication, NSApplicationActivationPolicy as Native},
@@ -31,7 +31,7 @@ mod native {
 
     pub(crate) fn mounted() {
         // WindowState::visible also excludes hidden and minimized windows
-        // (nsh-core desktop/window_state.rs:248–253).
+        // (nsh-core desktop/window_state.rs:250–253).
         let open = crate::store::store().main_open;
         open.set(true);
         cleanup(move || {

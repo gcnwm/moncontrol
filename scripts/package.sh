@@ -22,7 +22,7 @@ Usage: scripts/package.sh <macos|windows|linux> [options]
   --dry-run               Print commands; skip builds, tool/host requirements and output writes
   -h, --help              Show this help
 
-Run on the target OS, with cargo and nsh 0.10.1.
+Run on the target OS, with cargo and nsh 0.11.0.
 Windows: use scripts/package.ps1 natively (PowerShell 5.1 or 7+);
 scripts/package.sh windows delegates to it from Git Bash/MSYS2.
 macOS defaults to host architecture and ad-hoc signing, not a distributable identity.
@@ -230,7 +230,7 @@ case "$CLI_TARGET_DIR" in /*|[a-zA-Z]:*) ;; *) CLI_TARGET_DIR="$ROOT/$CLI_TARGET
 CLI="$CLI_TARGET_DIR/release/moncontrol"
 NSH_ARGS=(package --target "$TARGET" --app-version "$VERSION" --build "$BUILD" -o "$STAGE/nsh")
 if [[ -n $ICON && $ICON == *.png ]]; then NSH_ARGS+=(--icon "$ICON"); fi
-# NSH 0.10 leaves bundled code unsigned unless we explicitly request signing.
+# NSH leaves bundled code unsigned unless we explicitly request signing.
 # We still re-seal the outer app after adding the helper.
 if [[ $TARGET == macos ]]; then
     NSH_ARGS+=(--sign "${SIGN_IDENTITY:--}")

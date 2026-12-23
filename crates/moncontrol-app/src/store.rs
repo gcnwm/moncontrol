@@ -735,7 +735,7 @@ impl Store {
             }));
         });
         cleanup(move || {
-            // NSH 0.10.1 keeps Signal::is_live private; try_get is its public liveness guard.
+            // NSH 0.11.0 keeps Signal::is_live private; try_get is its public liveness guard.
             if let Some(mut windows) = visible.try_get() {
                 windows.remove(id);
                 visible.try_set(windows);

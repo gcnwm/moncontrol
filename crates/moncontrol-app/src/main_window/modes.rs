@@ -15,7 +15,7 @@ use moncontrol_protocol::profiles::{
 };
 use moncontrol_protocol::model::ModelId;
 use nsh_base::theme;
-use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
+use nsh_core::file_dialog::{FileDialog, FileFilter};
 use nsh_core::prelude::*;
 
 fn import_error_text(e: &ImportError) -> String {
@@ -186,7 +186,7 @@ fn restore_backup_text(text: &str, epoch: u64, pending: Signal<Option<(u64, Pend
 }
 
 fn pick_and_read(
-    dialog: OpenDialog,
+    dialog: FileDialog,
     pending: Signal<Option<(u64, Pending)>>,
     request_id: Stored<u64>,
     read_error_toast: impl Fn(&str) -> String + 'static,
@@ -194,15 +194,12 @@ fn pick_and_read(
 ) {
     let epoch = next_epoch(request_id);
     spawn(async move {
-        let answer = pick_paths(dialog).await;
+        let answer = dialog.open_file().await;
         if is_stale(epoch, request_id, pending) {
             return;
         }
         let path = match answer {
-            Ok(Some(paths)) => match paths.into_iter().next() {
-                Some(path) => path,
-                None => return,
-            },
+            Ok(Some(path)) => path,
             Ok(None) => return,
             Err(e) => {
                 ui::toast(ui::Tone::Danger, tf(Key::RestoreReadFailed, &[("error", &e)]));
@@ -223,7 +220,7 @@ fn pick_and_read(
 
 fn pick_gi_file(pending: Signal<Option<(u64, Pending)>>, request_id: Stored<u64>) {
     pick_and_read(
-        OpenDialog::files().filter(FileFilter::new("Gaming Intelligence", ["txt", "json"])),
+        file_dialog().filter(FileFilter::new("Gaming Intelligence", ["txt", "json"])),
         pending,
         request_id,
         |e| e.to_string(),
@@ -246,7 +243,7 @@ fn open_backup(pending: Signal<Option<(u64, Pending)>>, request_id: Stored<u64>)
 
 fn pick_backup_file(pending: Signal<Option<(u64, Pending)>>, request_id: Stored<u64>) {
     pick_and_read(
-        OpenDialog::files().filter(FileFilter::new("MonControl backup", ["json"])),
+        file_dialog().filter(FileFilter::new("MonControl backup", ["json"])),
         pending,
         request_id,
         |e| tf(Key::RestoreReadFailed, &[("error", e)]),
@@ -498,12 +495,11 @@ fn confirm(
             let picked: Vec<ModeProfile> = items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(sp, _)| sp.profile).collect();
             page_owner.run(|| {
                 spawn(async move {
-                    let answer = pick_save_path(
-                        SaveDialog::new()
-                            .file_name("moncontrol-profiles.json")
-                            .filter(FileFilter::new("MonControl backup", ["json"])),
-                    )
-                    .await;
+                    let answer = file_dialog()
+                        .file_name("moncontrol-profiles.json")
+                        .filter(FileFilter::new("MonControl backup", ["json"]))
+                        .save_file()
+                        .await;
                     let path = match answer {
                         Ok(Some(path)) => path,
                         Ok(None) => return,
