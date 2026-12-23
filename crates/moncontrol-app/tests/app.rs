@@ -723,7 +723,7 @@ fn flows() -> Result<(), String> {
 
     // 1–2. The panel names the monitor, shows no HDR badge, and offers brightness.
     let mut panel = start(windowed_root::<TrayPanelPreview>());
-    panel.wait_for("text:322UR X24")?;
+    panel.wait_for("text:MPG 322UR X24")?;
     panel.wait_for("label:亮度")?;
     assert!(!panel.shows("HDR"), "{}", shot(&panel));
 
@@ -1636,7 +1636,7 @@ fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
     let expected_notif_id = reminder_notification_id(10);
     assert_eq!(notifier.shown()[0].id, expected_notif_id);
     assert_eq!(notifier.shown()[0].title, "Panel Protect recommended");
-    assert!(notifier.shown()[0].body.contains("322UR X24 (SN001)"));
+    assert!(notifier.shown()[0].body.contains("MPG 322UR X24 (SN001)"));
 
     // Notification press opens native dialog with explicit Run Panel Protect + Cancel actions
     // (regular Default style) and dedicated Dismiss (native Cancel/Escape style), NO Later;
@@ -1933,7 +1933,7 @@ fn reminder_delivery_failure_opens_fallback_dialog_and_disables_future_polling()
 fn external_device_updated_event_refreshes_ui_immediately() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();
     let mut panel = start(windowed_root::<TrayPanelPreview>());
-    panel.wait_for("text:322UR X24")?;
+    panel.wait_for("text:MPG 322UR X24")?;
     panel.wait_for("text:70")?;
 
     // Simulate an external CLI write changing brightness (offset 72) from 70 to 42. The event
@@ -2017,7 +2017,7 @@ fn tray_shows_pending_reminder_banner_and_opens_dialog() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
     let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
-    panel.wait_for("text:322UR X24")?;
+    panel.wait_for("text:MPG 322UR X24")?;
 
     backend.push_event(DaemonEvent::ReminderDue(make_pending(
         55,
@@ -2059,13 +2059,13 @@ fn multi_monitor_reminders_stay_tracked_and_transient_error_preserves_banner() -
 
     app.wait_for("id:pending-reminder-banner-101")?;
     app.wait_for("id:pending-reminder-banner-102")?;
-    assert!(app.shows("Panel Protect recommended — 322UR X24 (SN-A)"), "{}", shot(&app));
-    assert!(app.shows("Extended Panel Protect recommended — 322UR X24 (SN-B)"), "{}", shot(&app));
+    assert!(app.shows("Panel Protect recommended — MPG 322UR X24 (SN-A)"), "{}", shot(&app));
+    assert!(app.shows("Extended Panel Protect recommended — MPG 322UR X24 (SN-B)"), "{}", shot(&app));
     app.wait_until("both notifications shown", Duration::from_secs(3), |_| {
         notifier.shown().len() == 2
     })?;
-    assert!(notifier.shown()[0].body.contains("322UR X24 (SN-A)"));
-    assert!(notifier.shown()[1].body.contains("322UR X24 (SN-B)"));
+    assert!(notifier.shown()[0].body.contains("MPG 322UR X24 (SN-A)"));
+    assert!(notifier.shown()[1].body.contains("MPG 322UR X24 (SN-B)"));
 
     // Pre-send transient error (Busy) on monitor B keeps banner 102 reviewable (no premature clear!).
     backend.set_reply_error_once(Some(DeviceError::Busy));
@@ -2404,12 +2404,12 @@ fn dock_follows_main_window_lifetime() -> Result<(), String> {
     let (_guard, _backend) = acquire_backend();
     let storage = MemoryStorage::new(std::iter::empty::<(String, String)>());
     let mut app = start_with_storage(Root::of::<DockProbe>(), storage, Clock::system());
-    app.wait_for("text:322UR X24")?;
+    app.wait_for("text:MPG 322UR X24")?;
     assert!(MAIN_OPEN.load(SeqCst));
     app.press_window_close("main")?;
     assert!(!MAIN_OPEN.load(SeqCst));
     app.reopen()?;
-    app.wait_for("text:322UR X24")?;
+    app.wait_for("text:MPG 322UR X24")?;
     assert!(MAIN_OPEN.load(SeqCst));
     Ok(())
 }
@@ -2421,7 +2421,7 @@ fn app_window_model_v2_lifecycle() -> Result<(), String> {
     // 1. First launch (empty storage) opens the main window automatically and persists prefs.
     let storage = MemoryStorage::new(std::iter::empty::<(String, String)>());
     let mut app = start_with_storage(Root::of::<App>(), storage.clone(), Clock::system());
-    app.wait_for("text:322UR X24")?;
+    app.wait_for("text:MPG 322UR X24")?;
     assert_eq!(app.window_ids()?, vec!["main".to_owned()]);
     assert!(storage.entries().contains_key("prefs_v1"));
 
@@ -2432,7 +2432,7 @@ fn app_window_model_v2_lifecycle() -> Result<(), String> {
 
     // 3. Reopen opens the main window again.
     app.reopen()?;
-    app.wait_for("text:322UR X24")?;
+    app.wait_for("text:MPG 322UR X24")?;
     assert_eq!(app.window_ids()?, vec!["main".to_owned()]);
     drop(app);
 
@@ -2449,7 +2449,7 @@ fn app_window_model_v2_lifecycle() -> Result<(), String> {
     app2.first_render().unwrap();
     assert!(app2.window_ids()?.is_empty(), "subsequent launch must start tray-only");
     app2.reopen()?;
-    app2.wait_for("text:322UR X24")?;
+    app2.wait_for("text:MPG 322UR X24")?;
     assert_eq!(app2.window_ids()?, vec!["main".to_owned()]);
     app2.press_window_close("main")?;
     assert!(app2.window_ids()?.is_empty());
