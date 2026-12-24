@@ -208,6 +208,10 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   research-free offline test suites (`--workspace --lib`, `moncontrol-app`'s `app`,
   `single_instance`, and `packaging`, and `moncontrol-protocol`'s `repo_rules`). The full
   `scripts/verify.sh` / `cargo test --workspace` stays a local check before merging.
+  `release.yml` calls the same workflow before it packages, so a new check goes in `ci.yml` only.
+  The app flows run through `scripts/app-flows.sh`, in several processes: they mostly wait, so
+  run them with it rather than `cargo test --test app` when you need all of them. Only `main`
+  saves the build cache.
 - **Manual release dry runs:** `gh workflow run release.yml --ref <branch>` runs the release
   checks and builds the dev packages as workflow artifacts, without publishing.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then

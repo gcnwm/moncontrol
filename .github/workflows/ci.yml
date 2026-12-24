@@ -5,17 +5,24 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # release.yml runs the same checks before it packages.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # github.workflow is the caller's name in a called run, so a release never cancels CI.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: '1.100'
+  # Smaller, faster builds and caches; panics keep their file and line.
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
   check:
@@ -44,20 +51,31 @@ jobs:
           RUNNER_TOOL_CACHE: ${{ runner.temp }}
         with:
           version: v0.11.0
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          # `nsh check` builds in the app's own target folder.
+          path: &cache-path |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-
+            crates/moncontrol-app/target
+          key: cargo-check-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-check-v3-${{ runner.os }}-${{ runner.arch }}-
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # Only suites that run without private research/ data. App flows use synthetic reports.
-      - run: cargo test --locked --workspace --lib
-      - run: cargo test --locked -p moncontrol-app --test app
-      - run: cargo test --locked -p moncontrol-app --test single_instance
-      - run: cargo test --locked -p moncontrol-app --test packaging
-      - run: cargo test --locked -p moncontrol-protocol --test repo_rules
+      # One selection for the whole workspace: `-p` would build the dependencies again with other features.
+      - run: cargo test --locked --workspace --lib --test app --test single_instance --test packaging --test repo_rules --no-run
+      - run: cargo test --locked --workspace --lib --test single_instance --test packaging --test repo_rules
+      # They mostly wait, so more processes than cores is fine.
+      - run: scripts/app-flows.sh
+        env:
+          APP_FLOW_SHARDS: 8
       - run: nsh check
         working-directory: crates/moncontrol-app
+      # Pull requests read main's cache. Their own would be of no use to other branches.
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cache-path
+          key: ${{ steps.cache.outputs.cache-primary-key }}
