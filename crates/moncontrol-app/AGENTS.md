@@ -20,7 +20,7 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
   CLI shares the monitor connection and pushes `DeviceUpdated` back to the UI.
 - Never bypass planners or add raw-byte writes from the UI.
 - `nsh.json` enables `singleInstance`; the bare binary also sets a stable app ID and forwards
-  IPC v13 `Activate` before starting the platform (since v6 the canonical `srgb` mode key;
+  IPC v17 `Activate` before starting the platform (since v6 the canonical `srgb` mode key;
   legacy `hdr` is a load/CLI alias). `App()` claims endpoint ownership before any
   storage access, store startup, tray or window work. A secondary exits even if activation fails;
   only non-contention IPC I/O errors permit a daemon without IPC/reminder polling.
@@ -98,8 +98,9 @@ Default output is ignored `dist/` with `SHA256SUMS`:
   `-SignIdentity SUBJECT` with signtool (`--format` / `--sign-identity` via Bash).
 - Linux AppImage (`--format tarball` for AppDir), udev rule and instructions both bundled
   and emitted as sidecars. `AppRun --print-udev-rules` needs no GUI. Rules are never
-  installed automatically. The default Linux icon is a staged visible placeholder;
-  `--icon PATH` overrides it (PNG for all targets; SVG also accepted on Linux).
+  installed automatically. The default icon is `packaging/icon/app-icon-macos.png` on macOS
+  and `packaging/icon/app-icon-square.png` on Windows and Linux; `--icon PATH` overrides it
+  (PNG for all targets; SVG also accepted on Linux).
 
 See root `AGENTS.md`, `scripts/package.sh --help` and `scripts/package.ps1 -Help`
 for prerequisites and signing hooks.

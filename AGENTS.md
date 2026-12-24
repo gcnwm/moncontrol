@@ -42,7 +42,7 @@ crates/
     src/short.rs                GI's one-setting read commands (fixed list) + decoder, for `probe`.
     src/short_models.rs         The read-only short-command models: read lists, catalog, decoder.
     src/short_models/write.rs   Experimental writes to them, in development builds only.
-    src/models/mpg322ur_x24/    MPG322UR X24: codec, fields, behavior, settings, planner, reminder.
+    src/models/mpg322ur_x24/    MSI MPG 322UR QD-OLED X24: codec, fields, behavior, settings, planner, reminder.
   moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
   moncontrol-cli/               `moncontrol` binary. Routes via App IPC when running; dry-run unless --apply.

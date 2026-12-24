@@ -6,13 +6,15 @@
 
 MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OSD 一致的完整设置窗口）与脚本友好的命令行工具（`moncontrol`），默认采用 dry-run 预演、联动规则审查以及写入后回读校验，确保每次修改可控且安全。
 
+**文档：** [使用指南](docs/guide.zh-CN.md) · [命令行参考](docs/cli.zh-CN.md) · [贡献指南（英文）](CONTRIBUTING.md)
+
 > **以下截图**中的设置读取自真实的 **MSI MPG 322UR QD-OLED X24** 显示器，使用时长为示例数据。
 
 <p align="center">
-  <img src="docs/screenshots/overview-zh.png" alt="MonControl 概览（浅色与深色）— OLED 保护与面板清洁" width="88%" />
+  <img src="docs/screenshots/overview-zh.png" alt="MonControl 概览（浅色与深色）— OLED 护理、状态与快捷操作" width="88%" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/modes-zh.png" alt="MonControl 模式 — 画面模式与参数调节" width="49%" />
+  <img src="docs/screenshots/modes-zh.png" alt="MonControl 模式 — 图像模式与参数调节" width="49%" />
   <img src="docs/screenshots/gaming-zh.png" alt="MonControl 游戏功能" width="49%" />
 </p>
 <p align="center">
@@ -26,7 +28,7 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 - **中英双语界面** — 支持简体中文与英文，可在偏好设置中即时切换。
 - **OLED 保护与面板清洁（Panel Protect）** — 记录面板使用时长与距上次清洁时间，支持带确认的一键屏幕清洁，并提供可选的系统级面板保护提醒通知。
 - **完整的 HDR 状态适配** — 开启 HDR 时仍可安全修改支持的项目；OSD 在 HDR 下禁用的选项会自动置灰并说明原因；DisplayHDR 下提供 HDR 亮度调节（含 EOTF Boost 档位）；写入前强制要求独立 HDR 读取与状态报告一致。
-- **画面模式与配置管理** — 自动备份 SDR 画面模式配置，支持完整配置备份/恢复，并支持导入 MSI Gaming Intelligence 导出的配置文件（`.txt`）。
+- **图像模式与配置管理** — 自动备份 SDR 图像模式配置，支持完整配置备份/恢复，并支持导入 MSI Gaming Intelligence 导出的配置文件（`.txt`）。
 - **安全优先的 CLI 与 Agent Skill** — `moncontrol` 默认只做 dry-run 预演（需 `--apply` 才会真正写入），支持 `--json` 单对象输出，桌面应用运行时自动通过本地 IPC 共享连接，并在 [`skills/moncontrol/SKILL.md`](skills/moncontrol/SKILL.md) 提供完整的 Agent 使用规范。
 - **自动更新** — macOS（Apple Silicon）与 Windows（x86_64）安装包内置自动更新，支持 `stable` 稳定版与 `dev` 开发版通道。
 
@@ -78,14 +80,14 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 
 ### macOS（Apple Silicon）
 
-1. 从 Releases 下载 `MonControl-<version>-macos-aarch64.dmg`，将 **MonControl** 拖入 `/Applications`。
+1. 从 Releases 下载 `MonControl-<version>-<build>-macos-arm64.dmg`，将 **MonControl** 拖入 `/Applications`。
 2. 连接显示器的 USB 上行数据线（USB-B 或 USB-C）。
 3. 启动 MonControl（若为 ad-hoc 签名版本，首次打开请在 **系统设置 → 隐私与安全性** 中允许运行）。
 4. 可选：在 **偏好设置** 中一键安装内置的 `moncontrol` 命令行工具，并按需开启 **登录时打开**。
 
 ### Windows（x86_64）
 
-1. 从 Releases 下载用户级安装包（`MonControl-<version>-windows-x86_64-setup.exe`）或绿色便携包（`MonControl-<version>-windows-x86_64-portable.zip`）。
+1. 从 Releases 下载用户级安装包（`MonControl-<version>-<build>-windows-x86_64-setup.exe`）或绿色便携包（`MonControl-<version>-<build>-windows-x86_64-portable.zip`）。
 2. 使用前请先**关闭 MSI Gaming Intelligence**（尽管 MonControl 会获取官方 `USB_HID` 互斥锁，但关闭 Gaming Intelligence 可避免后台轮询干扰）。
 3. 运行安装程序（无需管理员权限；可在安装向导或应用 **偏好设置** 中选择将 `moncontrol.exe` 添加到当前用户的 `PATH`）。
 
@@ -111,7 +113,7 @@ Linux 安装包需在本地构建（CI 目前仅发布 macOS 与 Windows 安装�
 
 ## 命令行（CLI）使用
 
-可在桌面应用的 **偏好设置 → 命令行工具** 中安装 `moncontrol`，或通过 `cargo run -p moncontrol-cli -- ...` 直接运行。
+可在桌面应用的 **偏好设置 → 命令行工具（moncontrol）** 中安装 `moncontrol`，或通过 `cargo run -p moncontrol-cli -- ...` 直接运行。完整命令、参数、JSON 格式、退出码与错误类型见[命令行参考](docs/cli.zh-CN.md)。
 
 当桌面应用正在运行时，`moncontrol` 会自动通过应用内置的本地 IPC 转发命令，避免 HID 争用并实时同步界面状态；当应用未运行时，会自动回退至带跨进程锁的直连 HID 模式。
 
@@ -132,7 +134,7 @@ moncontrol set gamma 4
 # 实际写入并回读校验
 moncontrol set gamma 4 --apply
 
-# 预演带副作用的修改或切换画面模式，审核指纹后再执行写入
+# 预演带副作用的修改或切换图像模式，审核指纹后再执行写入
 moncontrol mode fps --gi /path/to/current_config.txt --confirm
 moncontrol mode fps --gi /path/to/current_config.txt --confirm-plan <fingerprint> --from-mode <mode> --apply
 ```
@@ -146,7 +148,7 @@ MSI Gaming Intelligence 修改几乎所有设置时都会整包重写 256 字节
 1. **双重稳定读取** — 规划前连续读取两次数值与状态报告，要求两次快照完全一致。
 2. **有据可查的设置目录** — 仅允许写入已收录且具备实测取值域的设置项；输入源、KVM、PBP、Type-C 供电、存在传感器、快捷键和 OSD 旋转等高风险项保持只读。
 3. **严格的 HDR 状态校验** — 独立 HDR 读取与状态报告必须一致（否则以 `hdr_unknown` 拒绝所有写入）；HDR 开启时自动拒绝不可用项与不可用模式，并遵循 Gaming Intelligence 的 HDR 禁用字节规则。
-4. **联动与字节级审查** — 执行联动规则并检查实际输出字节，禁止修改受保护偏移；存在副作用的修改与模式切换必须经过人工确认，并绑定加密 `PlanFingerprint` 与起始模式防漂移。
+4. **联动与字节级审查** — 执行联动规则并检查实际输出字节，禁止修改受保护偏移；存在副作用的修改与模式切换必须经过人工确认，并绑定计划摘要 `PlanFingerprint` 与起始模式防漂移。
 5. **拒绝两步写入** — 若某项修改需要先发送前置关闭命令，直接拒绝（`PreliminaryWriteRequired`）。
 6. **写入后回读校验** — 发送后等待并重新稳定读取，逐字节核对结果是否与预期一致。
 
@@ -201,26 +203,23 @@ scripts/package.sh linux
 
 ## 测试与验证
 
-完整工作区测试包含位于独立同步目录 `research/` 中的离线黄金向量与真机抓包数据：
+完整工作区测试包含位于独立同步目录 `research/` 中的离线黄金向量与真机抓包数据。详细测试分类见 [CONTRIBUTING.md](CONTRIBUTING.md#tests)。
 
 ```sh
 # 完整测试套件（需要 research/ 夹具目录）
 cargo test --workspace
 
-# 无夹具依赖检查（与 CI 一致）
+# 无夹具依赖检查（无需 research/；除 cli_smoke 外，CI 会在每个 PR 上运行）
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace --lib
-cargo test --locked -p moncontrol-cli --test cli_smoke
-cargo test --locked -p moncontrol-hid
-cargo test --locked -p moncontrol-app --test packaging
-cargo test --locked -p moncontrol-protocol --test repo_rules
+cargo test --locked --workspace --lib --test cli_smoke --test single_instance --test packaging --test repo_rules
+scripts/app-flows.sh
 (cd crates/moncontrol-app && nsh check)
 ```
 
 - `tests/golden.rs`：223 份真机快照与 1,947 项单项修改，与官方逻辑逐字节一致。
 - `tests/safety.rs`：基于真机快照的规划器安全属性测试（含模式切换与 HDR 限制）。
 - `tests/model.rs`、`tests/profiles.rs`：型号注册表分发与 Gaming Intelligence 导出导入测试。
-- `moncontrol-app/tests/app.rs`：基于真机快照的无头 UI、提醒、配置持久化与 CLI 安装测试。
+- `moncontrol-app/tests/app.rs`：基于合成报告的无头 UI、提醒、配置持久化与 CLI 安装测试（无需 `research/` 即可运行）。
 - 真机实测：Windows 实机组合写入 + 回读校验，macOS USB-C 发现与稳定读取。
 
 ## 许可证
