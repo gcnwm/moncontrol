@@ -1,7 +1,7 @@
 //! `NumberField`: a small numeric field with step buttons (`NumberInput`): Up / Down step by
 //! one, Page Up / Page Down by ten; values are held to `min` / `max` when the field is left.
 
-use super::icon::{icon, IconName, IconSize};
+use super::icon::{IconName, IconSize, icon};
 use super::tokens::{self, H_SM, H_XS, S1, S2};
 use nsh_base::{number_input, theme};
 use nsh_core::prelude::*;
@@ -17,7 +17,8 @@ pub fn number_field(
     disabled: impl Into<Prop<bool>>,
     on_change: impl Fn(i32) + 'static,
 ) -> nsh_base::NumberInputElement {
-    let step_btn = |name: IconName| view().size(px(H_XS)).items_center().justify_center().child(icon(name, IconSize::Sm));
+    let step_btn =
+        |name: IconName| view().size(px(H_XS)).items_center().justify_center().child(icon(name, IconSize::Sm));
     number_input()
         .value(Prop::bind(move || Some(f64::from(value()))))
         .min(Some(f64::from(min)))
@@ -43,7 +44,13 @@ pub fn number_field(
         .bg(move || theme().secondary)
         .focus_visible(tokens::focus_ring)
         .disabled_style(|s| s.opacity(0.5))
-        .input_style(|s| s.flex_1().min_w(px(0.0)).text_size(tokens::body_size()).tabular_nums().text_color(move || theme().foreground))
+        .input_style(|s| {
+            s.flex_1()
+                .min_w(px(0.0))
+                .text_size(tokens::body_size())
+                .tabular_nums()
+                .text_color(move || theme().foreground)
+        })
         .controls_style(|s| s.flex_row().items_center())
         // The step buttons' hover / press wash, by class (their parts take no refinements).
         .increment_button_class("rounded-sm hover:bg-accent active:bg-accent disabled:opacity-50")

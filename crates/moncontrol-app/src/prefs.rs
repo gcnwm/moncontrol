@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_QUICK_CONTROLS: &[&str] = &["brightness", "sdr_brightness_mode", "low_blue_light", "auto_dim", "static_screen_detection"];
+pub const DEFAULT_QUICK_CONTROLS: &[&str] =
+    &["brightness", "sdr_brightness_mode", "low_blue_light", "auto_dim", "static_screen_detection"];
 
 /// Overview's quick controls until the user picks their own.
 pub const DEFAULT_OVERVIEW_CONTROLS: &[&str] = &["brightness"];
@@ -189,7 +190,10 @@ mod tests {
 
     #[test]
     fn legacy_json_ignores_removed_exposure_field() {
-        let p: Prefs = serde_json::from_str(r#"{"language":"en","quick_controls":["brightness","low_blue_light"],"exposure_enabled":true}"#).unwrap();
+        let p: Prefs = serde_json::from_str(
+            r#"{"language":"en","quick_controls":["brightness","low_blue_light"],"exposure_enabled":true}"#,
+        )
+        .unwrap();
         assert_eq!(p.language, "en");
         assert_eq!(p.quick_controls, vec!["brightness", "low_blue_light"]);
         assert_eq!(p.collapsed_groups, Prefs::default().collapsed_groups);
@@ -201,7 +205,10 @@ mod tests {
     fn structural_quick_control_tokens_round_trip_with_their_collapse_state() {
         let json = r#"{"quick_controls":["@group:1","brightness","@separator:2","@spacer:1","@later:1","other_model_id"],"collapsed_groups":["@group:1"]}"#;
         let p: Prefs = serde_json::from_str(json).unwrap();
-        assert_eq!(p.quick_controls, vec!["@group:1", "brightness", "@separator:2", "@spacer:1", "@later:1", "other_model_id"]);
+        assert_eq!(
+            p.quick_controls,
+            vec!["@group:1", "brightness", "@separator:2", "@spacer:1", "@later:1", "other_model_id"]
+        );
         assert!(!p.group_open("@group:1", true));
         assert_eq!(serde_json::from_str::<Prefs>(&serde_json::to_string(&p).unwrap()).unwrap(), p);
     }
@@ -213,7 +220,10 @@ mod tests {
         assert!(keep_running_default(Os::Windows));
         assert!(!keep_running_default(Os::Linux));
         // A tray-less Linux desktop never starts with no reachable window.
-        assert_eq!(launch_policy(false, keep_running_default(Os::Linux)), LaunchPolicy { show_window: true, quit_on_close: true });
+        assert_eq!(
+            launch_policy(false, keep_running_default(Os::Linux)),
+            LaunchPolicy { show_window: true, quit_on_close: true }
+        );
         // macOS / Windows start in the tray after the first launch and keep running.
         assert_eq!(launch_policy(false, true), LaunchPolicy { show_window: false, quit_on_close: false });
         assert_eq!(launch_policy(true, true), LaunchPolicy { show_window: true, quit_on_close: false });
@@ -225,22 +235,44 @@ mod tests {
     #[test]
     fn update_prefs_default_to_daily_on_the_build_channel_and_round_trip() {
         let p = Prefs::default();
-        assert_eq!((p.update_frequency, p.update_channel, p.update_last_checked_ms), (UpdateFrequency::Daily, None, None));
+        assert_eq!(
+            (p.update_frequency, p.update_channel, p.update_last_checked_ms),
+            (UpdateFrequency::Daily, None, None)
+        );
         let old: Prefs = serde_json::from_str(r#"{"language":"en"}"#).unwrap();
-        assert_eq!((old.update_frequency, old.update_channel, old.update_last_checked_ms), (UpdateFrequency::Daily, None, None));
-        let p = Prefs { update_frequency: UpdateFrequency::Weekly, update_channel: Some(UpdateChannel::Dev), update_last_checked_ms: Some(1_700_000_000_000), ..Prefs::default() };
+        assert_eq!(
+            (old.update_frequency, old.update_channel, old.update_last_checked_ms),
+            (UpdateFrequency::Daily, None, None)
+        );
+        let p = Prefs {
+            update_frequency: UpdateFrequency::Weekly,
+            update_channel: Some(UpdateChannel::Dev),
+            update_last_checked_ms: Some(1_700_000_000_000),
+            ..Prefs::default()
+        };
         let json = serde_json::to_value(&p).unwrap();
-        assert_eq!((&json["update_frequency"], &json["update_channel"]), (&serde_json::json!("weekly"), &serde_json::json!("dev")));
+        assert_eq!(
+            (&json["update_frequency"], &json["update_channel"]),
+            (&serde_json::json!("weekly"), &serde_json::json!("dev"))
+        );
         assert_eq!(serde_json::from_value::<Prefs>(json).unwrap(), p);
-        for (text, want) in [("off", UpdateFrequency::Off), ("daily", UpdateFrequency::Daily), ("weekly", UpdateFrequency::Weekly)] {
+        for (text, want) in
+            [("off", UpdateFrequency::Off), ("daily", UpdateFrequency::Daily), ("weekly", UpdateFrequency::Weekly)]
+        {
             assert_eq!(serde_json::from_value::<UpdateFrequency>(serde_json::json!(text)).unwrap(), want);
         }
-        assert_eq!(serde_json::from_str::<Prefs>(r#"{"update_channel":"stable"}"#).unwrap().update_channel, Some(UpdateChannel::Stable));
+        assert_eq!(
+            serde_json::from_str::<Prefs>(r#"{"update_channel":"stable"}"#).unwrap().update_channel,
+            Some(UpdateChannel::Stable)
+        );
     }
 
     #[test]
     fn an_unknown_update_frequency_is_daily_and_keeps_the_other_prefs() {
-        let p: Prefs = serde_json::from_str(r#"{"language":"zh","update_frequency":"hourly","update_channel":"dev","confirm_mode_switch":false}"#).unwrap();
+        let p: Prefs = serde_json::from_str(
+            r#"{"language":"zh","update_frequency":"hourly","update_channel":"dev","confirm_mode_switch":false}"#,
+        )
+        .unwrap();
         assert_eq!(p.update_frequency, UpdateFrequency::Daily);
         assert_eq!(p.language, "zh");
         assert_eq!(p.update_channel, Some(UpdateChannel::Dev));
@@ -256,7 +288,10 @@ mod tests {
         assert!(!p.confirm_mode_switch);
         assert_eq!(p.update_frequency, UpdateFrequency::Weekly);
         assert_eq!(serde_json::from_str::<Prefs>(r#"{"update_channel":null}"#).unwrap().update_channel, None);
-        assert_eq!(serde_json::from_str::<Prefs>(r#"{"update_channel":"dev"}"#).unwrap().update_channel, Some(UpdateChannel::Dev));
+        assert_eq!(
+            serde_json::from_str::<Prefs>(r#"{"update_channel":"dev"}"#).unwrap().update_channel,
+            Some(UpdateChannel::Dev)
+        );
     }
 
     #[test]

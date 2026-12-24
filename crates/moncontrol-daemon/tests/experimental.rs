@@ -36,12 +36,27 @@ impl HardwareTransport for Fake {
     fn read_reports(&self, _: &str) -> Result<RawReportsRead, HidError> {
         Err(HidError::Unsupported)
     }
-    fn experimental_write(&self, _: &str, serial: Option<&str>, model: ModelId, id: &str, value: i32, mode: &str) -> Result<ExperimentalWrite, ExperimentalError> {
+    fn experimental_write(
+        &self,
+        _: &str,
+        serial: Option<&str>,
+        model: ModelId,
+        id: &str,
+        value: i32,
+        mode: &str,
+    ) -> Result<ExperimentalWrite, ExperimentalError> {
         assert_eq!((serial, model), (Some("SN1"), self.model));
         self.writes.lock().unwrap().push((id.into(), value, mode.into()));
         self.result.lock().unwrap().take().expect("one write only")
     }
-    fn execute_plan_tx<F>(&self, _: &str, _: Option<&str>, _: bool, _: Option<Instant>, _: F) -> Result<PlanTxOutcome, PlanTxError>
+    fn execute_plan_tx<F>(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: bool,
+        _: Option<Instant>,
+        _: F,
+    ) -> Result<PlanTxOutcome, PlanTxError>
     where
         F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
     {
@@ -53,14 +68,23 @@ impl HardwareTransport for Fake {
     fn poll_reminder(&self, _: &str) -> Result<(Vec<u8>, ()), HidError> {
         Err(HidError::Unsupported)
     }
-    fn send_reminder_reply_on(&self, _: (), _: ReminderEvent, _: ReminderReply) -> Result<ReminderReplyOutcome, HidError> {
+    fn send_reminder_reply_on(
+        &self,
+        _: (),
+        _: ReminderEvent,
+        _: ReminderReply,
+    ) -> Result<ReminderReplyOutcome, HidError> {
         Err(HidError::Unsupported)
     }
 }
 
 type Writes = Arc<Mutex<Vec<(String, i32, String)>>>;
 
-fn start(model: ModelId, result: Result<ExperimentalWrite, ExperimentalError>, read_fails: bool) -> (DaemonHost, Writes, mpsc::Receiver<DaemonEvent>) {
+fn start(
+    model: ModelId,
+    result: Result<ExperimentalWrite, ExperimentalError>,
+    read_fails: bool,
+) -> (DaemonHost, Writes, mpsc::Receiver<DaemonEvent>) {
     let writes = Writes::default();
     let fake = Fake { model, result: Mutex::new(Some(result)), writes: writes.clone(), read_fails };
     let (tx, rx) = mpsc::channel();
@@ -101,8 +125,21 @@ fn other_settings_models_and_monitors_never_reach_the_transport() {
         assert!(writes.lock().unwrap().is_empty());
         err
     };
-    for id in ["input_source", "kvm_upstream", "type_c_pd_charge", "pixel_shift", "static_screen_detection", "professional_mode"] {
-        assert!(matches!(refused(SHORT, "SN1", id), ExperimentalFailure::NotSent(DaemonError::Refused(Refusal::ReadOnlyModel { .. }))), "{id}");
+    for id in [
+        "input_source",
+        "kvm_upstream",
+        "type_c_pd_charge",
+        "pixel_shift",
+        "static_screen_detection",
+        "professional_mode",
+    ] {
+        assert!(
+            matches!(
+                refused(SHORT, "SN1", id),
+                ExperimentalFailure::NotSent(DaemonError::Refused(Refusal::ReadOnlyModel { .. }))
+            ),
+            "{id}"
+        );
     }
     for model in [ModelId::Mpg271qrQdOledX50, ModelId::Mpg322urQdOledX24] {
         assert!(matches!(refused(model, "SN1", "brightness"), ExperimentalFailure::NotSent(DaemonError::Refused(_))));
@@ -122,7 +159,13 @@ fn a_monitor_of_another_model_gets_nothing() {
 #[test]
 fn an_unverified_write_is_told_apart_from_one_not_sent() {
     let lost = || HidError::Timeout { what: "UART version" };
-    let run = |result| start(SHORT, Err(result), false).0.handle().experimental_write("/fake/0", Some("SN1"), SHORT, "contrast", 60, "user").unwrap_err();
+    let run = |result| {
+        start(SHORT, Err(result), false)
+            .0
+            .handle()
+            .experimental_write("/fake/0", Some("SN1"), SHORT, "contrast", 60, "user")
+            .unwrap_err()
+    };
     assert!(matches!(run(ExperimentalError::Unverified(lost())), ExperimentalFailure::Unverified(_)));
     assert!(matches!(run(ExperimentalError::Hid(lost())), ExperimentalFailure::NotSent(DaemonError::Timeout { .. })));
 }

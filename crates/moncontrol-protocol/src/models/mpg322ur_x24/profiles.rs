@@ -10,7 +10,7 @@ use super::mode::Mode;
 use super::profile::Profile;
 use crate::model::ModelId;
 use crate::profiles::{ImportError, ImportedProfile, ModeProfile};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 fn lookup<'a>(obj: &'a Value, path: &str) -> Option<&'a Value> {
@@ -96,7 +96,7 @@ pub fn to_data(p: &Profile) -> Value {
 /// `/cmds/<path>/0` (a command's value; its `enabled` / `visible` flags follow it) or
 /// `/nums/<path>`. `None` for an id outside the catalog.
 pub fn value_pointer(id: &str) -> Option<String> {
-    use super::settings::{Target, SETTINGS, TARGETS};
+    use super::settings::{SETTINGS, TARGETS, Target};
     let i = SETTINGS.iter().position(|s| s.id == id)?;
     let escape = |p: &str| p.replace('~', "~0").replace('/', "~1");
     Some(match TARGETS[i] {

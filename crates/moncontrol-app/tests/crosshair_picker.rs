@@ -1,14 +1,14 @@
 //! Crosshair position flows on the real headless engine, with only a planner-backed fake.
-use moncontrol_app::device::{set_backend, DeviceBackend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome};
+use moncontrol_app::device::{DeviceBackend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome, set_backend};
 use moncontrol_daemon::{DaemonDeviceRead, DaemonEvent};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Context, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
-use nsh_core::{platform::Os, prelude::px, Point, Size};
 use nsh_core::prelude::*;
+use nsh_core::{Point, Size, platform::Os, prelude::px};
 use nsh_engine::EngineConfig;
-use nsh_testing::{windowed_root, DragOptions, Headless, MemoryStorage};
+use nsh_testing::{DragOptions, Headless, MemoryStorage, windowed_root};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -31,11 +31,14 @@ fn PickerPreview() -> impl IntoElement {
 
 fn report(snapshot: &str, kind: &str) -> Vec<u8> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/snapshots");
-    let file = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path())
+    let file = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
         .find(|p| {
             let name = p.file_name().unwrap().to_string_lossy();
             name.contains(snapshot) && name.contains(kind)
-        }).unwrap_or_else(|| panic!("missing {snapshot} {kind} in {dir:?}"));
+        })
+        .unwrap_or_else(|| panic!("missing {snapshot} {kind} in {dir:?}"));
     let text = std::fs::read_to_string(file).unwrap();
     let rx = text.lines().rfind(|l| l.starts_with("RX=")).unwrap();
     let bytes = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect::<Vec<_>>();
@@ -93,11 +96,21 @@ impl Fake {
         let snapshot = if hdr { "x24-hdr-on" } else { "x24-presence-all-restored" };
         let this = Self {
             read: Mutex::new(DeviceRead {
-                path: "fake:crosshair".into(), serial: Some("one".into()), model: MODEL,
-                values: report(snapshot, "values"), status: report(snapshot, "status"), hdr: Some(hdr), product: None,
+                path: "fake:crosshair".into(),
+                serial: Some("one".into()),
+                model: MODEL,
+                values: report(snapshot, "values"),
+                status: report(snapshot, "status"),
+                hdr: Some(hdr),
+                product: None,
             }),
-            writes: Mutex::new(Vec::new()), attempts: Mutex::new(Vec::new()), fail: Mutex::new(None),
-            gate: Mutex::new(None), gates: Mutex::new(Vec::new()), events: Mutex::new((Vec::new(), false)), cv: Condvar::new(),
+            writes: Mutex::new(Vec::new()),
+            attempts: Mutex::new(Vec::new()),
+            fail: Mutex::new(None),
+            gate: Mutex::new(None),
+            gates: Mutex::new(Vec::new()),
+            events: Mutex::new((Vec::new(), false)),
+            cv: Condvar::new(),
         };
         for (id, value) in [("crosshair", 1), ("crosshair_x", 1920), ("crosshair_y", 1080)] {
             this.set_fixture(id, value);
@@ -106,7 +119,8 @@ impl Fake {
     }
     fn set_fixture(&self, id: &str, value: i32) {
         let mut read = self.read.lock().unwrap();
-        let plan = MODEL.plan_set(&read.values, &read.status, Context { hdr_active: read.hdr }, id, value, false).unwrap();
+        let plan =
+            MODEL.plan_set(&read.values, &read.status, Context { hdr_active: read.hdr }, id, value, false).unwrap();
         read.values = plan.expected_values;
     }
     fn position(&self) -> [i32; 2] {
@@ -116,11 +130,21 @@ impl Fake {
     }
     fn update(&self) {
         let r = self.read.lock().unwrap().clone();
-        let read = DaemonDeviceRead { path: r.path, serial: r.serial, model: r.model, values: r.values, status: r.status, hdr: r.hdr, product: r.product };
+        let read = DaemonDeviceRead {
+            path: r.path,
+            serial: r.serial,
+            model: r.model,
+            values: r.values,
+            status: r.status,
+            hdr: r.hdr,
+            product: r.product,
+        };
         self.events.lock().unwrap().0.push(DaemonEvent::DeviceUpdated(read));
         self.cv.notify_all();
     }
-    fn count(&self) -> usize { self.writes.lock().unwrap().len() }
+    fn count(&self) -> usize {
+        self.writes.lock().unwrap().len()
+    }
     fn pause_next(&self) -> Arc<Gate> {
         let gate = Arc::new(Gate::default());
         self.gates.lock().unwrap().push(gate.clone());
@@ -135,11 +159,21 @@ impl DeviceBackend for Fake {
     fn probe(&self, _: &str, _: &[u16], _: bool) -> Result<moncontrol_daemon::ProbeBatch, DeviceError> {
         Err(DeviceError::Unsupported)
     }
-    fn read(&self) -> Result<DeviceRead, DeviceError> { Ok(self.read.lock().unwrap().clone()) }
-    fn set(&self, target: Option<&DeviceTarget>, id: &str, value: i32, _reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
+    fn read(&self) -> Result<DeviceRead, DeviceError> {
+        Ok(self.read.lock().unwrap().clone())
+    }
+    fn set(
+        &self,
+        target: Option<&DeviceTarget>,
+        id: &str,
+        value: i32,
+        _reviewed: Option<&Reviewed>,
+    ) -> Result<WriteOutcome, DeviceError> {
         self.attempts.lock().unwrap().push(id.to_string());
         let gate = self.gate.lock().unwrap().take();
-        if let Some(gate) = gate { gate.block(); }
+        if let Some(gate) = gate {
+            gate.block();
+        }
         let mut r = self.read.lock().unwrap();
         assert_eq!(target, Some(&r.target()), "the displayed monitor is pinned");
         if *self.fail.lock().unwrap() == Some(id) {
@@ -153,12 +187,29 @@ impl DeviceBackend for Fake {
         self.writes.lock().unwrap().push(Write { id: id.into(), value, offsets });
         Ok(WriteOutcome::Applied(r.clone()))
     }
-    fn switch_mode(&self, _: Option<&DeviceTarget>, _: &ModeProfile, _: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> { Err(DeviceError::Unsupported) }
-    fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> { Err(DeviceError::Unsupported) }
-    fn backs_up_profiles(&self) -> bool { false }
-    fn set_reminders_enabled(&self, _: bool) -> Result<(), DeviceError> { Ok(()) }
-    fn reply_reminder(&self, _: u64, _: &str, _: ReminderEvent, _: ReminderReply) -> Result<bool, DeviceError> { Ok(false) }
-    fn dismiss_reminder(&self, _: u64) -> Result<(), DeviceError> { Ok(()) }
+    fn switch_mode(
+        &self,
+        _: Option<&DeviceTarget>,
+        _: &ModeProfile,
+        _: Option<&Reviewed>,
+    ) -> Result<WriteOutcome, DeviceError> {
+        Err(DeviceError::Unsupported)
+    }
+    fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> {
+        Err(DeviceError::Unsupported)
+    }
+    fn backs_up_profiles(&self) -> bool {
+        false
+    }
+    fn set_reminders_enabled(&self, _: bool) -> Result<(), DeviceError> {
+        Ok(())
+    }
+    fn reply_reminder(&self, _: u64, _: &str, _: ReminderEvent, _: ReminderReply) -> Result<bool, DeviceError> {
+        Ok(false)
+    }
+    fn dismiss_reminder(&self, _: u64) -> Result<(), DeviceError> {
+        Ok(())
+    }
     fn next_event(&self) -> Option<DaemonEvent> {
         let mut events = self.events.lock().unwrap();
         while events.0.is_empty() && !events.1 {
@@ -169,8 +220,12 @@ impl DeviceBackend for Fake {
     fn shutdown(&self) {
         self.events.lock().unwrap().1 = true;
         self.cv.notify_all();
-        for gate in self.gates.lock().unwrap().iter() { gate.release(); }
-        if let Some(gate) = self.gate.lock().unwrap().take() { gate.release(); }
+        for gate in self.gates.lock().unwrap().iter() {
+            gate.release();
+        }
+        if let Some(gate) = self.gate.lock().unwrap().take() {
+            gate.release();
+        }
     }
 }
 
@@ -181,7 +236,9 @@ struct Session {
     _lock: MutexGuard<'static, ()>,
 }
 impl Drop for Session {
-    fn drop(&mut self) { self.fake.shutdown(); }
+    fn drop(&mut self) {
+        self.fake.shutdown();
+    }
 }
 fn start(lang: &str, hdr: bool, reduced: bool) -> Result<Session, String> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -203,7 +260,11 @@ fn start(lang: &str, hdr: bool, reduced: bool) -> Result<Session, String> {
 }
 fn drag(app: &mut Headless, dx: f32, dy: f32) -> Result<(), String> {
     let size = app.screen().layout(PAD)?.unwrap().bounds.size;
-    app.drag_and_hold(PAD, Point { x: px(dx * size.width.0 / 280.0), y: px(dy * size.height.0 / 157.5) }, DragOptions::default())
+    app.drag_and_hold(
+        PAD,
+        Point { x: px(dx * size.width.0 / 280.0), y: px(dy * size.height.0 / 157.5) },
+        DragOptions::default(),
+    )
 }
 fn focus_pad(app: &mut Headless) -> Result<(), String> {
     drag(app, 0.0, 0.0)?;
@@ -256,7 +317,10 @@ fn drag_is_local_until_release_then_plans_and_verifies_both_axes() -> Result<(),
     s.app.drop_held()?;
     settled(&mut s.app, &s.fake, [2880, 1620])?;
     let writes = s.fake.writes.lock().unwrap();
-    assert_eq!(writes.iter().map(|w| (w.id.as_str(), w.value)).collect::<Vec<_>>(), [("crosshair_x", 2880), ("crosshair_y", 1620)]);
+    assert_eq!(
+        writes.iter().map(|w| (w.id.as_str(), w.value)).collect::<Vec<_>>(),
+        [("crosshair_x", 2880), ("crosshair_y", 1620)]
+    );
     assert!(writes.iter().all(|w| !w.offsets.is_empty()), "each real protocol plan changed bytes and passed verify");
     Ok(())
 }
@@ -281,18 +345,31 @@ fn responder_termination_discards_a_drag_without_writing() -> Result<(), String>
     let mut s = start("en", false, false)?;
     drag(&mut s.app, 70.0, 39.375)?;
     let pad = s.app.screen().press_target(PAD)?.unwrap();
-    s.app.engine().control().dispatch_event(nsh_core::ROOT_ID, nsh_core::EventKind::Touch, nsh_core::EventPayload::Touch(Box::new(nsh_core::TouchEvent {
-        phase: nsh_core::TouchPhase::Cancel,
-        timestamp: 1000.0,
-        points: vec![nsh_core::TouchPoint {
-            id: 0, target: pad, path: vec![pad], page: Point::default(),
-            location: Point::default(), changed: true,
-            pointer_type: nsh_core::PointerType::Mouse, pressure: 0.0, tilt_x: 0.0, tilt_y: 0.0,
-            coalesced: Vec::new(), eraser: false, barrel: false,
-        }],
-        activated: None,
-        modifiers: Default::default(),
-    })));
+    s.app.engine().control().dispatch_event(
+        nsh_core::ROOT_ID,
+        nsh_core::EventKind::Touch,
+        nsh_core::EventPayload::Touch(Box::new(nsh_core::TouchEvent {
+            phase: nsh_core::TouchPhase::Cancel,
+            timestamp: 1000.0,
+            points: vec![nsh_core::TouchPoint {
+                id: 0,
+                target: pad,
+                path: vec![pad],
+                page: Point::default(),
+                location: Point::default(),
+                changed: true,
+                pointer_type: nsh_core::PointerType::Mouse,
+                pressure: 0.0,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                coalesced: Vec::new(),
+                eraser: false,
+                barrel: false,
+            }],
+            activated: None,
+            modifiers: Default::default(),
+        })),
+    );
     s.app.idle(Duration::from_millis(100))?;
     s.app.drop_held()?;
     assert_eq!(s.fake.count(), 0);
@@ -305,8 +382,11 @@ fn assistive_adjustments_use_the_same_one_pixel_commit_path() -> Result<(), Stri
     let mut s = start("en", false, false)?;
     let pad = s.app.screen().press_target(PAD)?.unwrap();
     for (action, point) in [("increment", [1921, 1080]), ("decrement", [1920, 1080])] {
-        s.app.engine().control().dispatch_event(pad, nsh_core::EventKind::AccessibilityAction,
-            nsh_core::EventPayload::Map(vec![("actionName", nsh_core::PayloadValue::Str(action.into()))]));
+        s.app.engine().control().dispatch_event(
+            pad,
+            nsh_core::EventKind::AccessibilityAction,
+            nsh_core::EventPayload::Map(vec![("actionName", nsh_core::PayloadValue::Str(action.into()))]),
+        );
         settled(&mut s.app, &s.fake, point)?;
     }
     assert_eq!(s.fake.count(), 2);
@@ -401,7 +481,11 @@ fn coordinate_entries_clamp_and_escape_cancels() -> Result<(), String> {
     enter(&mut s.app, X, "4000")?;
     s.app.press_key("enter")?;
     s.app.idle(Duration::from_millis(250))?;
-    assert_eq!(s.fake.attempts.lock().unwrap().len(), attempts_before, "an entry clamped to the current coordinate must not attempt a write");
+    assert_eq!(
+        s.fake.attempts.lock().unwrap().len(),
+        attempts_before,
+        "an entry clamped to the current coordinate must not attempt a write"
+    );
     assert_eq!(s.fake.count(), before, "an entry clamped to the current coordinate writes nothing");
     enter(&mut s.app, Y, "1234")?;
     s.app.press_key("tab")?;
@@ -421,7 +505,11 @@ fn first_and_second_axis_failures_return_to_last_verified_values_and_alert() -> 
         let expected = if axis == "crosshair_x" { [1920, 1080] } else { [2880, 1080] };
         assert_eq!(s.fake.position(), expected);
         assert!(value(&s.app).contains(&format!("X {}, Y {}", expected[0], expected[1])), "{}", value(&s.app));
-        assert_eq!(s.fake.count(), usize::from(axis == "crosshair_y"), "stop at the first failed axis, never roll back with extra writes");
+        assert_eq!(
+            s.fake.count(),
+            usize::from(axis == "crosshair_y"),
+            "stop at the first failed axis, never roll back with extra writes"
+        );
     }
     Ok(())
 }
@@ -430,13 +518,24 @@ fn first_and_second_axis_failures_return_to_last_verified_values_and_alert() -> 
 fn monitor_change_mid_drag_or_coordinate_edit_drops_the_write() -> Result<(), String> {
     for typed in [false, true] {
         let mut s = start("en", false, false)?;
-        if typed { enter(&mut s.app, X, "1234")?; } else { drag(&mut s.app, 70.0, 39.375)?; }
+        if typed {
+            enter(&mut s.app, X, "1234")?;
+        } else {
+            drag(&mut s.app, 70.0, 39.375)?;
+        }
         s.fake.read.lock().unwrap().serial = Some("two".into());
         s.fake.update();
         s.app.press_key("mod+r")?;
         s.app.idle(Duration::from_millis(400))?;
-        if typed { s.app.press_key("enter")?; } else { s.app.drop_held()?; }
-        s.app.wait_for(&format!("text:{}", moncontrol_app::i18n::text(moncontrol_app::i18n::Key::WriteTargetChanged, moncontrol_app::i18n::Lang::En)))?;
+        if typed {
+            s.app.press_key("enter")?;
+        } else {
+            s.app.drop_held()?;
+        }
+        s.app.wait_for(&format!(
+            "text:{}",
+            moncontrol_app::i18n::text(moncontrol_app::i18n::Key::WriteTargetChanged, moncontrol_app::i18n::Lang::En)
+        ))?;
         assert_eq!(s.fake.count(), 0, "an opening-time aim never follows another monitor");
     }
     Ok(())

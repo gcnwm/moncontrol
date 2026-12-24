@@ -44,7 +44,14 @@ pub struct TabItem<T> {
 impl<T> TabItem<T> {
     /// An enabled tab without dot or hint.
     pub fn new(value: T, id: &'static str, label: impl Fn() -> SharedString + 'static) -> Self {
-        Self { value, id, label: Box::new(label), disabled: Box::new(|| false), dot: Box::new(|| false), hint: Box::new(|| None) }
+        Self {
+            value,
+            id,
+            label: Box::new(label),
+            disabled: Box::new(|| false),
+            dot: Box::new(|| false),
+            hint: Box::new(|| None),
+        }
     }
 
     pub fn disabled(mut self, f: impl Fn() -> bool + 'static) -> Self {

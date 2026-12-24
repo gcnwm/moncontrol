@@ -3,12 +3,12 @@
 //! centered at the bottom of the window. They rise 8pt and fade in (`SLOW`); leaving is a fade;
 //! under reduced motion they only fade.
 
-use super::icon::{icon, IconName, IconSize};
+use super::icon::{IconName, IconSize, icon};
 use super::motion::{self, SLOW};
 use super::tokens::{self, S2, S3};
-use nsh_base::{theme, toast, toast_stack, Anchor, ToastManager, ToastMotion, ToastOptions, ToastStackState};
-use nsh_core::{prelude::*, time::now};
+use nsh_base::{Anchor, ToastManager, ToastMotion, ToastOptions, ToastStackState, theme, toast, toast_stack};
 use nsh_core::{GlassEffect, platform::Os};
+use nsh_core::{prelude::*, time::now};
 use std::time::Duration;
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -75,10 +75,17 @@ pub fn toast_host(host: Host) -> nsh_base::ToastStackElement {
     let state = ToastStackState::new();
     // Toasts shown before this host was mounted are not its.
     let taken = stored(untracked(|| global::<Pending>().with(|p| p.next)));
-    let sync = move || shown.set(manager.with(|m| m.visible(3).map(|(id, t, s)| (*id, t.clone(), s)).collect::<Vec<_>>()));
+    let sync =
+        move || shown.set(manager.with(|m| m.visible(3).map(|(id, t, s)| (*id, t.clone(), s)).collect::<Vec<_>>()));
     effect(move || {
         let last = taken.get();
-        let pending: Vec<ToastMsg> = global::<Pending>().with(|p| p.recent.iter().filter(|(n, m)| *n > last && !(host == Host::Main && m.on_row)).map(|(_, m)| m.clone()).collect());
+        let pending: Vec<ToastMsg> = global::<Pending>().with(|p| {
+            p.recent
+                .iter()
+                .filter(|(n, m)| *n > last && !(host == Host::Main && m.on_row))
+                .map(|(_, m)| m.clone())
+                .collect()
+        });
         if pending.is_empty() {
             return;
         }
@@ -140,7 +147,9 @@ pub fn toast_host(host: Host) -> nsh_base::ToastStackElement {
                     .border(tokens::separator_width())
                     .border_color(move || theme().border)
                     .bg(tokens::material_fill)
-                    .when(matches!(os(), Os::MacOs | Os::Windows), |t| t.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR)))
+                    .when(matches!(os(), Os::MacOs | Os::Windows), |t| {
+                        t.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR))
+                    })
                     .shadow_lg()
                     .transition_all()
                     .duration(move || motion::ms(SLOW))
@@ -148,7 +157,12 @@ pub fn toast_host(host: Host) -> nsh_base::ToastStackElement {
                     .starting_class(if motion::reduced() { "opacity-0" } else { "opacity-0 translate-y-2" })
                     .ending_class("opacity-0")
                     .child(icon(ic, IconSize::Md).text_color(fg))
-                    .child(text(move || item.with(|i| i.1.text.clone())).flex_shrink(1.0).min_w(px(0.0)).text_size(tokens::body_size()))
+                    .child(
+                        text(move || item.with(|i| i.1.text.clone()))
+                            .flex_shrink(1.0)
+                            .min_w(px(0.0))
+                            .text_size(tokens::body_size()),
+                    )
             },
         ))
 }

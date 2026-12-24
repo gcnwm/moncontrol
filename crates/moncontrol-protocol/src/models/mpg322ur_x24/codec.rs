@@ -11,7 +11,7 @@
 //! Every function is pure. Offsets are payload offsets (the HID report adds a leading 0x11).
 //! Conformance against the app itself is checked by `tests/golden.rs`.
 
-use super::fields::{cmd::*, num::*, Cmd, Num};
+use super::fields::{Cmd, Num, cmd::*, num::*};
 use super::mode::Mode;
 use super::profile::{ModeList, Profile};
 pub use crate::error::CodecError;
@@ -368,11 +368,7 @@ fn to_byte(field: &'static str, v: i32) -> Result<u8, CodecError> {
 
 /// `ConvertProfileCMDToByte`: disabled fields are written as 0xFF.
 fn cmd_byte(p: &Profile, c: Cmd) -> Result<u8, CodecError> {
-    if p.enabled(c) {
-        to_byte(Profile::path(c), p.value(c))
-    } else {
-        Ok(0xFF)
-    }
+    if p.enabled(c) { to_byte(Profile::path(c), p.value(c)) } else { Ok(0xFF) }
 }
 
 /// `NumberIn` + `AddThousandsValueCMD` / `AddColorCMD`: fixed-width decimal digits.
@@ -518,11 +514,9 @@ pub fn build_values(p: &Profile) -> Result<Payload, CodecError> {
     c(&mut b, 149, GLOBAL_FIVE_WAY_HOTKEY_LEFT)?;
     c(&mut b, 150, GLOBAL_FIVE_WAY_HOTKEY_RIGHT)?;
     c(&mut b, 151, GLOBAL_INFORMATION)?;
-    for (at, f) in [
-        (152, GAMING_AICROSSHAIR_COLOR_R),
-        (155, GAMING_AICROSSHAIR_COLOR_G),
-        (158, GAMING_AICROSSHAIR_COLOR_B),
-    ] {
+    for (at, f) in
+        [(152, GAMING_AICROSSHAIR_COLOR_R), (155, GAMING_AICROSSHAIR_COLOR_G), (158, GAMING_AICROSSHAIR_COLOR_B)]
+    {
         put_digits(&mut b, at, 3, Profile::path(f), p.value(f))?;
     }
     b[161..174].fill(0xFF);
@@ -586,7 +580,12 @@ pub fn hdr_disables(p: &mut Profile) {
 ///
 /// Runs after the main payload has been built (the app builds it in `OnLongCMDChanged`),
 /// and may mutate the profile (UI-side state only in the app).
-pub fn pre_send_sync(p: &mut Profile, values: &Payload, status: &Payload, hdr_status: i32) -> Result<PreSend, CodecError> {
+pub fn pre_send_sync(
+    p: &mut Profile,
+    values: &Payload,
+    status: &Payload,
+    hdr_status: i32,
+) -> Result<PreSend, CodecError> {
     if &values[..6] != VALUES_HEADER {
         return Ok(PreSend { preliminary: None });
     }

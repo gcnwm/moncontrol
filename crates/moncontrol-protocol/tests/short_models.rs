@@ -1,37 +1,76 @@
 use moncontrol_protocol::{
-    model::{ModelId, by_gi_index}, plan::{Context, Refusal}, profiles::ModeProfile,
-    short, short_models::{ShortModel, uart},
+    model::{ModelId, by_gi_index},
+    plan::{Context, Refusal},
+    profiles::ModeProfile,
+    short,
+    short_models::{ShortModel, uart},
 };
 
 const INDICES: [i64; 8] = [110, 111, 117, 124, 125, 126, 127, 128];
 
-const NEW: [i64; 34] = [43, 44, 45, 49, 65, 70, 71, 82, 83, 91, 94, 95, 96, 97, 98, 99, 100, 101, 104, 105, 106, 107, 109, 114, 115, 118, 119, 120, 123, 129, 130, 131, 132, 134];
+const NEW: [i64; 34] = [
+    43, 44, 45, 49, 65, 70, 71, 82, 83, 91, 94, 95, 96, 97, 98, 99, 100, 101, 104, 105, 106, 107, 109, 114, 115, 118,
+    119, 120, 123, 129, 130, 131, 132, 134,
+];
 
-const OLDER: [i64; 61] = [0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 37, 38, 41, 42, 48, 50, 52, 53, 54, 55, 56, 58, 60, 61, 62, 63, 64, 66, 67, 68, 69, 72, 75, 76, 77, 78, 79, 80, 81];
+const OLDER: [i64; 61] = [
+    0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+    36, 37, 38, 41, 42, 48, 50, 52, 53, 54, 55, 56, 58, 60, 61, 62, 63, 64, 66, 67, 68, 69, 72, 75, 76, 77, 78, 79, 80,
+    81,
+];
 
 #[test]
 fn every_uart_range_matches_the_gi_extraction() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../research/short-command-0.1.4.11/models_full.json");
-    if !path.exists() { return; }
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research/short-command-0.1.4.11/models_full.json");
+    if !path.exists() {
+        return;
+    }
     let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     for index in INDICES.into_iter().chain(NEW).chain(OLDER) {
         let info = by_gi_index(index).unwrap();
         let ModelId::Short(m) = info.id else { panic!() };
         let row = &data[index.to_string()];
         assert_eq!(row["name"].as_str().unwrap().to_lowercase(), info.key);
-        if INDICES.contains(&index) { assert_eq!(row["modes"], serde_json::json!([[0, [
-            [15,"#171"],[0,"#105"],[1,"#106"],[2,"#107"],[3,"#108"],[4,"#109"],
-            [5,"#99"],[6,"#100"],[7,"#101"],[8,"sRGB"],[9,"#118"],[10,"#119"],[11,"#123"]
-        ]]])); }
+        if INDICES.contains(&index) {
+            assert_eq!(
+                row["modes"],
+                serde_json::json!([[
+                    0,
+                    [
+                        [15, "#171"],
+                        [0, "#105"],
+                        [1, "#106"],
+                        [2, "#107"],
+                        [3, "#108"],
+                        [4, "#109"],
+                        [5, "#99"],
+                        [6, "#100"],
+                        [7, "#101"],
+                        [8, "sRGB"],
+                        [9, "#118"],
+                        [10, "#119"],
+                        [11, "#123"]
+                    ]
+                ]])
+            );
+        }
         for u in 0..=99 {
-            let modes = row["modes"].as_array().unwrap().iter().rev()
-                .find(|r| r[0].as_u64().unwrap() <= u).unwrap();
-            let expected: Vec<_> = modes[1].as_array().unwrap().iter()
-                .map(|v| if v[1] == "HDR" { "hdr_mode" } else { MODE_KEYS[v[0].as_u64().unwrap() as usize] }).collect();
+            let modes = row["modes"].as_array().unwrap().iter().rev().find(|r| r[0].as_u64().unwrap() <= u).unwrap();
+            let expected: Vec<_> = modes[1]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| if v[1] == "HDR" { "hdr_mode" } else { MODE_KEYS[v[0].as_u64().unwrap() as usize] })
+                .collect();
             assert_eq!(m.modes_at(u as u8), expected, "{index} V{u}");
-            let r = row["versions"].as_array().unwrap().iter().rev()
-                .find(|r| r["from_uart"].as_u64().unwrap() <= u).unwrap();
+            let r = row["versions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|r| r["from_uart"].as_u64().unwrap() <= u)
+                .unwrap();
             assert_eq!(serde_json::json!(m.reads(Some(u as u8))), r["ids"], "{index} V{u}");
         }
     }
@@ -75,16 +114,34 @@ fn fixed_reads_and_refusals() {
             let hdr = !matches!(index, 0..=6 | 9 | 10 | 12 | 13 | 16 | 29 | 30 | 38 | 48 | 54 | 63 | 64 | 77 | 78);
             assert_eq!(write::supports(model, key), write::ENABLED && hdr, "{index}");
         }
-        if !INDICES.contains(&index) { continue; }
-        assert_eq!(model.picture_modes(), &["premium_color", "user", "fps", "racing", "rts", "rpg",
-            "reader", "cinema", "designer", "srgb", "adobe_rgb", "display_p3", "eco"]);
+        if !INDICES.contains(&index) {
+            continue;
+        }
+        assert_eq!(
+            model.picture_modes(),
+            &[
+                "premium_color",
+                "user",
+                "fps",
+                "racing",
+                "rts",
+                "rpg",
+                "reader",
+                "cinema",
+                "designer",
+                "srgb",
+                "adobe_rgb",
+                "display_p3",
+                "eco"
+            ]
+        );
     }
 }
 
 fn fixture(m: ShortModel, replies: &[(u16, &[u8; 11])]) -> Vec<u8> {
     let mut v = b"5b00150V21\r".to_vec();
     for id in m.reads(uart(&v)) {
-        v.extend_from_slice(replies.iter().find(|(n, _)| n == id).map_or(&[0;11], |r| r.1));
+        v.extend_from_slice(replies.iter().find(|(n, _)| n == id).map_or(&[0; 11], |r| r.1));
     }
     v
 }
@@ -95,10 +152,23 @@ fn base_type_v2_modes_exclude_calibration_and_unrecognized_pairs() {
         let model = by_gi_index(index).unwrap().id;
         let ModelId::Short(m) = model else { panic!() };
         for (pair, key) in [
-            ("00","user"), ("01","fps"), ("02","racing"), ("03","rts"), ("04","rpg"),
-            ("05","reader"), ("10","user"), ("11","cinema"), ("12","designer"), ("13","srgb"),
-            ("14","adobe_rgb"), ("15","display_p3"), ("16","eco"), ("1:","premium_color"),
-            ("17","unknown"), ("06","unknown"), ("99","unknown"),
+            ("00", "user"),
+            ("01", "fps"),
+            ("02", "racing"),
+            ("03", "rts"),
+            ("04", "rpg"),
+            ("05", "reader"),
+            ("10", "user"),
+            ("11", "cinema"),
+            ("12", "designer"),
+            ("13", "srgb"),
+            ("14", "adobe_rgb"),
+            ("15", "display_p3"),
+            ("16", "eco"),
+            ("1:", "premium_color"),
+            ("17", "unknown"),
+            ("06", "unknown"),
+            ("99", "unknown"),
         ] {
             let mut body = *b"5b00120000\r";
             body[8..10].copy_from_slice(pair.as_bytes());
@@ -112,22 +182,31 @@ fn base_type_v2_modes_exclude_calibration_and_unrecognized_pairs() {
 #[test]
 fn decode_only_matching_well_formed_replies() {
     let m = ShortModel::Mpg271qrx;
-    let v = fixture(m, &[(16,b"5b00400000\r"), (17,b"5b00400099\r"), (18,b"5b00402008!"),
-        (9,b"5b00270123\r"), (40,b"5b00434123\r"), (83,b"5b00190001\r")]);
+    let v = fixture(
+        m,
+        &[
+            (16, b"5b00400000\r"),
+            (17, b"5b00400099\r"),
+            (18, b"5b00402008!"),
+            (9, b"5b00270123\r"),
+            (40, b"5b00434123\r"),
+            (83, b"5b00190001\r"),
+        ],
+    );
     assert_eq!(m.hdr(&v), Some(true));
     assert_eq!(m.hdr(&fixture(m, &[])), None);
-    assert_eq!(m.hdr(&fixture(m, &[(83,b"5b00190002\r")])), None);
+    assert_eq!(m.hdr(&fixture(m, &[(83, b"5b00190002\r")])), None);
     let s = m.snapshot(&v, &[]).unwrap();
     let get = |id: &str| s.settings.iter().find(|x| x.id == id).unwrap();
     assert!(get("brightness").available);
     assert_eq!(get("brightness").value, 0);
     assert_eq!(get("crosshair_icon").value, 3);
-    assert_eq!(["color_r", "color_g", "color_b"].map(|id| get(id).value), [1,2,3]);
+    assert_eq!(["color_r", "color_g", "color_b"].map(|id| get(id).value), [1, 2, 3]);
     let absent = m.snapshot(&fixture(m, &[]), &[]).unwrap();
-    for key in ["color_r","color_g","color_b"] {
+    for key in ["color_r", "color_g", "color_b"] {
         assert!(!absent.settings.iter().find(|s| s.id == key).unwrap().available);
     }
-    for id in ["contrast","sharpness","color_temperature"] {
+    for id in ["contrast", "sharpness", "color_temperature"] {
         assert!(!get(id).available);
         assert_eq!(get(id).value, -1);
     }
@@ -152,7 +231,7 @@ fn shared_ids_keep_the_same_meaning_and_ui_units() {
         assert_eq!(domain("low_blue_light"), Domain::Bool);
         assert_eq!(domain("brightness"), Domain::Range { min: 0, max: 100 });
         assert_eq!(domain("color_temperature"), Domain::Numeric);
-        let mut values = fixture(m, &[(125,b"5b00;23002\r")]);
+        let mut values = fixture(m, &[(125, b"5b00;23002\r")]);
         let snap = m.snapshot(&values, &[]).unwrap();
         let level = snap.settings.iter().find(|s| s.id == "static_screen_level").unwrap();
         assert_eq!((level.value, level.ui_value), (2, 3));
@@ -169,7 +248,10 @@ fn shared_ids_keep_the_same_meaning_and_ui_units() {
 
 #[test]
 fn each_shared_setting_reads_its_own_command() {
-    use moncontrol_protocol::models::mpg322ur_x24::{fields::CMD_FIELDS, settings::{self, Target}};
+    use moncontrol_protocol::models::mpg322ur_x24::{
+        fields::CMD_FIELDS,
+        settings::{self, Target},
+    };
     for index in INDICES {
         let ModelId::Short(m) = by_gi_index(index).unwrap().id else { panic!() };
         let mut values = fixture(m, &[]);
@@ -182,7 +264,9 @@ fn each_shared_setting_reads_its_own_command() {
         }
         for s in m.snapshot(&values, &[]).unwrap().settings {
             let Some((_, Target::Cmd(cmd))) = settings::find(s.id) else { continue };
-            if !s.available { continue; }
+            if !s.available {
+                continue;
+            }
             match s.id {
                 "color_r" | "color_g" => assert_eq!(s.value, 0),
                 "color_b" => assert_eq!(s.value, 40),
@@ -196,9 +280,24 @@ fn each_shared_setting_reads_its_own_command() {
 
 // MonitorMode enum order. Expected strings below are the explicit IL returns
 // for 00..05 and 10..1:, filtered by GetModeList. Hex digits index MODE_KEYS.
-const MODE_KEYS: [&str; 16] = ["user", "fps", "racing", "rts", "rpg", "reader",
-    "cinema", "designer", "srgb", "adobe_rgb", "display_p3", "eco",
-    "calibration_1", "calibration_2", "calibration_3", "premium_color"];
+const MODE_KEYS: [&str; 16] = [
+    "user",
+    "fps",
+    "racing",
+    "rts",
+    "rpg",
+    "reader",
+    "cinema",
+    "designer",
+    "srgb",
+    "adobe_rgb",
+    "display_p3",
+    "eco",
+    "calibration_1",
+    "calibration_2",
+    "calibration_3",
+    "premium_color",
+];
 
 #[test]
 fn gi_converter_boundaries_and_screen_sizes() {
@@ -402,10 +501,14 @@ fn gi_converter_boundaries_and_screen_sizes() {
         (128, 17, "01234506789ab---f", "0123578", 65),
         (128, 49, "01234506789ab---f", "0123578", 66),
         (128, 50, "01234506789ab---f", "0123578", 65),
-    ].chunk_by(|a,b| a.0 == b.0).flat_map(|rows| rows.iter().enumerate().map(|(j, row)| {
-        let end = rows.get(j+1).map_or(100, |r| r.1);
-        (row.0, row.1..end, row.2, row.3, row.4)
-    })) {
+    ]
+    .chunk_by(|a, b| a.0 == b.0)
+    .flat_map(|rows| {
+        rows.iter().enumerate().map(|(j, row)| {
+            let end = rows.get(j + 1).map_or(100, |r| r.1);
+            (row.0, row.1..end, row.2, row.3, row.4)
+        })
+    }) {
         let model = by_gi_index(index).unwrap().id;
         let ModelId::Short(m) = model else { panic!() };
         for u in first {
@@ -415,7 +518,7 @@ fn gi_converter_boundaries_and_screen_sizes() {
             values[11..22].copy_from_slice(b"5b00120000\r");
             for (j, ch) in replies.chars().enumerate() {
                 values[19] = if j < 6 { b'0' } else { b'1' };
-                values[20] = b'0' + if j < 6 { j } else { j-6 } as u8;
+                values[20] = b'0' + if j < 6 { j } else { j - 6 } as u8;
                 let expected = ch.to_digit(16).map(|n| MODE_KEYS[n as usize]);
                 assert_eq!(m.mode(&values), expected, "{index} V{u} pair {j}");
             }
@@ -424,7 +527,7 @@ fn gi_converter_boundaries_and_screen_sizes() {
             assert_eq!(snap.mode, "unknown");
             if let Some(size) = snap.settings.iter().find(|s| s.id == "screen_size") {
                 let Domain::Enum { options } = size.domain else { panic!() };
-                assert_eq!(options.iter().map(|(v,_)| v.to_string()).collect::<String>(), sizes);
+                assert_eq!(options.iter().map(|(v, _)| v.to_string()).collect::<String>(), sizes);
             }
         }
     }
@@ -441,15 +544,26 @@ fn new_commands_decode_by_id_and_channel() {
         (80, &["p2_source"]),
         (81, &["p3_source"]),
         (82, &["p4_source"]),
-        (3, &["response_time"]), (35, &["pbp_source"]), (49, &["audio_select"]),
-        (89, &["eco_friendly"]), (102, &["auto_brightness_control"]),
-        (103, &["ambient_rgb_light"]), (104, &["sound_tune"]), (107, &["dp_overclocking"]),
-        (108, &["auto_brightness_custom"]), (114, &["local_dimming"]), (153, &["ai_dual_mode"]),
-        (155, &["halo_dimming"]), (156, &["brightness_uniformity"]), (157, &["saturation"]),
+        (3, &["response_time"]),
+        (35, &["pbp_source"]),
+        (49, &["audio_select"]),
+        (89, &["eco_friendly"]),
+        (102, &["auto_brightness_control"]),
+        (103, &["ambient_rgb_light"]),
+        (104, &["sound_tune"]),
+        (107, &["dp_overclocking"]),
+        (108, &["auto_brightness_custom"]),
+        (114, &["local_dimming"]),
+        (153, &["ai_dual_mode"]),
+        (155, &["halo_dimming"]),
+        (156, &["brightness_uniformity"]),
+        (157, &["saturation"]),
         (158, &["saturation_r", "saturation_g", "saturation_b"]),
         (159, &["saturation_c", "saturation_m", "saturation_y"]),
-        (160, &["hue"]), (161, &["hue_r", "hue_g", "hue_b"]),
-        (162, &["hue_c", "hue_m", "hue_y"]), (163, &["gamma"]),
+        (160, &["hue"]),
+        (161, &["hue_r", "hue_g", "hue_b"]),
+        (162, &["hue_c", "hue_m", "hue_y"]),
+        (163, &["gamma"]),
         (201, &["local_dimming_custom"]),
     ];
     let mut tested = std::collections::HashSet::new();
@@ -462,9 +576,9 @@ fn new_commands_decode_by_id_and_channel() {
             for &(id, keys) in cases {
                 let Some(pos) = ids.iter().position(|n| *n == id) else { continue };
                 let start = 11 * (pos + 1);
-                values[start..start+2].copy_from_slice(b"5b");
-                values[start+2..start+7].copy_from_slice(&short::by_id(id).unwrap().query[2..7]);
-                values[start+7..start+11].copy_from_slice(b"123\r");
+                values[start..start + 2].copy_from_slice(b"5b");
+                values[start + 2..start + 7].copy_from_slice(&short::by_id(id).unwrap().query[2..7]);
+                values[start + 7..start + 11].copy_from_slice(b"123\r");
                 let snap = m.snapshot(&values, &[]).unwrap();
                 let available: Vec<_> = snap.settings.iter().filter(|s| s.available).collect();
                 assert_eq!(available.len(), keys.len());
@@ -473,7 +587,7 @@ fn new_commands_decode_by_id_and_channel() {
                     assert_eq!(setting.value, if keys.len() == 3 { channel as i32 + 1 } else { 123 });
                     assert!(!setting.writable);
                 }
-                values[start..start+11].fill(0);
+                values[start..start + 11].fill(0);
                 tested.insert(id);
             }
         }
@@ -500,9 +614,7 @@ fn professional_options_follow_the_firmware_mode_list() {
 // (00..05, 10..1:), ordered reads. H distinguishes literal HDR from sRGB.
 #[test]
 fn older_firmware_tables_and_converters() {
-    let key = |ch: char| if ch == 'H' { Some("hdr_mode") } else {
-        ch.to_digit(16).map(|n| MODE_KEYS[n as usize])
-    };
+    let key = |ch: char| if ch == 'H' { Some("hdr_mode") } else { ch.to_digit(16).map(|n| MODE_KEYS[n as usize]) };
     let mut checked = 0;
     for line in include_str!("older_short.txt").lines() {
         let mut fields = line.split_whitespace();
@@ -520,7 +632,7 @@ fn older_firmware_tables_and_converters() {
             values.resize(11 * (1 + ids.len()), 0);
             for (j, ch) in replies.chars().enumerate() {
                 values[19] = if j < 6 { b'0' } else { b'1' };
-                values[20] = b'0' + if j < 6 { j } else { j-6 } as u8;
+                values[20] = b'0' + if j < 6 { j } else { j - 6 } as u8;
                 assert_eq!(m.mode(&values), key(ch), "{index} V{u} pair {j}");
             }
             checked += 1;
@@ -534,23 +646,25 @@ fn older_page_domains_and_pip_digit() {
     // Nuvoton.GetReturnValue 0223 reads only the last digit of command 34, on every model.
     use moncontrol_protocol::catalog::Domain;
     for (m, version, id, expected) in [
-        (ShortModel::Mpg27c, 16, "aspect_ratio", &["4:3","16:9"][..]),
-        (ShortModel::Mpg27cq, 21, "screen_size", &["19\"","24\"","4:3","16:9"]),
-        (ShortModel::Mpg341cqr, 21, "screen_size", &["Auto","4:3","16:9","21:9","1:1"]),
-        (ShortModel::Mag301cr, 21, "screen_size", &["Auto","4:3","16:9","21:9"]),
-        (ShortModel::Mag274qrx, 60, "screen_size", &["Auto","4:3","16:9","1:1"]),
-        (ShortModel::Mag274qrx, 61, "screen_size", &["Auto","4:3","16:9","1:1","16:10"]),
-        (ShortModel::Mpg341cqr, 21, "professional_mode", &["User","Reader","Cinema","Designer","HDR"]),
+        (ShortModel::Mpg27c, 16, "aspect_ratio", &["4:3", "16:9"][..]),
+        (ShortModel::Mpg27cq, 21, "screen_size", &["19\"", "24\"", "4:3", "16:9"]),
+        (ShortModel::Mpg341cqr, 21, "screen_size", &["Auto", "4:3", "16:9", "21:9", "1:1"]),
+        (ShortModel::Mag301cr, 21, "screen_size", &["Auto", "4:3", "16:9", "21:9"]),
+        (ShortModel::Mag274qrx, 60, "screen_size", &["Auto", "4:3", "16:9", "1:1"]),
+        (ShortModel::Mag274qrx, 61, "screen_size", &["Auto", "4:3", "16:9", "1:1", "16:10"]),
+        (ShortModel::Mpg341cqr, 21, "professional_mode", &["User", "Reader", "Cinema", "Designer", "HDR"]),
     ] {
         let mut values = format!("5b00150V{version:02}\r").into_bytes();
         values.resize(11 * (1 + m.reads(Some(version)).len()), 0);
         let snap = m.snapshot(&values, &[]).unwrap();
         let Domain::Enum { options } = snap.settings.iter().find(|s| s.id == id).unwrap().domain else { panic!() };
         assert_eq!(options.iter().map(|p| p.1).collect::<Vec<_>>(), expected);
-        if version == 61 { assert_eq!(options.last().unwrap().0, 5); }
+        if version == 61 {
+            assert_eq!(options.last().unwrap().0, 5);
+        }
     }
     for (m, expected) in [(ShortModel::Mpg341cqr, 2), (ShortModel::Mpg341qr, 2)] {
-        let snap = m.snapshot(&fixture(m, &[(34,b"5b00600112\r")]), &[]).unwrap();
+        let snap = m.snapshot(&fixture(m, &[(34, b"5b00600112\r")]), &[]).unwrap();
         assert_eq!(snap.settings.iter().find(|s| s.id == "pip_pbp_mode").unwrap().value, expected);
     }
 }

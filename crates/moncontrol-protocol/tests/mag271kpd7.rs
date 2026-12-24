@@ -101,16 +101,9 @@ const FOUR: &[(&str, usize)] = &[
     ("Global.OSDPositionX", 134),
     ("Global.OSDPositionY", 138),
 ];
-const THREE: &[(&str, usize)] = &[
-    ("Gaming.AICrosshairColorR", 152),
-    ("Gaming.AICrosshairColorG", 155),
-    ("Gaming.AICrosshairColorB", 158),
-];
-const ZERO: &[&str] = &[
-    "PIPPBP.AudioSwitch",
-    "PIPPBP.DisplaySwitch",
-    "PIPPBP.PBPCustomizeAdjustment",
-];
+const THREE: &[(&str, usize)] =
+    &[("Gaming.AICrosshairColorR", 152), ("Gaming.AICrosshairColorG", 155), ("Gaming.AICrosshairColorB", 158)];
+const ZERO: &[&str] = &["PIPPBP.AudioSwitch", "PIPPBP.DisplaySwitch", "PIPPBP.PBPCustomizeAdjustment"];
 
 fn values() -> Payload {
     let mut v = [0; 256];
@@ -208,10 +201,7 @@ fn bytes_outside_the_il_table_are_never_read() {
         }
     }
     noisy[246..].fill(b'5');
-    assert_eq!(
-        load_state(&noisy, &status()).unwrap(),
-        load_state(&values(), &status()).unwrap()
-    );
+    assert_eq!(load_state(&noisy, &status()).unwrap(), load_state(&values(), &status()).unwrap());
 }
 
 #[test]
@@ -310,10 +300,7 @@ fn picture_modes_follow_gis_mode_list_for_144() {
     let id = MAG271KPD7;
     let mut v = values();
     assert_eq!(id.picture_modes(), MODE_KEYS);
-    assert_eq!(
-        id.snapshot(&v, &status()).unwrap().available_modes,
-        MODE_KEYS
-    );
+    assert_eq!(id.snapshot(&v, &status()).unwrap().available_modes, MODE_KEYS);
     for (at, mode) in [
         (42, "eco"),
         (43, "user"),
@@ -330,10 +317,7 @@ fn picture_modes_follow_gis_mode_list_for_144() {
         let available = id.snapshot(&v, &s).unwrap().available_modes;
         assert_eq!(available.len(), 8);
         assert!(!available.contains(&mode), "{mode} at {at}");
-        assert_eq!(
-            id.mode_blocked_while_hdr(mode),
-            matches!(mode, "srgb" | "display_p3" | "black_white")
-        );
+        assert_eq!(id.mode_blocked_while_hdr(mode), matches!(mode, "srgb" | "display_p3" | "black_white"));
     }
     for byte in [b'2', b'9', 0x40] {
         v[71] = byte;
@@ -348,10 +332,7 @@ fn picture_modes_follow_gis_mode_list_for_144() {
     let Domain::Enum { options } = mode.domain else {
         panic!("mode must be an enum");
     };
-    assert_eq!(
-        options.iter().map(|&(i, _)| i).collect::<Vec<_>>(),
-        [0, 1, 3, 4, 5, 6, 7, 8, 10]
-    );
+    assert_eq!(options.iter().map(|&(i, _)| i).collect::<Vec<_>>(), [0, 1, 3, 4, 5, 6, 7, 8, 10]);
 }
 
 #[test]
@@ -360,27 +341,14 @@ fn catalog_is_the_mpg322ur_qd_oled_x24_catalog_on_fields_the_mag271kpd7_reads_an
     let catalog: Vec<_> = MAG271KPD7.catalog().iter().map(|s| s.id).collect();
     assert_eq!(catalog.len(), 71);
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
-        assert_eq!(
-            catalog.contains(&s.id),
-            wire_span(t).all(|at| read[at]),
-            "{} at {:?}",
-            s.id,
-            wire_span(t)
-        );
+        assert_eq!(catalog.contains(&s.id), wire_span(t).all(|at| read[at]), "{} at {:?}", s.id, wire_span(t));
     }
     for s in MAG271KPD7.catalog() {
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
         assert_eq!(s.evidence, Evidence::UiDomain, "{}", s.id);
         assert!(s.notes.is_empty(), "{}", s.id);
     }
-    for missing in [
-        "hdr_brightness",
-        "display_hdr",
-        "pixel_shift",
-        "ai_light_sensor",
-        "mprt",
-        "rgb_led",
-    ] {
+    for missing in ["hdr_brightness", "display_hdr", "pixel_shift", "ai_light_sensor", "mprt", "rgb_led"] {
         assert!(!catalog.contains(&missing), "{missing}");
     }
     for present in ["hdmi_cec", "audio_volume", "optix_scope_ratio"] {
@@ -396,25 +364,12 @@ fn registry_identifies_the_mag271kpd7_by_its_reported_index_only() {
     assert_eq!(info.name, "MSI MAG271KPD7");
     assert_eq!(info.short_name, "MAG 271KPD7");
     assert_eq!(serde_json::to_value(id).unwrap(), info.key);
-    assert_eq!(
-        info.usb_ids,
-        [0x3FA3, 0x3FA4].map(|pid| UsbId {
-            vid: 0x1462,
-            pid,
-            interface: 0,
-        })
-    );
+    assert_eq!(info.usb_ids, [0x3FA3, 0x3FA4].map(|pid| UsbId { vid: 0x1462, pid, interface: 0 }));
     assert!(!info.writable && !info.panel_protect);
     assert_eq!(by_gi_index(144).map(|m| m.id), Some(id));
     assert_eq!(by_key("mag271kpd7").map(|m| m.id), Some(id));
-    assert_eq!(
-        by_usb(0x1462, 0x3FA3, 0).map(|m| m.id),
-        Some(ModelId::Mpg341cqrQdOledX36)
-    );
-    assert_eq!(
-        by_usb(0x1462, 0x3FA4, 0).map(|m| m.id),
-        Some(ModelId::Mpg322urQdOledX24)
-    );
+    assert_eq!(by_usb(0x1462, 0x3FA3, 0).map(|m| m.id), Some(ModelId::Mpg341cqrQdOledX36));
+    assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(ModelId::Mpg322urQdOledX24));
     assert_eq!(id.reminder_poll_command(), None);
     assert_eq!(id.decode_reminder(b"\x016b00;30000\r"), None);
     assert_eq!(
@@ -449,102 +404,48 @@ fn reports_are_checked_per_model() {
     let id = MAG271KPD7;
     assert_eq!(id.check_values_report(&values()), Ok(()));
     assert_eq!(id.check_status_report(&status()), Ok(()));
-    for (other, offset) in [
-        (ModelId::Mpg322urQdOledX24, 197),
-        (ModelId::Mpg271qrQdOledX50, 161),
-        (ModelId::Mpg341cqrQdOledX36, 185),
-    ] {
+    for (other, offset) in
+        [(ModelId::Mpg322urQdOledX24, 197), (ModelId::Mpg271qrQdOledX50, 161), (ModelId::Mpg341cqrQdOledX36, 185)]
+    {
         let mut v = values();
         v[offset..].fill(0);
         v[offset] = b'\r';
         assert_eq!(other.check_values_report(&v), Ok(()));
-        assert_eq!(
-            id.check_values_report(&v),
-            Err(CodecError::MissingTerminator { offset: 245 })
-        );
-        assert_eq!(
-            other.check_values_report(&values()),
-            Err(CodecError::MissingTerminator { offset })
-        );
+        assert_eq!(id.check_values_report(&v), Err(CodecError::MissingTerminator { offset: 245 }));
+        assert_eq!(other.check_values_report(&values()), Err(CodecError::MissingTerminator { offset }));
     }
     let mut s = status();
     s[142] = 0;
     s[138] = b'\r';
-    assert_eq!(
-        id.check_status_report(&s),
-        Err(CodecError::MissingTerminator { offset: 142 })
-    );
+    assert_eq!(id.check_status_report(&s), Err(CodecError::MissingTerminator { offset: 142 }));
     s[255] = b'\r';
     assert_eq!(id.check_status_report(&s), Ok(()));
-    assert!(matches!(
-        id.check_values_report(&status()),
-        Err(CodecError::BadHeader { .. })
-    ));
-    assert!(matches!(
-        id.check_status_report(&values()),
-        Err(CodecError::BadHeader { .. })
-    ));
-    assert!(matches!(
-        id.snapshot(&values()[..200], &status()),
-        Err(CodecError::BadLength { .. })
-    ));
+    assert!(matches!(id.check_values_report(&status()), Err(CodecError::BadHeader { .. })));
+    assert!(matches!(id.check_status_report(&values()), Err(CodecError::BadHeader { .. })));
+    assert!(matches!(id.snapshot(&values()[..200], &status()), Err(CodecError::BadLength { .. })));
     assert_eq!(id.hdr_from_status(&status()), Ok(None));
-    assert!(matches!(
-        id.hdr_from_status(&status()[..200]),
-        Err(CodecError::BadLength { .. })
-    ));
+    assert!(matches!(id.hdr_from_status(&status()[..200]), Err(CodecError::BadLength { .. })));
 }
 
 #[test]
 fn every_write_path_refuses() {
     let (v, s) = (values(), status());
-    let ctx = Context {
-        hdr_active: Some(false),
-    };
+    let ctx = Context { hdr_active: Some(false) };
     let id = MAG271KPD7;
     let read_only = Some(Refusal::ReadOnlyModel { model: id });
-    let profile = ModeProfile {
-        model: id,
-        mode: "user",
-        data: serde_json::json!({}),
-    };
+    let profile = ModeProfile { model: id, mode: "user", data: serde_json::json!({}) };
     for confirm in [false, true] {
-        assert_eq!(
-            id.plan_set(&v, &s, ctx, "brightness", 50, confirm).err(),
-            read_only
-        );
-        assert_eq!(
-            id.plan_switch_mode(&v, &s, ctx, &profile, confirm).err(),
-            read_only
-        );
+        assert_eq!(id.plan_set(&v, &s, ctx, "brightness", 50, confirm).err(), read_only);
+        assert_eq!(id.plan_switch_mode(&v, &s, ctx, &profile, confirm).err(), read_only);
     }
     assert_eq!(id.plan_set(&v, &s, ctx, "nope", 1, true).err(), read_only);
-    let reviewed = Reviewed {
-        fingerprint: PlanFingerprint(1),
-        from_mode: Some("eco"),
-    };
-    for c in [
-        Confirmation::None,
-        Confirmation::Preview,
-        Confirmation::Reviewed(reviewed),
-    ] {
-        assert_eq!(
-            id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(),
-            read_only
-        );
-        assert_eq!(
-            id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(),
-            read_only
-        );
+    let reviewed = Reviewed { fingerprint: PlanFingerprint(1), from_mode: Some("eco") };
+    for c in [Confirmation::None, Confirmation::Preview, Confirmation::Reviewed(reviewed)] {
+        assert_eq!(id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
+        assert_eq!(id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(), read_only);
     }
-    let other_profile = ModeProfile {
-        model: ModelId::Mpg322urQdOledX24,
-        ..profile.clone()
-    };
-    assert_eq!(
-        id.plan_switch_mode(&v, &s, ctx, &other_profile, true).err(),
-        read_only
-    );
+    let other_profile = ModeProfile { model: ModelId::Mpg322urQdOledX24, ..profile.clone() };
+    assert_eq!(id.plan_switch_mode(&v, &s, ctx, &other_profile, true).err(), read_only);
     assert!(id.protected_offsets().is_empty());
 
     // Even a valid plan from the MPG 322UR QD-OLED X24 must not pass the transport check.
@@ -557,30 +458,14 @@ fn every_write_path_refuses() {
     other_status[138] = b'\r';
     other_status[115] = b'0';
     other_status[26] = b'0';
-    let plan = ModelId::Mpg322urQdOledX24
-        .plan_set(&other_values, &other_status, ctx, "sharpness", 2, true)
-        .unwrap();
+    let plan = ModelId::Mpg322urQdOledX24.plan_set(&other_values, &other_status, ctx, "sharpness", 2, true).unwrap();
     for payload in [v.as_slice(), &plan.payload, &[]] {
-        assert_eq!(
-            id.check_write_payload(payload),
-            Err(CodecError::Unsupported { what: "writing" })
-        );
+        assert_eq!(id.check_write_payload(payload), Err(CodecError::Unsupported { what: "writing" }));
     }
     assert_eq!(id.verify(&plan, &v), (0..v.len()).collect::<Vec<_>>());
-    assert_eq!(
-        id.capture_profile(&v, &s),
-        Err(CodecError::Unsupported {
-            what: "profile capture"
-        })
-    );
-    assert_eq!(
-        id.validate_profile(&profile),
-        Err(ImportError::UnknownModel(144))
-    );
-    assert_eq!(
-        import_gi_export(r#"[{"ModelIndex": 144}]"#).unwrap_err(),
-        ImportError::UnknownModel(144)
-    );
+    assert_eq!(id.capture_profile(&v, &s), Err(CodecError::Unsupported { what: "profile capture" }));
+    assert_eq!(id.validate_profile(&profile), Err(ImportError::UnknownModel(144)));
+    assert_eq!(import_gi_export(r#"[{"ModelIndex": 144}]"#).unwrap_err(), ImportError::UnknownModel(144));
     assert_eq!(id.profile_value_pointer("brightness"), None);
     assert_eq!(id.profile_field_pointer("brightness"), None);
 }

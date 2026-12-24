@@ -3,16 +3,16 @@
 
 use super::button::Variant;
 use super::form::TextFn;
-use super::icon::{dynamic_icon, IconName};
+use super::icon::{IconName, dynamic_icon};
 use super::motion::{self, FAST, PRESS};
 use super::tokens::{self, COORD_W, H_SM, PREVIEW_W, S0, S2};
 use super::value_entry::value_readout_with;
 use nsh_base::theme;
+use nsh_core::element::{ClaimRequest, ResponderEvent, TouchClaim};
 use nsh_core::keymap::When;
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityActionDef, AccessibilityValue, Color};
-use nsh_core::element::{ClaimRequest, ResponderEvent, TouchClaim};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -36,8 +36,10 @@ impl PositionBounds {
 
     pub fn normalize(self, point: [i32; 2]) -> [f32; 2] {
         let [x, y] = self.clamp(point);
-        [(x - self.min_x) as f32 / (self.max_x - self.min_x).max(1) as f32,
-         (y - self.min_y) as f32 / (self.max_y - self.min_y).max(1) as f32]
+        [
+            (x - self.min_x) as f32 / (self.max_x - self.min_x).max(1) as f32,
+            (y - self.min_y) as f32 / (self.max_y - self.min_y).max(1) as f32,
+        ]
     }
 
     /// Local preview coordinates, clamped at the screen edges. Y increases downwards.
@@ -88,7 +90,10 @@ impl ReticleAppearance {
 
     fn color(&self) -> AdaptiveColor {
         match (self.rgb)() {
-            Some(rgb) => Color::rgba(rgb[0].clamp(0, 255) as u8, rgb[1].clamp(0, 255) as u8, rgb[2].clamp(0, 255) as u8, 255).into(),
+            Some(rgb) => {
+                Color::rgba(rgb[0].clamp(0, 255) as u8, rgb[1].clamp(0, 255) as u8, rgb[2].clamp(0, 255) as u8, 255)
+                    .into()
+            }
             None => tokens::preview_reticle(),
         }
     }
@@ -163,16 +168,30 @@ pub fn position_picker<C: FnOnce([i32; 2], [i32; 2]) + 'static>(
                 return;
             }
             for (key, delta) in [
-                ("left", [-1, 0]), ("right", [1, 0]), ("up", [0, -1]), ("down", [0, 1]),
-                ("shift+left", [-100, 0]), ("shift+right", [100, 0]),
-                ("shift+up", [0, -100]), ("shift+down", [0, 100]),
-                ("pageup", [0, -100]), ("pagedown", [0, 100]),
+                ("left", [-1, 0]),
+                ("right", [1, 0]),
+                ("up", [0, -1]),
+                ("down", [0, 1]),
+                ("shift+left", [-100, 0]),
+                ("shift+right", [100, 0]),
+                ("shift+up", [0, -100]),
+                ("shift+down", [0, 100]),
+                ("pageup", [0, -100]),
+                ("pagedown", [0, 100]),
             ] {
                 let nudge = nudge.clone();
-                on_key_with(key, KeyOptions { when: When::NotEditing, repeat: true, for_focus: true, ..Default::default() }, move |_| nudge(delta));
+                on_key_with(
+                    key,
+                    KeyOptions { when: When::NotEditing, repeat: true, for_focus: true, ..Default::default() },
+                    move |_| nudge(delta),
+                );
             }
             let cancel = cancel.clone();
-            on_key_with("escape", KeyOptions { when: When::Always, for_focus: true, ..Default::default() }, move |_| cancel());
+            on_key_with(
+                "escape",
+                KeyOptions { when: When::Always, for_focus: true, ..Default::default() },
+                move |_| cancel(),
+            );
         }
     });
     effect({
@@ -204,14 +223,22 @@ pub fn position_picker<C: FnOnce([i32; 2], [i32; 2]) + 'static>(
         .items_center()
         .justify_center()
         .child(
-            view().absolute().inset_0().rounded_full().bg(tokens::preview_reticle_halo)
+            view()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .bg(tokens::preview_reticle_halo)
                 .opacity(move || if dragging() || color_appearance.dark() { 1.0_f32 } else { 0.0 })
-                .transition_opacity().duration(|| motion::ms(FAST)),
+                .transition_opacity()
+                .duration(|| motion::ms(FAST)),
         )
-        .child(dynamic_icon(move || (asset_appearance.icon)(), side)
-            .text_color(move || appearance.color())
-            .scale(move || if dragging() && !motion::reduced() { 1.0 / PRESS } else { 1.0 })
-            .transition_transform().duration(|| motion::ms(FAST)));
+        .child(
+            dynamic_icon(move || (asset_appearance.icon)(), side)
+                .text_color(move || appearance.color())
+                .scale(move || if dragging() && !motion::reduced() { 1.0 / PRESS } else { 1.0 })
+                .transition_transform()
+                .duration(|| motion::ms(FAST)),
+        );
     let PositionLabels { preview, value_text, hint, x_name, y_name, x_edit, y_edit } = labels;
     let value_text = Rc::new(value_text);
     let description_value_text = value_text.clone();
@@ -234,9 +261,12 @@ pub fn position_picker<C: FnOnce([i32; 2], [i32; 2]) + 'static>(
         .role(AccessibilityRole::Adjustable)
         .label(preview)
         .hint(move || hint())
-        .when(os() == Os::Windows, |v| v.accessibility_description(move || {
-            preview_description(os(), description_value_text(shown()).as_ref(), description().as_ref()).unwrap_or_default()
-        }))
+        .when(os() == Os::Windows, |v| {
+            v.accessibility_description(move || {
+                preview_description(os(), description_value_text(shown()).as_ref(), description().as_ref())
+                    .unwrap_or_default()
+            })
+        })
         .accessibility_value(move || {
             let pos = shown();
             accessibility_value_for(bounds, pos, value_text(pos))
@@ -255,14 +285,18 @@ pub fn position_picker<C: FnOnce([i32; 2], [i32; 2]) + 'static>(
         })
         .on_layout(move |event: &nsh_core::Bounds<Points>| size.set([event.size.width.0, event.size.height.0]))
         .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
-            if !disabled() { request.claim(); }
+            if !disabled() {
+                request.claim();
+            }
         }))
         .keep_touches(true)
         .on_responder_grant({
             let on_open = on_open.clone();
             let commit_to = commit_to.clone();
             move |event: &ResponderEvent| {
-                if disabled() { return; }
+                if disabled() {
+                    return;
+                }
                 pad_ref.focus();
                 opened_with.set(Some(bounds.clamp(untracked(value))));
                 commit_to.replace(Some(on_open()));
@@ -292,42 +326,104 @@ pub fn position_picker<C: FnOnce([i32; 2], [i32; 2]) + 'static>(
         })
         .on_responder_terminate(move |_: &ResponderEvent| cancel())
         .opacity(move || if disabled() { 0.5_f32 } else { 1.0 })
-        .transition_opacity().duration(|| motion::ms(FAST))
+        .transition_opacity()
+        .duration(|| motion::ms(FAST))
         .child(
-            view().absolute().inset_0().rounded(tokens::radius).overflow_hidden()
-                .pointer_events(PointerEvents::None).accessibility_elements_hidden(true)
-                .bg(tokens::preview_surface).border(tokens::separator_width()).border_color(tokens::preview_border)
-                .child(view().absolute().left(relative(0.5)).top_0().bottom_0().w(tokens::separator_width()).bg(tokens::preview_guide))
-                .child(view().absolute().top(relative(0.5)).left_0().right_0().h(tokens::separator_width()).bg(tokens::preview_guide))
-                .child(view().absolute().left(move || relative(bounds.normalize(shown())[0])).top_0().bottom_0()
-                    .w(tokens::separator_width()).bg(tokens::preview_guide_active).opacity(move || if dragging() { 1.0_f32 } else { 0.0 }))
-                .child(view().absolute().top(move || relative(bounds.normalize(shown())[1])).left_0().right_0()
-                    .h(tokens::separator_width()).bg(tokens::preview_guide_active).opacity(move || if dragging() { 1.0_f32 } else { 0.0 }))
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(tokens::radius)
+                .overflow_hidden()
+                .pointer_events(PointerEvents::None)
+                .accessibility_elements_hidden(true)
+                .bg(tokens::preview_surface)
+                .border(tokens::separator_width())
+                .border_color(tokens::preview_border)
+                .child(
+                    view()
+                        .absolute()
+                        .left(relative(0.5))
+                        .top_0()
+                        .bottom_0()
+                        .w(tokens::separator_width())
+                        .bg(tokens::preview_guide),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .top(relative(0.5))
+                        .left_0()
+                        .right_0()
+                        .h(tokens::separator_width())
+                        .bg(tokens::preview_guide),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .left(move || relative(bounds.normalize(shown())[0]))
+                        .top_0()
+                        .bottom_0()
+                        .w(tokens::separator_width())
+                        .bg(tokens::preview_guide_active)
+                        .opacity(move || if dragging() { 1.0_f32 } else { 0.0 }),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .top(move || relative(bounds.normalize(shown())[1]))
+                        .left_0()
+                        .right_0()
+                        .h(tokens::separator_width())
+                        .bg(tokens::preview_guide_active)
+                        .opacity(move || if dragging() { 1.0_f32 } else { 0.0 }),
+                )
                 .child(reticle),
         );
     let coordinate = |axis: usize, name: TextFn, edit: Box<dyn Fn(i32) -> SharedString>| {
         let on_open = on_open.clone();
         let (min, max) = if axis == 0 { (bounds.min_x, bounds.max_x) } else { (bounds.min_y, bounds.max_y) };
-        view().flex_row().items_center().gap(px(S0))
-            .child(text(if axis == 0 { "X" } else { "Y" }).text_size(tokens::caption_size()).text_color(move || theme().muted_foreground).accessibility_elements_hidden(true))
-            .child(value_readout_with(
-                move || shown()[axis], min, max, name, move || edit(shown()[axis]), disabled,
-                move || busy(axis), busy_label,
-                move || {
-                    let from = bounds.clamp(untracked(value));
-                    let commit = on_open();
-                    move |v| {
-                        let mut to = from;
-                        to[axis] = v;
-                        if !disabled() && from != to {
-                            commit(from, to);
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(S0))
+            .child(
+                text(if axis == 0 { "X" } else { "Y" })
+                    .text_size(tokens::caption_size())
+                    .text_color(move || theme().muted_foreground)
+                    .accessibility_elements_hidden(true),
+            )
+            .child(
+                value_readout_with(
+                    move || shown()[axis],
+                    min,
+                    max,
+                    name,
+                    move || edit(shown()[axis]),
+                    disabled,
+                    move || busy(axis),
+                    busy_label,
+                    move || {
+                        let from = bounds.clamp(untracked(value));
+                        let commit = on_open();
+                        move |v| {
+                            let mut to = from;
+                            to[axis] = v;
+                            if !disabled() && from != to {
+                                commit(from, to);
+                            }
                         }
-                    }
-                },
-                COORD_W, H_SM, Variant::Outline,
-            ).test_id(if axis == 0 { "crosshair-coord-x" } else { "crosshair-coord-y" }))
+                    },
+                    COORD_W,
+                    H_SM,
+                    Variant::Outline,
+                )
+                .test_id(if axis == 0 { "crosshair-coord-x" } else { "crosshair-coord-y" }),
+            )
     };
-    let coordinates = view().flex_row().items_center().gap(px(S2))
+    let coordinates = view()
+        .flex_row()
+        .items_center()
+        .gap(px(S2))
         .child(coordinate(0, x_name, x_edit))
         .child(coordinate(1, y_name, y_edit));
     PositionPicker { preview, coordinates }

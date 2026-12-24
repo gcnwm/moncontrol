@@ -7,7 +7,10 @@ use nsh_base::theme;
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
-pub fn text_box(value: impl Fn() -> String + 'static, label: impl Fn() -> SharedString + 'static) -> nsh_core::element::Input {
+pub fn text_box(
+    value: impl Fn() -> String + 'static,
+    label: impl Fn() -> SharedString + 'static,
+) -> nsh_core::element::Input {
     tokens::text_field(
         input()
             .flex_1()

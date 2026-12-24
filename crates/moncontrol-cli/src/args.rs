@@ -3,7 +3,7 @@
 //! No HID, filesystem, or environment I/O happens here. Any usage, flag, or
 //! model-selection error is detected before touching a device.
 
-use moncontrol_protocol::model::{by_key, ModelId, MODELS};
+use moncontrol_protocol::model::{MODELS, ModelId, by_key};
 use moncontrol_protocol::plan::PlanFingerprint;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -233,10 +233,8 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                         if flags.confirm_plan.is_some() {
                             return Err(ParseError::usage(format!("duplicate flag {a}")));
                         }
-                        let fingerprint = raw
-                            .to_str()
-                            .and_then(|s| s.parse::<PlanFingerprint>().ok())
-                            .ok_or_else(|| {
+                        let fingerprint =
+                            raw.to_str().and_then(|s| s.parse::<PlanFingerprint>().ok()).ok_or_else(|| {
                                 ParseError::usage("--confirm-plan expects a 16 hex digit plan fingerprint")
                             })?;
                         flags.confirm_plan = Some(fingerprint);
@@ -298,15 +296,17 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
             expect_arity("settings", &pos, 1, "settings [--model <key>] [--json]")?;
             let model = match flags.model {
                 None => MODELS[0].id,
-                Some(key) => by_key(key)
-                    .ok_or_else(|| ParseError {
-                        kind: "unknown_model",
-                        message: format!(
-                            "unknown model {key:?}; known: {}",
-                            MODELS.iter().map(|m| m.key).collect::<Vec<_>>().join(", ")
-                        ),
-                    })?
-                    .id,
+                Some(key) => {
+                    by_key(key)
+                        .ok_or_else(|| ParseError {
+                            kind: "unknown_model",
+                            message: format!(
+                                "unknown model {key:?}; known: {}",
+                                MODELS.iter().map(|m| m.key).collect::<Vec<_>>().join(", ")
+                            ),
+                        })?
+                        .id
+                }
             };
             Command::Settings { model }
         }
@@ -338,9 +338,9 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                 3,
                 "set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]",
             )?;
-            let value = pos[2].parse::<i32>().map_err(|_| {
-                ParseError::usage(format!("invalid integer value {:?} for set", pos[2]))
-            })?;
+            let value = pos[2]
+                .parse::<i32>()
+                .map_err(|_| ParseError::usage(format!("invalid integer value {:?} for set", pos[2])))?;
             let reviewed = reviewed_arg(&flags, false)?;
             Command::Set {
                 id: pos[1],
@@ -359,9 +359,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                 2,
                 "mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]",
             )?;
-            let gi_file = flags
-                .gi
-                .ok_or_else(|| ParseError::usage("mode: missing required flag --gi <file>"))?;
+            let gi_file = flags.gi.ok_or_else(|| ParseError::usage("mode: missing required flag --gi <file>"))?;
             let reviewed = reviewed_arg(&flags, true)?;
             Command::Mode {
                 mode: pos[1],

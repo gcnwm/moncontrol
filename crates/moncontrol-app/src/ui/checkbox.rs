@@ -1,6 +1,6 @@
 //! `Checkbox`: a drawn box with a check glyph, label to its right; the whole row toggles.
 
-use super::icon::{icon, IconName, IconSize};
+use super::icon::{IconName, IconSize, icon};
 use super::motion::{self, FAST, INSTANT};
 use super::tokens::{self, ICON, S2};
 use nsh_base::{checkbox, theme};

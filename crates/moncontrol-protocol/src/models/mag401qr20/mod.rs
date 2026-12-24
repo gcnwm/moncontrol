@@ -14,17 +14,7 @@ use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
 /// GI's `PageFactory.GetModeList(153)`, in protocol index order.
-pub const MODE_KEYS: [&str; 9] = [
-    "eco",
-    "user",
-    "fps",
-    "racing",
-    "rts",
-    "rpg",
-    "black_white",
-    "srgb",
-    "display_p3",
-];
+pub const MODE_KEYS: [&str; 9] = ["eco", "user", "fps", "racing", "rts", "rpg", "black_white", "srgb", "display_p3"];
 
 const MODE_DOMAIN: Domain = Domain::Enum {
     options: &[
@@ -41,15 +31,8 @@ const MODE_DOMAIN: Domain = Domain::Enum {
 };
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList(153)`: the same five the status report flags.
-const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
-    options: &[
-        (0, "Auto"),
-        (1, "4:3"),
-        (2, "16:9"),
-        (3, "1:1"),
-        (4, "21:9"),
-    ],
-};
+const SCREEN_SIZE_DOMAIN: Domain =
+    Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")] };
 
 /// MPG 322UR QD-OLED X24 catalog entries whose fields the MAG401QR20 never reads.
 const NOT_ON_THIS_MODEL: &[&str] = &[

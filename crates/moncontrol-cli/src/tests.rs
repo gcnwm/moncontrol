@@ -1,7 +1,7 @@
-use crate::commands::{execute, load_mode_profile};
 use crate::backend::{CliBackend, CliMonitor, CliMonitorTx};
-use crate::output::{render_error, CliError, CommandOutcome};
-use moncontrol_hid::{Applied, DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply, PROBE_BATCH};
+use crate::commands::{execute, load_mode_profile};
+use crate::output::{CliError, CommandOutcome, render_error};
+use moncontrol_hid::{Applied, DeviceInfo, HidError, PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Plan;
 use moncontrol_protocol::short::READS;
@@ -108,7 +108,7 @@ impl FakeCliBackend {
                     16 => b"5b00400070\r",
                     50 if m == moncontrol_protocol::short_models::ShortModel::Mpg341cqr => b"5b00120014\r",
                     50 => b"5b00120013\r",
-                    _ => &[0;11],
+                    _ => &[0; 11],
                 });
             }
         }
@@ -233,7 +233,12 @@ impl CliBackend for FakeCliBackend {
             .iter()
             .map(|id| ProbeReply { id: *id, raw: st.probe_replies.get(id).cloned().unwrap_or_default() })
             .collect();
-        Ok(ProbeBatch { model_index: st.probe_index, uart_version: st.probe_uart, replies, elapsed: Duration::from_millis(10) })
+        Ok(ProbeBatch {
+            model_index: st.probe_index,
+            uart_version: st.probe_uart,
+            replies,
+            elapsed: Duration::from_millis(10),
+        })
     }
 }
 
@@ -290,9 +295,7 @@ impl CliMonitor for FakeCliMonitor {
             return Err(HidError::Timeout { what: "write acknowledgement" });
         }
         if dev.fail_apply_post_write_read {
-            return Err(HidError::PostWriteRead(Box::new(HidError::Timeout {
-                what: "a stable snapshot",
-            })));
+            return Err(HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" })));
         }
         let mut after_values = plan.expected_values.clone();
         for &off in &dev.mismatch_offsets {
@@ -304,17 +307,10 @@ impl CliMonitor for FakeCliMonitor {
         if mismatched.is_empty() {
             dev.values = after_values.clone();
         }
-        Ok(Applied {
-            values: after_values,
-            status: dev.status.clone(),
-            mismatched,
-        })
+        Ok(Applied { values: after_values, status: dev.status.clone(), mismatched })
     }
 
-    fn transaction<R>(
-        &self,
-        f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>,
-    ) -> Result<R, HidError> {
+    fn transaction<R>(&self, f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>) -> Result<R, HidError> {
         {
             let mut st = self.state.lock().unwrap();
             st.calls.tx_calls += 1;
@@ -336,7 +332,14 @@ fn parse_single_json(outcome: &CommandOutcome) -> Value {
 }
 
 fn candidate(path: &str, vendor_id: u16, product_id: u16, msi: bool) -> ProbeCandidate {
-    ProbeCandidate { path: path.to_owned(), product: Some("MSI Monitor".to_owned()), vendor_id, product_id, interface: 0, msi }
+    ProbeCandidate {
+        path: path.to_owned(),
+        product: Some("MSI Monitor".to_owned()),
+        vendor_id,
+        product_id,
+        interface: 0,
+        msi,
+    }
 }
 
 /// A monitor (index 112), which has no `ModelId`. It sends malformed replies unless told otherwise.
@@ -366,9 +369,12 @@ fn probe_reports_an_unsupported_monitor_without_identifying_it() {
     assert_eq!(v["elapsed_ms"], 330, "33 batches of 10 ms");
     assert_eq!(v["replies"].as_array().unwrap().len(), READS.len());
     let reply = |id: u16| v["replies"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
-    assert_eq!(reply(16), serde_json::json!({
-        "id": 16, "name": "Brightness", "status": "value", "value": 70, "raw": "5b00400070\\r",
-    }));
+    assert_eq!(
+        reply(16),
+        serde_json::json!({
+            "id": 16, "name": "Brightness", "status": "value", "value": 70, "raw": "5b00400070\\r",
+        })
+    );
     assert_eq!(reply(40)["value"], serde_json::json!([96, 97, 100]));
     assert_eq!(reply(50)["value"], "11");
     assert_eq!(reply(17)["status"], "malformed");
@@ -376,7 +382,13 @@ fn probe_reports_an_unsupported_monitor_without_identifying_it() {
 
     let human = run(&backend, &["probe", "--fast"]);
     assert_eq!(human.code, 0);
-    for line in ["1462:3FA4 interface 0", "Model index:  112", "Supported:    no", "UART version: 21", "98 commands in 330 ms (no pause)"] {
+    for line in [
+        "1462:3FA4 interface 0",
+        "Model index:  112",
+        "Supported:    no",
+        "UART version: 21",
+        "98 commands in 330 ms (no pause)",
+    ] {
         assert!(human.stdout.contains(line), "{line}: {}", human.stdout);
     }
     for text in [&out.stdout, &human.stdout] {
@@ -506,8 +518,16 @@ fn set_mprt_requires_confirmation_with_effects() {
     let human = run(&backend, &["set", "mprt", "1"]);
     assert_eq!(human.code, 3);
     let fp = v["error"]["fingerprint"].as_str().unwrap();
-    assert!(human.stderr.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")), "{}", human.stderr);
-    assert!(human.stderr.contains("  MPRT: Off (0) -> On (1)\n  Adaptive-Sync: On (1) -> Off (0)\n"), "{}", human.stderr);
+    assert!(
+        human.stderr.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")),
+        "{}",
+        human.stderr
+    );
+    assert!(
+        human.stderr.contains("  MPRT: Off (0) -> On (1)\n  Adaptive-Sync: On (1) -> Off (0)\n"),
+        "{}",
+        human.stderr
+    );
 }
 
 #[test]
@@ -555,11 +575,13 @@ fn adaptive_dim_is_read_only_and_ai_brightness_names_its_effect() {
     assert_eq!(plan["result"], "dry_run");
     assert_eq!(plan["plan"]["effects"], effects);
     assert_eq!(plan["fingerprint"], fp);
-    let offsets: Vec<_> = plan["plan"]["wire_changes"].as_array().unwrap().iter().map(|ch| ch["offset"].as_u64().unwrap()).collect();
+    let offsets: Vec<_> =
+        plan["plan"]["wire_changes"].as_array().unwrap().iter().map(|ch| ch["offset"].as_u64().unwrap()).collect();
     assert_eq!(offsets, vec![28, 29]);
     assert_eq!(backend.calls().5, 0);
 
-    let applied = run(&backend, &["set", "ai_brightness", "1", "--confirm-plan", fp, "--from-mode", "user", "--apply", "--json"]);
+    let applied =
+        run(&backend, &["set", "ai_brightness", "1", "--confirm-plan", fp, "--from-mode", "user", "--apply", "--json"]);
     assert_eq!(applied.code, 0);
     assert_eq!(parse_single_json(&applied)["result"], "verified");
     assert_eq!(backend.calls().5, 1);
@@ -574,7 +596,11 @@ fn confirm_preview_prints_the_exact_rerun_command() {
     let human = run(&backend, &["set", "brightness", "69", "--confirm"]);
     assert_eq!(human.code, 0);
     let fp = human.stdout.lines().find_map(|l| l.strip_prefix("fingerprint: ")).unwrap().to_owned();
-    assert!(human.stdout.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")), "{}", human.stdout);
+    assert!(
+        human.stdout.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")),
+        "{}",
+        human.stdout
+    );
     assert!(!human.stdout.contains("add --apply"), "{}", human.stdout);
 
     let json = parse_single_json(&run(&backend, &["set", "brightness", "69", "--confirm", "--json"]));
@@ -618,9 +644,15 @@ fn a_moved_value_shows_the_new_change_in_the_second_prompt() {
     let fp = preview["fingerprint"].as_str().unwrap().to_owned();
 
     backend.set_value_byte("/fake/x24-0", 72, 0x30 + 20);
-    let json = parse_single_json(&run(&backend, &["set", "brightness", "69", "--confirm-plan", &fp, "--from-mode", "user", "--apply", "--json"]));
+    let json = parse_single_json(&run(
+        &backend,
+        &["set", "brightness", "69", "--confirm-plan", &fp, "--from-mode", "user", "--apply", "--json"],
+    ));
     assert_eq!(json["error"]["refusal"]["code"], "plan_changed");
-    assert_eq!(json["error"]["change"], serde_json::json!({ "kind": "setting", "id": "brightness", "from": 20, "to": 69 }));
+    assert_eq!(
+        json["error"]["change"],
+        serde_json::json!({ "kind": "setting", "id": "brightness", "from": 20, "to": 69 })
+    );
     assert_eq!(json["error"]["from_mode"], "user");
     let new_fp = json["error"]["fingerprint"].as_str().unwrap().to_owned();
     assert_ne!(new_fp, fp);
@@ -628,7 +660,11 @@ fn a_moved_value_shows_the_new_change_in_the_second_prompt() {
     let human = run(&backend, &["set", "brightness", "69", "--confirm-plan", &fp, "--from-mode", "user", "--apply"]);
     assert_eq!(human.code, 3);
     assert!(human.stderr.contains("  Brightness: 20 -> 69\n"), "{}", human.stderr);
-    assert!(human.stderr.contains(&format!("re-run with --confirm-plan {new_fp} --from-mode user --apply")), "{}", human.stderr);
+    assert!(
+        human.stderr.contains(&format!("re-run with --confirm-plan {new_fp} --from-mode user --apply")),
+        "{}",
+        human.stderr
+    );
     assert_eq!(backend.calls().5, 0);
 }
 
@@ -660,7 +696,8 @@ fn a_mismatched_starting_mode_sends_nothing() {
         .as_str()
         .unwrap()
         .to_owned();
-    let out = run(&backend, &["mode", "fps", "--gi", &gi, "--confirm-plan", &fp, "--from-mode", "rts", "--apply", "--json"]);
+    let out =
+        run(&backend, &["mode", "fps", "--gi", &gi, "--confirm-plan", &fp, "--from-mode", "rts", "--apply", "--json"]);
     assert_eq!(out.code, 3);
     let v = parse_single_json(&out);
     assert_eq!(v["error"]["refusal"]["code"], "mode_changed");
@@ -687,7 +724,8 @@ fn confirm_plan_applies_only_the_reviewed_plan() {
 
     // The monitor changes after review: nothing is sent, the new plan is returned.
     backend.set_value_byte("/fake/x24-0", 40, b'0');
-    let changed = run(&backend, &["set", "mprt", "1", "--confirm-plan", &old_fp, "--from-mode", "user", "--apply", "--json"]);
+    let changed =
+        run(&backend, &["set", "mprt", "1", "--confirm-plan", &old_fp, "--from-mode", "user", "--apply", "--json"]);
     assert_eq!(changed.code, 3);
     let vc = parse_single_json(&changed);
     assert_eq!(vc["error"]["refusal"]["code"], "plan_changed");
@@ -701,7 +739,9 @@ fn confirm_plan_applies_only_the_reviewed_plan() {
     let human = run(&backend, &["set", "mprt", "1", "--confirm-plan", &old_fp, "--from-mode", "user", "--apply"]);
     assert_eq!(human.code, 3);
     assert!(
-        human.stderr.starts_with("the monitor changed since the plan was reviewed; nothing was sent. New plan:\n  MPRT: Off (0) -> On (1)\n"),
+        human.stderr.starts_with(
+            "the monitor changed since the plan was reviewed; nothing was sent. New plan:\n  MPRT: Off (0) -> On (1)\n"
+        ),
         "{}",
         human.stderr
     );
@@ -766,8 +806,14 @@ fn set_brightness_69_apply_verified_exits_0() {
 
 #[test]
 fn mode_srgb_canonical_and_legacy_hdr_alias_and_sdr_switches() {
-    for (input, key) in [("srgb", "srgb"), ("sRGB", "srgb"), ("hdr", "srgb"),
-        ("adobe_rgb", "adobe_rgb"), ("display_p3", "display_p3"), ("black_white", "black_white")] {
+    for (input, key) in [
+        ("srgb", "srgb"),
+        ("sRGB", "srgb"),
+        ("hdr", "srgb"),
+        ("adobe_rgb", "adobe_rgb"),
+        ("display_p3", "display_p3"),
+        ("black_white", "black_white"),
+    ] {
         let backend = FakeCliBackend::single_x24();
         let gi = gi_export_path();
         let preview = parse_single_json(&run(&backend, &["mode", input, "--gi", &gi, "--json"]));
@@ -775,7 +821,10 @@ fn mode_srgb_canonical_and_legacy_hdr_alias_and_sdr_switches() {
         assert_eq!(preview["error"]["change"]["to"], key);
         assert_eq!(backend.calls().5, 0);
         let fp = preview["error"]["fingerprint"].as_str().unwrap();
-        let out = run(&backend, &["mode", input, "--gi", &gi, "--confirm-plan", fp, "--from-mode", "user", "--apply", "--json"]);
+        let out = run(
+            &backend,
+            &["mode", input, "--gi", &gi, "--confirm-plan", fp, "--from-mode", "user", "--apply", "--json"],
+        );
         assert_eq!(out.code, 0, "{input}: {}", out.stdout);
         assert_eq!(backend.calls().5, 1);
         assert_eq!(parse_single_json(&run(&backend, &["show", "--json"]))["snapshot"]["mode"], key);
@@ -784,7 +833,8 @@ fn mode_srgb_canonical_and_legacy_hdr_alias_and_sdr_switches() {
             for from in ["srgb", "sRGB", "hdr"] {
                 let preview = parse_single_json(&run(&backend, &["mode", "user", "--gi", &gi, "--json"]));
                 let fp = preview["error"]["fingerprint"].as_str().unwrap();
-                let out = run(&backend, &["mode", "user", "--gi", &gi, "--confirm-plan", fp, "--from-mode", from, "--json"]);
+                let out =
+                    run(&backend, &["mode", "user", "--gi", &gi, "--confirm-plan", fp, "--from-mode", from, "--json"]);
                 assert_eq!(out.code, 0, "{from}: {}", out.stdout);
             }
         }
@@ -910,7 +960,7 @@ fn short_color_channels_are_read_only_in_the_direct_cli() {
 #[test]
 fn short_get_uses_shared_ids_and_never_issues_a_second_hdr_query() {
     let backend = FakeCliBackend::short_monitor(moncontrol_protocol::short_models::ShortModel::Mpg271qrx);
-    for (id, value, ui) in [("color_r",1,1), ("color_g",2,2), ("color_b",3,3), ("static_screen_level",2,3)] {
+    for (id, value, ui) in [("color_r", 1, 1), ("color_g", 2, 2), ("color_b", 3, 3), ("static_screen_level", 2, 3)] {
         let result = run(&backend, &["get", id, "--json"]);
         let json = parse_single_json(&result);
         assert_eq!(json["setting"]["value"], value);
@@ -954,10 +1004,7 @@ fn list_uses_opened_model_and_keeps_unavailable_devices() {
     backend.add_x24("one", None);
     backend.add_x24("two", None);
     let learned = ModelId::Mpg271qrQdOledX50;
-    backend.state.lock().unwrap().open_results.extend([
-        ("one".into(), Some(learned)),
-        ("two".into(), None),
-    ]);
+    backend.state.lock().unwrap().open_results.extend([("one".into(), Some(learned)), ("two".into(), None)]);
     let out = run(&backend, &["list", "--json"]);
     assert_eq!(out.code, 0);
     let json = parse_single_json(&out);
@@ -1141,13 +1188,7 @@ fn set_brightness_69_apply_post_write_read_exits_4_and_never_resends() {
     assert!(v["plan"]["wire_changes"].is_array());
     assert_eq!(v["mismatched"], serde_json::json!([]));
     assert_eq!(v["error"]["kind"], "verification_read_failed");
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("write was sent, but post-write read-back failed"),
-        "{v}"
-    );
+    assert!(v["error"]["message"].as_str().unwrap().contains("write was sent, but post-write read-back failed"), "{v}");
     assert_eq!(backend.calls().5, 1, "must apply once and never resend");
 
     let human = run(&backend, &["set", "brightness", "69", "--apply"]);
@@ -1157,9 +1198,7 @@ fn set_brightness_69_apply_post_write_read_exits_4_and_never_resends() {
     assert_eq!(backend.calls().5, 2, "must apply once per command and never resend");
 
     // Also verify CliError::from_hid maps PostWriteRead cleanly outside run_plan.
-    let err = CliError::from_hid(HidError::PostWriteRead(Box::new(HidError::Timeout {
-        what: "a stable snapshot",
-    })));
+    let err = CliError::from_hid(HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" })));
     let rendered = render_error(err, true);
     assert_eq!(rendered.code, 4);
     let vr = parse_single_json(&rendered);
@@ -1205,30 +1244,10 @@ fn non_utf8_os_args_do_not_panic() {
     assert_eq!(backend_mode.calls().5, 0);
 
     for bad_args in [
-        vec![
-            OsString::from("--json"),
-            OsString::from("set"),
-            non_utf8.clone(),
-            OsString::from("1"),
-        ],
-        vec![
-            OsString::from("set"),
-            non_utf8.clone(),
-            OsString::from("1"),
-            OsString::from("--json"),
-        ],
-        vec![
-            OsString::from("--json"),
-            OsString::from("show"),
-            OsString::from("--device"),
-            non_utf8.clone(),
-        ],
-        vec![
-            OsString::from("--json"),
-            OsString::from("settings"),
-            OsString::from("--model"),
-            non_utf8,
-        ],
+        vec![OsString::from("--json"), OsString::from("set"), non_utf8.clone(), OsString::from("1")],
+        vec![OsString::from("set"), non_utf8.clone(), OsString::from("1"), OsString::from("--json")],
+        vec![OsString::from("--json"), OsString::from("show"), OsString::from("--device"), non_utf8.clone()],
+        vec![OsString::from("--json"), OsString::from("settings"), OsString::from("--model"), non_utf8],
     ] {
         let backend = FakeCliBackend::single_x24();
         let out = execute(&bad_args, &backend);
@@ -1346,11 +1365,11 @@ mod ipc_routing_tests {
     use super::*;
     use crate::commands::execute_with_endpoint;
     use moncontrol_daemon::{
-        AppliedDeviceRead, DaemonConfig, DaemonEvent, DaemonHost, HardwareTransport, IpcEndpoint,
-        PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
+        AppliedDeviceRead, DaemonConfig, DaemonEvent, DaemonHost, HardwareTransport, IpcEndpoint, PlanTxError,
+        PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
     };
     #[cfg(unix)]
-    use moncontrol_daemon::{DaemonError, ResponseEnvelope, PROTOCOL_VERSION};
+    use moncontrol_daemon::{DaemonError, PROTOCOL_VERSION, ResponseEnvelope};
     use moncontrol_protocol::plan::Refusal;
     use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1370,25 +1389,15 @@ mod ipc_routing_tests {
             let id = NEXT_CLI_SOCK_ID.fetch_add(1, Ordering::Relaxed);
             #[cfg(unix)]
             {
-                let dir =
-                    PathBuf::from(format!("/tmp/mc-cli-{}-{}-{id}", std::process::id(), tag));
+                let dir = PathBuf::from(format!("/tmp/mc-cli-{}-{}-{id}", std::process::id(), tag));
                 let _ = std::fs::remove_dir_all(&dir);
                 let sock = dir.join("d.sock");
-                Self {
-                    dir,
-                    endpoint: IpcEndpoint::unix_socket(sock),
-                }
+                Self { dir, endpoint: IpcEndpoint::unix_socket(sock) }
             }
             #[cfg(windows)]
             {
-                let name = format!(
-                    r"\\.\pipe\moncontrol-cli-test-{}-{}-{id}",
-                    std::process::id(),
-                    tag
-                );
-                Self {
-                    endpoint: IpcEndpoint::named_pipe(name),
-                }
+                let name = format!(r"\\.\pipe\moncontrol-cli-test-{}-{}-{id}", std::process::id(), tag);
+                Self { endpoint: IpcEndpoint::named_pipe(name) }
             }
         }
     }
@@ -1417,34 +1426,19 @@ mod ipc_routing_tests {
 
         fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError> {
             let devices = self.backend.list()?;
-            let info = devices
-                .into_iter()
-                .find(|d| d.path == path)
-                .ok_or(HidError::NotFound)?;
+            let info = devices.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound)?;
             let mon = self.backend.open(path)?;
             let (values, status) = mon.read_stable()?;
             let hdr = if let ModelId::Short(m) = mon.model() { m.hdr(&values) } else { Some(mon.read_hdr()?) };
-            Ok(RawDeviceRead {
-                info,
-                values,
-                status,
-                hdr,
-            })
+            Ok(RawDeviceRead { info, values, status, hdr })
         }
 
         fn read_reports(&self, path: &str) -> Result<RawReportsRead, HidError> {
             let devices = self.backend.list()?;
-            let info = devices
-                .into_iter()
-                .find(|d| d.path == path)
-                .ok_or(HidError::NotFound)?;
+            let info = devices.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound)?;
             let mon = self.backend.open(path)?;
             let (values, status) = mon.read_stable()?;
-            Ok(RawReportsRead {
-                info,
-                values,
-                status,
-            })
+            Ok(RawReportsRead { info, values, status })
         }
 
         fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, HidError> {
@@ -1470,10 +1464,7 @@ mod ipc_routing_tests {
                 return Err(PlanTxError::DeadlineExceeded);
             }
             let devices = self.backend.list().map_err(PlanTxError::Hid)?;
-            let info = devices
-                .into_iter()
-                .find(|d| d.path == path)
-                .ok_or(PlanTxError::Hid(HidError::NotFound))?;
+            let info = devices.into_iter().find(|d| d.path == path).ok_or(PlanTxError::Hid(HidError::NotFound))?;
             if let Some(exp) = expected_serial
                 && info.serial.as_deref() != Some(exp)
             {
@@ -1491,23 +1482,12 @@ mod ipc_routing_tests {
                     Ok(p) => p,
                     Err(r) => return Ok(Err(PlanTxError::Refused(r))),
                 };
-                let pre_read = RawDeviceRead {
-                    info: info.clone(),
-                    values,
-                    status,
-                    hdr,
-                };
+                let pre_read = RawDeviceRead { info: info.clone(), values, status, hdr };
                 if plan.wire_changes.is_empty() {
-                    return Ok(Ok(PlanTxOutcome::NoChange {
-                        plan,
-                        read: pre_read,
-                    }));
+                    return Ok(Ok(PlanTxOutcome::NoChange { plan, read: pre_read }));
                 }
                 if !apply {
-                    return Ok(Ok(PlanTxOutcome::DryRun {
-                        plan,
-                        read: pre_read,
-                    }));
+                    return Ok(Ok(PlanTxOutcome::DryRun { plan, read: pre_read }));
                 }
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     return Ok(Err(PlanTxError::DeadlineExceeded));
@@ -1556,10 +1536,7 @@ mod ipc_routing_tests {
             _event: ReminderEvent,
             _reply: ReminderReply,
         ) -> Result<ReminderReplyOutcome, HidError> {
-            Ok(ReminderReplyOutcome {
-                accepted: true,
-                raw: None,
-            })
+            Ok(ReminderReplyOutcome { accepted: true, raw: None })
         }
     }
 
@@ -1586,10 +1563,17 @@ mod ipc_routing_tests {
             let fallback = FakeCliBackend::empty();
             let host = DaemonHost::start(
                 DaemonConfig { endpoint: Some(tmp.endpoint.clone()), enable_ipc: true, ..Default::default() },
-                CliFakeTransport { backend: backend.clone() }, |_| {},
-            ).unwrap();
-            for args in [&["show", "--json"][..], &["list","--json"], &["get","brightness","--json"],
-                &["dump","--json"], &["set","brightness","65","--apply","--json"]] {
+                CliFakeTransport { backend: backend.clone() },
+                |_| {},
+            )
+            .unwrap();
+            for args in [
+                &["show", "--json"][..],
+                &["list", "--json"],
+                &["get", "brightness", "--json"],
+                &["dump", "--json"],
+                &["set", "brightness", "65", "--apply", "--json"],
+            ] {
                 let direct = run(&backend, args);
                 let ipc = run_ep(&tmp.endpoint, &fallback, args);
                 assert_eq!(direct.code, ipc.code, "{}", ipc.stdout);
@@ -1604,7 +1588,10 @@ mod ipc_routing_tests {
                     assert_eq!(json, parse_single_json(&ipc));
                     match args[0] {
                         "show" => {
-                            assert_eq!(json["snapshot"]["mode"], if m == ShortModel::Mpg341cqr { "hdr_mode" } else { "srgb" });
+                            assert_eq!(
+                                json["snapshot"]["mode"],
+                                if m == ShortModel::Mpg341cqr { "hdr_mode" } else { "srgb" }
+                            );
                             assert_eq!(json["uart_version"], 21);
                             assert_eq!(json.get("hdr_active"), Some(&Value::Null));
                         }
@@ -1634,9 +1621,7 @@ mod ipc_routing_tests {
                 poll_interval: Duration::from_secs(60),
                 ..DaemonConfig::default()
             },
-            CliFakeTransport {
-                backend: daemon_backend.clone(),
-            },
+            CliFakeTransport { backend: daemon_backend.clone() },
             move |ev| {
                 let _ = ev_tx.send(ev);
             },
@@ -1711,11 +1696,7 @@ mod ipc_routing_tests {
         assert_eq!(daemon_backend.calls().5, 0);
 
         // A bare --confirm on an apply is refused by the daemon: nothing is sent.
-        let bare_set = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["set", "brightness", "69", "--confirm", "--apply", "--json"],
-        );
+        let bare_set = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "69", "--confirm", "--apply", "--json"]);
         assert_eq!(bare_set.code, 3);
         let vbare = parse_single_json(&bare_set);
         assert_eq!(vbare["error"]["refusal"]["code"], "unreviewed_confirm");
@@ -1723,26 +1704,15 @@ mod ipc_routing_tests {
         assert_eq!(daemon_backend.calls().5, 0);
 
         // set --apply verified exit 0 + DeviceUpdated emitted
-        let applied = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["set", "brightness", "69", "--apply", "--json"],
-        );
+        let applied = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "69", "--apply", "--json"]);
         assert_eq!(applied.code, 0);
         assert_eq!(parse_single_json(&applied)["result"], "verified");
         assert_eq!(daemon_backend.calls().5, 1);
-        assert!(matches!(
-            ev_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-            DaemonEvent::DeviceUpdated(_)
-        ));
+        assert!(matches!(ev_rx.recv_timeout(Duration::from_secs(1)).unwrap(), DaemonEvent::DeviceUpdated(_)));
 
         // set mismatch -> exit 4
         daemon_backend.set_mismatch_offsets("/fake/x24-0", vec![72]);
-        let mm = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["set", "brightness", "68", "--apply", "--json"],
-        );
+        let mm = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "68", "--apply", "--json"]);
         assert_eq!(mm.code, 4);
         let vmm = parse_single_json(&mm);
         assert_eq!(vmm["result"], "unverified");
@@ -1754,11 +1724,7 @@ mod ipc_routing_tests {
         // set PostWriteRead -> exit 4 verification_read_failed
         daemon_backend.set_mismatch_offsets("/fake/x24-0", Vec::new());
         daemon_backend.set_fail_apply_post_write_read("/fake/x24-0", true);
-        let pwr = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["set", "brightness", "68", "--apply", "--json"],
-        );
+        let pwr = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "68", "--apply", "--json"]);
         assert_eq!(pwr.code, 4);
         let vpwr = parse_single_json(&pwr);
         assert_eq!(vpwr["result"], "unverified");
@@ -1776,11 +1742,7 @@ mod ipc_routing_tests {
         assert_eq!(vmode_ref["error"]["refusal"]["code"], "needs_confirmation");
         let mode_fp = vmode_ref["error"]["fingerprint"].as_str().unwrap().to_owned();
 
-        let mode_dry = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["mode", "fps", "--gi", &gi, "--confirm", "--json"],
-        );
+        let mode_dry = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]);
         assert_eq!(mode_dry.code, 0);
         let vmode_dry = parse_single_json(&mode_dry);
         assert_eq!(vmode_dry["result"], "dry_run");
@@ -1798,11 +1760,7 @@ mod ipc_routing_tests {
         );
 
         // A bare --confirm on an apply is refused: nothing is sent.
-        let bare = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["mode", "fps", "--gi", &gi, "--confirm", "--apply", "--json"],
-        );
+        let bare = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--confirm", "--apply", "--json"]);
         assert_eq!(bare.code, 3);
         assert_eq!(parse_single_json(&bare)["error"]["refusal"]["code"], "unreviewed_confirm");
         assert_eq!(daemon_backend.calls().5, 3);
@@ -1825,10 +1783,7 @@ mod ipc_routing_tests {
         assert_eq!(mode_apply.code, 0);
         assert_eq!(parse_single_json(&mode_apply)["result"], "verified");
         assert_eq!(daemon_backend.calls().5, 4);
-        assert!(matches!(
-            ev_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-            DaemonEvent::DeviceUpdated(_)
-        ));
+        assert!(matches!(ev_rx.recv_timeout(Duration::from_secs(1)).unwrap(), DaemonEvent::DeviceUpdated(_)));
 
         assert_fallback_untouched(&fallback);
         host.shutdown();
@@ -1852,10 +1807,7 @@ mod ipc_routing_tests {
             let _ = reader.read_line(&mut line);
             let env = ResponseEnvelope::Err {
                 protocol_version: 99,
-                error: DaemonError::VersionMismatch {
-                    daemon: 99,
-                    client: PROTOCOL_VERSION,
-                },
+                error: DaemonError::VersionMismatch { daemon: 99, client: PROTOCOL_VERSION },
             };
             let mut out = serde_json::to_vec(&env).unwrap();
             out.push(b'\n');
@@ -1870,13 +1822,7 @@ mod ipc_routing_tests {
         assert_eq!(res.code, 1);
         let v = parse_single_json(&res);
         assert_eq!(v["error"]["kind"], "daemon_version_mismatch");
-        assert!(
-            v["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("MonControl Preferences"),
-            "{v}"
-        );
+        assert!(v["error"]["message"].as_str().unwrap().contains("MonControl Preferences"), "{v}");
         assert_fallback_untouched(&fallback);
     }
 
@@ -1895,10 +1841,7 @@ mod ipc_routing_tests {
         // Device commands fall back cleanly to direct HID when daemon is not running.
         let list_out = run_ep(&tmp.endpoint, &fallback, &["list", "--json"]);
         assert_eq!(list_out.code, 0);
-        assert_eq!(
-            parse_single_json(&list_out)["devices"].as_array().unwrap().len(),
-            1
-        );
+        assert_eq!(parse_single_json(&list_out)["devices"].as_array().unwrap().len(), 1);
         let dry = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "69", "--json"]);
         assert_eq!(dry.code, 0);
         assert_eq!(parse_single_json(&dry)["result"], "dry_run");
@@ -1921,9 +1864,7 @@ mod ipc_routing_tests {
                 poll_interval: Duration::from_secs(60),
                 ..DaemonConfig::default()
             },
-            CliFakeTransport {
-                backend: daemon_backend.clone(),
-            },
+            CliFakeTransport { backend: daemon_backend.clone() },
             |_| {},
         )
         .expect("start daemon");
@@ -1948,8 +1889,7 @@ mod ipc_routing_tests {
     #[test]
     fn mode_validates_gi_and_mode_before_touching_ipc_or_device() {
         let gi = gi_export_path();
-        let bad_gi_path =
-            std::env::temp_dir().join(format!("moncontrol-cli-bad-gi-{}.txt", std::process::id()));
+        let bad_gi_path = std::env::temp_dir().join(format!("moncontrol-cli-bad-gi-{}.txt", std::process::id()));
         std::fs::write(&bad_gi_path, "not valid json").unwrap();
         let bad_gi = bad_gi_path.to_string_lossy().into_owned();
 
@@ -1964,9 +1904,7 @@ mod ipc_routing_tests {
                 poll_interval: Duration::from_secs(60),
                 ..DaemonConfig::default()
             },
-            CliFakeTransport {
-                backend: daemon_backend.clone(),
-            },
+            CliFakeTransport { backend: daemon_backend.clone() },
             |_| {},
         )
         .expect("start daemon");
@@ -1975,24 +1913,14 @@ mod ipc_routing_tests {
         assert_eq!(bad_mode.code, 2);
         assert_eq!(parse_single_json(&bad_mode)["error"]["kind"], "unknown_mode");
 
-        let missing_file = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["mode", "fps", "--gi", "/nonexistent/gi_export.txt", "--json"],
-        );
+        let missing_file =
+            run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", "/nonexistent/gi_export.txt", "--json"]);
         assert_eq!(missing_file.code, 1);
         assert_eq!(parse_single_json(&missing_file)["error"]["kind"], "io_error");
 
-        let bad_json = run_ep(
-            &tmp.endpoint,
-            &fallback,
-            &["mode", "fps", "--gi", &bad_gi, "--json"],
-        );
+        let bad_json = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &bad_gi, "--json"]);
         assert_eq!(bad_json.code, 1);
-        assert_eq!(
-            parse_single_json(&bad_json)["error"]["kind"],
-            "invalid_gi_export"
-        );
+        assert_eq!(parse_single_json(&bad_json)["error"]["kind"], "invalid_gi_export");
 
         // Neither daemon transport nor fallback HID backend was touched at all.
         assert_eq!(daemon_backend.calls().0, 0);
@@ -2004,10 +1932,7 @@ mod ipc_routing_tests {
         let empty = FakeCliBackend::empty();
         let direct_bad_mode = run(&empty, &["mode", "nope", "--gi", &gi, "--json"]);
         assert_eq!(direct_bad_mode.code, 2);
-        assert_eq!(
-            parse_single_json(&direct_bad_mode)["error"]["kind"],
-            "unknown_mode"
-        );
+        assert_eq!(parse_single_json(&direct_bad_mode)["error"]["kind"], "unknown_mode");
         assert_eq!(empty.calls().0, 0);
 
         // 3. Direct mode apply runs inside Monitor::transaction.
@@ -2044,9 +1969,7 @@ mod ipc_routing_tests {
             let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
             let env = ResponseEnvelope::Err {
                 protocol_version: 99,
-                error: DaemonError::Busy {
-                    message: "different error from incompatible daemon".into(),
-                },
+                error: DaemonError::Busy { message: "different error from incompatible daemon".into() },
             };
             let mut out = serde_json::to_vec(&env).unwrap();
             out.push(b'\n');
@@ -2059,10 +1982,7 @@ mod ipc_routing_tests {
         server.join().unwrap();
 
         assert_eq!(res.code, 1);
-        assert_eq!(
-            parse_single_json(&res)["error"]["kind"],
-            "daemon_version_mismatch"
-        );
+        assert_eq!(parse_single_json(&res)["error"]["kind"], "daemon_version_mismatch");
         assert_fallback_untouched(&fallback);
     }
 }
@@ -2168,14 +2088,7 @@ mod human_formatting_tests {
             let human = run(&backend, &["settings", "--model", model_key]);
             assert_eq!(human.code, 0);
             assert_eq!(human.stderr, "");
-            for forbidden in [
-                "Enum {",
-                "Range {",
-                "Position {",
-                "SideEffects",
-                "Domain::",
-                "Risk::",
-            ] {
+            for forbidden in ["Enum {", "Range {", "Position {", "SideEffects", "Domain::", "Risk::"] {
                 assert!(
                     !human.stdout.contains(forbidden),
                     "settings for {model_key} leaked Debug token {forbidden:?}:\n{}",
@@ -2275,11 +2188,7 @@ mod human_formatting_tests {
         assert_eq!(ref_human.code, 3);
         assert!(ref_human.stderr.contains("MPRT needs confirmation:\n"), "{}", ref_human.stderr);
         assert!(ref_human.stderr.contains("  MPRT: Off (0) -> On (1)\n"), "{}", ref_human.stderr);
-        assert!(
-            ref_human.stderr.contains("  Adaptive-Sync: On (1) -> Off (0)\n"),
-            "{}",
-            ref_human.stderr
-        );
+        assert!(ref_human.stderr.contains("  Adaptive-Sync: On (1) -> Off (0)\n"), "{}", ref_human.stderr);
         assert!(
             ref_human.stderr.contains(&format!("re-run with --confirm-plan {fp} --from-mode user --apply")),
             "{}",
@@ -2290,11 +2199,7 @@ mod human_formatting_tests {
         let dry_human = run(&backend, &["set", "mprt", "1", "--confirm"]);
         assert_eq!(dry_human.code, 0);
         assert!(dry_human.stdout.contains("plan: MPRT: Off (0) -> On (1)\n"), "{}", dry_human.stdout);
-        assert!(
-            dry_human.stdout.contains("  side effect: Adaptive-Sync: On (1) -> Off (0)\n"),
-            "{}",
-            dry_human.stdout
-        );
+        assert!(dry_human.stdout.contains("  side effect: Adaptive-Sync: On (1) -> Off (0)\n"), "{}", dry_human.stdout);
         assert!(dry_human.stdout.contains("  changes: "), "{}", dry_human.stdout);
         assert!(!dry_human.stdout.contains("  byte "), "raw wire byte lines should be hidden:\n{}", dry_human.stdout);
         assert!(
@@ -2310,16 +2215,10 @@ mod human_formatting_tests {
 
         // PlanChanged refusal also uses labels
         backend.set_value_byte("/fake/synth-x24", 40, b'0');
-        let changed_human = run(
-            &backend,
-            &["set", "mprt", "1", "--confirm-plan", &fp, "--from-mode", "user", "--apply"],
-        );
+        let changed_human =
+            run(&backend, &["set", "mprt", "1", "--confirm-plan", &fp, "--from-mode", "user", "--apply"]);
         assert_eq!(changed_human.code, 3);
-        assert!(
-            changed_human.stderr.contains("  MPRT: Off (0) -> On (1)\n"),
-            "{}",
-            changed_human.stderr
-        );
+        assert!(changed_human.stderr.contains("  MPRT: Off (0) -> On (1)\n"), "{}", changed_human.stderr);
         assert!(!changed_human.stderr.contains("  byte "), "{}", changed_human.stderr);
     }
 }

@@ -17,17 +17,9 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     // Demo launches bypass ownership, so they must never open the installed app's storage.
-    let app_id = if demo {
-        "dev.zois.moncontrol.demo"
-    } else {
-        "dev.zois.moncontrol"
-    };
+    let app_id = if demo { "dev.zois.moncontrol.demo" } else { "dev.zois.moncontrol" };
     let root = platform::Root::of::<moncontrol_app::App>()
-        .tokens(
-            nsh_base::Theme::from_json(include_str!("../theme.json"))
-                .expect("theme.json")
-                .into_tokens(),
-        )
+        .tokens(nsh_base::Theme::from_json(include_str!("../theme.json")).expect("theme.json").into_tokens())
         .app_id(app_id)
         .application_json("{\"quitMode\":\"explicit\"}");
     let code = platform::run_app(

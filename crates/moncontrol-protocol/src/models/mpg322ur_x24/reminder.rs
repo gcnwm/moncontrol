@@ -39,11 +39,7 @@ pub fn normalize_short_report(raw: &[u8]) -> &[u8] {
 /// trailing bytes `body[11..]` equal to `0`. Any other framing returns [`ReminderPoll::Malformed`].
 pub fn decode(raw: &[u8]) -> ReminderPoll {
     let body = normalize_short_report(raw);
-    if body.len() < 11
-        || &body[..9] != REPLY_PREFIX
-        || body[10] != b'\r'
-        || !body[11..].iter().all(|&b| b == 0)
-    {
+    if body.len() < 11 || &body[..9] != REPLY_PREFIX || body[10] != b'\r' || !body[11..].iter().all(|&b| b == 0) {
         return ReminderPoll::Malformed;
     }
     let byte = body[9];
@@ -60,10 +56,7 @@ pub fn decode(raw: &[u8]) -> ReminderPoll {
 }
 
 /// Encode an explicit reminder reply command, verifying that `reply` is allowed for `event`.
-pub fn encode_reply(
-    event: ReminderEvent,
-    reply: ReminderReply,
-) -> Result<&'static [u8], ReminderReplyError> {
+pub fn encode_reply(event: ReminderEvent, reply: ReminderReply) -> Result<&'static [u8], ReminderReplyError> {
     if !event.allowed_replies().contains(&reply) {
         return Err(ReminderReplyError::DisallowedReply { event, reply });
     }

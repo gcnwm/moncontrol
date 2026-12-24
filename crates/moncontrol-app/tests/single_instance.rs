@@ -1,12 +1,11 @@
 //! App ownership and launch maintenance on real IPC + headless engines, never real hardware.
+use moncontrol_app::App;
 use moncontrol_app::cli_install::{self, CliInstallError, CliInstallStatus, CliInstaller};
 use moncontrol_app::device::{self, DaemonBackend, DeviceBackend, InstanceClaim};
 use moncontrol_app::notifications::{self, Notification, NotificationPermission, NotifierBackend};
-use moncontrol_app::App;
 use moncontrol_daemon::{
-    DaemonConfig, DaemonHost, DeviceInfo, HardwareTransport, HidError, IpcClient, IpcEndpoint,
-    PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome, Request,
-    Response,
+    DaemonConfig, DaemonHost, DeviceInfo, HardwareTransport, HidError, IpcClient, IpcEndpoint, PlanTxError,
+    PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome, Request, Response,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Plan, Refusal};
@@ -30,14 +29,15 @@ impl TestEndpoint {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-        let dir = root.join("target").join(format!(
-            "si-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst),
-        ));
+        let dir =
+            root.join("target").join(format!("si-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst),));
         #[cfg(unix)]
         let endpoint = IpcEndpoint::unix_socket(dir.join("s"));
         #[cfg(windows)]
         let endpoint = IpcEndpoint::named_pipe(format!(
-            r"\\.\pipe\moncontrol-si-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst),
+            r"\\.\pipe\moncontrol-si-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst),
         ));
         Self { dir, endpoint }
     }
@@ -48,7 +48,9 @@ impl TestEndpoint {
 }
 
 impl Drop for TestEndpoint {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 #[cfg(unix)]
@@ -61,9 +63,9 @@ struct RefusingPrimary {
 #[cfg(unix)]
 impl RefusingPrimary {
     fn new(endpoint: &TestEndpoint, error: moncontrol_daemon::DaemonError) -> Self {
+        use moncontrol_daemon::{PROTOCOL_VERSION, ResponseEnvelope};
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::UnixListener;
-        use moncontrol_daemon::{ResponseEnvelope, PROTOCOL_VERSION};
 
         // Retain endpoint ownership while substituting a refusing/older app at its socket.
         let owner = DaemonHost::start(endpoint.config(), FakeTransport::default(), |_| {}).unwrap();
@@ -78,7 +80,8 @@ impl RefusingPrimary {
                 let (mut stream, _) = match listener.accept() {
                     Ok(pair) => pair,
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5)); continue;
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
                     }
                     Err(err) => panic!("{err}"),
                 };
@@ -90,8 +93,10 @@ impl RefusingPrimary {
                 let mut line = String::new();
                 let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
                 let mut response = serde_json::to_vec(&ResponseEnvelope::Err {
-                    protocol_version: PROTOCOL_VERSION, error: error.clone(),
-                }).unwrap();
+                    protocol_version: PROTOCOL_VERSION,
+                    error: error.clone(),
+                })
+                .unwrap();
                 response.push(b'\n');
                 let _ = stream.write_all(&response);
             }
@@ -104,7 +109,9 @@ impl RefusingPrimary {
 impl Drop for RefusingPrimary {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(server) = self.server.take() { server.join().unwrap(); }
+        if let Some(server) = self.server.take() {
+            server.join().unwrap();
+        }
         self.owner.shutdown();
     }
 }
@@ -128,9 +135,16 @@ impl HardwareTransport for FakeTransport {
         panic!("no fake device is connected")
     }
     fn execute_plan_tx<F>(
-        &self, _: &str, _: Option<&str>, _: bool, _: Option<Instant>, _: F,
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: bool,
+        _: Option<Instant>,
+        _: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
-    where F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal> {
+    where
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+    {
         panic!("startup must never write")
     }
     fn panel_protect_short(&self, _: &str, _: Option<&str>) -> Result<Option<Vec<u8>>, HidError> {
@@ -140,7 +154,10 @@ impl HardwareTransport for FakeTransport {
         panic!("startup must never poll reminders without opt-in")
     }
     fn send_reminder_reply_on(
-        &self, _: (), _: ReminderEvent, _: ReminderReply,
+        &self,
+        _: (),
+        _: ReminderEvent,
+        _: ReminderReply,
     ) -> Result<ReminderReplyOutcome, HidError> {
         panic!("startup must never reply to reminders")
     }
@@ -148,11 +165,19 @@ impl HardwareTransport for FakeTransport {
 
 struct NoNotifications;
 impl NotifierBackend for NoNotifications {
-    fn permission(&self) -> NotificationPermission { NotificationPermission::Unavailable }
-    fn request_permission(&self) -> NotificationPermission { panic!("no launch permission prompt") }
-    fn show(&self, _: Notification) -> bool { panic!("no launch notification") }
+    fn permission(&self) -> NotificationPermission {
+        NotificationPermission::Unavailable
+    }
+    fn request_permission(&self) -> NotificationPermission {
+        panic!("no launch permission prompt")
+    }
+    fn show(&self, _: Notification) -> bool {
+        panic!("no launch notification")
+    }
     fn close(&self, _: &str) {}
-    fn next_press(&self) -> Option<String> { None }
+    fn next_press(&self) -> Option<String> {
+        None
+    }
 }
 
 struct FakeInstaller {
@@ -168,8 +193,12 @@ struct FakeInstaller {
 impl FakeInstaller {
     fn new(status: CliInstallStatus) -> Self {
         Self {
-            status: Mutex::new(status), checks: AtomicUsize::new(0), installs: AtomicUsize::new(0),
-            completed: AtomicBool::new(false), fail: false, status_entered: AtomicBool::new(false),
+            status: Mutex::new(status),
+            checks: AtomicUsize::new(0),
+            installs: AtomicUsize::new(0),
+            completed: AtomicBool::new(false),
+            fail: false,
+            status_entered: AtomicBool::new(false),
             status_gate: (Mutex::new(true), Condvar::new()),
         }
     }
@@ -183,9 +212,8 @@ impl CliInstaller for FakeInstaller {
     fn status(&self) -> CliInstallStatus {
         self.status_entered.store(true, Ordering::SeqCst);
         let gate = self.status_gate.0.lock().unwrap();
-        let (gate, timeout) = self.status_gate.1.wait_timeout_while(
-            gate, Duration::from_secs(5), |open| !*open,
-        ).unwrap();
+        let (gate, timeout) =
+            self.status_gate.1.wait_timeout_while(gate, Duration::from_secs(5), |open| !*open).unwrap();
         assert!(!timeout.timed_out(), "CLI check must not block UI startup");
         drop(gate);
         self.checks.fetch_add(1, Ordering::SeqCst);
@@ -206,7 +234,9 @@ impl CliInstaller for FakeInstaller {
         self.completed.store(true, Ordering::SeqCst);
         result
     }
-    fn uninstall(&self) -> Result<(), CliInstallError> { panic!("no startup uninstall") }
+    fn uninstall(&self) -> Result<(), CliInstallError> {
+        panic!("no startup uninstall")
+    }
 }
 
 struct TestGuard {
@@ -226,9 +256,7 @@ impl TestGuard {
     fn backend(&mut self, endpoint: &TestEndpoint) -> (Arc<DaemonBackend>, FakeTransport) {
         let fake = FakeTransport::default();
         let transport = fake.clone();
-        let backend = Arc::new(DaemonBackend::with_config_and_transport(
-            endpoint.config(), move || transport.clone(),
-        ));
+        let backend = Arc::new(DaemonBackend::with_config_and_transport(endpoint.config(), move || transport.clone()));
         device::set_backend(backend.clone());
         self.backends.push(backend.clone());
         (backend, fake)
@@ -243,8 +271,12 @@ impl TestGuard {
 
 impl Drop for TestGuard {
     fn drop(&mut self) {
-        for installer in &self.installers { installer.release(); }
-        for backend in &self.backends { backend.shutdown(); }
+        for installer in &self.installers {
+            installer.release();
+        }
+        for backend in &self.backends {
+            backend.shutdown();
+        }
         cli_install::clear_installer();
         notifications::clear_notifier();
     }
@@ -252,29 +284,35 @@ impl Drop for TestGuard {
 
 fn stale_cli() -> CliInstallStatus {
     CliInstallStatus::UpdateAvailable {
-        source: "/fake/app/moncontrol".into(), target: "/fake/bin/moncontrol".into(), on_path: true,
+        source: "/fake/app/moncontrol".into(),
+        target: "/fake/bin/moncontrol".into(),
+        on_path: true,
     }
 }
 
 fn storage() -> Arc<MemoryStorage> {
     MemoryStorage::new([
         ("prefs_v1".to_owned(), r#"{"language":"en","keep_running":true}"#.to_owned()),
-        (PROFILES.to_owned(), serde_json::to_string_pretty(&serde_json::json!([
-            {
-                "profile": {
-                    "model": "mpg322ur_qd_oled_x24", "mode": "user",
-                    "data": { "cmds": { "Image.Brightness": [55, true, true] }, "nums": {} }
+        (
+            PROFILES.to_owned(),
+            serde_json::to_string_pretty(&serde_json::json!([
+                {
+                    "profile": {
+                        "model": "mpg322ur_qd_oled_x24", "mode": "user",
+                        "data": { "cmds": { "Image.Brightness": [55, true, true] }, "nums": {} }
+                    },
+                    "source": "imported"
                 },
-                "source": "imported"
-            },
-            {
-                "profile": {
-                    "model": "mpg322ur_qd_oled_x24", "mode": "rts",
-                    "data": { "cmds": { "Image.Brightness": [44, true, true] }, "nums": {} }
-                },
-                "source": "imported"
-            }
-        ])).unwrap()),
+                {
+                    "profile": {
+                        "model": "mpg322ur_qd_oled_x24", "mode": "rts",
+                        "data": { "cmds": { "Image.Brightness": [44, true, true] }, "nums": {} }
+                    },
+                    "source": "imported"
+                }
+            ]))
+            .unwrap(),
+        ),
     ])
 }
 
@@ -300,13 +338,13 @@ fn second_app_instance_exits_without_starting_store_or_mutating_profiles_and_foc
     let mut guard = TestGuard::new();
     let (primary, primary_fake) = guard.backend(&endpoint);
     let first_installer = guard.installer(FakeInstaller::new(CliInstallStatus::NotInstalled {
-        source: None, target: "/fake/bin/moncontrol".into(),
+        source: None,
+        target: "/fake/bin/moncontrol".into(),
     }));
     let shared_storage = storage();
     let mut first = start(shared_storage.clone());
     wait_background(|| {
-        primary_fake.calls.load(Ordering::SeqCst) > 0
-            && first_installer.checks.load(Ordering::SeqCst) == 1
+        primary_fake.calls.load(Ordering::SeqCst) > 0 && first_installer.checks.load(Ordering::SeqCst) == 1
     });
     assert_eq!(primary.claim_instance(), InstanceClaim::Primary);
     assert!(first.window_ids()?.is_empty(), "primary starts tray-only");
@@ -337,9 +375,8 @@ fn second_app_instance_exits_without_starting_store_or_mutating_profiles_and_foc
 fn secondary_instance_never_falls_back_when_primary_refuses_activate() -> Result<(), String> {
     let endpoint = TestEndpoint::new();
     let mut guard = TestGuard::new();
-    let _owner = RefusingPrimary::new(&endpoint, moncontrol_daemon::DaemonError::Busy {
-        message: "activation refused".into(),
-    });
+    let _owner =
+        RefusingPrimary::new(&endpoint, moncontrol_daemon::DaemonError::Busy { message: "activation refused".into() });
     let (secondary, fake) = guard.backend(&endpoint);
     let installer = guard.installer(FakeInstaller::new(stale_cli()));
     let saved = storage();
@@ -407,7 +444,9 @@ fn concurrent_claims_start_only_one_host() {
     }));
     std::thread::scope(|scope| {
         let claims: Vec<_> = (0..8).map(|_| scope.spawn(|| backend.claim_instance())).collect();
-        for claim in claims { assert_eq!(claim.join().unwrap(), InstanceClaim::Primary); }
+        for claim in claims {
+            assert_eq!(claim.join().unwrap(), InstanceClaim::Primary);
+        }
     });
     assert_eq!(starts.load(Ordering::SeqCst), 1);
     backend.shutdown();
@@ -421,14 +460,18 @@ fn bare_binary_second_launch_activates_running_daemon_and_exits_zero() {
     let fake = FakeTransport::default();
     let host = DaemonHost::start(endpoint.config(), fake.clone(), move |event| {
         let _ = tx.send(event);
-    }).unwrap();
+    })
+    .unwrap();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_moncontrol-app"))
         .env(moncontrol_daemon::ENV_IPC_ENDPOINT, endpoint.endpoint.to_string())
         .env_remove("MONCONTROL_DEMO_SNAPSHOT")
-        .spawn().unwrap();
+        .spawn()
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
-        if let Some(status) = child.try_wait().unwrap() { break status; }
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
         if Instant::now() >= deadline {
             child.kill().unwrap();
             child.wait().unwrap();
@@ -457,12 +500,12 @@ fn primary_startup_silently_updates_stale_managed_cli_only() -> Result<(), Strin
     let copy = cli_files.dir.join("moncontrol-copy");
     std::fs::write(&copy, b"stale managed CLI copy").unwrap();
     let statuses = [
-        CliInstallStatus::UpdateAvailable {
-            source: "/fake/app/moncontrol".into(), target: copy, on_path: true,
-        },
+        CliInstallStatus::UpdateAvailable { source: "/fake/app/moncontrol".into(), target: copy, on_path: true },
         CliInstallStatus::NotInstalled { source: None, target: "/fake/bin/moncontrol".into() },
         CliInstallStatus::Installed {
-            source: "/fake/app/moncontrol".into(), target: "/fake/bin/moncontrol".into(), on_path: true,
+            source: "/fake/app/moncontrol".into(),
+            target: "/fake/bin/moncontrol".into(),
+            on_path: true,
         },
         CliInstallStatus::Conflict { target: "/fake/bin/moncontrol".into() },
     ];
@@ -474,9 +517,7 @@ fn primary_startup_silently_updates_stale_managed_cli_only() -> Result<(), Strin
         *installer.status_gate.0.lock().unwrap() = false;
         let installer = guard.installer(installer);
         let mut app = start(storage());
-        wait_background(|| {
-            installer.status_entered.load(Ordering::SeqCst)
-        });
+        wait_background(|| installer.status_entered.load(Ordering::SeqCst));
         // The installer is still blocked, but the engine started and can open a window.
         app.reopen()?;
         app.wait_for("role:button[Preferences]")?;
@@ -485,8 +526,7 @@ fn primary_startup_silently_updates_stale_managed_cli_only() -> Result<(), Strin
         // Silent completion deliberately doesn't invalidate the screen, so wait on the
         // blocking task directly rather than Headless's screen-change-driven wait_until.
         wait_background(|| {
-            installer.checks.load(Ordering::SeqCst) == 1
-                && (index != 0 || installer.completed.load(Ordering::SeqCst))
+            installer.checks.load(Ordering::SeqCst) == 1 && (index != 0 || installer.completed.load(Ordering::SeqCst))
         });
         assert_eq!(installer.installs.load(Ordering::SeqCst), usize::from(index == 0));
         assert!(app.screen().dialogs().is_empty());
@@ -511,9 +551,7 @@ fn unix_symlink_cli_update_requires_explicit_preferences_update() -> Result<(), 
     std::fs::write(&installed_source, b"installed app CLI").unwrap();
     std::fs::write(&temporary_source, b"temporary app CLI").unwrap();
     std::os::unix::fs::symlink(&installed_source, &target).unwrap();
-    let status = CliInstallStatus::UpdateAvailable {
-        source: temporary_source, target: target.clone(), on_path: true,
-    };
+    let status = CliInstallStatus::UpdateAvailable { source: temporary_source, target: target.clone(), on_path: true };
     assert!(!cli_install::can_silent_update(&status));
     let installer = guard.installer(FakeInstaller::new(status));
 
@@ -549,9 +587,7 @@ fn failed_silent_cli_update_leaves_preferences_update_available() -> Result<(), 
     installer.fail = true;
     let installer = guard.installer(installer);
     let mut app = start(storage());
-    wait_background(|| {
-        installer.completed.load(Ordering::SeqCst)
-    });
+    wait_background(|| installer.completed.load(Ordering::SeqCst));
     app.reopen()?;
     app.press("role:button[Preferences]")?;
     app.wait_for("id:cli-update")?;

@@ -14,17 +14,7 @@ use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
 /// GI's `PageFactory.GetModeList(147)`, in protocol index order.
-pub const MODE_KEYS: [&str; 9] = [
-    "eco",
-    "user",
-    "fps",
-    "racing",
-    "rts",
-    "rpg",
-    "black_white",
-    "srgb",
-    "display_p3",
-];
+pub const MODE_KEYS: [&str; 9] = ["eco", "user", "fps", "racing", "rts", "rpg", "black_white", "srgb", "display_p3"];
 
 const MODE_DOMAIN: Domain = Domain::Enum {
     options: &[

@@ -16,19 +16,21 @@ pub mod transport;
 pub mod wire;
 
 pub use ipc::{
-    default_endpoint, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
-    ENV_IPC_ENDPOINT,
+    ENV_IPC_ENDPOINT, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError, default_endpoint,
 };
-pub use moncontrol_hid::{DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport, ReminderReplyOutcome};
+pub use moncontrol_hid::{
+    DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport,
+    ReminderReplyOutcome,
+};
 pub use service::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 pub use transport::{
-    AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError,
-    PlanTxOutcome, RawDeviceRead, RawReportsRead,
+    AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError, PlanTxOutcome, RawDeviceRead,
+    RawReportsRead,
 };
 pub use wire::{
-    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, DaemonProbeBatch,
-    DaemonProbeCandidate, PlanExecResult, Request, RequestEnvelope, Response, ResponseEnvelope,
-    WireReviewed, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, DaemonProbeBatch, DaemonProbeCandidate,
+    MAX_FRAME_BYTES, PROTOCOL_VERSION, PlanExecResult, Request, RequestEnvelope, Response, ResponseEnvelope,
+    WireReviewed,
 };
 
 use ipc::IpcServer;
@@ -131,20 +133,12 @@ pub struct DaemonHost {
 
 impl DaemonHost {
     /// Start the daemon with a custom [`HardwareTransport`] and event callback.
-    pub fn start<T, F>(
-        config: DaemonConfig,
-        transport: T,
-        on_event: F,
-    ) -> Result<Self, IpcStartError>
+    pub fn start<T, F>(config: DaemonConfig, transport: T, on_event: F) -> Result<Self, IpcStartError>
     where
         T: HardwareTransport,
         F: Fn(DaemonEvent) + Send + Sync + 'static,
     {
-        let (mut worker, sender) = ServiceWorker::spawn(
-            transport,
-            &config,
-            on_event,
-        )?;
+        let (mut worker, sender) = ServiceWorker::spawn(transport, &config, on_event)?;
 
         let (ipc_server, endpoint) = if config.enable_ipc {
             let ep = config.endpoint.unwrap_or_else(default_endpoint);
@@ -162,15 +156,8 @@ impl DaemonHost {
             (None, None)
         };
 
-        let runtime = Arc::new(SharedRuntime {
-            ipc: Mutex::new(ipc_server),
-            worker: Mutex::new(Some(worker)),
-        });
-        let handle = DaemonHandle {
-            sender,
-            endpoint,
-            runtime: Arc::clone(&runtime),
-        };
+        let runtime = Arc::new(SharedRuntime { ipc: Mutex::new(ipc_server), worker: Mutex::new(Some(worker)) });
+        let handle = DaemonHandle { sender, endpoint, runtime: Arc::clone(&runtime) };
         Ok(Self { runtime, handle })
     }
 
@@ -239,9 +226,7 @@ impl DaemonHandle {
     }
 
     pub fn read(&self, path: Option<&str>) -> Result<DaemonDeviceRead, DaemonError> {
-        match self.sender.send_request(Request::ReadDevice {
-            path: path.map(str::to_owned),
-        })? {
+        match self.sender.send_request(Request::ReadDevice { path: path.map(str::to_owned) })? {
             Response::DeviceRead { read } => Ok(read),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ReadDevice: {other:?}"),
@@ -249,18 +234,9 @@ impl DaemonHandle {
         }
     }
 
-    pub fn read_reports(
-        &self,
-        path: Option<&str>,
-    ) -> Result<(ModelId, Vec<u8>, Vec<u8>), DaemonError> {
-        match self.sender.send_request(Request::ReadReports {
-            path: path.map(str::to_owned),
-        })? {
-            Response::Reports {
-                model,
-                values,
-                status,
-            } => Ok((model, values, status)),
+    pub fn read_reports(&self, path: Option<&str>) -> Result<(ModelId, Vec<u8>, Vec<u8>), DaemonError> {
+        match self.sender.send_request(Request::ReadReports { path: path.map(str::to_owned) })? {
+            Response::Reports { model, values, status } => Ok((model, values, status)),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ReadReports: {other:?}"),
             }),
@@ -281,9 +257,9 @@ impl DaemonHandle {
     pub fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, DaemonError> {
         match self.sender.send_request(Request::Probe { path: path.to_owned(), ids: ids.to_vec(), pause })? {
             Response::Probed { batch } => Ok(batch.into()),
-            other => Err(DaemonError::BadResponse {
-                message: format!("unexpected daemon response to Probe: {other:?}"),
-            }),
+            other => {
+                Err(DaemonError::BadResponse { message: format!("unexpected daemon response to Probe: {other:?}") })
+            }
         }
     }
 
@@ -308,9 +284,9 @@ impl DaemonHandle {
             apply,
         })? {
             Response::PlanOutcome { outcome } => Ok(*outcome),
-            other => Err(DaemonError::BadResponse {
-                message: format!("unexpected daemon response to PlanSet: {other:?}"),
-            }),
+            other => {
+                Err(DaemonError::BadResponse { message: format!("unexpected daemon response to PlanSet: {other:?}") })
+            }
         }
     }
 
@@ -344,10 +320,7 @@ impl DaemonHandle {
         path: Option<&str>,
         expected_serial: Option<&str>,
     ) -> Result<Option<Vec<u8>>, DaemonError> {
-        self.sender.panel_protect_manual(
-            path.map(str::to_owned),
-            expected_serial.map(str::to_owned),
-        )
+        self.sender.panel_protect_manual(path.map(str::to_owned), expected_serial.map(str::to_owned))
     }
 
     /// Try one setting on a read-only short-command model, in development builds only
@@ -389,8 +362,7 @@ impl DaemonHandle {
         event: ReminderEvent,
         reply: ReminderReply,
     ) -> Result<ReminderReplyOutcome, DaemonError> {
-        self.sender
-            .reply_reminder(id, device_path.to_owned(), event, reply)
+        self.sender.reply_reminder(id, device_path.to_owned(), event, reply)
     }
 
     pub fn dismiss_reminder(&self, id: u64) -> Result<bool, DaemonError> {

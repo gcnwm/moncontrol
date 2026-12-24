@@ -1,23 +1,24 @@
 //! The app's flows on the real engine, headless, against a fake device built from a synthetic
 //! MPG 322UR QD-OLED X24 state. Writes go through the protocol planner exactly as on the device.
 
-use moncontrol_app::cli_install::{set_installer, CliInstallError, CliInstallStatus, CliInstaller};
-use moncontrol_app::device::{ExperimentalSet,
-    set_backend, DeviceBackend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome,
+use moncontrol_app::cli_install::{CliInstallError, CliInstallStatus, CliInstaller, set_installer};
+use moncontrol_app::device::{
+    DeviceBackend, DeviceError, DeviceRead, DeviceTarget, ExperimentalSet, WriteOutcome, set_backend,
 };
-use moncontrol_app::notifications::{
-    set_notifier, Notification, NotificationPermission, NotifierBackend,
-};
+use moncontrol_app::notifications::{Notification, NotificationPermission, NotifierBackend, set_notifier};
 use moncontrol_app::store::reminder_notification_id;
 use moncontrol_app::{App, MainPreview, TrayPanelPreview};
-use moncontrol_daemon::{ExperimentalWrite, DaemonDeviceRead, DaemonEvent, PendingReminder, ProbeBatch, ProbeCandidate, ProbeReply, ReminderClearReason};
+use moncontrol_daemon::{
+    DaemonDeviceRead, DaemonEvent, ExperimentalWrite, PendingReminder, ProbeBatch, ProbeCandidate, ProbeReply,
+    ReminderClearReason,
+};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Confirmation, Context, Reviewed};
-use moncontrol_protocol::profiles::{import_profile_backup, ModeProfile};
+use moncontrol_protocol::profiles::{ModeProfile, import_profile_backup};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
-use nsh_core::{element::Root, platform::Os, prelude::px, time::Clock, DialogButtonStyle, Size};
+use nsh_core::{DialogButtonStyle, Size, element::Root, platform::Os, prelude::px, time::Clock};
 use nsh_engine::EngineConfig;
-use nsh_testing::{windowed_root, DialogAnswer, Headless, MemoryStorage};
+use nsh_testing::{DialogAnswer, Headless, MemoryStorage, windowed_root};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -175,10 +176,7 @@ impl FakeBackend {
             replies: Mutex::new(Vec::new()),
             dismissals: Mutex::new(Vec::new()),
             reply_accepted: AtomicBool::new(true),
-            event_queue: Mutex::new(EventQueue {
-                events: VecDeque::new(),
-                closed: false,
-            }),
+            event_queue: Mutex::new(EventQueue { events: VecDeque::new(), closed: false }),
             event_cv: Condvar::new(),
             hdr: AtomicBool::new(false),
             sdr_saved: Mutex::new(None),
@@ -430,7 +428,14 @@ impl DeviceBackend for FakeBackend {
         }
         Ok(outcome)
     }
-    fn experimental_set(&self, _: &DeviceTarget, model: ModelId, id: &str, value: i32, from_mode: &str) -> Result<ExperimentalSet, DeviceError> {
+    fn experimental_set(
+        &self,
+        _: &DeviceTarget,
+        model: ModelId,
+        id: &str,
+        value: i32,
+        from_mode: &str,
+    ) -> Result<ExperimentalSet, DeviceError> {
         self.experiments.lock().unwrap().push((id.to_owned(), value));
         assert_eq!(model, *self.model.lock().unwrap());
         let ModelId::Short(m) = *self.model.lock().unwrap() else { return Err(DeviceError::Unsupported) };
@@ -500,10 +505,7 @@ impl DeviceBackend for FakeBackend {
         if let Some(err) = self.reply_error_once.lock().unwrap().take() {
             return Err(err);
         }
-        self.replies
-            .lock()
-            .unwrap()
-            .push((id, device_path.to_owned(), event, reply));
+        self.replies.lock().unwrap().push((id, device_path.to_owned(), event, reply));
         Ok(self.reply_accepted.load(Ordering::SeqCst))
     }
     fn dismiss_reminder(&self, id: u64) -> Result<(), DeviceError> {
@@ -554,10 +556,7 @@ impl FakeNotifier {
             show_result: AtomicBool::new(true),
             shown: Mutex::new(Vec::new()),
             closed: Mutex::new(Vec::new()),
-            press_queue: Mutex::new(PressQueue {
-                presses: VecDeque::new(),
-                closed: false,
-            }),
+            press_queue: Mutex::new(PressQueue { presses: VecDeque::new(), closed: false }),
             press_cv: Condvar::new(),
         }
     }
@@ -647,7 +646,9 @@ impl CliInstaller for FakeInstaller {
     fn uninstall(&self) -> Result<(), CliInstallError> {
         self.uninstalls.fetch_add(1, Ordering::SeqCst);
         let mut status = self.status.lock().unwrap();
-        if let CliInstallStatus::Installed { source, target, .. } | CliInstallStatus::UpdateAvailable { source, target, .. } = status.clone() {
+        if let CliInstallStatus::Installed { source, target, .. }
+        | CliInstallStatus::UpdateAvailable { source, target, .. } = status.clone()
+        {
             *status = CliInstallStatus::NotInstalled { source: Some(source), target };
         }
         Ok(())
@@ -678,11 +679,7 @@ fn acquire_env() -> (TestGuard, Arc<FakeBackend>, Arc<FakeNotifier>) {
         source: None,
         target: PathBuf::from("/fake/bin/moncontrol"),
     })));
-    let guard = TestGuard {
-        _lock: lock,
-        backend: backend.clone(),
-        notifier: notifier.clone(),
-    };
+    let guard = TestGuard { _lock: lock, backend: backend.clone(), notifier: notifier.clone() };
     (guard, backend, notifier)
 }
 
@@ -800,7 +797,12 @@ fn flows() -> Result<(), String> {
         let (v, st) = backend.state.lock().unwrap().clone();
         MODEL.plan_switch_mode(&v, &st, SDR, &gi_user, true).unwrap()
     };
-    assert_eq!(expected.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>(), vec![72], "only Brightness: {:?}", expected.wire_changes);
+    assert_eq!(
+        expected.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>(),
+        vec![72],
+        "only Brightness: {:?}",
+        expected.wire_changes
+    );
     let writes_before = backend.write_count();
     app.press("label:模式")?;
     app.on_open_dialog(vec![export.0.clone()])?;
@@ -811,7 +813,9 @@ fn flows() -> Result<(), String> {
     // the earlier "应用" answer applies it (its own switch confirmation too), in one write, and
     // the read-back becomes User's saved copy (auto-backup).
     app.wait_for("text:已导入 10 个模式")?;
-    for mode in ["eco", "premium_color", "fps", "racing", "rts", "rpg", "srgb", "adobe_rgb", "display_p3", "black_white"] {
+    for mode in
+        ["eco", "premium_color", "fps", "racing", "rts", "rpg", "srgb", "adobe_rgb", "display_p3", "black_white"]
+    {
         wait_hint(&mut app, mode, "已保存")?;
     }
     app.wait_until("the import's User was applied", Duration::from_secs(3), |_| backend.write_count() > writes_before)?;
@@ -819,7 +823,12 @@ fn flows() -> Result<(), String> {
     assert_eq!(backend.write_count(), writes_before + 1, "exactly one write");
     assert_eq!(backend.snapshot().values, expected.expected_values, "the device holds the import's User");
     wait_hint(&mut app, "user", "已同步")?;
-    assert_eq!(app.screen().count("text:请先在显示器上选择一次该模式，或导入、恢复备份。MonControl 随后会自动保存。")?, 0, "{}", shot(&app));
+    assert_eq!(
+        app.screen().count("text:请先在显示器上选择一次该模式，或导入、恢复备份。MonControl 随后会自动保存。")?,
+        0,
+        "{}",
+        shot(&app)
+    );
     Ok(())
 }
 
@@ -827,7 +836,8 @@ fn flows() -> Result<(), String> {
 fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
 
-    let legacy_prefs = r#"{"language":"en","quick_controls":["brightness","low_blue_light"],"exposure_enabled":true}"#.to_owned();
+    let legacy_prefs =
+        r#"{"language":"en","quick_controls":["brightness","low_blue_light"],"exposure_enabled":true}"#.to_owned();
     let legacy_exposure = serde_json::json!({
         "mpg322ur_qd_oled_x24": {
             "schema": 1,
@@ -840,7 +850,9 @@ fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
         }
     })
     .to_string();
-    let seeded_usage = r#"{"mpg322ur_qd_oled_x24":{"total_seconds":120,"since_clean_seconds":60,"last_clean_unix_ms":null}}"#.to_owned();
+    let seeded_usage =
+        r#"{"mpg322ur_qd_oled_x24":{"total_seconds":120,"since_clean_seconds":60,"last_clean_unix_ms":null}}"#
+            .to_owned();
     // RTS, not the device's current mode (User): an imported copy of another mode is kept as is,
     // while User's copy follows the device.
     let seeded_profiles = serde_json::json!([
@@ -903,7 +915,11 @@ fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
     assert_eq!(usage_json["mpg322ur_qd_oled_x24"]["since_clean_seconds"], 120);
 
     // 5. Restarting with the resulting storage preserves prefs, updated usage, and mode profile.
-    let mut app2 = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_001_000)));
+    let mut app2 = start_with_storage(
+        windowed_root::<MainPreview>(),
+        storage.clone(),
+        Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_001_000)),
+    );
     app2.wait_for("text:0h 03min")?;
     app2.wait_for("text:0h 02min")?;
     assert!(!app2.shows("Burn-in heatmap"), "{}", shot(&app2));
@@ -1028,7 +1044,11 @@ fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> 
     let mut app2 = start_with_storage(windowed_root::<MainPreview>(), storage2.clone(), Clock::system());
     app2.press("label:Modes")?;
     wait_hint(&mut app2, "user", "Synced")?;
-    wait_hint(&mut app2, "rts", "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.")?;
+    wait_hint(
+        &mut app2,
+        "rts",
+        "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.",
+    )?;
 
     let writes_before_restore = backend.write_count();
     app2.on_open_dialog(vec![backup_file.0.clone()])?;
@@ -1178,7 +1198,9 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
     let export = fixtures::export_file();
     app.on_open_dialog(vec![export.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
-    app.wait_for("text:This looks like a Gaming Intelligence export — use “Import Gaming Intelligence profiles…” instead")?;
+    app.wait_for(
+        "text:This looks like a Gaming Intelligence export — use “Import Gaming Intelligence profiles…” instead",
+    )?;
     assert_eq!(storage.entries()["mode_profiles_v1"], initial_stored);
     assert_eq!(backend.write_count(), writes_before);
 
@@ -1251,11 +1273,7 @@ fn restore_persistence_failure_leaves_memory_and_storage_untouched() -> Result<(
         MODEL.capture_profile(&r.values, &r.status).unwrap()
     };
     let seeded_profiles = serde_json::json!([{ "profile": live_user.to_json(), "source": "monitor" }]).to_string();
-    let used = "prefs_v1".len()
-        + en_prefs.len()
-        + "mode_profiles_v1".len()
-        + seeded_profiles.len()
-        + "filler".len();
+    let used = "prefs_v1".len() + en_prefs.len() + "mode_profiles_v1".len() + seeded_profiles.len() + "filler".len();
     let filler = "x".repeat(nsh_core::storage::QUOTA - used - 50);
 
     let storage = MemoryStorage::new([
@@ -1266,7 +1284,11 @@ fn restore_persistence_failure_leaves_memory_and_storage_untouched() -> Result<(
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
     app.press("label:Modes")?;
     wait_hint(&mut app, "user", "Synced")?;
-    wait_hint(&mut app, "rts", "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.")?;
+    wait_hint(
+        &mut app,
+        "rts",
+        "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.",
+    )?;
 
     let backup_file = TempFile::new("quota-restore");
     let backup_json = serde_json::json!({
@@ -1294,7 +1316,9 @@ fn restore_persistence_failure_leaves_memory_and_storage_untouched() -> Result<(
     assert!(app.screen().dialogs().is_empty(), "{:?}", app.screen().dialogs());
     assert_eq!(
         app.screen().accessibility_description("id:tab-rts")?.as_deref(),
-        Some("Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically."),
+        Some(
+            "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically."
+        ),
         "{}",
         shot(&app)
     );
@@ -1348,16 +1372,13 @@ fn MainPreviewWithMultiIconProbe() -> impl nsh_core::prelude::IntoElement {
     effect(move || {
         *LAST_MULTI_ICON_LEVEL.lock().unwrap() = s.setting("multi_icon_level");
     });
-    view()
-        .flex_1()
-        .child(moncontrol_app::main_window::shell())
-        .child(
-            nsh_base::button()
-                .test_id("probe-set-multi-icon-level-1")
-                .w(px(4.0))
-                .h(px(4.0))
-                .on_press(move || s.set_setting("multi_icon_level", 1)),
-        )
+    view().flex_1().child(moncontrol_app::main_window::shell()).child(
+        nsh_base::button()
+            .test_id("probe-set-multi-icon-level-1")
+            .w(px(4.0))
+            .h(px(4.0))
+            .on_press(move || s.set_setting("multi_icon_level", 1)),
+    )
 }
 
 #[test]
@@ -1382,11 +1403,7 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
     app.wait_for("id:multi_icon_level >> text:Reducing Level")?;
     app.wait_for("id:multi_icon_level >> label:Multi Icon: Reducing Level")?;
     app.wait_until("initial multi_icon_level snapshot available and writable", Duration::from_secs(3), |_| {
-        LAST_MULTI_ICON_LEVEL
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|v| v.value == 0 && v.available && v.writable)
+        LAST_MULTI_ICON_LEVEL.lock().unwrap().as_ref().is_some_and(|v| v.value == 0 && v.available && v.writable)
     })?;
 
     // 3. Turning multi_icon_detection off (0) touches only offset 178, hides multi_icon_level
@@ -1396,11 +1413,7 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
     app.press("label:Multi Icon Detection")?;
     app.wait_for_gone("id:multi_icon_level", Duration::from_secs(3))?;
     app.wait_until("multi_icon_level gated off in snapshot", Duration::from_secs(3), |_| {
-        LAST_MULTI_ICON_LEVEL
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|v| !v.available && !v.writable)
+        LAST_MULTI_ICON_LEVEL.lock().unwrap().as_ref().is_some_and(|v| !v.available && !v.writable)
     })?;
     assert_eq!(backend.write_count(), writes_before + 1);
     assert_eq!(backend.written_offsets(), vec![vec![178]]);
@@ -1421,11 +1434,7 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
     app.press("label:Multi Icon Detection")?;
     app.wait_for("id:multi_icon_level")?;
     app.wait_until("multi_icon_level available and writable again", Duration::from_secs(3), |_| {
-        LAST_MULTI_ICON_LEVEL
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|v| v.available && v.writable)
+        LAST_MULTI_ICON_LEVEL.lock().unwrap().as_ref().is_some_and(|v| v.available && v.writable)
     })?;
     assert_eq!(backend.write_count(), writes_before + 2);
     assert_eq!(backend.written_offsets(), vec![vec![178], vec![178]]);
@@ -1433,11 +1442,7 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
     // 5. Writing multi_icon_level to 1 ("Level 2") succeeds and touches only offset 179.
     app.press("id:multi_icon_level >> text:Level 2")?;
     app.wait_until("multi_icon_level written to 1", Duration::from_secs(3), |_| {
-        LAST_MULTI_ICON_LEVEL
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|v| v.value == 1 && v.available && v.writable)
+        LAST_MULTI_ICON_LEVEL.lock().unwrap().as_ref().is_some_and(|v| v.value == 1 && v.available && v.writable)
     })?;
     assert_eq!(backend.write_count(), writes_before + 3);
     assert_eq!(backend.written_offsets(), vec![vec![178], vec![178], vec![179]]);
@@ -1525,9 +1530,7 @@ fn panel_reminders_default_off_and_opt_in_permission_matrix() -> Result<(), Stri
     assert!(app.shows("Panel Protect notifications"), "{}", shot(&app));
     assert!(app.shows("Off: your monitor's own OSD handles reminders"), "{}", shot(&app));
     assert_eq!(
-        app.screen()
-            .accessibility_state("label:Panel Protect notifications")?
-            .checked,
+        app.screen().accessibility_state("label:Panel Protect notifications")?.checked,
         Some(nsh_core::Checked::False)
     );
     assert!(backend.enable_calls().is_empty());
@@ -1537,9 +1540,7 @@ fn panel_reminders_default_off_and_opt_in_permission_matrix() -> Result<(), Stri
     app.press("label:Panel Protect notifications")?;
     app.wait_for("text:/Notification permission denied/")?;
     assert_eq!(
-        app.screen()
-            .accessibility_state("label:Panel Protect notifications")?
-            .checked,
+        app.screen().accessibility_state("label:Panel Protect notifications")?.checked,
         Some(nsh_core::Checked::False)
     );
     assert!(backend.enable_calls().is_empty());
@@ -1550,9 +1551,7 @@ fn panel_reminders_default_off_and_opt_in_permission_matrix() -> Result<(), Stri
     app.press("label:Panel Protect notifications")?;
     app.wait_for("text:/System notifications are unavailable/")?;
     assert_eq!(
-        app.screen()
-            .accessibility_state("label:Panel Protect notifications")?
-            .checked,
+        app.screen().accessibility_state("label:Panel Protect notifications")?.checked,
         Some(nsh_core::Checked::False)
     );
     assert!(backend.enable_calls().is_empty());
@@ -1562,9 +1561,7 @@ fn panel_reminders_default_off_and_opt_in_permission_matrix() -> Result<(), Stri
     notifier.set_permissions(NotificationPermission::Granted, NotificationPermission::Granted);
     app.press("label:Panel Protect notifications")?;
     app.wait_until("switch checked true", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::True)
     })?;
     assert!(app.shows("On: MonControl delivers reminders via system notifications"), "{}", shot(&app));
@@ -1575,9 +1572,7 @@ fn panel_reminders_default_off_and_opt_in_permission_matrix() -> Result<(), Stri
     // 5. Toggling off disables polling and persists panel_reminders = false.
     app.press("label:Panel Protect notifications")?;
     app.wait_until("switch checked false", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::False)
     })?;
     assert_eq!(backend.enable_calls(), vec![true, false]);
@@ -1598,9 +1593,7 @@ fn startup_with_revoked_permission_resets_persisted_opt_in() -> Result<(), Strin
 
     app.wait_for("id:panel-protect-reminders")?;
     app.wait_until("panel_reminders reset to false", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::False)
     })?;
     assert!(
@@ -1627,9 +1620,7 @@ fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
     backend.push_event(DaemonEvent::ReminderDue(pending));
 
     app.wait_for("id:pending-reminder-banner")?;
-    app.wait_until("one OS notification shown", Duration::from_secs(3), |_| {
-        notifier.shown().len() == 1
-    })?;
+    app.wait_until("one OS notification shown", Duration::from_secs(3), |_| notifier.shown().len() == 1)?;
     let expected_notif_id = reminder_notification_id(10);
     assert_eq!(notifier.shown()[0].id, expected_notif_id);
     assert_eq!(notifier.shown()[0].title, "Panel Protect recommended");
@@ -1640,9 +1631,7 @@ fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
     // never sends Execute directly on click.
     app.answer_dialogs_myself();
     notifier.push_press(expected_notif_id.clone());
-    app.wait_until("dialog opened from notification press", Duration::from_secs(3), |s| {
-        s.dialogs().len() == 1
-    })?;
+    app.wait_until("dialog opened from notification press", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
     let dlg = app.pending_dialog().expect("pending dialog");
     let labels: Vec<String> = dlg.buttons.iter().map(|b| b.text.clone()).collect();
     assert_eq!(labels, vec!["Run Panel Protect", "Cancel", "Dismiss"]);
@@ -1650,18 +1639,12 @@ fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
     assert_eq!(dlg.buttons[0].style, DialogButtonStyle::Default);
     assert_eq!(dlg.buttons[1].style, DialogButtonStyle::Default);
     assert_eq!(dlg.buttons[2].style, DialogButtonStyle::Cancel);
-    assert!(
-        backend.replies().is_empty(),
-        "clicking OS notification must never transmit a reply directly"
-    );
+    assert!(backend.replies().is_empty(), "clicking OS notification must never transmit a reply directly");
     app.answer_dialog(DialogAnswer::Press("Cancel".to_owned()))?;
 
     app.wait_for("text:Panel Protect reminder canceled")?;
     app.wait_for_gone("id:pending-reminder-banner", Duration::from_secs(3))?;
-    assert_eq!(
-        backend.replies(),
-        vec![(10, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]
-    );
+    assert_eq!(backend.replies(), vec![(10, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]);
     assert!(notifier.closed_ids().contains(&expected_notif_id));
 
     // Stale second notification press -> zero dialogs, zero additional sends.
@@ -1677,7 +1660,9 @@ fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
 #[test]
 fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
-    let seeded_usage = r#"{"mpg322ur_qd_oled_x24":{"total_seconds":3600,"since_clean_seconds":3600,"last_clean_unix_ms":null}}"#.to_owned();
+    let seeded_usage =
+        r#"{"mpg322ur_qd_oled_x24":{"total_seconds":3600,"since_clean_seconds":3600,"last_clean_unix_ms":null}}"#
+            .to_owned();
     let storage = MemoryStorage::new([
         ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),
         ("usage_v1".to_owned(), seeded_usage),
@@ -1687,10 +1672,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     app.wait_for("text:1h 00min")?;
 
     // 1. ShortTimeWithLater offers Execute / Later / Cancel actions + native Dismiss; explicit Later sends Later once.
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        21,
-        ReminderEvent::ShortTimeWithLater,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(21, ReminderEvent::ShortTimeWithLater)));
     app.wait_for("id:pending-reminder-banner")?;
     app.on_dialog(|d| {
         let labels: Vec<&str> = d.buttons.iter().map(|b| b.text.as_str()).collect();
@@ -1703,22 +1685,14 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     app.wait_for("text:Panel Protect reminder postponed")?;
     assert_eq!(
         backend.replies(),
-        vec![(
-            21,
-            "/fake/x24-0".into(),
-            ReminderEvent::ShortTimeWithLater,
-            ReminderReply::Later
-        )]
+        vec![(21, "/fake/x24-0".into(), ReminderEvent::ShortTimeWithLater, ReminderReply::Later)]
     );
 
     // 2a. Un-ACKed Execute, Later, and Cancel report no device confirmation honestly, and
     //     un-ACKed Execute MUST NOT mark cleaning history or activate cleaning write-lock.
     app.answer_dialogs_myself();
     backend.set_reply_accepted(false);
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        24,
-        ReminderEvent::LongTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(24, ReminderEvent::LongTime)));
     app.wait_for("id:pending-reminder-banner")?;
     notifier.push_press(reminder_notification_id(24));
     app.wait_until("un-acked execute dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
@@ -1734,20 +1708,14 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     assert!(usage_after_unacked["mpg322ur_qd_oled_x24"]["last_clean_unix_ms"].is_null());
     assert_eq!(usage_after_unacked["mpg322ur_qd_oled_x24"]["since_clean_seconds"], 3600);
 
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        25,
-        ReminderEvent::ShortTimeWithLater,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(25, ReminderEvent::ShortTimeWithLater)));
     app.wait_for("id:pending-reminder-banner")?;
     notifier.push_press(reminder_notification_id(25));
     app.wait_until("un-acked later dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 3)?;
     app.answer_dialog(DialogAnswer::Press("Later".to_owned()))?;
     app.wait_for("text:Panel Protect postpone request sent without a device confirmation reply")?;
 
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        26,
-        ReminderEvent::ShortTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(26, ReminderEvent::ShortTime)));
     app.wait_for("id:pending-reminder-banner")?;
     notifier.push_press(reminder_notification_id(26));
     app.wait_until("un-acked cancel dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 4)?;
@@ -1757,19 +1725,14 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     // 2b. ACKed Execute sends Execute once, shows the honest "request sent" toast, records
     //     last_clean_unix_ms, resets since_clean_seconds to 0, and activates cleaning_until.
     backend.set_reply_accepted(true);
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        22,
-        ReminderEvent::ShortTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(22, ReminderEvent::ShortTime)));
     app.wait_for("id:pending-reminder-banner")?;
     notifier.push_press(reminder_notification_id(22));
     app.wait_until("execute dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 5)?;
     app.answer_dialog(DialogAnswer::Press("Run Panel Protect".to_owned()))?;
     app.wait_for("text:/Panel Protect request sent \\(cleaning runs/")?;
     app.wait_until("cleaning write-lock activated", Duration::from_secs(3), |s| {
-        s.accessibility_state("role:button[Clean screen]")
-            .ok()
-            .is_some_and(|a| a.disabled)
+        s.accessibility_state("role:button[Clean screen]").ok().is_some_and(|a| a.disabled)
     })?;
     app.idle(Duration::from_millis(150))?;
     assert_eq!(backend.replies().len(), 5);
@@ -1791,10 +1754,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
 
     // 3a. Pressing the native Cancel-role button ("Dismiss", triggered by Escape on macOS/Windows/Linux)
     //     calls dismiss_reminder with ZERO HID replies.
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        23,
-        ReminderEvent::ForcedShortTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(23, ReminderEvent::ForcedShortTime)));
     app.wait_for("id:pending-reminder-banner")?;
     notifier.push_press(reminder_notification_id(23));
     app.wait_until("escape/dismiss button dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 6)?;
@@ -1806,10 +1766,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     assert_eq!(backend.replies().len(), 5, "Dismiss button / Escape must send zero HID replies");
 
     // 3b. DialogAnswer::Dismiss (closing without a button) ALSO calls dismiss_reminder with ZERO HID replies.
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        27,
-        ReminderEvent::ForcedLongTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(27, ReminderEvent::ForcedLongTime)));
     app.wait_for("id:pending-reminder-banner")?;
     notifier.push_press(reminder_notification_id(27));
     app.wait_until("dialog dismiss opened", Duration::from_secs(3), |s| s.dialogs().len() == 7)?;
@@ -1831,19 +1788,11 @@ fn reminder_cleared_on_disconnect_closes_notification_and_blocks_stale_click() -
     app.wait_for("id:panel-protect-reminders")?;
 
     // Case A: ReminderCleared(Disconnected) while pending closes OS notification & ignores stale click.
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        31,
-        ReminderEvent::LongTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(31, ReminderEvent::LongTime)));
     app.wait_for("id:pending-reminder-banner")?;
-    app.wait_until("notification shown", Duration::from_secs(3), |_| {
-        notifier.shown().len() == 1
-    })?;
+    app.wait_until("notification shown", Duration::from_secs(3), |_| notifier.shown().len() == 1)?;
 
-    backend.push_event(DaemonEvent::ReminderCleared {
-        id: 31,
-        reason: ReminderClearReason::Disconnected,
-    });
+    backend.push_event(DaemonEvent::ReminderCleared { id: 31, reason: ReminderClearReason::Disconnected });
     app.wait_for_gone("id:pending-reminder-banner", Duration::from_secs(3))?;
     assert!(notifier.closed_ids().contains(&reminder_notification_id(31)));
 
@@ -1854,19 +1803,13 @@ fn reminder_cleared_on_disconnect_closes_notification_and_blocks_stale_click() -
 
     // Case B: ReminderCleared(Disconnected) while dialog is ALREADY open auto-closes it with zero sends.
     app.answer_dialogs_myself();
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        32,
-        ReminderEvent::ShortTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(32, ReminderEvent::ShortTime)));
     app.wait_for("id:pending-reminder-banner")?;
     notifier.push_press(reminder_notification_id(32));
     app.wait_until("dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
     assert!(app.pending_dialog().is_some());
 
-    backend.push_event(DaemonEvent::ReminderCleared {
-        id: 32,
-        reason: ReminderClearReason::Disconnected,
-    });
+    backend.push_event(DaemonEvent::ReminderCleared { id: 32, reason: ReminderClearReason::Disconnected });
     app.wait_for_gone("id:pending-reminder-banner", Duration::from_secs(3))?;
     app.wait_until("dialog auto-closed", Duration::from_secs(3), |_| true)?;
     app.idle(Duration::from_millis(150))?;
@@ -1888,22 +1831,15 @@ fn reminder_delivery_failure_opens_fallback_dialog_and_disables_future_polling()
     app.press("id:nav-oled_care")?;
 
     // Startup enables polling since permission is Granted.
-    app.wait_until("startup enabled polling", Duration::from_secs(3), |_| {
-        backend.enable_calls() == vec![true]
-    })?;
+    app.wait_until("startup enabled polling", Duration::from_secs(3), |_| backend.enable_calls() == vec![true])?;
 
     app.answer_dialogs_myself();
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        41,
-        ReminderEvent::ShortTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(41, ReminderEvent::ShortTime)));
 
     // 1. Delivery failure immediately disables future polling and resets prefs.panel_reminders = false.
     app.wait_for("text:/Couldn't deliver system notification/")?;
     app.wait_until("switch turned off", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::False)
     })?;
     assert_eq!(backend.pause_calls(), 1);
@@ -1913,16 +1849,10 @@ fn reminder_delivery_failure_opens_fallback_dialog_and_disables_future_polling()
 
     // 2. Fallback native decision dialog opened immediately and delivered user's Execute reply once.
     app.wait_until("fallback dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
-    assert_eq!(
-        app.pending_dialog().and_then(|d| d.title.as_deref()),
-        Some("Panel Protect recommended")
-    );
+    assert_eq!(app.pending_dialog().and_then(|d| d.title.as_deref()), Some("Panel Protect recommended"));
     app.answer_dialog(DialogAnswer::Press("Run Panel Protect".to_owned()))?;
     app.wait_for("text:/Panel Protect request sent/")?;
-    assert_eq!(
-        backend.replies(),
-        vec![(41, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Execute)]
-    );
+    assert_eq!(backend.replies(), vec![(41, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Execute)]);
     Ok(())
 }
 
@@ -1978,7 +1908,9 @@ fn tray_clean_confirms_in_place() -> Result<(), String> {
     panel.idle(Duration::from_millis(150))?;
     assert_eq!(panel.screen().dialogs().len(), 0, "no native dialog from the tray");
     assert_eq!(backend.write_count(), 0, "the first press only arms");
-    panel.wait_until("arm folds back", Duration::from_secs(6), |s| s.count("role:button[Clean screen]").unwrap_or(0) == 1)?;
+    panel.wait_until("arm folds back", Duration::from_secs(6), |s| {
+        s.count("role:button[Clean screen]").unwrap_or(0) == 1
+    })?;
     assert_eq!(backend.write_count(), 0);
 
     panel.press("role:button[Clean screen]")?;
@@ -2002,7 +1934,9 @@ fn tray_clean_arm_folds_back_when_another_monitor_is_shown() -> Result<(), Strin
 
     *backend.identity.lock().unwrap() = ("/fake/x24-other".into(), Some("SN999".into()));
     backend.push_event(DaemonEvent::DevicesChanged(Vec::new()));
-    panel.wait_until("arm folds back", Duration::from_secs(3), |s| s.count("role:button[Clean screen]").unwrap_or(0) == 1)?;
+    panel.wait_until("arm folds back", Duration::from_secs(3), |s| {
+        s.count("role:button[Clean screen]").unwrap_or(0) == 1
+    })?;
     assert_eq!(panel.screen().count("role:button[Confirm]")?, 0);
     panel.idle(Duration::from_millis(150))?;
     assert_eq!(backend.write_count(), 0, "nothing was sent to either monitor");
@@ -2016,19 +1950,13 @@ fn tray_shows_pending_reminder_banner_and_opens_dialog() -> Result<(), String> {
     let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
     panel.wait_for("text:MPG 322UR X24")?;
 
-    backend.push_event(DaemonEvent::ReminderDue(make_pending(
-        55,
-        ReminderEvent::ShortTime,
-    )));
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(55, ReminderEvent::ShortTime)));
     panel.wait_for("id:tray-pending-reminder-banner")?;
     panel.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
     panel.press("id:tray-pending-reminder-banner >> text:Review reminder")?;
     panel.wait_for("text:Panel Protect reminder canceled")?;
     panel.wait_for_gone("id:tray-pending-reminder-banner", Duration::from_secs(3))?;
-    assert_eq!(
-        backend.replies(),
-        vec![(55, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]
-    );
+    assert_eq!(backend.replies(), vec![(55, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]);
     Ok(())
 }
 
@@ -2058,9 +1986,7 @@ fn multi_monitor_reminders_stay_tracked_and_transient_error_preserves_banner() -
     app.wait_for("id:pending-reminder-banner-102")?;
     assert!(app.shows("Panel Protect recommended — MPG 322UR X24 (SN-A)"), "{}", shot(&app));
     assert!(app.shows("Extended Panel Protect recommended — MPG 322UR X24 (SN-B)"), "{}", shot(&app));
-    app.wait_until("both notifications shown", Duration::from_secs(3), |_| {
-        notifier.shown().len() == 2
-    })?;
+    app.wait_until("both notifications shown", Duration::from_secs(3), |_| notifier.shown().len() == 2)?;
     // The fake shows each on its own blocking task, so they may arrive in either order.
     for monitor in ["MPG 322UR X24 (SN-A)", "MPG 322UR X24 (SN-B)"] {
         assert_eq!(notifier.shown().iter().filter(|n| n.body.contains(monitor)).count(), 1, "{monitor}");
@@ -2121,17 +2047,12 @@ fn cross_session_stale_notification_id_is_ignored() -> Result<(), String> {
     notifier.push_press("panel-reminder:other-session:1");
     notifier.push_press("panel-reminder:1");
     app.idle(Duration::from_millis(200))?;
-    assert!(
-        app.screen().dialogs().is_empty(),
-        "stale cross-session notification ID must never open a dialog"
-    );
+    assert!(app.screen().dialogs().is_empty(), "stale cross-session notification ID must never open a dialog");
     assert!(backend.replies().is_empty());
 
     // Current session ID opens the dialog normally.
     notifier.push_press(reminder_notification_id(1));
-    app.wait_until("current-session notification opens dialog", Duration::from_secs(3), |s| {
-        s.dialogs().len() == 1
-    })?;
+    app.wait_until("current-session notification opens dialog", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
     app.answer_dialog(DialogAnswer::Press("Dismiss".to_owned()))?;
     app.wait_for_gone("id:pending-reminder-banner", Duration::from_secs(3))?;
     assert!(backend.replies().is_empty());
@@ -2143,27 +2064,21 @@ fn MainPreviewWithReminderOffProbe() -> impl nsh_core::prelude::IntoElement {
     use nsh_core::prelude::*;
     moncontrol_app::store::start();
     let s = moncontrol_app::store::store();
-    view()
-        .flex_1()
-        .child(moncontrol_app::main_window::shell())
-        .child(
-            nsh_base::button()
-                .test_id("probe-reminders-off")
-                .w(px(4.0))
-                .h(px(4.0))
-                .on_press(move || s.set_panel_reminders(false)),
-        )
+    view().flex_1().child(moncontrol_app::main_window::shell()).child(
+        nsh_base::button()
+            .test_id("probe-reminders-off")
+            .w(px(4.0))
+            .h(px(4.0))
+            .on_press(move || s.set_panel_reminders(false)),
+    )
 }
 
 #[test]
 fn toggle_off_while_enable_or_permission_in_flight_wins_cleanly() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(
-        windowed_root::<MainPreviewWithReminderOffProbe>(),
-        storage.clone(),
-        Clock::system(),
-    );
+    let mut app =
+        start_with_storage(windowed_root::<MainPreviewWithReminderOffProbe>(), storage.clone(), Clock::system());
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
@@ -2171,15 +2086,10 @@ fn toggle_off_while_enable_or_permission_in_flight_wins_cleanly() -> Result<(), 
     let perm_gate = Arc::new(Gate::new());
     notifier.set_request_gate(Some(Arc::clone(&perm_gate)));
     app.press("label:Panel Protect notifications")?;
-    assert!(
-        perm_gate.wait_until_entered(Duration::from_secs(3)),
-        "request_permission should have started"
-    );
+    assert!(perm_gate.wait_until_entered(Duration::from_secs(3)), "request_permission should have started");
     // Turn reminders off BEFORE permission resolves.
     app.press("id:probe-reminders-off")?;
-    app.wait_until("off call sent", Duration::from_secs(3), |_| {
-        backend.enable_calls() == vec![false]
-    })?;
+    app.wait_until("off call sent", Duration::from_secs(3), |_| backend.enable_calls() == vec![false])?;
     perm_gate.release();
     app.idle(Duration::from_millis(200))?;
     assert_eq!(
@@ -2188,9 +2098,7 @@ fn toggle_off_while_enable_or_permission_in_flight_wins_cleanly() -> Result<(), 
         "in-flight permission grant must NOT enable polling after user toggled Off"
     );
     assert_eq!(
-        app.screen()
-            .accessibility_state("label:Panel Protect notifications")?
-            .checked,
+        app.screen().accessibility_state("label:Panel Protect notifications")?.checked,
         Some(nsh_core::Checked::False)
     );
     let prefs_json: serde_json::Value = serde_json::from_str(&storage.entries()["prefs_v1"]).unwrap();
@@ -2200,22 +2108,15 @@ fn toggle_off_while_enable_or_permission_in_flight_wins_cleanly() -> Result<(), 
     let enable_gate = Arc::new(Gate::new());
     backend.set_enable_true_gate(Some(Arc::clone(&enable_gate)));
     app.press("label:Panel Protect notifications")?;
-    assert!(
-        enable_gate.wait_until_entered(Duration::from_secs(3)),
-        "set_reminders_enabled(true) should be in flight"
-    );
+    assert!(enable_gate.wait_until_entered(Duration::from_secs(3)), "set_reminders_enabled(true) should be in flight");
     // Switch now visibly shows On while enable is in flight; clicking it turns it Off immediately!
     app.wait_until("switch shows On while enable in flight", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::True)
     })?;
     app.press("label:Panel Protect notifications")?;
     app.wait_until("switch immediately flips Off", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::False)
     })?;
     // Now let the earlier in-flight enable(true) finish; follow-up disable(false) MUST win!
@@ -2244,17 +2145,13 @@ fn non_ipc_owner_and_busy_backend_refuse_reminder_polling() -> Result<(), String
 
     // Case A: Startup with persisted panel_reminders=true on non-IPC-owner resets to false and never polls.
     backend.set_ipc_owner(false);
-    let storage = MemoryStorage::new([(
-        "prefs_v1".to_owned(),
-        r#"{"language":"en","panel_reminders":true}"#.to_owned(),
-    )]);
+    let storage =
+        MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","panel_reminders":true}"#.to_owned())]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
     app.wait_until("startup resets non-owner panel_reminders", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::False)
     })?;
     assert!(backend.enable_calls().is_empty());
@@ -2264,9 +2161,7 @@ fn non_ipc_owner_and_busy_backend_refuse_reminder_polling() -> Result<(), String
     app.wait_for("text:/only the primary instance can enable Panel Protect notifications/")?;
     assert!(backend.enable_calls().is_empty());
     assert_eq!(
-        app.screen()
-            .accessibility_state("label:Panel Protect notifications")?
-            .checked,
+        app.screen().accessibility_state("label:Panel Protect notifications")?.checked,
         Some(nsh_core::Checked::False)
     );
 
@@ -2276,9 +2171,7 @@ fn non_ipc_owner_and_busy_backend_refuse_reminder_polling() -> Result<(), String
     app.press("label:Panel Protect notifications")?;
     app.wait_for("text:/MSI Gaming Intelligence is using the monitor/")?;
     app.wait_until("toggle rolled back to false on Busy", Duration::from_secs(3), |s| {
-        s.accessibility_state("label:Panel Protect notifications")
-            .ok()
-            .and_then(|a| a.checked)
+        s.accessibility_state("label:Panel Protect notifications").ok().and_then(|a| a.checked)
             == Some(nsh_core::Checked::False)
     })?;
     assert!(backend.enable_calls().is_empty());
@@ -2329,13 +2222,9 @@ fn pinned_monitor_ignores_other_device_updates_and_reprompts_on_changed_effects(
     app.wait_for("id:tab-rts")?;
     app.answer_dialogs_myself();
     app.press("id:tab-rts")?;
-    app.wait_until("first mode switch confirmation opened", Duration::from_secs(3), |s| {
-        s.dialogs().len() == 1
-    })?;
+    app.wait_until("first mode switch confirmation opened", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
     assert!(
-        app.pending_dialog()
-            .and_then(|d| d.message.as_deref())
-            .is_some_and(|m| m.contains("70 → 90")),
+        app.pending_dialog().and_then(|d| d.message.as_deref()).is_some_and(|m| m.contains("70 → 90")),
         "expected Brightness: 70 → 90 in first prompt, got {:?}",
         app.pending_dialog().and_then(|d| d.message.as_deref())
     );
@@ -2360,9 +2249,7 @@ fn pinned_monitor_ignores_other_device_updates_and_reprompts_on_changed_effects(
         "stale confirmation must NOT write before user reviews updated effects"
     );
     assert!(
-        app.pending_dialog()
-            .and_then(|d| d.message.as_deref())
-            .is_some_and(|m| m.contains("42 → 90")),
+        app.pending_dialog().and_then(|d| d.message.as_deref()).is_some_and(|m| m.contains("42 → 90")),
         "expected updated Brightness: 42 → 90 in re-prompt, got {:?}",
         app.pending_dialog().and_then(|d| d.message.as_deref())
     );
@@ -2371,13 +2258,9 @@ fn pinned_monitor_ignores_other_device_updates_and_reprompts_on_changed_effects(
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
     wait_selected(&mut app, "rts")?;
     assert_eq!(backend.write_count(), writes_before + 1);
-    let expected_target = Some(DeviceTarget {
-        path: "/fake/x24-0".into(),
-        serial: Some("SN001".into()),
-    });
+    let expected_target = Some(DeviceTarget { path: "/fake/x24-0".into(), serial: Some("SN001".into()) });
     assert!(
-        !backend.write_targets().is_empty()
-            && backend.write_targets().iter().all(|t| t == &expected_target),
+        !backend.write_targets().is_empty() && backend.write_targets().iter().all(|t| t == &expected_target),
         "all writes must carry the pinned displayed monitor target: {:?}",
         backend.write_targets()
     );
@@ -2564,7 +2447,8 @@ fn overlapping_texts(app: &Headless) -> Vec<String> {
     for (i, (a, at)) in texts.iter().enumerate() {
         for (b, bt) in &texts[i + 1..] {
             let w = (a.origin.x.0 + a.size.width.0).min(b.origin.x.0 + b.size.width.0) - a.origin.x.0.max(b.origin.x.0);
-            let h = (a.origin.y.0 + a.size.height.0).min(b.origin.y.0 + b.size.height.0) - a.origin.y.0.max(b.origin.y.0);
+            let h =
+                (a.origin.y.0 + a.size.height.0).min(b.origin.y.0 + b.size.height.0) - a.origin.y.0.max(b.origin.y.0);
             if w > 1.0 && h > 1.0 {
                 out.push(format!("{at:?} / {bt:?}: {w} x {h}"));
             }
@@ -2602,13 +2486,15 @@ fn digit_fields_keep_clear_of_their_neighbours_at_the_largest_text_size() -> Res
     app.press("id:alarm_clock_preset >> text:Edit durations…")?;
     app.wait_for("text:Duration 1")?;
     app.idle(Duration::from_millis(400))?;
-    let fields: Vec<_> = app.screen().layout_nodes().into_iter().filter(|n| n.kind == nsh_core::ViewKind::Input && !n.hidden).collect();
+    let fields: Vec<_> =
+        app.screen().layout_nodes().into_iter().filter(|n| n.kind == nsh_core::ViewKind::Input && !n.hidden).collect();
     assert_eq!(fields.len(), 8, "four durations of two fields");
     for n in 1..=4 {
         let label = app.screen().layout(&format!("text:Duration {n}"))?.ok_or("no label")?.bounds;
         for f in &fields {
             let f = f.bounds;
-            let same_line = f.origin.y.0 < label.origin.y.0 + label.size.height.0 && label.origin.y.0 < f.origin.y.0 + f.size.height.0;
+            let same_line = f.origin.y.0 < label.origin.y.0 + label.size.height.0
+                && label.origin.y.0 < f.origin.y.0 + f.size.height.0;
             assert!(!same_line || f.origin.x.0 >= label.origin.x.0 + label.size.width.0, "a field covers Duration {n}");
         }
     }
@@ -2935,7 +2821,8 @@ fn a_write_whose_monitor_reconnects_recovers_without_a_focus_change() -> Result<
     assert_eq!(app.screen().count("text:No supported monitor found")?, 0, "{}", shot(&app));
     assert!(app.screen().accessibility_state(DISPLAY_HDR_CONTROL)?.disabled, "{}", shot(&app));
     app.wait_until("the recovery reads the monitor again", Duration::from_secs(10), |s| {
-        s.accessibility_state(DISPLAY_HDR_CONTROL).map(|a| a.disabled) == Ok(false) && s.count(PEAK_1000).unwrap_or(0) > 0
+        s.accessibility_state(DISPLAY_HDR_CONTROL).map(|a| a.disabled) == Ok(false)
+            && s.count(PEAK_1000).unwrap_or(0) > 0
     })?;
     assert_eq!(device_value(&backend, "display_hdr"), 1);
     assert_eq!(app.screen().count("id:display_hdr >> text:Couldn't change this")?, 0, "{}", shot(&app));
@@ -2954,7 +2841,8 @@ fn the_recovery_schedule_stops_after_a_success_and_does_not_stack() -> Result<()
     let reads_before = backend.read_count();
     pick_peak_1000(&mut app)?;
     app.wait_until("the row is enabled with the new value", Duration::from_secs(6), |s| {
-        s.accessibility_state(DISPLAY_HDR_CONTROL).map(|a| a.disabled) == Ok(false) && s.count(PEAK_1000).unwrap_or(0) > 0
+        s.accessibility_state(DISPLAY_HDR_CONTROL).map(|a| a.disabled) == Ok(false)
+            && s.count(PEAK_1000).unwrap_or(0) > 0
     })?;
     app.idle(Duration::from_millis(4500))?;
     assert_eq!(backend.read_count() - reads_before, 2);
@@ -3030,10 +2918,12 @@ fn writes_work_while_hdr_is_on_and_back_nothing_up() -> Result<(), String> {
 // Modes page draws the status; `apply_offers_through_both_real_dialogs` and the GI step of
 // `flows` drive the Modes page's own dialogs. The fake device is in the User mode.
 
-const NOT_SAVED_HINT: &str = "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.";
+const NOT_SAVED_HINT: &str =
+    "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.";
 const SAVE_FAILED: &str = "Couldn't save: storage is full";
 const ALREADY_SWITCHING: &str = "A mode switch is already in progress.";
-const OFFER_STALE: &str = "The monitor or its mode changed, so nothing was applied. Import or restore again to apply it.";
+const OFFER_STALE: &str =
+    "The monitor or its mode changed, so nothing was applied. Import or restore again to apply it.";
 
 type CopiesResult = Result<moncontrol_app::store::SavedCopies, moncontrol_app::store::PersistFailed>;
 
@@ -3076,7 +2966,9 @@ fn ModeSyncProbe() -> impl nsh_core::prelude::IntoElement {
             // Two commits of the crosshair color field: from white to (10, 100, 200), then, from
             // the color shown once red had landed, to (30, 255, 40).
             "probe-color-first",
-            Box::new(move || s.set_color(["crosshair_r", "crosshair_g", "crosshair_b"], [255, 255, 255], [10, 100, 200])),
+            Box::new(move || {
+                s.set_color(["crosshair_r", "crosshair_g", "crosshair_b"], [255, 255, 255], [10, 100, 200])
+            }),
         ))
         .child(probe(
             "probe-color-second",
@@ -3210,7 +3102,9 @@ fn legacy_hdr_nsh_storage_migrates_saves_canonical_and_canonical_wins() -> Resul
         let expected = if entries.len() == 1 { 30 } else { 60 };
         let storage = en_storage(Some(serde_json::json!(entries)));
         let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
-        app.wait_until("auto-backup saves normalized entries", Duration::from_secs(3), |_| stored_copy(&storage, "user").is_some())?;
+        app.wait_until("auto-backup saves normalized entries", Duration::from_secs(3), |_| {
+            stored_copy(&storage, "user").is_some()
+        })?;
         assert_eq!(stored_brightness(&storage, "srgb"), Some(expected));
         assert!(stored_copy(&storage, "hdr").is_none(), "saves only canonical keys");
         assert_eq!(stored_profiles(&storage).len(), 2);
@@ -3226,7 +3120,8 @@ fn confirmation_pref(storage: &MemoryStorage) -> bool {
 #[test]
 fn mode_switch_dont_ask_again_persists_and_preferences_reenables_it() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let seed = serde_json::json!([{ "profile": copy_with_brightness(&backend, "rts", 70).to_json(), "source": "imported" }]);
+    let seed =
+        serde_json::json!([{ "profile": copy_with_brightness(&backend, "rts", 70).to_json(), "source": "imported" }]);
     let storage = en_storage(Some(seed));
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
     app.press("id:nav-modes")?;
@@ -3236,7 +3131,10 @@ fn mode_switch_dont_ask_again_persists_and_preferences_reenables_it() -> Result<
     app.wait_until("safe switch asks", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
     let d = app.pending_dialog().unwrap();
     assert_eq!(d.title.as_deref(), Some("Switch to “RTS”?"), "no count for an empty effects list");
-    assert_eq!(d.buttons.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Apply", "Apply & don't ask again", "Cancel"]);
+    assert_eq!(
+        d.buttons.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+        ["Apply", "Apply & don't ask again", "Cancel"]
+    );
     assert_eq!(d.buttons[2].style, DialogButtonStyle::Cancel, "Escape never sends");
     assert_eq!(backend.write_count(), 0);
     app.answer_dialog(DialogAnswer::Press("Apply & don't ask again".into()))?;
@@ -3283,10 +3181,14 @@ fn mode_switch_still_prompts_for_side_effects_offers_and_plan_changed_when_skip_
     let (_guard, backend) = acquire_backend();
     let storage = MemoryStorage::new([
         ("prefs_v1".into(), r#"{"language":"en","confirm_mode_switch":false}"#.into()),
-        ("mode_profiles_v1".into(), serde_json::json!([
-            { "profile": copy_with_brightness(&backend, "srgb", 55).to_json(), "source": "imported" },
-            { "profile": copy_with_brightness(&backend, "rts", 55).to_json(), "source": "imported" }
-        ]).to_string()),
+        (
+            "mode_profiles_v1".into(),
+            serde_json::json!([
+                { "profile": copy_with_brightness(&backend, "srgb", 55).to_json(), "source": "imported" },
+                { "profile": copy_with_brightness(&backend, "rts", 55).to_json(), "source": "imported" }
+            ])
+            .to_string(),
+        ),
     ]);
     let mut app = start_probe(storage.clone());
     app.press("id:nav-modes")?;
@@ -3380,7 +3282,9 @@ fn live_read_replaces_the_current_modes_older_copy_and_marks_it_synced() -> Resu
     let changed = values_with_brightness(&backend, 42);
     backend.state.lock().unwrap().0 = changed;
     app.press("id:probe-refresh")?;
-    app.wait_until("User's copy follows the device", Duration::from_secs(3), |_| stored_brightness(&storage, "user") == Some(42))?;
+    app.wait_until("User's copy follows the device", Duration::from_secs(3), |_| {
+        stored_brightness(&storage, "user") == Some(42)
+    })?;
     wait_sync(&mut app, "user", ModeSync::Synced)?;
     assert!(backend.write_targets().is_empty(), "auto-backup must never plan or send a write");
     assert_eq!(backend.write_count(), 0);
@@ -3444,7 +3348,9 @@ fn the_four_modes_are_switchable_and_offered_in_sdr_but_blocked_in_hdr() -> Resu
     }
     backend.set_hdr_reports(true);
     app.press("id:probe-refresh")?;
-    app.wait_until("HDR blocks sRGB", Duration::from_secs(3), |_| block_of("srgb").as_deref() == Some("Not available while HDR is on."))?;
+    app.wait_until("HDR blocks sRGB", Duration::from_secs(3), |_| {
+        block_of("srgb").as_deref() == Some("Not available while HDR is on.")
+    })?;
     for (mode, _) in modes {
         assert!(app.screen().accessibility_state(&format!("id:tab-{mode}"))?.disabled);
     }
@@ -3457,7 +3363,9 @@ fn in_hdr_the_four_modes_say_hdr_is_the_reason() -> Result<(), String> {
     backend.set_hdr_reports(true);
     let mut app = start_probe(en_storage(None));
     let hdr_reason = "Not available while HDR is on.";
-    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("srgb").as_deref() == Some(hdr_reason))?;
+    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| {
+        block_of("srgb").as_deref() == Some(hdr_reason)
+    })?;
     for mode in ["srgb", "adobe_rgb", "display_p3", "black_white"] {
         assert_eq!(block_of(mode).as_deref(), Some(hdr_reason), "{mode}");
     }
@@ -3540,7 +3448,10 @@ fn unavailable_settings_keep_the_saved_value_instead_of_a_decoder_default() -> R
     let r = backend.snapshot();
     let mode = MODEL.recognized_mode(&r.values).ok_or("fixture mode")?;
     let snap = MODEL.snapshot(&r.values, &r.status).unwrap();
-    assert!(!snap.settings.iter().find(|v| v.id == "brightness").unwrap().available, "premise: Brightness is unavailable");
+    assert!(
+        !snap.settings.iter().find(|v| v.id == "brightness").unwrap().available,
+        "premise: Brightness is unavailable"
+    );
     let live = live_capture(&backend);
     assert_eq!(live.data["cmds"]["Image.Brightness"][0], 80, "premise: the decoder default");
 
@@ -3552,8 +3463,12 @@ fn unavailable_settings_keep_the_saved_value_instead_of_a_decoder_default() -> R
     // Compared on what the monitor reports available, the copy is the live state: Synced, and
     // the backup keeps 70.
     wait_sync(&mut app, mode, ModeSync::Synced)?;
-    app.wait_until("backed up", Duration::from_secs(3), |_| stored_copy(&storage, mode).is_some_and(|c| c["source"] == "monitor"))?;
-    let field = |storage: &MemoryStorage| stored_copy(storage, mode).map(|c| c["profile"]["data"]["cmds"]["Image.Brightness"].clone());
+    app.wait_until("backed up", Duration::from_secs(3), |_| {
+        stored_copy(&storage, mode).is_some_and(|c| c["source"] == "monitor")
+    })?;
+    let field = |storage: &MemoryStorage| {
+        stored_copy(storage, mode).map(|c| c["profile"]["data"]["cmds"]["Image.Brightness"].clone())
+    };
     // A decoder default never replaces a real value: the observed 70 stays, still applicable.
     assert_eq!(field(&storage), Some(serde_json::json!([70, true, true])));
     drop(app);
@@ -3584,7 +3499,8 @@ fn a_copy_of_the_mode_on_screen_is_only_saved_once_applied() -> Result<(), Strin
     let live_user = stored_copy(&storage, "user").ok_or("User was not backed up")?;
 
     // Restore User (on screen) and RTS: RTS is saved; User's copy is offered, not saved.
-    *MODE_SYNC_COPIES.lock().unwrap() = vec![user_copy_with_brightness(&backend, 33), copy_with_brightness(&backend, "rts", 55)];
+    *MODE_SYNC_COPIES.lock().unwrap() =
+        vec![user_copy_with_brightness(&backend, 33), copy_with_brightness(&backend, "rts", 55)];
     app.press("id:probe-restore")?;
     assert_eq!(last_copies(), Some(Ok((1, Some("user"), None))));
     assert_eq!(stored_copy(&storage, "rts").map(|r| r["source"].clone()), Some("imported".into()));
@@ -3593,7 +3509,9 @@ fn a_copy_of_the_mode_on_screen_is_only_saved_once_applied() -> Result<(), Strin
     let changed = values_with_brightness(&backend, 42);
     backend.state.lock().unwrap().0 = changed;
     app.press("id:probe-refresh")?;
-    app.wait_until("User follows the device", Duration::from_secs(3), |_| stored_brightness(&storage, "user") == Some(42))?;
+    app.wait_until("User follows the device", Duration::from_secs(3), |_| {
+        stored_brightness(&storage, "user") == Some(42)
+    })?;
     assert_ne!(stored_copy(&storage, "user"), Some(live_user));
     assert!(backend.write_targets().is_empty());
     Ok(())
@@ -3628,14 +3546,23 @@ fn apply_offers_through_both_real_dialogs() -> Result<(), String> {
     assert!(backend.write_targets().is_empty(), "nothing is planned before Apply");
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
     app.wait_until("the switch confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
-    assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some("Apply the saved settings of User\nBrightness: 70 → 33"));
+    assert_eq!(
+        app.pending_dialog().and_then(|d| d.message.clone()).as_deref(),
+        Some("Apply the saved settings of User\nBrightness: 70 → 33")
+    );
     assert_eq!(backend.write_count(), 0);
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
-    app.wait_until("User's copy is the applied one", Duration::from_secs(3), |_| stored_brightness(&storage, "user") == Some(33))?;
+    app.wait_until("User's copy is the applied one", Duration::from_secs(3), |_| {
+        stored_brightness(&storage, "user") == Some(33)
+    })?;
     assert_eq!(backend.write_count(), 1, "exactly one write");
     assert_eq!(backend.written_offsets(), vec![vec![72]], "only Brightness");
     assert_eq!(backend.snapshot().values[72], 0x30 + 33, "the device holds it");
-    assert_eq!(stored_copy(&storage, "user").map(|u| u["source"].clone()), Some("monitor".into()), "the read-back is the copy");
+    assert_eq!(
+        stored_copy(&storage, "user").map(|u| u["source"].clone()),
+        Some("monitor".into()),
+        "the read-back is the copy"
+    );
     Ok(())
 }
 
@@ -3646,7 +3573,9 @@ fn an_offer_of_the_mode_on_screen_applies_in_hdr_without_a_backup() -> Result<()
     let storage = en_storage(None);
     let mut app = start_probe(storage.clone());
     let hdr_reason = "Not available while HDR is on.";
-    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| block_of("srgb").as_deref() == Some(hdr_reason))?;
+    app.wait_until("the HDR read is seen", Duration::from_secs(3), |_| {
+        block_of("srgb").as_deref() == Some(hdr_reason)
+    })?;
     let mode = MODEL.recognized_mode(&backend.snapshot().values).ok_or("the HDR fixture's mode")?;
 
     let mut copy = live_capture(&backend);
@@ -3679,13 +3608,17 @@ fn a_restore_of_an_hdr_blocked_mode_on_screen_says_it_was_skipped() -> Result<()
     app.wait_for("id:tab-adobe_rgb")?;
     let before = stored_copy(&storage, "adobe_rgb");
     let backup_file = TempFile::new("skip-unsupported");
-    let backup = moncontrol_protocol::profiles::export_profile_backup(&[copy_with_brightness(&backend, "adobe_rgb", 44)]).map_err(|e| e.to_string())?;
+    let backup =
+        moncontrol_protocol::profiles::export_profile_backup(&[copy_with_brightness(&backend, "adobe_rgb", 44)])
+            .map_err(|e| e.to_string())?;
     std::fs::write(&backup_file.0, backup).map_err(|e| e.to_string())?;
     app.on_open_dialog(vec![backup_file.0.clone()])?;
     profile_menu(&mut app, "Restore profiles…")?;
     app.wait_for("text:Choose modes to restore")?;
     app.press("role:button[Restore]")?;
-    app.wait_for("text:Skipped “Adobe RGB”: this mode can't be applied while HDR is on, so it keeps the monitor's settings.")?;
+    app.wait_for(
+        "text:Skipped “Adobe RGB”: this mode can't be applied while HDR is on, so it keeps the monitor's settings.",
+    )?;
     app.idle(Duration::from_millis(200))?;
     assert!(app.screen().dialogs().is_empty(), "no Apply offer: {:?}", app.screen().dialogs());
     assert_eq!(stored_copy(&storage, "adobe_rgb"), before);
@@ -3718,7 +3651,9 @@ fn an_offer_is_refused_once_the_monitor_or_its_mode_changed() -> Result<(), Stri
     wait_sync(&mut app, "user", ModeSync::Synced)?;
     let shown = app.screen().count(&format!("text:{OFFER_STALE}"))?;
     app.press("id:probe-apply")?;
-    app.wait_until("refused again", Duration::from_secs(3), |s| s.count(&format!("text:{OFFER_STALE}")).unwrap_or(0) > shown)?;
+    app.wait_until("refused again", Duration::from_secs(3), |s| {
+        s.count(&format!("text:{OFFER_STALE}")).unwrap_or(0) > shown
+    })?;
     assert!(backend.write_targets().is_empty(), "nothing was planned or sent");
     Ok(())
 }
@@ -4007,12 +3942,18 @@ fn wait_hint(app: &mut Headless, mode: &str, hint: &str) -> Result<(), String> {
 /// Waits until mode tab `mode` is the selected one (the monitor's mode).
 fn wait_selected(app: &mut Headless, mode: &str) -> Result<(), String> {
     let sel = format!("id:tab-{mode}");
-    app.wait_until(&format!("{mode} selected"), Duration::from_secs(5), |s| s.accessibility_state(&sel).is_ok_and(|a| a.selected))
+    app.wait_until(&format!("{mode} selected"), Duration::from_secs(5), |s| {
+        s.accessibility_state(&sel).is_ok_and(|a| a.selected)
+    })
 }
 
 /// Chooses `item` from the Modes page's "⋯" profile menu in the title bar.
 fn profile_menu(app: &mut Headless, item: &str) -> Result<(), String> {
-    let trigger = if item.is_ascii() || item.starts_with("Import") || item.starts_with("Restore") { "label:More profile actions" } else { "label:更多配置操作" };
+    let trigger = if item.is_ascii() || item.starts_with("Import") || item.starts_with("Restore") {
+        "label:More profile actions"
+    } else {
+        "label:更多配置操作"
+    };
     app.press(trigger)?;
     app.wait_for(&format!("text:{item}"))?;
     app.press(&format!("text:{item}"))
@@ -4036,7 +3977,13 @@ fn every_channel_of_a_picked_color_is_written_even_as_the_daemon_reports_each_wr
         values(&backend, ["crosshair_r", "crosshair_g", "crosshair_b"]) == [10, 100, 200]
             && values(&backend, ["color_r", "color_g", "color_b"]) == [20, 40, 60]
     })
-    .map_err(|e| format!("{e}; crosshair {:?}, color {:?}", values(&backend, ["crosshair_r", "crosshair_g", "crosshair_b"]), values(&backend, ["color_r", "color_g", "color_b"])))?;
+    .map_err(|e| {
+        format!(
+            "{e}; crosshair {:?}, color {:?}",
+            values(&backend, ["crosshair_r", "crosshair_g", "crosshair_b"]),
+            values(&backend, ["color_r", "color_g", "color_b"])
+        )
+    })?;
     assert_eq!(backend.write_count(), 6, "one verified write per channel");
     Ok(())
 }
@@ -4054,7 +4001,9 @@ fn synced_compares_only_the_modes_own_settings() -> Result<(), String> {
     globals_differ.data["cmds"]["Gaming.AICrosshairSwitch"][0] = serde_json::json!(1);
     globals_differ.data["cmds"]["Gaming.AdaptiveSync"][0] = serde_json::json!(0);
     assert_ne!(globals_differ, live);
-    let mut app = start_probe(en_storage(Some(serde_json::json!([{ "profile": globals_differ.to_json(), "source": "imported" }]))));
+    let mut app = start_probe(en_storage(Some(
+        serde_json::json!([{ "profile": globals_differ.to_json(), "source": "imported" }]),
+    )));
     wait_sync(&mut app, "user", ModeSync::Synced)?;
     drop(app);
 
@@ -4063,7 +4012,9 @@ fn synced_compares_only_the_modes_own_settings() -> Result<(), String> {
     let gamma = MODEL.profile_value_pointer("gamma").unwrap();
     let g = picture_differs.data.pointer(&gamma).unwrap().as_i64().unwrap();
     *picture_differs.data.pointer_mut(&gamma).unwrap() = serde_json::json!(if g == 0 { 1 } else { 0 });
-    let mut app = start_probe(en_storage(Some(serde_json::json!([{ "profile": picture_differs.to_json(), "source": "imported" }]))));
+    let mut app = start_probe(en_storage(Some(
+        serde_json::json!([{ "profile": picture_differs.to_json(), "source": "imported" }]),
+    )));
     wait_sync(&mut app, "user", ModeSync::Saved)?;
     Ok(())
 }
@@ -4114,9 +4065,18 @@ fn Phase1Harness() -> impl nsh_core::prelude::IntoElement {
         // Rows are made per model, once the monitor was read (as the pages do).
         .child(when(
             || moncontrol_app::store::store().model().is_some(),
-            || moncontrol_app::controls::color_setting(["crosshair_r", "crosshair_g", "crosshair_b"], || "Crosshair color".into()),
+            || {
+                moncontrol_app::controls::color_setting(["crosshair_r", "crosshair_g", "crosshair_b"], || {
+                    "Crosshair color".into()
+                })
+            },
         ))
-        .child(moncontrol_app::controls::disclosure("phase1_group", || "Persisted group".into(), false, text("Inside the group").test_id("phase1-inside")))
+        .child(moncontrol_app::controls::disclosure(
+            "phase1_group",
+            || "Persisted group".into(),
+            false,
+            text("Inside the group").test_id("phase1-inside"),
+        ))
         .child(moncontrol_app::ui::toast_host(moncontrol_app::ui::ToastHost::Main))
 }
 
@@ -4214,7 +4174,8 @@ fn phase1_color_field_writes_only_changed_channels() -> Result<(), String> {
     assert_eq!(backend.write_count(), before + 1, "only the changed channel is written");
     // The bytes of that one write are exactly the planner's for red alone.
     let fresh = FakeBackend::new().snapshot();
-    let red_only = MODEL.plan_set(&fresh.values, &fresh.status, SDR, "crosshair_r", 200, false).map_err(|e| format!("{e:?}"))?;
+    let red_only =
+        MODEL.plan_set(&fresh.values, &fresh.status, SDR, "crosshair_r", 200, false).map_err(|e| format!("{e:?}"))?;
     let expected: Vec<usize> = red_only.wire_changes.iter().map(|c| c.offset).collect();
     assert_eq!(backend.written_offsets().last().cloned().unwrap_or_default(), expected, "red alone");
     app.wait_for("label:/^Crosshair color, #C8/")?;
@@ -4232,7 +4193,11 @@ fn phase1_color_field_writes_only_changed_channels() -> Result<(), String> {
     app.idle(Duration::from_millis(300))?;
     assert_eq!(backend.write_count(), before + 3);
     let offsets = backend.written_offsets();
-    let plan = |id: &str, v: i32| MODEL.plan_set(&fresh.values, &fresh.status, SDR, id, v, false).map(|p| p.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>());
+    let plan = |id: &str, v: i32| {
+        MODEL
+            .plan_set(&fresh.values, &fresh.status, SDR, id, v, false)
+            .map(|p| p.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>())
+    };
     assert_eq!(offsets[offsets.len() - 2], plan("crosshair_g", 10).map_err(|e| format!("{e:?}"))?, "green first");
     assert_eq!(offsets[offsets.len() - 1], plan("crosshair_b", 20).map_err(|e| format!("{e:?}"))?, "then blue");
     app.wait_for("label:/^Crosshair color, #C80A14/")?;
@@ -4287,7 +4252,11 @@ fn adding_and_removing_a_tray_control_moves_it_between_the_panes() -> Result<(),
     assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "low_blue_light"]);
     // Back in its OSD page's section, in OSD order.
     let y = |app: &Headless, sel: &str| center(app, sel).map(|c| c.1);
-    let (modes, button, input) = (y(&app, "id:quick-available >> text:Modes")?, y(&app, add)?, y(&app, "id:quick-available >> text:Input Source")?);
+    let (modes, button, input) = (
+        y(&app, "id:quick-available >> text:Modes")?,
+        y(&app, add)?,
+        y(&app, "id:quick-available >> text:Input Source")?,
+    );
     assert!(modes < button && button < input, "{modes} < {button} < {input}");
     assert!(y(&app, "id:quick-available >> role:button[Add Contrast]")? > button, "Brightness comes before Contrast");
     assert_eq!(backend.write_count(), 0);
@@ -4303,26 +4272,38 @@ fn dragging_arranges_the_tray_controls() -> Result<(), String> {
     // Within the tray pane: Brightness dropped just below Low Blue Light's middle.
     let (x, lbl) = center(&app, &handle("Low Blue Light"))?;
     drag_to(&mut app, &handle("Brightness"), (x, lbl + 6.0))?;
-    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]);
+    assert_eq!(
+        quick_list(&storage),
+        ["sdr_brightness_mode", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]
+    );
 
     // From Available to position 1 of the tray pane.
     let (_, first) = center(&app, &handle("SDR Brightness"))?;
     let (_, second) = center(&app, &handle("Low Blue Light"))?;
     let (pane_x, _) = center(&app, "id:quick-chosen")?;
     drag_to(&mut app, "id:quick-available >> text:Contrast", (pane_x, (first + second) / 2.0))?;
-    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "contrast", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]);
+    assert_eq!(
+        quick_list(&storage),
+        ["sdr_brightness_mode", "contrast", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]
+    );
     app.wait_for_gone("id:quick-available >> role:button[Add Contrast]", Duration::from_secs(3))?;
 
     // From the tray pane to Available: removed.
     let available = center(&app, "id:quick-available")?;
     drag_to(&mut app, &handle("Low Blue Light"), available)?;
-    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "contrast", "brightness", "auto_dim", "static_screen_detection"]);
+    assert_eq!(
+        quick_list(&storage),
+        ["sdr_brightness_mode", "contrast", "brightness", "auto_dim", "static_screen_detection"]
+    );
     app.wait_for("id:quick-available >> role:button[Add Low Blue Light]")?;
 
     // Onto the Language row: nothing changes, the row is back.
     let language = center(&app, "text:Language")?;
     drag_to(&mut app, &handle("Brightness"), language)?;
-    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "contrast", "brightness", "auto_dim", "static_screen_detection"]);
+    assert_eq!(
+        quick_list(&storage),
+        ["sdr_brightness_mode", "contrast", "brightness", "auto_dim", "static_screen_detection"]
+    );
     app.wait_for(&handle("Brightness"))?;
     assert_eq!(backend.write_count(), 0);
     Ok(())
@@ -4335,14 +4316,23 @@ fn a_focused_handle_moves_its_row_with_the_arrow_keys_and_keeps_the_focus() -> R
     app.press("id:quick-chosen >> role:adjustable[Move Brightness]")?;
     app.press_key("down")?;
     app.idle(Duration::from_millis(300))?;
-    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "brightness", "low_blue_light", "auto_dim", "static_screen_detection"]);
+    assert_eq!(
+        quick_list(&storage),
+        ["sdr_brightness_mode", "brightness", "low_blue_light", "auto_dim", "static_screen_detection"]
+    );
     // The same handle still has the focus: the next press moves Brightness again.
     app.press_key("down")?;
     app.idle(Duration::from_millis(300))?;
-    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]);
+    assert_eq!(
+        quick_list(&storage),
+        ["sdr_brightness_mode", "low_blue_light", "brightness", "auto_dim", "static_screen_detection"]
+    );
     app.press_key("up")?;
     app.idle(Duration::from_millis(300))?;
-    assert_eq!(quick_list(&storage), ["sdr_brightness_mode", "brightness", "low_blue_light", "auto_dim", "static_screen_detection"]);
+    assert_eq!(
+        quick_list(&storage),
+        ["sdr_brightness_mode", "brightness", "low_blue_light", "auto_dim", "static_screen_detection"]
+    );
     assert_eq!(backend.write_count(), 0);
     Ok(())
 }
@@ -4397,7 +4387,19 @@ fn groups_separators_and_spaces_get_distinct_tokens_and_groups_follow_their_firs
             app.idle(Duration::from_millis(100))?;
         }
     }
-    assert_eq!(quick_list(&storage), ["brightness", "low_blue_light", "@group:1", "@group:2", "@separator:1", "@separator:2", "@spacer:1", "@spacer:2"]);
+    assert_eq!(
+        quick_list(&storage),
+        [
+            "brightness",
+            "low_blue_light",
+            "@group:1",
+            "@group:2",
+            "@separator:1",
+            "@separator:2",
+            "@spacer:1",
+            "@spacer:2"
+        ]
+    );
     // Nothing below either group but structure: both have the generic title.
     let handle = |name: &str| format!("id:quick-chosen >> role:adjustable[Move {name}]");
     assert_eq!(app.screen().count(&handle("Group"))?, 2);
@@ -4445,7 +4447,18 @@ fn the_tray_draws_and_collapses_groups() -> Result<(), String> {
     assert_eq!(saved.collapsed_groups, ["@group:1"]);
     assert_eq!(
         saved.quick_controls,
-        ["brightness", "@separator:1", "low_blue_light", "@group:1", "pixel_shift", "@spacer:1", "auto_dim", "@group:2", "other_model_setting", "@later:1"],
+        [
+            "brightness",
+            "@separator:1",
+            "low_blue_light",
+            "@group:1",
+            "pixel_shift",
+            "@spacer:1",
+            "auto_dim",
+            "@group:2",
+            "other_model_setting",
+            "@later:1"
+        ],
         "hidden entries keep their place"
     );
     drop(panel);
@@ -4507,7 +4520,11 @@ fn preferences_shows_updates_not_checked_yet() -> Result<(), String> {
     app.wait_for("id:update-channel")?;
     assert!(app.screen().accessibility_state("id:update-frequency >> role:tab[Daily]")?.selected, "Daily by default");
     let build_dev = moncontrol_app::updates::CHANNEL.is_some();
-    assert_eq!(app.screen().accessibility_state("id:update-channel >> role:tab[Development]")?.selected, build_dev, "the build's channel");
+    assert_eq!(
+        app.screen().accessibility_state("id:update-channel >> role:tab[Development]")?.selected,
+        build_dev,
+        "the build's channel"
+    );
     assert_eq!(backend.write_count(), 0);
     Ok(())
 }
@@ -4652,8 +4669,12 @@ fn phase1_tab_strip_selection_follows_its_owner() -> Result<(), String> {
     app.wait_for("id:tab-fps")?;
     app.wait_for("id:tab-eco >> text:Eco")?;
     assert_eq!(app.screen().count("role:tablist[Picture modes]")?, 1);
-    assert_eq!(app.screen().accessibility(Some("id:tab-rts"))?.and_then(|n| n.role), Some(nsh_core::AccessibilityRole::Tab));
-    let selected = |app: &Headless, id: &str| app.screen().accessibility_state(&format!("id:tab-{id}")).map(|a| a.selected);
+    assert_eq!(
+        app.screen().accessibility(Some("id:tab-rts"))?.and_then(|n| n.role),
+        Some(nsh_core::AccessibilityRole::Tab)
+    );
+    let selected =
+        |app: &Headless, id: &str| app.screen().accessibility_state(&format!("id:tab-{id}")).map(|a| a.selected);
     assert!(selected(&app, "fps")?);
 
     // One press, one call; the selection follows the owner's value.
@@ -4673,7 +4694,10 @@ fn phase1_tab_strip_selection_follows_its_owner() -> Result<(), String> {
     app.wait_for("text:Selected: RPG · presses: 2")?;
 
     assert!(app.screen().accessibility_state("id:tab-srgb")?.disabled);
-    assert_eq!(app.screen().accessibility_description("id:tab-srgb")?.as_deref(), Some("Not saved yet. Select this mode once on the monitor."));
+    assert_eq!(
+        app.screen().accessibility_description("id:tab-srgb")?.as_deref(),
+        Some("Not saved yet. Select this mode once on the monitor.")
+    );
     let _ = app.press("id:tab-srgb");
     app.idle(Duration::from_millis(100))?;
     assert!(app.shows("Selected: RPG · presses: 2"), "a disabled tab presses nothing: {}", shot(&app));
@@ -4692,9 +4716,25 @@ fn oled_care_has_its_own_page_and_the_stored_page_opens_it() -> Result<(), Strin
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
     app.wait_for("id:pixel_shift")?;
     assert!(app.screen().accessibility_state("id:nav-oled_care")?.selected);
-    let top = |app: &Headless, sel: &str| app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("no {sel}")).bounds.origin.y.0;
-    assert!(top(&app, "id:nav-pip") < top(&app, "id:nav-oled_care") && top(&app, "id:nav-oled_care") < top(&app, "id:nav-general"));
-    for id in ["clean-screen", "protect_notice", "panel-protect-reminders", "static_screen_detection", "static_screen_level", "multi_logo_detection", "multi_logo_level", "v_split_detection", "auto_dim", "auto_dim_level"] {
+    let top = |app: &Headless, sel: &str| {
+        app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("no {sel}")).bounds.origin.y.0
+    };
+    assert!(
+        top(&app, "id:nav-pip") < top(&app, "id:nav-oled_care")
+            && top(&app, "id:nav-oled_care") < top(&app, "id:nav-general")
+    );
+    for id in [
+        "clean-screen",
+        "protect_notice",
+        "panel-protect-reminders",
+        "static_screen_detection",
+        "static_screen_level",
+        "multi_logo_detection",
+        "multi_logo_level",
+        "v_split_detection",
+        "auto_dim",
+        "auto_dim_level",
+    ] {
         app.wait_for(&format!("id:{id}")).map_err(|e| format!("{id}: {e}"))?;
     }
     assert_eq!(app.screen().count("id:protect_notice")?, 1);
@@ -4726,11 +4766,21 @@ fn overview_leads_with_care_and_each_fact_opens_its_page() -> Result<(), String>
     app.wait_for("id:overview-quick >> id:brightness >> role:adjustable")?;
     assert_eq!(app.screen().count("id:overview-brightness")?, 0);
     let y = |app: &Headless, id: &str| center(app, &format!("id:{id}")).map(|c| c.1);
-    let order = ["overview-since_clean", "overview-oled_care", "overview-hdr", "overview-quick"].map(|id| y(&app, id).unwrap());
+    let order =
+        ["overview-since_clean", "overview-oled_care", "overview-hdr", "overview-quick"].map(|id| y(&app, id).unwrap());
     assert!(order.is_sorted(), "{order:?}");
-    for (fact, page) in [("mode", "modes"), ("hdr", "gaming"), ("adaptive_sync", "gaming"), ("input_source", "input"), ("oled_care", "oled_care"), ("pixel_shift", "oled_care")] {
+    for (fact, page) in [
+        ("mode", "modes"),
+        ("hdr", "gaming"),
+        ("adaptive_sync", "gaming"),
+        ("input_source", "input"),
+        ("oled_care", "oled_care"),
+        ("pixel_shift", "oled_care"),
+    ] {
         app.press(&format!("id:overview-{fact} >> role:button"))?;
-        app.wait_until(page, Duration::from_secs(3), |s| s.accessibility_state(&format!("id:nav-{page}")).is_ok_and(|a| a.selected))?;
+        app.wait_until(page, Duration::from_secs(3), |s| {
+            s.accessibility_state(&format!("id:nav-{page}")).is_ok_and(|a| a.selected)
+        })?;
         app.press("id:nav-dashboard")?;
         app.wait_for("id:overview-mode")?;
     }
@@ -4751,11 +4801,15 @@ fn overview_facts_stay_on_one_line() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
     app.wait_for("id:overview-total_use")?;
-    let origin = |app: &Headless, id: &str| app.screen().layout(&format!("id:overview-{id}")).unwrap().unwrap().bounds.origin;
+    let origin =
+        |app: &Headless, id: &str| app.screen().layout(&format!("id:overview-{id}")).unwrap().unwrap().bounds.origin;
     for width in [1600.0, 960.0, 760.0] {
         app.set_viewport(Size::new(px(width), px(520.0)))?;
         app.idle(Duration::from_millis(100))?;
-        for row in [["oled_care", "pixel_shift", "protect_notice", "total_use"], ["hdr", "input_source", "adaptive_sync", "mode"]] {
+        for row in [
+            ["oled_care", "pixel_shift", "protect_notice", "total_use"],
+            ["hdr", "input_source", "adaptive_sync", "mode"],
+        ] {
             let at = row.map(|id| origin(&app, id));
             assert!(at.iter().all(|o| o.y == at[0].y), "{width}: {row:?} {at:?}");
         }
@@ -4769,7 +4823,11 @@ fn overview_facts_stay_on_one_line() -> Result<(), String> {
 #[test]
 fn overview_quick_controls_are_picked_by_the_user() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","quick_controls":["gamma"],"overview_controls":["brightness","other_model_setting"]}"#.to_owned())]);
+    let storage = MemoryStorage::new([(
+        "prefs_v1".to_owned(),
+        r#"{"language":"en","quick_controls":["gamma"],"overview_controls":["brightness","other_model_setting"]}"#
+            .to_owned(),
+    )]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
     app.press("id:overview-quick >> role:button[Edit…]")?;
     app.wait_for("id:overview-available >> role:button[Add Low Blue Light]")?;
@@ -4779,7 +4837,11 @@ fn overview_quick_controls_are_picked_by_the_user() -> Result<(), String> {
     app.press("id:overview-chosen >> role:button[Remove Brightness]")?;
     app.press("role:button[Done]")?;
     app.wait_for_gone("id:overview-chosen", Duration::from_secs(3))?;
-    assert_eq!(overview_list(&storage), ["other_model_setting", "low_blue_light", "mode"], "another model's entry keeps its place");
+    assert_eq!(
+        overview_list(&storage),
+        ["other_model_setting", "low_blue_light", "mode"],
+        "another model's entry keeps its place"
+    );
     assert_eq!(quick_list(&storage), ["gamma"], "the tray's list is its own");
     assert_eq!(backend.write_count(), 0, "picking writes nothing");
     assert_eq!(app.screen().count("id:overview-quick >> id:brightness")?, 0);
@@ -4886,7 +4948,11 @@ fn phase2_modes_tabs_and_per_mode_hiding() -> Result<(), String> {
     assert!(!app.shows("Picture mode") && !app.shows("Read from monitor") && !app.shows("Imported"), "{}", shot(&app));
     // RTS has no saved copy yet: disabled, with the reason.
     assert!(app.screen().accessibility_state("id:tab-rts")?.disabled);
-    wait_hint(&mut app, "rts", "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.")?;
+    wait_hint(
+        &mut app,
+        "rts",
+        "Select this mode once on the monitor, or import or restore a backup. MonControl then saves it automatically.",
+    )?;
     wait_hint(&mut app, "user", "Synced")?;
     // User shows every picture setting; six-axis is collapsed.
     for id in ["contrast", "low_blue_light", "saturation"] {
@@ -4982,7 +5048,9 @@ fn a_switch_that_times_out_before_sending_says_so_after_recovery() -> Result<(),
     let before = backend.write_count();
     *backend.switch_error_once.lock().unwrap() = Some(DeviceError::Timeout);
     app.press("id:tab-rts")?;
-    app.wait_until("the switch is reported as failed", Duration::from_secs(4), |s| s.count(SWITCH_TIMEOUT_TOAST).unwrap_or(0) > 0)?;
+    app.wait_until("the switch is reported as failed", Duration::from_secs(4), |s| {
+        s.count(SWITCH_TIMEOUT_TOAST).unwrap_or(0) > 0
+    })?;
     wait_selected(&mut app, "user")?;
     assert!(!app.shows(COMMUNICATING), "{}", shot(&app));
     assert_eq!(backend.write_count(), before);
@@ -5050,7 +5118,9 @@ fn phase3_a_switch_shows_the_asked_value_while_its_write_is_in_flight() -> Resul
     assert_eq!(device_value(&backend, "power_led"), old, "the device value is still the old one");
 
     gate.release();
-    app.wait_until("the read-back", Duration::from_secs(3), |_| device_value(&backend, "power_led") == i32::from(want_on))?;
+    app.wait_until("the read-back", Duration::from_secs(3), |_| {
+        device_value(&backend, "power_led") == i32::from(want_on)
+    })?;
     app.idle(Duration::from_millis(300))?;
     assert_eq!(switch_checked(&app, "power_led"), checked_of(want_on));
     assert_eq!(app.screen().count("id:power_led >> role:progressbar")?, 0);
@@ -5065,7 +5135,11 @@ fn phase3_a_failed_write_returns_the_value_and_says_so_on_the_row_only() -> Resu
     *backend.set_error_once.lock().unwrap() = Some(DeviceError::Hid("boom".into()));
     app.press("id:power_led >> role:switch")?;
     app.wait_for("id:power_led >> text:Couldn't change this. boom")?;
-    assert_eq!(app.screen().count("id:hdmi_cec >> text:Couldn't change this. boom")?, 0, "the error belongs to its row");
+    assert_eq!(
+        app.screen().count("id:hdmi_cec >> text:Couldn't change this. boom")?,
+        0,
+        "the error belongs to its row"
+    );
     app.idle(Duration::from_millis(300))?;
     assert_eq!(device_value(&backend, "power_led"), old);
     assert_eq!(switch_checked(&app, "power_led"), checked_of(old == 1), "the control returned to the device value");
@@ -5125,7 +5199,9 @@ fn phase3_a_write_requested_during_a_read_waits_silently_and_is_then_sent() -> R
 
     *backend.read_gate.lock().unwrap() = None;
     gate.release();
-    app.wait_until("the write was sent and verified", Duration::from_secs(5), |_| device_value(&backend, "power_led") == i32::from(want_on))?;
+    app.wait_until("the write was sent and verified", Duration::from_secs(5), |_| {
+        device_value(&backend, "power_led") == i32::from(want_on)
+    })?;
     app.idle(Duration::from_millis(300))?;
     assert_eq!(backend.write_count(), before + 1);
     assert_eq!(switch_checked(&app, "power_led"), checked_of(want_on));
@@ -5152,7 +5228,8 @@ fn phase3_a_write_shifts_no_layout_and_leaves_neighbours_usable() -> Result<(), 
     // Past the spinner's 150 ms delay.
     app.idle(Duration::from_millis(500))?;
     assert_eq!(app.screen().count("id:power_led >> role:progressbar")?, 1, "the spinner is mounted");
-    let opacity = app.screen().view_style("id:power_led >> role:progressbar")?.ok_or("no spinner style")?.effective_opacity;
+    let opacity =
+        app.screen().view_style("id:power_led >> role:progressbar")?.ok_or("no spinner style")?.effective_opacity;
     assert!(opacity > 0.99, "the spinner has faded in: {opacity}");
     assert_eq!(metrics(&app)?, idle, "no shift while writing");
     assert!(app.screen().enabled("id:hdmi_cec >> role:switch")?, "a neighbour stays usable");
@@ -5312,9 +5389,16 @@ fn a_switch_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Res
     let writes = backend.write_count();
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
     app.wait_until("asked again with the new effects", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
-    assert_eq!(app.pending_dialog().unwrap().buttons.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["Cancel", "Apply"],
-        "even with confirmation enabled, a changed-plan retry cannot opt out");
-    assert!(app.pending_dialog().and_then(|d| d.message.clone()).is_some_and(|m| m.contains("42 → 90")), "{:?}", app.pending_dialog());
+    assert_eq!(
+        app.pending_dialog().unwrap().buttons.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+        ["Cancel", "Apply"],
+        "even with confirmation enabled, a changed-plan retry cannot opt out"
+    );
+    assert!(
+        app.pending_dialog().and_then(|d| d.message.clone()).is_some_and(|m| m.contains("42 → 90")),
+        "{:?}",
+        app.pending_dialog()
+    );
     assert_eq!(backend.write_count(), writes, "nothing was sent for the stale review");
 
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
@@ -5351,11 +5435,30 @@ fn a_setting_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Re
 fn adaptive_dim_is_read_only_and_its_side_effect_is_reviewed_in_both_languages() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     for (lang, on, off, auto, apply, body, requested, reason) in [
-        ("en", "On", "Off", "Auto", "Apply", "AI Brightness: Off → Auto\nAdaptive Dim: On → Off", "AI Brightness: Off → Auto", "Change this on the monitor."),
-        ("zh", "开", "关", "自动", "应用", "AI 亮度: 关 → 自动\n自适应调暗: 开 → 关", "AI 亮度: 关 → 自动", "请在显示器上更改。"),
+        (
+            "en",
+            "On",
+            "Off",
+            "Auto",
+            "Apply",
+            "AI Brightness: Off → Auto\nAdaptive Dim: On → Off",
+            "AI Brightness: Off → Auto",
+            "Change this on the monitor.",
+        ),
+        (
+            "zh",
+            "开",
+            "关",
+            "自动",
+            "应用",
+            "AI 亮度: 关 → 自动\n自适应调暗: 开 → 关",
+            "AI 亮度: 关 → 自动",
+            "请在显示器上更改。",
+        ),
     ] {
         *backend.state.lock().unwrap() = fixtures::adaptive_dim();
-        let storage = MemoryStorage::new([("prefs_v1".to_owned(), serde_json::json!({ "language": lang }).to_string())]);
+        let storage =
+            MemoryStorage::new([("prefs_v1".to_owned(), serde_json::json!({ "language": lang }).to_string())]);
         let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
         app.press("id:nav-ai")?;
         app.wait_for(&format!("id:presence_sensing >> text:{on}"))?;
@@ -5370,7 +5473,9 @@ fn adaptive_dim_is_read_only_and_its_side_effect_is_reviewed_in_both_languages()
         let writes = backend.write_count();
         backend.set_raw_value_byte(28, b'0');
         app.answer_dialog(DialogAnswer::Press(apply.into()))?;
-        app.wait_until("stale review asks again without the effect", Duration::from_secs(3), |s| s.dialogs().len() == 2)?;
+        app.wait_until("stale review asks again without the effect", Duration::from_secs(3), |s| {
+            s.dialogs().len() == 2
+        })?;
         assert_eq!(backend.write_count(), writes);
         assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some(requested));
 
@@ -5440,7 +5545,10 @@ fn every_confirmation_dialog_names_the_requested_change() -> Result<(), String> 
     app.answer_dialogs_myself();
     app.press("id:probe-apply")?;
     app.wait_until("the confirmation", Duration::from_secs(3), |s| s.dialogs().len() == 1)?;
-    assert_eq!(app.pending_dialog().and_then(|d| d.message.clone()).as_deref(), Some("Apply the saved settings of User"));
+    assert_eq!(
+        app.pending_dialog().and_then(|d| d.message.clone()).as_deref(),
+        Some("Apply the saved settings of User")
+    );
     Ok(())
 }
 
@@ -5564,7 +5672,12 @@ fn phase3_only_the_newest_edit_of_a_setting_is_sent() -> Result<(), String> {
     })?;
     app.idle(Duration::from_millis(400))?;
     assert_eq!(device_value(&backend, "crosshair_r"), 30);
-    assert_eq!(backend.write_count(), writes + 2, "red once (the newer value) and blue: {:?}", backend.written_offsets());
+    assert_eq!(
+        backend.write_count(),
+        writes + 2,
+        "red once (the newer value) and blue: {:?}",
+        backend.written_offsets()
+    );
     Ok(())
 }
 
@@ -5583,7 +5696,8 @@ fn modes_page() -> Result<Headless, String> {
 
 fn brightness_offsets(value: i32) -> Result<Vec<usize>, String> {
     let fresh = FakeBackend::new().snapshot();
-    let plan = MODEL.plan_set(&fresh.values, &fresh.status, SDR, "brightness", value, false).map_err(|e| format!("{e:?}"))?;
+    let plan =
+        MODEL.plan_set(&fresh.values, &fresh.status, SDR, "brightness", value, false).map_err(|e| format!("{e:?}"))?;
     Ok(plan.wire_changes.iter().map(|c| c.offset).collect())
 }
 
@@ -5806,7 +5920,12 @@ fn value_entry_only_on_sliders_of_more_than_ten_steps() -> Result<(), String> {
     let mut app = modes_page()?;
     let sharp = device_value(&backend, "sharpness");
     let before = backend.write_count();
-    assert_eq!(app.screen().count(&format!("label:Sharpness, {sharp}, edit"))?, 0, "no editable readout: {}", shot(&app));
+    assert_eq!(
+        app.screen().count(&format!("label:Sharpness, {sharp}, edit"))?,
+        0,
+        "no editable readout: {}",
+        shot(&app)
+    );
     assert_eq!(app.screen().count("id:sharpness >> role:button")?, 0, "{}", shot(&app));
     let number = format!("id:sharpness >> text:{sharp}");
     assert_eq!(app.screen().count(&number)?, 1, "the plain number is shown: {}", shot(&app));
@@ -5949,7 +6068,8 @@ fn switch_keeps_focus_across_its_write() -> Result<(), String> {
     let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
     panel.wait_for(BRIGHTNESS_READOUT)?;
     let before = backend.write_count();
-    let checked = |panel: &Headless| panel.screen().accessibility_state("label:Low Blue Light").ok().and_then(|a| a.checked);
+    let checked =
+        |panel: &Headless| panel.screen().accessibility_state("label:Low Blue Light").ok().and_then(|a| a.checked);
     let start = checked(&panel);
     // … → brightness thumb → its readout → SDR Brightness → the Low Blue Light switch.
     for _ in 0..8 {
@@ -5957,7 +6077,8 @@ fn switch_keeps_focus_across_its_write() -> Result<(), String> {
     }
     for step in 1..=2 {
         panel.press_key("space")?;
-        panel.wait_until("the switch is written", Duration::from_secs(3), |_| backend.write_count() == before + step)?;
+        panel
+            .wait_until("the switch is written", Duration::from_secs(3), |_| backend.write_count() == before + step)?;
         panel.idle(Duration::from_millis(300))?;
     }
     assert_eq!(backend.write_count(), before + 2, "both presses were written: the switch kept the focus");
@@ -6095,7 +6216,7 @@ fn open_at_login_unavailable_explains_and_stays_off() -> Result<(), String> {
 
 /// The application menu last set.
 fn app_menu(app: &Headless) -> Vec<nsh_core::desktop::MenuItem> {
-    use nsh_core::{desktop::DesktopCommand, Command};
+    use nsh_core::{Command, desktop::DesktopCommand};
     app.screen()
         .commands()
         .iter()
@@ -6178,9 +6299,8 @@ fn application_menu_commands_open_the_window_on_their_page() -> Result<(), Strin
     choose_app_menu(&mut app, "Gaming Features");
     app.wait_for("id:alarm_clock_preset")?;
     assert_eq!(app.window_ids()?, vec!["main".to_owned()]);
-    let checked = |app: &Headless| {
-        app_menu_actions(app).into_iter().find(|(_, a)| a.checked == Some(true)).map(|(_, a)| a.label)
-    };
+    let checked =
+        |app: &Headless| app_menu_actions(app).into_iter().find(|(_, a)| a.checked == Some(true)).map(|(_, a)| a.label);
     app.idle(Duration::from_millis(100))?;
     assert_eq!(checked(&app).as_deref(), Some("Gaming Features"));
 
@@ -6233,7 +6353,9 @@ fn only_read(backend: &FakeBackend) {
     assert_eq!(backend.write_count(), 0);
     assert!(backend.calls.lock().unwrap().iter().all(|c| *c == "read"));
     let reads = moncontrol_protocol::short::READS;
-    assert!(backend.probed.lock().unwrap().iter().all(|(_, ids)| ids.iter().all(|id| reads.iter().any(|r| r.id == *id))));
+    assert!(
+        backend.probed.lock().unwrap().iter().all(|(_, ids)| ids.iter().all(|id| reads.iter().any(|r| r.id == *id)))
+    );
 }
 
 #[test]
@@ -6241,7 +6363,15 @@ fn a_diagnostic_report_is_shown_whole_then_copied_saved_and_never_sent() -> Resu
     let (_guard, backend) = acquire_backend();
     let mut app = open_report()?;
     let report = report_text(&mut app)?;
-    for line in ["In the app:   MSI MPG 322UR QD-OLED X24, mode user", "USB:          1462:3FA4 interface 0", "Model index:  142", "Supported:    MSI MPG 322UR QD-OLED X24", "Read:         98 commands", "== Recent changes ==", "== App log =="] {
+    for line in [
+        "In the app:   MSI MPG 322UR QD-OLED X24, mode user",
+        "USB:          1462:3FA4 interface 0",
+        "Model index:  142",
+        "Supported:    MSI MPG 322UR QD-OLED X24",
+        "Read:         98 commands",
+        "== Recent changes ==",
+        "== App log ==",
+    ] {
         assert!(report.contains(line), "{line}: {report}");
     }
     for secret in ["/fake/x24-0", "SN001"] {
@@ -6265,7 +6395,11 @@ fn a_diagnostic_report_is_shown_whole_then_copied_saved_and_never_sent() -> Resu
     assert!(app.screen().opened_urls().is_empty(), "nothing opens by itself");
     app.press("role:button[Open GitHub issue]")?;
     app.idle(Duration::from_millis(100))?;
-    assert_eq!(app.screen().opened_urls(), ["https://github.com/gcnwm/moncontrol/issues/new/choose"], "nothing from the report in the URL");
+    assert_eq!(
+        app.screen().opened_urls(),
+        ["https://github.com/gcnwm/moncontrol/issues/new/choose"],
+        "nothing from the report in the URL"
+    );
 
     app.press_key("escape")?;
     app.wait_for_gone("id:diagnostic-text", Duration::from_secs(3))?;
@@ -6366,7 +6500,11 @@ fn a_diagnostic_report_lists_panel_protect_and_reminder_replies() -> Result<(), 
     app.press("role:button[Preferences]")?;
     app.press("id:diagnostic-report")?;
     let report = report_text(&mut app)?;
-    for line in ["start Panel Protect: failed: lost <removed>", "start Panel Protect: sent", "answer the Panel Protect reminder: Cancel: sent, accepted"] {
+    for line in [
+        "start Panel Protect: failed: lost <removed>",
+        "start Panel Protect: sent",
+        "answer the Panel Protect reminder: Cancel: sent, accepted",
+    ] {
         assert!(report.contains(&format!("{line}\n")), "{line}: {report}");
     }
     Ok(())
@@ -6420,7 +6558,13 @@ fn experimental_writes_wait_for_a_confirmed_warning() -> Result<(), String> {
 
     app.press("id:nav-preferences")?;
     app.on_dialog(|d| {
-        assert!(d.message.as_deref().is_some_and(|m| m.contains("MPG 271QRX") && !m.contains("OLED") && m.contains("never changed")), "{:?}", d.message);
+        assert!(
+            d.message
+                .as_deref()
+                .is_some_and(|m| m.contains("MPG 271QRX") && !m.contains("OLED") && m.contains("never changed")),
+            "{:?}",
+            d.message
+        );
         DialogAnswer::Press("Cancel".to_owned())
     });
     app.press("id:experimental-writes >> role:switch")?;
@@ -6447,14 +6591,22 @@ fn experimental_writes_wait_for_a_confirmed_warning() -> Result<(), String> {
     app.press("role:button[Preferences]")?;
     app.press("id:diagnostic-report")?;
     let report = report_text(&mut app)?;
-    assert!(report.contains("experimental: set brightness = 71 in mode user: was 70, acknowledged, read back 71, as expected\n"), "{report}");
+    assert!(
+        report.contains(
+            "experimental: set brightness = 71 in mode user: was 70, acknowledged, read back 71, as expected\n"
+        ),
+        "{report}"
+    );
     assert!(report.contains("mode user, experimental writes on\n"), "{report}");
     Ok(())
 }
 
 #[test]
 fn an_experiment_that_goes_wrong_turns_itself_off() -> Result<(), String> {
-    for (experiment, found) in [(Experiment::Ignored, "text:/Sent 71, but the monitor reads 70/"), (Experiment::Unverified, "id:brightness >> text:71")] {
+    for (experiment, found) in [
+        (Experiment::Ignored, "text:/Sent 71, but the monitor reads 70/"),
+        (Experiment::Unverified, "id:brightness >> text:71"),
+    ] {
         let (_guard, backend) = acquire_backend();
         short_monitor(&backend, b"000");
         *backend.experiment.lock().unwrap() = experiment;
@@ -6469,7 +6621,11 @@ fn an_experiment_that_goes_wrong_turns_itself_off() -> Result<(), String> {
         app.press("id:nav-preferences")?;
         app.press("id:diagnostic-report")?;
         let report = report_text(&mut app)?;
-        let line = if experiment == Experiment::Ignored { "read back 70, NOT as expected: Brightness" } else { "sent, but not read back: no answer" };
+        let line = if experiment == Experiment::Ignored {
+            "read back 70, NOT as expected: Brightness"
+        } else {
+            "sent, but not read back: no answer"
+        };
         assert!(report.contains(line), "{report}");
         drop(app);
     }
@@ -6478,7 +6634,9 @@ fn an_experiment_that_goes_wrong_turns_itself_off() -> Result<(), String> {
 
 #[test]
 fn experimental_writes_need_hdr_known_and_off() -> Result<(), String> {
-    for (hdr, reason) in [(b"001", "Not available while HDR is on."), (b"009", "The monitor doesn't report its HDR state.")] {
+    for (hdr, reason) in
+        [(b"001", "Not available while HDR is on."), (b"009", "The monitor doesn't report its HDR state.")]
+    {
         let (_guard, backend) = acquire_backend();
         short_monitor(&backend, hdr);
         let mut app = start_with_storage(windowed_root::<MainPreview>(), experimental_storage(true), Clock::system());
@@ -6497,7 +6655,8 @@ fn experimental_writes_need_a_recognized_mode() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     short_monitor(&backend, b"000");
     let mode = moncontrol_protocol::short::by_id(50).unwrap().query;
-    backend.state.lock().unwrap().0.as_chunks_mut::<11>().0.iter_mut().find(|c| c[2..7] == mode[2..7]).unwrap()[7..10].copy_from_slice(b"999");
+    backend.state.lock().unwrap().0.as_chunks_mut::<11>().0.iter_mut().find(|c| c[2..7] == mode[2..7]).unwrap()[7..10]
+        .copy_from_slice(b"999");
     let mut app = start_with_storage(windowed_root::<MainPreview>(), experimental_storage(true), Clock::system());
     app.press("id:nav-modes")?;
     app.wait_for("id:brightness >> text:The monitor's current mode isn't recognized.")?;

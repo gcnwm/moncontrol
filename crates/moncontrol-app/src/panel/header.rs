@@ -1,8 +1,8 @@
 //! Panel header: device title with the HDR badge, Clean / Open / Quit, then the picture-mode
 //! select and the time since the last cleaning.
 
-use crate::i18n::{self, mode_label, t, Key};
 use crate::device::DeviceTarget;
+use crate::i18n::{self, Key, mode_label, t};
 use crate::store::store;
 use crate::ui::{self, BadgeVariant, Choice, IconName, Size, Variant};
 use crate::usage::format_duration;
@@ -26,13 +26,23 @@ pub fn header() -> impl IntoElement {
                         .number_of_lines(1)
                         .role(AccessibilityRole::Header),
                 )
-                .child(when(move || s.hdr(), || {
-                    let pop = motion().entering(ui::motion::grow_in(0.9, ui::motion::BASE));
-                    ui::badge(|| "HDR".into(), BadgeVariant::Inverse).bind_motion(&pop)
-                }))
+                .child(when(
+                    move || s.hdr(),
+                    || {
+                        let pop = motion().entering(ui::motion::grow_in(0.9, ui::motion::BASE));
+                        ui::badge(|| "HDR".into(), BadgeVariant::Inverse).bind_motion(&pop)
+                    },
+                ))
                 .child(view().flex_1())
                 .child(when(move || s.info().is_some_and(|i| i.panel_protect), clean_button))
-                .child(ui::icon_btn(IconName::External, || t(Key::OpenApp).into(), Variant::Ghost, Size::Sm, false, crate::show_main_window))
+                .child(ui::icon_btn(
+                    IconName::External,
+                    || t(Key::OpenApp).into(),
+                    Variant::Ghost,
+                    Size::Sm,
+                    false,
+                    crate::show_main_window,
+                ))
                 .child(ui::icon_btn(IconName::Logout, || t(Key::Quit).into(), Variant::Ghost, Size::Sm, false, quit)),
         )
         .child(
@@ -68,36 +78,45 @@ fn clean_button() -> AnyElement {
         let is_armed = armed.with(Option::is_some);
         untracked(move || {
             if is_armed {
-                view().test_id("tray-clean-confirm").child(ui::btn_with(
-                    || SharedString::from(t(Key::ConfirmClean)),
-                    Variant::Primary,
+                view()
+                    .test_id("tray-clean-confirm")
+                    .child(ui::btn_with(
+                        || SharedString::from(t(Key::ConfirmClean)),
+                        Variant::Primary,
+                        Size::Sm,
+                        None,
+                        Prop::bind(blocked),
+                        move || {
+                            if let Some((_, target)) = armed.get_untracked() {
+                                armed.set(None);
+                                s.start_cleaning_confirmed(target);
+                            }
+                        },
+                    ))
+                    .into_element()
+            } else {
+                ui::icon_btn(
+                    IconName::MonitorClean,
+                    || t(Key::CleanScreen).into(),
+                    Variant::Ghost,
                     Size::Sm,
-                    None,
                     Prop::bind(blocked),
                     move || {
-                        if let Some((_, target)) = armed.get_untracked() {
-                            armed.set(None);
-                            s.start_cleaning_confirmed(target);
-                        }
-                    },
-                ))
-                .into_element()
-            } else {
-                ui::icon_btn(IconName::MonitorClean, || t(Key::CleanScreen).into(), Variant::Ghost, Size::Sm, Prop::bind(blocked), move || {
-                    let token = next.with(|n| {
-                        *n += 1;
-                        *n
-                    });
-                    let Some(target) = s.current_target() else { return };
-                    armed.set(Some((token, target)));
-                    owner.run(|| {
-                        set_timeout(std::time::Duration::from_secs(4), move || {
-                            if armed.with_untracked(|a| a.as_ref().is_some_and(|(t, _)| *t == token)) {
-                                armed.set(None);
-                            }
+                        let token = next.with(|n| {
+                            *n += 1;
+                            *n
                         });
-                    });
-                })
+                        let Some(target) = s.current_target() else { return };
+                        armed.set(Some((token, target)));
+                        owner.run(|| {
+                            set_timeout(std::time::Duration::from_secs(4), move || {
+                                if armed.with_untracked(|a| a.as_ref().is_some_and(|(t, _)| *t == token)) {
+                                    armed.set(None);
+                                }
+                            });
+                        });
+                    },
+                )
                 .into_element()
             }
         })
@@ -149,15 +168,19 @@ pub fn mode_select(variant: Variant) -> impl IntoElement {
 
 fn since_clean() -> impl IntoElement {
     let s = store();
-    let label = move || SharedString::from(s.usage().map(|u| format_duration(u.since_clean_seconds)).unwrap_or_default());
+    let label =
+        move || SharedString::from(s.usage().map(|u| format_duration(u.since_clean_seconds)).unwrap_or_default());
     // The figure rises in each minute it changes.
-    view()
-        .tooltip(ui::tooltip::hint(|| t(Key::SinceCleanTip).into()))
-        .child(dynamic(move || {
-            let l = label();
-            untracked(|| {
-                let enter = motion().entering(ui::motion::rise_in(ui::motion::D1, ui::motion::BASE));
-                text(l).text_size(ui::tokens::caption_size()).tabular_nums().text_color(move || theme().muted_foreground).bind_motion(&enter).into_element()
-            })
-        }))
+    view().tooltip(ui::tooltip::hint(|| t(Key::SinceCleanTip).into())).child(dynamic(move || {
+        let l = label();
+        untracked(|| {
+            let enter = motion().entering(ui::motion::rise_in(ui::motion::D1, ui::motion::BASE));
+            text(l)
+                .text_size(ui::tokens::caption_size())
+                .tabular_nums()
+                .text_color(move || theme().muted_foreground)
+                .bind_motion(&enter)
+                .into_element()
+        })
+    }))
 }

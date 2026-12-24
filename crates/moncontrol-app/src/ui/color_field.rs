@@ -8,16 +8,18 @@
 //! The popover grows from the swatch sliding 8pt (`SLOW`, ease-out) and leaves in `BASE`, as
 //! menus and selects do; under reduced motion it appears at once.
 
-use super::button::{btn, pressable, Size, Variant};
+use super::button::{Size, Variant, btn, pressable};
 use super::form::TextFn;
 use super::motion::{self as m, BASE, D2, PRESS};
 use super::select::popup_surface;
-use super::tokens::{self, CHANNEL_W, COLOR_AREA_H, COLOR_POPOVER_W, COLOR_THUMB, COLOR_TRACK_H, H_SM, ICON, S0, S1, S2, S3};
-use nsh_base::{color_area, color_field as channel_field, color_picker, color_slider, color_swatch, popover, theme};
+use super::tokens::{
+    self, CHANNEL_W, COLOR_AREA_H, COLOR_POPOVER_W, COLOR_THUMB, COLOR_TRACK_H, H_SM, ICON, S0, S1, S2, S3,
+};
 use nsh_base::{ColorChannel, ColorFormat, ColorPickerEvent, ColorSpace, OpenChangeReason, PopoverEvent};
+use nsh_base::{color_area, color_field as channel_field, color_picker, color_slider, color_swatch, popover, theme};
+use nsh_core::Color;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
-use nsh_core::Color;
 
 /// The channels of `to` that differ from `from`, in R, G, B order: `(index, value)`.
 pub fn changed_channels(from: [i32; 3], to: [i32; 3]) -> Vec<(usize, i32)> {
@@ -45,11 +47,7 @@ fn hex_of(rgb: [i32; 3]) -> SharedString {
 
 /// A thumb on the area and the slider: the control thumb's ring around the color.
 fn thumb(s: StyleRefinement) -> StyleRefinement {
-    s.size(px(COLOR_THUMB))
-        .rounded_full()
-        .border_2()
-        .border_color(tokens::control_thumb)
-        .shadow_sm()
+    s.size(px(COLOR_THUMB)).rounded_full().border_2().border_color(tokens::control_thumb).shadow_sm()
 }
 
 /// One typed channel: its letter over a number field.
@@ -125,7 +123,9 @@ pub fn color_field(
     let trigger = pressable(
         nsh_base::button()
             .disabled(Prop::bind(disabled))
-            .accessibility_label(Prop::bind(move || Some(SharedString::from(format!("{}, {}", label(), hex_of(shown()))))))
+            .accessibility_label(Prop::bind(move || {
+                Some(SharedString::from(format!("{}, {}", label(), hex_of(shown()))))
+            }))
             .min_h(px(H_SM))
             .px(px(S1))
             .pr(px(S2))

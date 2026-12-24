@@ -1,7 +1,12 @@
 //! GI 0.1.4.11 ProfileInfo.BuildGetCommand + GlobalSetting.GetCmds.
 //! Each row starts an inclusive UART range. V49 alone reads ECO.
-use crate::{catalog::*, error::CodecError, model::Snapshot, short::{self, ShortValue}};
-use serde::{Serialize, Deserialize};
+use crate::{
+    catalog::*,
+    error::CodecError,
+    model::Snapshot,
+    short::{self, ShortValue},
+};
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ShortModel {
@@ -214,8 +219,21 @@ pub enum ShortModel {
 }
 
 // PageFactory.GetModeList and MonitorMode. GI explicitly labels 8 sRGB.
-pub const MODES: &[&str] = &["premium_color", "user", "fps", "racing", "rts", "rpg",
-    "reader", "cinema", "designer", "srgb", "adobe_rgb", "display_p3", "eco"];
+pub const MODES: &[&str] = &[
+    "premium_color",
+    "user",
+    "fps",
+    "racing",
+    "rts",
+    "rpg",
+    "reader",
+    "cinema",
+    "designer",
+    "srgb",
+    "adobe_rgb",
+    "display_p3",
+    "eco",
+];
 
 struct Catalog {
     ids: Vec<(u16, usize)>,
@@ -229,12 +247,40 @@ pub mod write;
 // ConvertByteToModeValue implementations grouped by identical explicit returns.
 // GI returns User on fall-through. Only 00 and 10 actually encode User.
 #[derive(Clone, Copy)]
-enum Converter { Base, Rgb, QdV2, Adobe, AlternateAdobe, Eco, DisplayP3, Full, Calibration, V2 }
+enum Converter {
+    Base,
+    Rgb,
+    QdV2,
+    Adobe,
+    AlternateAdobe,
+    Eco,
+    DisplayP3,
+    Full,
+    Calibration,
+    V2,
+}
 
 impl Converter {
     fn decode(self, pair: [u8; 2]) -> Option<&'static str> {
         use Converter::*;
-        const KEYS: &[&str] = &["user", "fps", "racing", "rts", "rpg", "reader", "cinema", "designer", "srgb", "adobe_rgb", "display_p3", "eco", "calibration_1", "calibration_2", "calibration_3", "premium_color"];
+        const KEYS: &[&str] = &[
+            "user",
+            "fps",
+            "racing",
+            "rts",
+            "rpg",
+            "reader",
+            "cinema",
+            "designer",
+            "srgb",
+            "adobe_rgb",
+            "display_p3",
+            "eco",
+            "calibration_1",
+            "calibration_2",
+            "calibration_3",
+            "premium_color",
+        ];
         let index = match (self, pair) {
             (_, [b'0', n @ b'0'..=b'4']) => n - b'0',
             (_, [b'1', b'0']) => 0,
@@ -260,12 +306,17 @@ impl ShortModel {
     }
 
     pub fn modes_at(self, version: u8) -> &'static [&'static str] {
-        if version > 99 { return &[]; }
+        if version > 99 {
+            return &[];
+        }
         self.modes(Some(version))
     }
 
     pub fn reads(self, uart: Option<u8>) -> &'static [u16] {
-        self.ranges().iter().rev().find(|(from, _)| uart.is_some_and(|u| u <= 99 && u >= *from))
+        self.ranges()
+            .iter()
+            .rev()
+            .find(|(from, _)| uart.is_some_and(|u| u <= 99 && u >= *from))
             .map_or(&[], |(_, ids)| *ids)
     }
 
@@ -327,28 +378,46 @@ impl ShortModel {
         let version = uart(values)?;
         let key = self.converter(version).decode(pair)?;
         let modes = self.modes_at(version);
-        if key == "srgb" && modes.contains(&"hdr_mode") { return Some("hdr_mode"); }
+        if key == "srgb" && modes.contains(&"hdr_mode") {
+            return Some("hdr_mode");
+        }
         modes.contains(&key).then_some(key)
     }
 
     pub fn snapshot(self, values: &[u8], status: &[u8]) -> Result<Snapshot, CodecError> {
         self.validate(values)?;
         check_status(status)?;
-        let settings = self.table().ids.iter().zip(self.catalog()).map(|(&(id, channel), s)| {
-            let value = match self.value(values, id) {
-                Some(ShortValue::Number(n)) => Some(n),
-                // Nuvoton.GetReturnValue: Color, Saturation and Hue carry RGB or CMY in wire order.
-                Some(ShortValue::Bytes(rgb)) => Some(i32::from(rgb[channel])),
-                _ => None,
-            };
-            let n = value.unwrap_or(-1);
-            SettingView { id: s.id, label: s.label, group: s.group, domain: match id {
-                    11 => screen_size(self, uart(values)),
-                    12 => professional(self, uart(values)),
-                    _ => s.domain,
-                },
-                risk: s.risk, notes: s.notes, value: n, ui_value: value.map_or(-1, |v| v + s.ui_offset), available: value.is_some(), writable: false }
-        }).collect();
+        let settings = self
+            .table()
+            .ids
+            .iter()
+            .zip(self.catalog())
+            .map(|(&(id, channel), s)| {
+                let value = match self.value(values, id) {
+                    Some(ShortValue::Number(n)) => Some(n),
+                    // Nuvoton.GetReturnValue: Color, Saturation and Hue carry RGB or CMY in wire order.
+                    Some(ShortValue::Bytes(rgb)) => Some(i32::from(rgb[channel])),
+                    _ => None,
+                };
+                let n = value.unwrap_or(-1);
+                SettingView {
+                    id: s.id,
+                    label: s.label,
+                    group: s.group,
+                    domain: match id {
+                        11 => screen_size(self, uart(values)),
+                        12 => professional(self, uart(values)),
+                        _ => s.domain,
+                    },
+                    risk: s.risk,
+                    notes: s.notes,
+                    value: n,
+                    ui_value: value.map_or(-1, |v| v + s.ui_offset),
+                    available: value.is_some(),
+                    writable: false,
+                }
+            })
+            .collect();
         Ok(Snapshot { mode: self.mode(values).unwrap_or("unknown"), available_modes: vec![], settings })
     }
 }
@@ -369,12 +438,11 @@ pub fn check_status(status: &[u8]) -> Result<(), CodecError> {
 // GetModeList omits ECO on some models (including MAG272URDFE16 since V21)
 // and also sRGB on MPG346CQRFX24.
 fn professional(model: ShortModel, version: Option<u8>) -> Domain {
-    const OPTIONS: &[(i32, &str)] = &[
-        (0,"User"), (1,"Reader"), (2,"Cinema"), (3,"Designer"), (4,"sRGB"), (5,"ECO"),
-    ];
+    const OPTIONS: &[(i32, &str)] =
+        &[(0, "User"), (1, "Reader"), (2, "Cinema"), (3, "Designer"), (4, "sRGB"), (5, "ECO")];
     let modes = model.modes(version);
     if modes.contains(&"hdr_mode") {
-        return Domain::Enum { options: &[(0,"User"), (1,"Reader"), (2,"Cinema"), (3,"Designer"), (4,"HDR")] };
+        return Domain::Enum { options: &[(0, "User"), (1, "Reader"), (2, "Cinema"), (3, "Designer"), (4, "HDR")] };
     }
     let len = 4 + usize::from(modes.contains(&"srgb")) + usize::from(modes.contains(&"eco"));
     Domain::Enum { options: &OPTIONS[..len] }
@@ -491,11 +559,10 @@ fn setting(model: ShortModel, id: u16, channel: usize) -> SettingInfo {
             ("saturation_m", "Saturation Magenta", "image", 0),
             ("saturation_y", "Saturation Yellow", "image", 0),
         ][channel],
-        161 => [
-            ("hue_r", "Hue Red", "image", 0),
-            ("hue_g", "Hue Green", "image", 0),
-            ("hue_b", "Hue Blue", "image", 0),
-        ][channel],
+        161 => {
+            [("hue_r", "Hue Red", "image", 0), ("hue_g", "Hue Green", "image", 0), ("hue_b", "Hue Blue", "image", 0)]
+                [channel]
+        }
         162 => [
             ("hue_c", "Hue Cyan", "image", 0),
             ("hue_m", "Hue Magenta", "image", 0),
@@ -508,31 +575,42 @@ fn setting(model: ShortModel, id: u16, channel: usize) -> SettingInfo {
     let domain = match id {
         // PageFactory.GetModeTemplate, short path 3FA1 onwards. Professional
         // indices differ from MonitorMode. Only name the evidenced entries.
-        1 => Domain::Enum { options: &[(0,"User"), (1,"FPS"), (2,"Racing"), (3,"RTS"), (4,"RPG")] },
+        1 => Domain::Enum { options: &[(0, "User"), (1, "FPS"), (2, "Racing"), (3, "RTS"), (4, "RPG")] },
         12 => professional(model, None),
         11 => screen_size(model, None),
         // AspectRatioItemList default branch 093D.
-        61 => Domain::Enum { options: &[(0,"4:3"), (1,"16:9")] },
+        61 => Domain::Enum { options: &[(0, "4:3"), (1, "16:9")] },
         // ProfileInfo.BuildPIPSpecialCMD: 1 selects PIPSource, 2 selects PBPSource.
-        34 => Domain::Enum { options: &[(0,"Off"), (1,"PIP"), (2,"PBP")] },
+        34 => Domain::Enum { options: &[(0, "Off"), (1, "PIP"), (2, "PBP")] },
         // Standard GI profile flags (GamingSetting, PerfessionalSetting,
         // GlobalSetting and MSIOLEDCare); CMDExecutor.Run tests ECO against 1.
-        5 | 7 | 8 | 10 | 13 | 14 | 39 | 83 | 92 | 93 | 94 | 99 | 118 | 122
-        | 136 | 138 | 140 | 148 | 149 | 151 => Domain::Bool,
+        5 | 7 | 8 | 10 | 13 | 14 | 39 | 83 | 92 | 93 | 94 | 99 | 118 | 122 | 136 | 138 | 140 | 148 | 149 | 151 => {
+            Domain::Bool
+        }
         // GetModeTemplate uses percentage units. The common PageCtrlViewModel
         // constructor supplies transparencyList, osdTimeOutList, ratioList,
         // startingInList, timeRequiredList and reducingLevelList.
         16 | 17 => Domain::Range { min: 0, max: 100 },
         24 => Domain::Range { min: 0, max: 5 },
-        25 => Domain::Enum { options: &[(5,"5 s"), (10,"10 s"), (15,"15 s"), (20,"20 s"), (25,"25 s"), (30,"30 s")] },
-        96 => Domain::Enum { options: &[(0,"x1.5"), (1,"x2"), (2,"x4")] },
-        123 => Domain::Enum { options: &[(0,"50 s"), (1,"100 s")] },
-        124 => Domain::Enum { options: &[(0,"120 s"), (1,"240 s")] },
+        25 => Domain::Enum {
+            options: &[(5, "5 s"), (10, "10 s"), (15, "15 s"), (20, "20 s"), (25, "25 s"), (30, "30 s")],
+        },
+        96 => Domain::Enum { options: &[(0, "x1.5"), (1, "x2"), (2, "x4")] },
+        123 => Domain::Enum { options: &[(0, "50 s"), (1, "100 s")] },
+        124 => Domain::Enum { options: &[(0, "120 s"), (1, "240 s")] },
         125 => Domain::Range { min: 0, max: 6 },
         _ => Domain::Numeric,
     };
-    SettingInfo { id: key, label, group, risk: Risk::Blocked, domain,
-        evidence: Evidence::UiDomain, ui_offset, notes: "Read-only GI short command" }
+    SettingInfo {
+        id: key,
+        label,
+        group,
+        risk: Risk::Blocked,
+        domain,
+        evidence: Evidence::UiDomain,
+        ui_offset,
+        notes: "Read-only GI short command",
+    }
 }
 
 fn shared(key: &'static str) -> (&'static str, &'static str, &'static str, i32) {

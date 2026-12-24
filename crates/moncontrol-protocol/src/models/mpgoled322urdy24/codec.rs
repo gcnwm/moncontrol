@@ -4,8 +4,8 @@
 
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::codec::{
-    Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, pip_action_buttons,
-    status_item_enabled, sync, undef, undef_min, undef_sec,
+    Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, pip_action_buttons, status_item_enabled,
+    sync, undef, undef_min, undef_sec,
 };
 use crate::models::mpg322ur_x24::fields::{Cmd, Num, cmd::*, num::*};
 use crate::models::mpg322ur_x24::{Mode, ModeList, Profile};
@@ -29,9 +29,7 @@ pub fn check_status_report(p: &Payload) -> Result<(), CodecError> {
         return Err(CodecError::BadHeader { expected: "5b00<1" });
     }
     if !p[STATUS_LAST_READ + 1..].contains(&b'\r') {
-        return Err(CodecError::MissingTerminator {
-            offset: STATUS_LAST_READ + 1,
-        });
+        return Err(CodecError::MissingTerminator { offset: STATUS_LAST_READ + 1 });
     }
     Ok(())
 }
@@ -262,10 +260,7 @@ pub fn parse_status(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Resu
     apply_status(p, GLOBAL_HDMICEC, st[95]);
     apply_status(p, GLOBAL_ULTRA_LOW_POWER, st[94]);
     apply_status(p, GLOBAL_INFORMATION, st[97]);
-    p.set_flag(
-        IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE,
-        status_item_enabled(st[98]),
-    );
+    p.set_flag(IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE, status_item_enabled(st[98]));
     p.set_flag(IMAGE_GAMMA_NATIVE, true);
     p.set_flag(GLOBAL_SPECTRUM_BAR_ECHO_VISION_ENABLE, true);
     p.set_flag(GLOBAL_SPECTRUM_BAR_MYSTIC_LIGHT_ENABLE, true);

@@ -39,9 +39,7 @@ impl ReminderEvent {
             | ReminderEvent::LongTime
             | ReminderEvent::ForcedShortTime
             | ReminderEvent::ForcedLongTime => &[ReminderReply::Execute, ReminderReply::Cancel],
-            ReminderEvent::ShortTimeWithLater => {
-                &[ReminderReply::Execute, ReminderReply::Later, ReminderReply::Cancel]
-            }
+            ReminderEvent::ShortTimeWithLater => &[ReminderReply::Execute, ReminderReply::Later, ReminderReply::Cancel],
         }
     }
 }

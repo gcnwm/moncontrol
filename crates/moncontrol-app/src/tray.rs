@@ -1,11 +1,11 @@
 //! The tray icon: a click opens the panel as a popup window under (or above) the icon; the
 //! menu opens the main window, checks for updates (macOS and Windows) or quits.
 
-use crate::i18n::{t, Key};
+use crate::i18n::{Key, t};
 use crate::panel;
 use crate::store::store;
 use nsh_core::desktop::{Display, WindowKind, WindowPosition};
-use nsh_core::element::desktop::{displays, open_window, quit, set_tray, tray, window, MenuItem, TrayClickEvent};
+use nsh_core::element::desktop::{MenuItem, TrayClickEvent, displays, open_window, quit, set_tray, tray, window};
 use nsh_core::prelude::*;
 
 /// The panel's height for the chosen entries as the tray draws them now (`quick::panel_height`).
@@ -15,7 +15,9 @@ pub fn panel_height() -> f32 {
     let prefs = s.prefs();
     let model = s.model();
     let has = |id: &str| model.is_none_or(|m| m.catalog().iter().any(|x| x.id == id));
-    crate::quick::panel_height(&crate::quick::tray_layout(&prefs.quick_controls, has, |token| prefs.group_open(token, true)))
+    crate::quick::panel_height(&crate::quick::tray_layout(&prefs.quick_controls, has, |token| {
+        prefs.group_open(token, true)
+    }))
 }
 
 /// Centered on the icon, on the side of its display with more room, kept inside the
@@ -102,16 +104,15 @@ fn only_tool_with_exact_panel_title_matches() {
 // top-level windows across threads, filtering by process before reading titles.
 fn round_panel() -> bool {
     use nsh_platform_windows::windows::{
-        core::BOOL,
         Win32::{
             Foundation::{HWND, LPARAM},
-            Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
+            Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute},
             System::Threading::GetCurrentProcessId,
             UI::WindowsAndMessaging::{
-                EnumWindows, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
-                GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+                EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, WS_EX_TOOLWINDOW,
             },
         },
+        core::BOOL,
     };
 
     unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> BOOL {

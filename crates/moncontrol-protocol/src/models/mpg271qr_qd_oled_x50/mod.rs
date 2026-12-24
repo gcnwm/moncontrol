@@ -30,9 +30,8 @@ const NOT_ON_THIS_MODEL: &[&str] = &[
 ];
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
-const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
-    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (7, "24.5\"")],
-};
+const SCREEN_SIZE_DOMAIN: Domain =
+    Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (7, "24.5\"")] };
 
 /// The MPG 322UR QD-OLED X24 catalog restricted to fields this model reads, every entry `Blocked`:
 /// values are shown, never written. Domains and labels are the MPG 322UR QD-OLED X24's (same GI
@@ -44,7 +43,13 @@ static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
         .zip(mpg322ur_settings::TARGETS)
         .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
         .map(|(s, &t)| {
-            let info = SettingInfo { domain: if s.id == "screen_size" { SCREEN_SIZE_DOMAIN } else { s.domain }, risk: Risk::Blocked, evidence: Evidence::UiDomain, notes: "", ..s.clone() };
+            let info = SettingInfo {
+                domain: if s.id == "screen_size" { SCREEN_SIZE_DOMAIN } else { s.domain },
+                risk: Risk::Blocked,
+                evidence: Evidence::UiDomain,
+                notes: "",
+                ..s.clone()
+            };
             (info, t)
         })
         .unzip()

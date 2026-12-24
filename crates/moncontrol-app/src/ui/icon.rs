@@ -2,12 +2,15 @@
 //! text color of where they are placed.
 
 use super::tokens::{ICON, ICON_SM};
-use nsh_core::prelude::*;
 use nsh_core::element::ImageSrc;
+use nsh_core::prelude::*;
 
 /// A decorative glyph whose asset and dimensions follow the control's live appearance.
 pub fn dynamic_icon(name: impl Fn() -> IconName + 'static, side: impl Fn() -> f32 + 'static) -> Svg {
-    svg(move || ImageSrc::from(name().asset())).size(move || px(side())).flex_shrink_0().accessibility_elements_hidden(true)
+    svg(move || ImageSrc::from(name().asset()))
+        .size(move || px(side()))
+        .flex_shrink_0()
+        .accessibility_elements_hidden(true)
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

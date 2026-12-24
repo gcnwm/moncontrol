@@ -1,14 +1,14 @@
 //! Output rendering (JSON contract and human-readable text) and error taxonomy.
 
-use crate::args::{ParseError, HELP_TEXT, USAGE_LINE};
+use crate::args::{HELP_TEXT, ParseError, USAGE_LINE};
 use moncontrol_daemon::{DaemonError, IpcClientError};
 use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::catalog::{Domain, Risk, SettingInfo};
 use moncontrol_protocol::error::CodecError;
-use moncontrol_protocol::model::{ModelId, MODELS};
+use moncontrol_protocol::model::{MODELS, ModelId};
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal};
 use moncontrol_protocol::profiles::ImportError;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -25,29 +25,15 @@ impl CommandOutcome {
     }
 
     pub fn json_ok(value: &Value) -> Self {
-        Self {
-            code: 0,
-            stdout: format!("{value}\n"),
-            stderr: String::new(),
-        }
+        Self { code: 0, stdout: format!("{value}\n"), stderr: String::new() }
     }
 }
 
 #[derive(Debug)]
 pub enum CliError {
-    Simple {
-        code: u8,
-        kind: &'static str,
-        message: String,
-        show_usage: bool,
-    },
-    MultipleDevices {
-        devices: Vec<DeviceInfo>,
-    },
-    Refusal {
-        refusal: Refusal,
-        model: Option<ModelId>,
-    },
+    Simple { code: u8, kind: &'static str, message: String, show_usage: bool },
+    MultipleDevices { devices: Vec<DeviceInfo> },
+    Refusal { refusal: Refusal, model: Option<ModelId> },
 }
 
 impl CliError {
@@ -56,18 +42,10 @@ impl CliError {
     }
 
     pub fn refusal_for(model: ModelId, refusal: Refusal) -> Self {
-        Self::Refusal {
-            refusal,
-            model: Some(model),
-        }
+        Self::Refusal { refusal, model: Some(model) }
     }
     pub fn from_parse(err: ParseError) -> Self {
-        Self::Simple {
-            code: 2,
-            kind: err.kind,
-            message: err.message,
-            show_usage: err.kind == "usage",
-        }
+        Self::Simple { code: 2, kind: err.kind, message: err.message, show_usage: err.kind == "usage" }
     }
 
     pub fn from_hid(err: HidError) -> Self {
@@ -83,98 +61,46 @@ impl CliError {
             HidError::PostWriteRead(_) => (4, "verification_read_failed"),
             HidError::InvalidReminderReply(_) => (1, "invalid_reminder_reply"),
         };
-        Self::Simple {
-            code,
-            kind,
-            message: err.to_string(),
-            show_usage: false,
-        }
+        Self::Simple { code, kind, message: err.to_string(), show_usage: false }
     }
 
     pub fn from_daemon(err: DaemonError) -> Self {
         match err {
-            DaemonError::MultipleDevices { devices } => Self::MultipleDevices {
-                devices: devices.into_iter().map(DeviceInfo::from).collect(),
-            },
+            DaemonError::MultipleDevices { devices } => {
+                Self::MultipleDevices { devices: devices.into_iter().map(DeviceInfo::from).collect() }
+            }
             DaemonError::Refused(refusal) => Self::refusal(refusal),
-            DaemonError::VersionMismatch { .. } => Self::Simple {
-                code: 1,
-                kind: "daemon_version_mismatch",
-                message: err.to_string(),
-                show_usage: false,
-            },
-            DaemonError::NotFound { message } => Self::Simple {
-                code: 1,
-                kind: "not_found",
-                message,
-                show_usage: false,
-            },
-            DaemonError::Busy { message } => Self::Simple {
-                code: 1,
-                kind: "busy",
-                message,
-                show_usage: false,
-            },
-            DaemonError::Timeout { message } => Self::Simple {
-                code: 1,
-                kind: "timeout",
-                message,
-                show_usage: false,
-            },
-            DaemonError::BadResponse { message } => Self::Simple {
-                code: 1,
-                kind: "bad_response",
-                message,
-                show_usage: false,
-            },
-            DaemonError::Unsupported { message } => Self::Simple {
-                code: 1,
-                kind: "unsupported",
-                message,
-                show_usage: false,
-            },
-            DaemonError::ModelMismatch { message } => Self::Simple {
-                code: 1,
-                kind: "model_mismatch",
-                message,
-                show_usage: false,
-            },
-            DaemonError::Hid { message } => Self::Simple {
-                code: 1,
-                kind: "hid_error",
-                message,
-                show_usage: false,
-            },
-            DaemonError::Codec { message } => Self::Simple {
-                code: 1,
-                kind: "codec_error",
-                message,
-                show_usage: false,
-            },
-            DaemonError::PostWriteRead { message, .. } => Self::Simple {
-                code: 4,
-                kind: "verification_read_failed",
-                message,
-                show_usage: false,
-            },
-            DaemonError::StaleReminder { message } => Self::Simple {
-                code: 1,
-                kind: "stale_reminder",
-                message,
-                show_usage: false,
-            },
-            DaemonError::InvalidReply { message } => Self::Simple {
-                code: 1,
-                kind: "invalid_reminder_reply",
-                message,
-                show_usage: false,
-            },
-            DaemonError::InvalidRequest { message } => Self::Simple {
-                code: 1,
-                kind: "daemon_error",
-                message,
-                show_usage: false,
-            },
+            DaemonError::VersionMismatch { .. } => {
+                Self::Simple { code: 1, kind: "daemon_version_mismatch", message: err.to_string(), show_usage: false }
+            }
+            DaemonError::NotFound { message } => {
+                Self::Simple { code: 1, kind: "not_found", message, show_usage: false }
+            }
+            DaemonError::Busy { message } => Self::Simple { code: 1, kind: "busy", message, show_usage: false },
+            DaemonError::Timeout { message } => Self::Simple { code: 1, kind: "timeout", message, show_usage: false },
+            DaemonError::BadResponse { message } => {
+                Self::Simple { code: 1, kind: "bad_response", message, show_usage: false }
+            }
+            DaemonError::Unsupported { message } => {
+                Self::Simple { code: 1, kind: "unsupported", message, show_usage: false }
+            }
+            DaemonError::ModelMismatch { message } => {
+                Self::Simple { code: 1, kind: "model_mismatch", message, show_usage: false }
+            }
+            DaemonError::Hid { message } => Self::Simple { code: 1, kind: "hid_error", message, show_usage: false },
+            DaemonError::Codec { message } => Self::Simple { code: 1, kind: "codec_error", message, show_usage: false },
+            DaemonError::PostWriteRead { message, .. } => {
+                Self::Simple { code: 4, kind: "verification_read_failed", message, show_usage: false }
+            }
+            DaemonError::StaleReminder { message } => {
+                Self::Simple { code: 1, kind: "stale_reminder", message, show_usage: false }
+            }
+            DaemonError::InvalidReply { message } => {
+                Self::Simple { code: 1, kind: "invalid_reminder_reply", message, show_usage: false }
+            }
+            DaemonError::InvalidRequest { message } => {
+                Self::Simple { code: 1, kind: "daemon_error", message, show_usage: false }
+            }
         }
     }
 
@@ -206,21 +132,11 @@ impl CliError {
     }
 
     pub fn from_codec(err: CodecError) -> Self {
-        Self::Simple {
-            code: 1,
-            kind: "codec_error",
-            message: err.to_string(),
-            show_usage: false,
-        }
+        Self::Simple { code: 1, kind: "codec_error", message: err.to_string(), show_usage: false }
     }
 
     pub fn not_found(message: impl Into<String>) -> Self {
-        Self::Simple {
-            code: 1,
-            kind: "not_found",
-            message: message.into(),
-            show_usage: false,
-        }
+        Self::Simple { code: 1, kind: "not_found", message: message.into(), show_usage: false }
     }
 
     pub fn io(path: &Path, err: std::io::Error) -> Self {
@@ -233,21 +149,11 @@ impl CliError {
     }
 
     pub fn invalid_gi_export(err: ImportError) -> Self {
-        Self::Simple {
-            code: 1,
-            kind: "invalid_gi_export",
-            message: err.to_string(),
-            show_usage: false,
-        }
+        Self::Simple { code: 1, kind: "invalid_gi_export", message: err.to_string(), show_usage: false }
     }
 
     pub fn usage_kind(kind: &'static str, message: impl Into<String>) -> Self {
-        Self::Simple {
-            code: 2,
-            kind,
-            message: message.into(),
-            show_usage: false,
-        }
+        Self::Simple { code: 2, kind, message: message.into(), show_usage: false }
     }
 }
 
@@ -288,16 +194,8 @@ pub fn format_domain(domain: Domain, ui_offset: i32) -> String {
             }
         }
         Domain::Enum { options } => {
-            let opts = options
-                .iter()
-                .map(|(v, label)| format!("{v}={label}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if let Some(note) = offset_note() {
-                format!("{opts} ({note})")
-            } else {
-                opts
-            }
+            let opts = options.iter().map(|(v, label)| format!("{v}={label}")).collect::<Vec<_>>().join(", ");
+            if let Some(note) = offset_note() { format!("{opts} ({note})") } else { opts }
         }
         Domain::Position { max } => format!("0..{max} (position)"),
         Domain::Color => "0..255 (color)".to_owned(),
@@ -315,11 +213,7 @@ pub fn format_setting_value(domain: Domain, value: i32, ui_value: i32) -> String
         },
         Domain::Enum { options } => {
             if let Some((_, label)) = options.iter().find(|(v, _)| *v == value) {
-                if has_offset {
-                    format!("{label} (set: {value})")
-                } else {
-                    format!("{label} ({value})")
-                }
+                if has_offset { format!("{label} (set: {value})") } else { format!("{label} ({value})") }
             } else if has_offset {
                 format!("{ui_value} (set: {value})")
             } else {
@@ -462,7 +356,10 @@ pub fn render_error(err: CliError, json_mode: bool) -> CommandOutcome {
                 let list: Vec<Value> = devices.iter().map(device_json).collect();
                 CommandOutcome {
                     code: 2,
-                    stdout: format!("{}\n", json!({ "error": { "kind": "multiple_devices", "message": msg, "devices": list } })),
+                    stdout: format!(
+                        "{}\n",
+                        json!({ "error": { "kind": "multiple_devices", "message": msg, "devices": list } })
+                    ),
                     stderr: String::new(),
                 }
             } else {
@@ -571,11 +468,7 @@ fn render_unverified(
             stderr: String::new(),
         }
     } else {
-        CommandOutcome {
-            code: 4,
-            stdout: human_plan,
-            stderr: format!("{msg}\n"),
-        }
+        CommandOutcome { code: 4, stdout: human_plan, stderr: format!("{msg}\n") }
     }
 }
 
@@ -607,13 +500,5 @@ pub fn render_verification_read_failed_message(
     human_plan: String,
     json_mode: bool,
 ) -> CommandOutcome {
-    render_unverified(
-        model,
-        plan,
-        Vec::new(),
-        "verification_read_failed",
-        msg,
-        human_plan,
-        json_mode,
-    )
+    render_unverified(model, plan, Vec::new(), "verification_read_failed", msg, human_plan, json_mode)
 }

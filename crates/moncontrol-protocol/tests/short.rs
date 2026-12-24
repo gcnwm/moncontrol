@@ -3,7 +3,7 @@
 //! is silence: that capture shows Panel Protect poll replies (`6b00;30000`) there, but a run without
 //! Gaming Intelligence on 2026-12-22 got no report at all for the same 32 commands.
 
-use moncontrol_protocol::short::{by_id, decode_uart_version, ShortValue, READS};
+use moncontrol_protocol::short::{READS, ShortValue, by_id, decode_uart_version};
 
 const REPLIES: &[(u16, &[u8])] = &[
     (1, b"5b00200000\r"),

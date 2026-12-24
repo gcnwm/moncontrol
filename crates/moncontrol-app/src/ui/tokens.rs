@@ -291,8 +291,14 @@ pub fn text_field<E: Styled + Interactive>(el: E) -> E {
             .border_color(field_stroke_fluent)
             .border_b(px(2.0))
             .border_b_color(accent),
-        Os::MacOs => el.bg(move || theme().background).border(separator_width()).border_color(control_border).focus(focus_ring),
-        _ => el.bg(move || theme().background).border(separator_width()).border_color(move || theme().input).focus(focus_ring),
+        Os::MacOs => {
+            el.bg(move || theme().background).border(separator_width()).border_color(control_border).focus(focus_ring)
+        }
+        _ => el
+            .bg(move || theme().background)
+            .border(separator_width())
+            .border_color(move || theme().input)
+            .focus(focus_ring),
     }
 }
 

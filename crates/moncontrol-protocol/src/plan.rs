@@ -12,18 +12,32 @@ use std::str::FromStr;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum Refusal {
-    UnknownSetting { id: String },
-    Blocked { id: &'static str, reason: &'static str },
-    OutOfDomain { id: &'static str, value: i32 },
+    UnknownSetting {
+        id: String,
+    },
+    Blocked {
+        id: &'static str,
+        reason: &'static str,
+    },
+    OutOfDomain {
+        id: &'static str,
+        value: i32,
+    },
     /// The app itself would not write this field now (status report marks it disabled,
     /// or another setting overrides it). Writing it would be silently ignored as 0xFF.
-    NotAvailable { id: &'static str },
+    NotAvailable {
+        id: &'static str,
+    },
     /// HDR is unknown, or the monitor's two HDR reports disagree.
     HdrUnknown,
     /// The setting is not writable while HDR is on.
-    NotAvailableInHdr { id: &'static str },
+    NotAvailableInHdr {
+        id: &'static str,
+    },
     /// The picture mode may not be applied while HDR is on.
-    ModeNotAvailableInHdr { mode: &'static str },
+    ModeNotAvailableInHdr {
+        mode: &'static str,
+    },
     NeedsConfirmation {
         id: &'static str,
         effects: Vec<Effect>,
@@ -32,23 +46,44 @@ pub enum Refusal {
         fingerprint: Option<PlanFingerprint>,
     },
     /// The monitor changed after the plan was reviewed; nothing was sent. Carries the new plan.
-    PlanChanged { id: &'static str, effects: Vec<Effect>, change: Change, from_mode: &'static str, fingerprint: PlanFingerprint },
+    PlanChanged {
+        id: &'static str,
+        effects: Vec<Effect>,
+        change: Change,
+        from_mode: &'static str,
+        fingerprint: PlanFingerprint,
+    },
     /// The monitor's picture mode is not recognized (or the review did not name the mode it
     /// started from), so no plan can be confirmed or sent.
     StartingModeUnknown,
     /// A bare confirmation on an apply: only a reviewed fingerprint confirms a send.
     UnreviewedConfirm,
     /// The picture mode differs from the one the plan was reviewed in; nothing was sent.
-    ModeChanged { expected: &'static str, found: Option<&'static str> },
-    ProtectedFieldTouched { offset: usize, name: &'static str },
+    ModeChanged {
+        expected: &'static str,
+        found: Option<&'static str>,
+    },
+    ProtectedFieldTouched {
+        offset: usize,
+        name: &'static str,
+    },
     PreliminaryWriteRequired,
-    Codec { message: String },
+    Codec {
+        message: String,
+    },
     /// The picture mode is disabled in the status report or may not be applied now.
-    ModeUnavailable { mode: &'static str },
+    ModeUnavailable {
+        mode: &'static str,
+    },
     /// A stored profile belongs to a different model than the connected device.
-    WrongModel { expected: ModelId, got: ModelId },
+    WrongModel {
+        expected: ModelId,
+        got: ModelId,
+    },
     /// The connected model is supported read-only: nothing is planned or sent to it.
-    ReadOnlyModel { model: ModelId },
+    ReadOnlyModel {
+        model: ModelId,
+    },
 }
 
 impl std::fmt::Display for Refusal {
@@ -62,7 +97,9 @@ impl std::fmt::Display for Refusal {
                 write!(f, "the HDR state is unknown or the monitor's HDR reports disagree; nothing was planned")
             }
             Refusal::NotAvailableInHdr { id } => write!(f, "{id} is not available while HDR is on"),
-            Refusal::ModeNotAvailableInHdr { mode } => write!(f, "picture mode {mode} is not available while HDR is on"),
+            Refusal::ModeNotAvailableInHdr { mode } => {
+                write!(f, "picture mode {mode} is not available while HDR is on")
+            }
             Refusal::NeedsConfirmation { id, .. } => write!(f, "{id} changes other settings; confirmation required"),
             Refusal::PlanChanged { id, .. } => write!(
                 f,
@@ -81,7 +118,9 @@ impl std::fmt::Display for Refusal {
                 "the picture mode changed since it was reviewed (expected {expected}, monitor shows {}); nothing was sent",
                 found.unwrap_or("an unknown mode")
             ),
-            Refusal::ProtectedFieldTouched { offset, name } => write!(f, "change would alter protected field {name} (offset {offset})"),
+            Refusal::ProtectedFieldTouched { offset, name } => {
+                write!(f, "change would alter protected field {name} (offset {offset})")
+            }
             Refusal::PreliminaryWriteRequired => write!(f, "change needs a two-step write; not supported"),
             Refusal::Codec { message } => write!(f, "encoding error: {message}"),
             Refusal::ModeUnavailable { mode } => write!(f, "picture mode {mode} is not available now"),

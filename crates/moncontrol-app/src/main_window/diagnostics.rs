@@ -4,7 +4,7 @@
 use super::modes::write_atomic;
 use crate::app_menu::NEW_ISSUE;
 use crate::diagnostics;
-use crate::i18n::{t, tf, Key};
+use crate::i18n::{Key, t, tf};
 use crate::ui::{self, Size, Tone, Variant};
 use nsh_base::theme;
 use nsh_core::element::ClipboardWrite;
@@ -22,9 +22,16 @@ pub fn section() -> impl IntoElement {
                 None,
                 || t(Key::DiagnosticReport).into(),
                 Some(Box::new(|| t(Key::DiagnosticReportHint).into())),
-                ui::btn_with(|| SharedString::from(t(Key::DiagnosticCreate)), Variant::Secondary, Size::Sm, None, false, move || open.set(true))
-                    .test_id("diagnostic-report")
-                    .element_ref(&trigger),
+                ui::btn_with(
+                    || SharedString::from(t(Key::DiagnosticCreate)),
+                    Variant::Secondary,
+                    Size::Sm,
+                    None,
+                    false,
+                    move || open.set(true),
+                )
+                .test_id("diagnostic-report")
+                .element_ref(&trigger),
             )
             .into_element()],
             None,
@@ -54,7 +61,9 @@ fn report_dialog(open: Signal<bool>, trigger: ElementRef) -> impl IntoElement {
         let Some(text) = report.get_untracked() else { return };
         spawn(async move {
             match set_clipboard_text(text).await {
-                ClipboardWrite::Written | ClipboardWrite::Requested => say(Tone::Success, t(Key::DiagnosticCopied).into()),
+                ClipboardWrite::Written | ClipboardWrite::Requested => {
+                    say(Tone::Success, t(Key::DiagnosticCopied).into())
+                }
                 ClipboardWrite::Failed => say(Tone::Danger, t(Key::DiagnosticCopyFailed).into()),
             }
         });
@@ -114,7 +123,10 @@ fn report_dialog(open: Signal<bool>, trigger: ElementRef) -> impl IntoElement {
                 view()
                     .flex_1()
                     .bind_motion(&fade)
-                    .child(ui::text_box(move || report.get().unwrap_or_default(), || t(Key::DiagnosticReport).into()).test_id("diagnostic-text"))
+                    .child(
+                        ui::text_box(move || report.get().unwrap_or_default(), || t(Key::DiagnosticReport).into())
+                            .test_id("diagnostic-text"),
+                    )
                     .into_element()
             }
         })))
@@ -123,7 +135,13 @@ fn report_dialog(open: Signal<bool>, trigger: ElementRef) -> impl IntoElement {
             text(move || note.get().map(|(_, text)| text).unwrap_or_default())
                 .min_h(px(ui::tokens::H_XS))
                 .text_size(ui::tokens::body_size())
-                .text_color(move || if matches!(note.get(), Some((Tone::Danger, _))) { ui::tokens::danger() } else { theme().muted_foreground })
+                .text_color(move || {
+                    if matches!(note.get(), Some((Tone::Danger, _))) {
+                        ui::tokens::danger()
+                    } else {
+                        theme().muted_foreground
+                    }
+                })
                 .role(AccessibilityRole::Status),
         );
     let command = move |label: Key, variant, run: Box<dyn Fn()>| {
@@ -138,7 +156,12 @@ fn report_dialog(open: Signal<bool>, trigger: ElementRef) -> impl IntoElement {
             .flex_row()
             .gap(px(ui::tokens::S2))
             .child(ui::btn(|| SharedString::from(t(Key::MenuClose)), Variant::Secondary, Size::Md, close))
-            .child(ui::btn(|| SharedString::from(t(Key::DiagnosticOpenIssue)), Variant::Secondary, Size::Md, open_issue))
+            .child(ui::btn(
+                || SharedString::from(t(Key::DiagnosticOpenIssue)),
+                Variant::Secondary,
+                Size::Md,
+                open_issue,
+            ))
             .child(command(Key::DiagnosticSave, Variant::Secondary, Box::new(save)))
             .child(command(Key::DiagnosticCopy, Variant::Primary, Box::new(copy))),
         close,

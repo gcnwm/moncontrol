@@ -86,8 +86,8 @@ pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, 
             // The shared rule makes HDR Brightness available under EOTF Boost whatever its
             // status says, on OSD evidence from the MPG 322UR QD-OLED X24 only, and only that
             // model reads byte 180 there. Here a disabled field was never read.
-            let available = setting_available(s.id, t, &p)
-                && (s.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS));
+            let available =
+                setting_available(s.id, t, &p) && (s.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS));
             SettingView {
                 id: s.id,
                 label: s.label,

@@ -22,9 +22,8 @@ const NOT_ON_THIS_MODEL: &[&str] = &[
 ];
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
-const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
-    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")],
-};
+const SCREEN_SIZE_DOMAIN: Domain =
+    Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")] };
 
 /// Shared domains and labels are for display only. No writes are evidenced for this model.
 static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {

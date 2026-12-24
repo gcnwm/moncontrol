@@ -4,7 +4,7 @@
 //! saved profiles stay out: the probe never has them, and [`Redactor`] takes them out of the
 //! app's log and of error messages.
 
-use crate::device::{backend, DeviceError, ExperimentalSet, WriteOutcome};
+use crate::device::{DeviceError, ExperimentalSet, WriteOutcome, backend};
 use crate::store::store;
 use crate::updates;
 use moncontrol_daemon::{ProbeCandidate, ProbeReport};
@@ -51,7 +51,11 @@ pub fn noted(what: String, result: Result<WriteOutcome, DeviceError>) -> Result<
 
 /// [`noted`] for a command that has no read-back (Panel Protect and its reminder's replies);
 /// `sent` says how it went.
-pub fn noted_command<T>(what: String, result: Result<T, DeviceError>, sent: impl FnOnce(&T) -> &'static str) -> Result<T, DeviceError> {
+pub fn noted_command<T>(
+    what: String,
+    result: Result<T, DeviceError>,
+    sent: impl FnOnce(&T) -> &'static str,
+) -> Result<T, DeviceError> {
     let outcome = match &result {
         Ok(answer) => sent(answer).to_owned(),
         Err(e) => format!("failed: {}", describe(e)),
@@ -61,7 +65,12 @@ pub fn noted_command<T>(what: String, result: Result<T, DeviceError>, sent: impl
 }
 
 /// [`noted`] for an experimental write: what it read before and after, for whoever adds the model.
-pub fn noted_experimental(id: &str, value: i32, mode: &str, result: Result<ExperimentalSet, DeviceError>) -> Result<ExperimentalSet, DeviceError> {
+pub fn noted_experimental(
+    id: &str,
+    value: i32,
+    mode: &str,
+    result: Result<ExperimentalSet, DeviceError>,
+) -> Result<ExperimentalSet, DeviceError> {
     let outcome = match &result {
         Ok(ExperimentalSet { write: w, .. }) => {
             let read_back = w.read_back.map_or_else(|| "nothing".to_owned(), |v| v.to_string());
@@ -70,7 +79,11 @@ pub fn noted_experimental(id: &str, value: i32, mode: &str, result: Result<Exper
                 (_, true) => "acknowledged",
                 (_, false) => "not acknowledged",
             };
-            let verdict = if w.unexpected.is_empty() { "as expected".to_owned() } else { format!("NOT as expected: {}", w.unexpected.join(", ")) };
+            let verdict = if w.unexpected.is_empty() {
+                "as expected".to_owned()
+            } else {
+                format!("NOT as expected: {}", w.unexpected.join(", "))
+            };
             format!("was {}, {sent}, read back {read_back}, {verdict}", w.from)
         }
         Err(e @ DeviceError::Unverified(_)) => format!("sent, but not read back: {}", describe(e)),
@@ -128,7 +141,8 @@ impl Redactor {
         }
         rule(r#"(?i)(\bserial(?:[ _]number)?["']?\s*[:=]\s*)(?:Some\()?(?:"[^"]*"|[^\s",)]+)\)?"#, "${1}<removed>");
         // The home folder, with either separator, single or escaped.
-        let parts: Vec<String> = home.unwrap_or_default().split(['/', '\\']).filter(|p| !p.is_empty()).map(regex::escape).collect();
+        let parts: Vec<String> =
+            home.unwrap_or_default().split(['/', '\\']).filter(|p| !p.is_empty()).map(regex::escape).collect();
         if !parts.is_empty() {
             let drive = if home.is_some_and(|h| h.starts_with(['/', '\\'])) { r"[/\\]+" } else { "" };
             rule(&format!(r"(?i){drive}{}($|[^\w.-])", parts.join(r"[/\\]+")), "~${1}");
@@ -137,8 +151,13 @@ impl Redactor {
         rule(r#"(?i)([/\\](?:users|home)[/\\]+)[^/\\"'\r\n:]+"#, "${1}<user>");
         if let Some(user) = user.filter(|u| !u.is_empty()) {
             // A word of its own; a name in another script has no such edges and goes everywhere.
-            let edge = |c: Option<char>| if c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') { r"(?-u:\b)" } else { "" };
-            rule(&format!("(?i){}{}{}", edge(user.chars().next()), regex::escape(user), edge(user.chars().last())), "<user>");
+            let edge = |c: Option<char>| {
+                if c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') { r"(?-u:\b)" } else { "" }
+            };
+            rule(
+                &format!("(?i){}{}{}", edge(user.chars().next()), regex::escape(user), edge(user.chars().last())),
+                "<user>",
+            );
         }
         Self(rules)
     }
@@ -184,7 +203,9 @@ impl AppFacts {
             let shown = if s.experimental_on() { format!("{shown}, experimental writes on") } else { shown };
             let target = s.displayed_target();
             Self {
-                version: nsh_core::element::app_info().and_then(|i| i.version).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
+                version: nsh_core::element::app_info()
+                    .and_then(|i| i.version)
+                    .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
                 channel,
                 shown,
                 error: s.error().map(|e| describe(&e)),
@@ -256,7 +277,15 @@ fn flat<T, E: std::fmt::Display>(result: Result<Result<T, DeviceError>, E>) -> R
     }
 }
 
-fn render(facts: &AppFacts, system: &str, now_ms: u64, monitors: &Monitors, writes: &[WriteRecord], log: &str, redactor: &Redactor) -> String {
+fn render(
+    facts: &AppFacts,
+    system: &str,
+    now_ms: u64,
+    monitors: &Monitors,
+    writes: &[WriteRecord],
+    log: &str,
+    redactor: &Redactor,
+) -> String {
     let mut out = String::from("MonControl diagnostic report\n");
     let _ = writeln!(out, "Created:      {}", utc(now_ms));
     let _ = writeln!(out, "Version:      {}", facts.version);
@@ -381,14 +410,22 @@ fn os_name() -> String {
 #[cfg(windows)]
 fn windows_build() -> Option<String> {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (key, value) = (wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), wide("CurrentBuildNumber"));
     let mut buf = [0u16; 32];
     let mut len = size_of_val(&buf) as u32;
     // SAFETY: nul-terminated names, and `len` is the buffer's size in bytes.
     let rc = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len)
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+        )
     };
     let end = buf.iter().position(|&c| c == 0)?;
     (rc == ERROR_SUCCESS && end > 0).then(|| String::from_utf16_lossy(&buf[..end]))
@@ -401,7 +438,13 @@ mod tests {
     use std::time::Duration;
 
     fn facts() -> AppFacts {
-        AppFacts { version: "0.1.0-dev.812".into(), channel: "dev".into(), shown: "none".into(), error: Some("no monitor found".into()), secrets: Vec::new() }
+        AppFacts {
+            version: "0.1.0-dev.812".into(),
+            channel: "dev".into(),
+            shown: "none".into(),
+            error: Some("no monitor found".into()),
+            secrets: Vec::new(),
+        }
     }
 
     fn mac() -> Redactor {
@@ -413,7 +456,14 @@ mod tests {
     }
 
     fn candidate(product_id: u16, msi: bool) -> ProbeCandidate {
-        ProbeCandidate { path: "DevSrvsID:42".into(), product: Some("MSI Monitor".into()), vendor_id: 0x1462, product_id, interface: 0, msi }
+        ProbeCandidate {
+            path: "DevSrvsID:42".into(),
+            product: Some("MSI Monitor".into()),
+            vendor_id: 0x1462,
+            product_id,
+            interface: 0,
+            msi,
+        }
     }
 
     #[test]
@@ -443,17 +493,26 @@ mod tests {
         ] {
             assert_eq!(windows.clean(from), to);
         }
-        assert_eq!(Redactor::new(Some("/home/小明"), Some("小明"), &[]).clean("用户小明在/home/小明/x"), "用户<user>在~/x");
+        assert_eq!(
+            Redactor::new(Some("/home/小明"), Some("小明"), &[]).clean("用户小明在/home/小明/x"),
+            "用户<user>在~/x"
+        );
         // Nothing known about the user: the shapes still go, the rest stays.
         assert_eq!(Redactor::new(None, Some(""), &[String::new()]).clean("a /dev/hidraw0 b"), "a <hid path> b");
     }
 
     #[test]
     fn a_report_has_everything_without_a_monitor() {
-        let writes = [WriteRecord { at_ms: 1_798_000_000_000, what: "set gamma = 4".into(), outcome: "failed: /Users/zara/x".into() }];
+        let writes = [WriteRecord {
+            at_ms: 1_798_000_000_000,
+            what: "set gamma = 4".into(),
+            outcome: "failed: /Users/zara/x".into(),
+        }];
         let none = Monitors { probed: Ok(Vec::new()), unread: vec![candidate(0x5020, false)] };
         let out = text(&none, &writes, "2026-12-22T08:30:05.123Z WARN  a: /Users/zara/b\n");
-        assert_eq!(out, "\
+        assert_eq!(
+            out,
+            "\
 MonControl diagnostic report
 Created:      2026-12-23T04:30:05Z
 Version:      0.1.0-dev.812
@@ -470,7 +529,8 @@ Not read: 1462:5020 interface 0, MSI Monitor (may not be an MSI monitor; `moncon
 
 == App log ==
 2026-12-22T08:30:05.123Z WARN  a: ~/b
-");
+"
+        );
         let failed = Monitors { probed: Err("open DevSrvsID:42".into()), unread: Vec::new() };
         let out = text(&failed, &[], "Empty.");
         assert!(out.contains("Couldn't look for monitors: open <hid path>\n"), "{out}");
@@ -491,9 +551,27 @@ Not read: 1462:5020 interface 0, MSI Monitor (may not be an MSI monitor; `moncon
         let mut report = ProbeReport::new(&candidate(0x3FA4, true), true);
         let ids = report.next_batch().unwrap();
         let replies = ids.iter().map(|&id| ProbeReply { id, raw: b"malformed".to_vec() }).collect::<Vec<_>>();
-        report.add(ProbeBatch { model_index: Some(112), uart_version: Some(21), replies, elapsed: Duration::from_millis(9) });
-        let out = text(&Monitors { probed: Ok(vec![Probed { report, error: Some("gone: DevSrvsID:42".into()) }]), unread: Vec::new() }, &[], "");
-        for line in ["USB:          1462:3FA4 interface 0", "Model index:  112", "Supported:    no", "  1 GamingMode", "Stopped early: gone: <hid path>"] {
+        report.add(ProbeBatch {
+            model_index: Some(112),
+            uart_version: Some(21),
+            replies,
+            elapsed: Duration::from_millis(9),
+        });
+        let out = text(
+            &Monitors {
+                probed: Ok(vec![Probed { report, error: Some("gone: DevSrvsID:42".into()) }]),
+                unread: Vec::new(),
+            },
+            &[],
+            "",
+        );
+        for line in [
+            "USB:          1462:3FA4 interface 0",
+            "Model index:  112",
+            "Supported:    no",
+            "  1 GamingMode",
+            "Stopped early: gone: <hid path>",
+        ] {
             assert!(out.contains(line), "{line}: {out}");
         }
     }

@@ -2,28 +2,25 @@
 //! login, updates (macOS and Windows), confirmations, what the tray panel shows (and how it is
 //! laid out), the optional command-line tool, and the diagnostic report.
 
-use crate::cli_install::{self, CliInstallStatus};
 use super::shortlist::{self, Shortlist};
-use crate::i18n::{self, t, tf, Key};
+use crate::cli_install::{self, CliInstallStatus};
+use crate::i18n::{self, Key, t, tf};
 use crate::prefs::{UpdateChannel, UpdateFrequency};
 use crate::store::store;
-use crate::updates;
 use crate::ui::{self, BannerVariant, SegOption, Size, Tone, Variant};
+use crate::updates;
 use nsh_core::desktop::LaunchAtLoginError;
 use nsh_core::element::desktop::{launch_at_login, set_launch_at_login};
 use nsh_core::prelude::*;
 
 /// Which settings the tray panel shows, and how: the two-pane arranger over `prefs.quick_controls`.
 fn quick_controls_section() -> impl IntoElement {
-    view()
-        .gap(px(ui::tokens::S2))
-        .child(ui::group_title(|| t(Key::QuickControls).into()))
-        .child(
-            view()
-                .gap(px(ui::tokens::S1))
-                .child(shortlist::arranger(Shortlist::Tray))
-                .child(ui::group_footer(|| t(Key::QuickControlsHint).into())),
-        )
+    view().gap(px(ui::tokens::S2)).child(ui::group_title(|| t(Key::QuickControls).into())).child(
+        view()
+            .gap(px(ui::tokens::S1))
+            .child(shortlist::arranger(Shortlist::Tray))
+            .child(ui::group_footer(|| t(Key::QuickControlsHint).into())),
+    )
 }
 
 /// Open at login. The system owns this setting (the user may change it in the system's settings),
@@ -89,7 +86,9 @@ fn open_at_login_row() -> impl IntoElement {
 /// app checks on its own, and the channel it follows. Neither choice starts a check.
 fn updates_section() -> impl IntoElement {
     let s = store();
-    let version = nsh_core::element::app_info().and_then(|info| info.version).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let version = nsh_core::element::app_info()
+        .and_then(|info| info.version)
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     let frequency = ui::segmented(
         vec![
             SegOption { value: 0, label: Box::new(|| t(Key::FreqOff).into()) },
@@ -121,7 +120,9 @@ fn updates_section() -> impl IntoElement {
         ],
         move || i32::from(updates::effective_channel(s.prefs().update_channel, updates::CHANNEL).is_some()),
         || false,
-        move |v| s.update_prefs(|p| p.update_channel = Some(if v == 1 { UpdateChannel::Dev } else { UpdateChannel::Stable })),
+        move |v| {
+            s.update_prefs(|p| p.update_channel = Some(if v == 1 { UpdateChannel::Dev } else { UpdateChannel::Stable }))
+        },
     )
     .accessibility_label(Prop::bind(|| Some(SharedString::from(t(Key::UpdateChannel)))))
     .test_id("update-channel");
@@ -132,13 +133,24 @@ fn updates_section() -> impl IntoElement {
                 0,
                 None,
                 move || tf(Key::CurrentVersion, &[("v", &version)]).into(),
-                Some(Box::new(move || updates::last_checked_text(s.prefs().update_last_checked_ms, s.now_ms(), i18n::current()).into())),
-                ui::btn_with(|| SharedString::from(t(Key::CheckNow)), Variant::Secondary, Size::Sm, None, false, updates::check_now).test_id("update-check-now"),
+                Some(Box::new(move || {
+                    updates::last_checked_text(s.prefs().update_last_checked_ms, s.now_ms(), i18n::current()).into()
+                })),
+                ui::btn_with(
+                    || SharedString::from(t(Key::CheckNow)),
+                    Variant::Secondary,
+                    Size::Sm,
+                    None,
+                    false,
+                    updates::check_now,
+                )
+                .test_id("update-check-now"),
             )
             .test_id("update-version")
             .into_element(),
             ui::row(0, None, || t(Key::AutoCheck).into(), None, frequency).into_element(),
-            ui::row(0, None, || t(Key::UpdateChannel).into(), Some(Box::new(|| t(Key::ChannelHint).into())), channel).into_element(),
+            ui::row(0, None, || t(Key::UpdateChannel).into(), Some(Box::new(|| t(Key::ChannelHint).into())), channel)
+                .into_element(),
         ],
         None,
     )
@@ -199,128 +211,120 @@ fn cli_tool_card() -> impl IntoElement {
     };
 
     let body = dynamic(move || {
-            let st = status.get();
-            untracked(move || match st {
-                CliInstallStatus::Installed { target, on_path, .. } => {
-                    let target_str = target.display().to_string();
-                    let hint_dir = cli_install::path_hint_dir(&target);
-                    view()
-                        .gap(px(ui::tokens::S2))
-                        .child(ui::row(
-                            0,
-                            None,
-                            move || tf(Key::CliStatusInstalled, &[("target", &target_str)]).into(),
-                            None,
-                            ui::btn_with(
-                                || SharedString::from(t(Key::CliUninstall)),
-                                Variant::Secondary,
-                                Size::Sm,
-                                None,
-                                Prop::bind(move || busy.get()),
-                                do_uninstall,
-                            )
-                            .test_id("cli-uninstall"),
-                        ))
-                        .child(when(
-                            move || !on_path,
-                            move || {
-                                let dir = hint_dir.clone();
-                                ui::banner(
-                                    BannerVariant::Info,
-                                    move || tf(Key::CliPathHint, &[("dir", &dir)]).into(),
-                                    None,
-                                )
-                            },
-                        ))
-                        .into_element()
-                }
-                CliInstallStatus::NotInstalled { source, target } => {
-                    let target_str = target.display().to_string();
-                    let has_source = source.is_some();
-                    ui::row(
+        let st = status.get();
+        untracked(move || match st {
+            CliInstallStatus::Installed { target, on_path, .. } => {
+                let target_str = target.display().to_string();
+                let hint_dir = cli_install::path_hint_dir(&target);
+                view()
+                    .gap(px(ui::tokens::S2))
+                    .child(ui::row(
                         0,
                         None,
-                        move || {
-                            if has_source {
-                                tf(Key::CliStatusNotInstalled, &[("target", &target_str)]).into()
-                            } else {
-                                t(Key::CliStatusSourceMissing).into()
-                            }
-                        },
+                        move || tf(Key::CliStatusInstalled, &[("target", &target_str)]).into(),
                         None,
                         ui::btn_with(
-                            || SharedString::from(t(Key::CliInstall)),
+                            || SharedString::from(t(Key::CliUninstall)),
                             Variant::Secondary,
                             Size::Sm,
                             None,
-                            Prop::bind(move || busy.get() || !has_source),
-                            do_install,
+                            Prop::bind(move || busy.get()),
+                            do_uninstall,
                         )
-                        .test_id("cli-install"),
-                    )
+                        .test_id("cli-uninstall"),
+                    ))
+                    .child(when(
+                        move || !on_path,
+                        move || {
+                            let dir = hint_dir.clone();
+                            ui::banner(BannerVariant::Info, move || tf(Key::CliPathHint, &[("dir", &dir)]).into(), None)
+                        },
+                    ))
                     .into_element()
-                }
-                CliInstallStatus::UpdateAvailable { target, on_path, .. } => {
-                    let target_str = target.display().to_string();
-                    let hint_dir = cli_install::path_hint_dir(&target);
-                    view()
-                        .gap(px(ui::tokens::S2))
-                        .child(ui::row(
-                            0,
-                            None,
-                            move || tf(Key::CliStatusUpdateAvailable, &[("target", &target_str)]).into(),
-                            None,
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(ui::tokens::S2))
-                                .child(
-                                    ui::btn_with(
-                                        || SharedString::from(t(Key::CliUpdate)),
-                                        Variant::Secondary,
-                                        Size::Sm,
-                                        None,
-                                        Prop::bind(move || busy.get()),
-                                        do_install,
-                                    )
-                                    .test_id("cli-update"),
-                                )
-                                .child(
-                                    ui::btn_with(
-                                        || SharedString::from(t(Key::CliUninstall)),
-                                        Variant::Secondary,
-                                        Size::Sm,
-                                        None,
-                                        Prop::bind(move || busy.get()),
-                                        do_uninstall,
-                                    )
-                                    .test_id("cli-uninstall"),
-                                ),
-                        ))
-                        .child(when(
-                            move || !on_path,
-                            move || {
-                                let dir = hint_dir.clone();
-                                ui::banner(
-                                    BannerVariant::Info,
-                                    move || tf(Key::CliPathHint, &[("dir", &dir)]).into(),
-                                    None,
-                                )
-                            },
-                        ))
-                        .into_element()
-                }
-                CliInstallStatus::Conflict { target } => {
-                    let target_str = target.display().to_string();
-                    ui::banner(
-                        BannerVariant::Warning,
-                        move || tf(Key::CliStatusConflict, &[("target", &target_str)]).into(),
+            }
+            CliInstallStatus::NotInstalled { source, target } => {
+                let target_str = target.display().to_string();
+                let has_source = source.is_some();
+                ui::row(
+                    0,
+                    None,
+                    move || {
+                        if has_source {
+                            tf(Key::CliStatusNotInstalled, &[("target", &target_str)]).into()
+                        } else {
+                            t(Key::CliStatusSourceMissing).into()
+                        }
+                    },
+                    None,
+                    ui::btn_with(
+                        || SharedString::from(t(Key::CliInstall)),
+                        Variant::Secondary,
+                        Size::Sm,
                         None,
+                        Prop::bind(move || busy.get() || !has_source),
+                        do_install,
                     )
+                    .test_id("cli-install"),
+                )
+                .into_element()
+            }
+            CliInstallStatus::UpdateAvailable { target, on_path, .. } => {
+                let target_str = target.display().to_string();
+                let hint_dir = cli_install::path_hint_dir(&target);
+                view()
+                    .gap(px(ui::tokens::S2))
+                    .child(ui::row(
+                        0,
+                        None,
+                        move || tf(Key::CliStatusUpdateAvailable, &[("target", &target_str)]).into(),
+                        None,
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(ui::tokens::S2))
+                            .child(
+                                ui::btn_with(
+                                    || SharedString::from(t(Key::CliUpdate)),
+                                    Variant::Secondary,
+                                    Size::Sm,
+                                    None,
+                                    Prop::bind(move || busy.get()),
+                                    do_install,
+                                )
+                                .test_id("cli-update"),
+                            )
+                            .child(
+                                ui::btn_with(
+                                    || SharedString::from(t(Key::CliUninstall)),
+                                    Variant::Secondary,
+                                    Size::Sm,
+                                    None,
+                                    Prop::bind(move || busy.get()),
+                                    do_uninstall,
+                                )
+                                .test_id("cli-uninstall"),
+                            ),
+                    ))
+                    .child(when(
+                        move || !on_path,
+                        move || {
+                            let dir = hint_dir.clone();
+                            ui::banner(BannerVariant::Info, move || tf(Key::CliPathHint, &[("dir", &dir)]).into(), None)
+                        },
+                    ))
                     .into_element()
-                }
-            })
-        });
+            }
+            CliInstallStatus::Conflict { target } => {
+                let target_str = target.display().to_string();
+                ui::banner(
+                    BannerVariant::Warning,
+                    move || tf(Key::CliStatusConflict, &[("target", &target_str)]).into(),
+                    None,
+                )
+                .into_element()
+            }
+        })
+    });
     ui::form_group(
         Some(ui::txt(|| t(Key::CliTool).into())),
         [view().py(px(ui::tokens::S2)).child(body).into_element()],
@@ -363,7 +367,12 @@ fn experimental_section() -> impl IntoElement {
             None,
             || t(Key::ExperimentalWrites).into(),
             Some(Box::new(move || tf(Key::ExperimentalWritesHint, &[("model", model())]).into())),
-            ui::toggle_switch(Prop::bind(move || s.experimental_on()), || t(Key::ExperimentalWrites).into(), false, change),
+            ui::toggle_switch(
+                Prop::bind(move || s.experimental_on()),
+                || t(Key::ExperimentalWrites).into(),
+                false,
+                change,
+            ),
         )
         .test_id("experimental-writes")
         .into_element()],
@@ -399,21 +408,27 @@ pub fn page() -> impl IntoElement {
     )
     .accessibility_label(Prop::bind(|| Some(SharedString::from(t(Key::Language)))));
     ui::form_page([
-        ui::form_group(None, [ui::row(0, None, || t(Key::Language).into(), None, language).into_element()], None).into_element(),
+        ui::form_group(None, [ui::row(0, None, || t(Key::Language).into(), None, language).into_element()], None)
+            .into_element(),
         ui::form_group(
             Some(ui::txt(|| t(Key::GroupStartup).into())),
-            [ui::row(
-                0,
-                None,
-                || t(Key::KeepRunning).into(),
-                Some(Box::new(|| t(Key::KeepRunningHint).into())),
-                ui::toggle_switch(Prop::bind(move || s.keep_running()), || t(Key::KeepRunning).into(), false, move |on| {
-                    s.update_prefs(|p| p.keep_running = Some(on))
-                }),
-            )
-            .test_id("keep-running")
-            .into_element(),
-            open_at_login_row().into_element()],
+            [
+                ui::row(
+                    0,
+                    None,
+                    || t(Key::KeepRunning).into(),
+                    Some(Box::new(|| t(Key::KeepRunningHint).into())),
+                    ui::toggle_switch(
+                        Prop::bind(move || s.keep_running()),
+                        || t(Key::KeepRunning).into(),
+                        false,
+                        move |on| s.update_prefs(|p| p.keep_running = Some(on)),
+                    ),
+                )
+                .test_id("keep-running")
+                .into_element(),
+                open_at_login_row().into_element(),
+            ],
             None,
         )
         .into_element(),
@@ -431,9 +446,12 @@ pub fn page() -> impl IntoElement {
                     false,
                     move |on| s.update_prefs(|p| p.confirm_mode_switch = on),
                 ),
-            ).test_id("confirm-mode-switch").into_element()],
+            )
+            .test_id("confirm-mode-switch")
+            .into_element()],
             None,
-        ).into_element(),
+        )
+        .into_element(),
         quick_controls_section().into_element(),
         cli_tool_card().into_element(),
         when(move || s.experimental_offered(), experimental_section).into_element(),

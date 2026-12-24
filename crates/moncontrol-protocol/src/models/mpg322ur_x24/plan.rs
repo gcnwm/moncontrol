@@ -14,7 +14,7 @@ use super::fields::cmd::{CUR_MODE, IMAGE_COLOR_TEMPERAUTER, IMAGE_DISPLAY_HDR, I
 use super::fields::num::IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE;
 use super::load_state;
 use super::profile::{ModeList, Profile};
-use super::settings::{self, Target, SETTINGS, TARGETS};
+use super::settings::{self, SETTINGS, TARGETS, Target};
 use crate::catalog::{Risk, SettingView};
 use crate::error::CodecError;
 use crate::model::ModelId;
@@ -115,10 +115,11 @@ fn effects(
                 Some(Effect { id: s.id, from: a, to: b })
             } else {
                 let span = settings::wire_span(t);
-                wire_changes
-                    .iter()
-                    .any(|ch| span.contains(&ch.offset))
-                    .then(|| Effect { id: s.id, from: settings::raw_wire_value(t, values), to: b })
+                wire_changes.iter().any(|ch| span.contains(&ch.offset)).then(|| Effect {
+                    id: s.id,
+                    from: settings::raw_wire_value(t, values),
+                    to: b,
+                })
             }
         })
         .collect()
@@ -140,9 +141,7 @@ fn review(values: &Payload, payload: &Payload, allow_mode_byte: bool) -> Result<
             return Err(Refusal::ProtectedFieldTouched { offset: ch.offset, name });
         }
         if !TARGETS.iter().any(|&t| settings::wire_span(t).contains(&ch.offset)) {
-            return Err(Refusal::Codec {
-                message: format!("uncatalogued payload offset {} would change", ch.offset),
-            });
+            return Err(Refusal::Codec { message: format!("uncatalogued payload offset {} would change", ch.offset) });
         }
     }
     Ok(wire_changes)
@@ -284,14 +283,18 @@ pub fn plan_set(
     let payload = codec::build_values(&p)?;
     refuse_two_step(&p, values, status, hdr)?;
     let wire_changes = review(values, &payload, false)?;
-    let mirrored = hdr
-        && s.id == "hdr_brightness"
-        && p.value(IMAGE_DISPLAY_HDR) != 2
-        && payload[HDR_BRIGHTNESS_OFFSET] != 0xFF;
+    let mirrored =
+        hdr && s.id == "hdr_brightness" && p.value(IMAGE_DISPLAY_HDR) != 2 && payload[HDR_BRIGHTNESS_OFFSET] != 0xFF;
 
     let fx = effects(values, &before, &p, &wire_changes, s.id);
     if (s.risk == Risk::SideEffects || !fx.is_empty()) && !confirm_side_effects {
-        return Err(Refusal::NeedsConfirmation { id: s.id, effects: fx, change: None, from_mode: None, fingerprint: None });
+        return Err(Refusal::NeedsConfirmation {
+            id: s.id,
+            effects: fx,
+            change: None,
+            from_mode: None,
+            fingerprint: None,
+        });
     }
     let change = Change::Setting { id: s.id, from: read_setting(target, &before), to: value };
     Ok(finish(s.id, value, change, values, payload, fx, wire_changes, mirrored))
@@ -342,7 +345,8 @@ fn keep_raw_globals(values: &Payload, cur: &Profile, p: &Profile, payload: &mut 
         if settings::MODE_SCOPED.contains(&s.id) {
             continue;
         }
-        let unchanged = read_setting(t, cur) == read_setting(t, p) && field_wire_enabled(t, cur) == field_wire_enabled(t, p);
+        let unchanged =
+            read_setting(t, cur) == read_setting(t, p) && field_wire_enabled(t, cur) == field_wire_enabled(t, p);
         if unchanged {
             for i in settings::wire_span(t) {
                 if payload[i] != 0xFF {
@@ -471,7 +475,13 @@ pub fn plan_switch_mode(
 
     let fx = effects(values, &cur, &p, &wire_changes, "mode");
     if !confirm_side_effects {
-        return Err(Refusal::NeedsConfirmation { id: "mode", effects: fx, change: None, from_mode: None, fingerprint: None });
+        return Err(Refusal::NeedsConfirmation {
+            id: "mode",
+            effects: fx,
+            change: None,
+            from_mode: None,
+            fingerprint: None,
+        });
     }
     let change = Change::Mode { from: cur.mode.key(), to: target.mode.key() };
     Ok(finish("mode", target.mode.index(), change, values, payload, fx, wire_changes, false))
@@ -549,13 +559,17 @@ mod review_tests {
         let mut payload = values;
         payload[39] = 1; // Reserved, not covered by any catalog entry.
         for allow_mode_byte in [false, true] {
-            assert_eq!(review(&values, &payload, allow_mode_byte).unwrap_err(),
-                Refusal::Codec { message: "uncatalogued payload offset 39 would change".into() });
+            assert_eq!(
+                review(&values, &payload, allow_mode_byte).unwrap_err(),
+                Refusal::Codec { message: "uncatalogued payload offset 39 would change".into() }
+            );
         }
         payload[39] = 0;
         payload[MODE_OFFSET] = 1;
-        assert_eq!(review(&values, &payload, false).unwrap_err(),
-            Refusal::ProtectedFieldTouched { offset: MODE_OFFSET, name: "picture_mode" });
+        assert_eq!(
+            review(&values, &payload, false).unwrap_err(),
+            Refusal::ProtectedFieldTouched { offset: MODE_OFFSET, name: "picture_mode" }
+        );
         let changes = review(&values, &payload, true).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].offset, MODE_OFFSET);

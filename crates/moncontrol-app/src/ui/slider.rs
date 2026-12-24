@@ -4,7 +4,7 @@
 
 use super::motion::{self, BASE};
 use super::tokens;
-use nsh_base::{slider, SliderValue};
+use nsh_base::{SliderValue, slider};
 use nsh_core::prelude::*;
 
 const THUMB: f32 = 16.0;

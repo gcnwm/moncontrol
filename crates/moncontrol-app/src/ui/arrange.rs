@@ -122,12 +122,7 @@ pub struct Rect {
 
 impl Rect {
     fn of(m: &Measurement) -> Self {
-        Rect {
-            x: m.page.x.0,
-            y: m.page.y.0,
-            w: m.frame.size.width.0,
-            h: m.frame.size.height.0,
-        }
+        Rect { x: m.page.x.0, y: m.page.y.0, w: m.frame.size.width.0, h: m.frame.size.height.0 }
     }
 
     pub fn contains(&self, [x, y]: [f32; 2]) -> bool {
@@ -173,11 +168,7 @@ pub fn drop_target(
             DragSource::Available => DropTarget::Insert(above),
             DragSource::Chosen(from) => {
                 let to = if above > from { above - 1 } else { above };
-                if to == from {
-                    DropTarget::Cancel
-                } else {
-                    DropTarget::Move(to)
-                }
+                if to == from { DropTarget::Cancel } else { DropTarget::Move(to) }
             }
         }
     } else if available.contains(pointer) {
@@ -230,11 +221,7 @@ struct Pane {
 
 impl Pane {
     fn new() -> Self {
-        Pane {
-            scroll: element_ref(),
-            offset: Cell::new(0.0),
-            content: Cell::new(0.0),
-        }
+        Pane { scroll: element_ref(), offset: Cell::new(0.0), content: Cell::new(0.0) }
     }
 }
 
@@ -275,10 +262,7 @@ struct Arranger {
 
 impl Arranger {
     fn index_of(&self, key: &str) -> Option<usize> {
-        self.chosen
-            .get_untracked()
-            .iter()
-            .position(|i| i.key == key)
+        self.chosen.get_untracked().iter().position(|i| i.key == key)
     }
 
     fn drag_source(&self) -> Option<DragSource> {
@@ -291,9 +275,7 @@ impl Arranger {
     /// The drop under the pointer now.
     fn locate(&self) {
         let g = self.geometry.borrow();
-        let (Some(chosen), Some(available), Some(source)) =
-            (g.chosen, g.available, self.drag_source())
-        else {
+        let (Some(chosen), Some(available), Some(source)) = (g.chosen, g.available, self.drag_source()) else {
             self.target.set(DropTarget::Cancel);
             return;
         };
@@ -303,14 +285,9 @@ impl Arranger {
             .chosen
             .get_untracked()
             .iter()
-            .map(|i| {
-                frames
-                    .get(&i.key)
-                    .map_or(f32::INFINITY, |(top, h)| chosen.y + top + h / 2.0 - offset)
-            })
+            .map(|i| frames.get(&i.key).map_or(f32::INFINITY, |(top, h)| chosen.y + top + h / 2.0 - offset))
             .collect();
-        self.target
-            .set(drop_target(g.pointer, chosen, available, &mids, source));
+        self.target.set(drop_target(g.pointer, chosen, available, &mids, source));
     }
 
     /// Where the insertion line goes in the left pane's content, for the drop now.
@@ -357,10 +334,7 @@ impl Arranger {
         self.ghost.set(None);
         self.ghost_opacity.set(0.0);
         self.ghost_scale.set(1.0);
-        *self.geometry.borrow_mut() = Geometry {
-            pointer: [event.page.x.0, event.page.y.0],
-            ..Geometry::default()
-        };
+        *self.geometry.borrow_mut() = Geometry { pointer: [event.page.x.0, event.page.y.0], ..Geometry::default() };
         self.target.set(DropTarget::Cancel);
         self.source.set(Some(source));
         self.active.set(true);
@@ -388,11 +362,7 @@ impl Arranger {
                 g.grab = [g.pointer[0] - row.x, g.pointer[1] - row.y];
             }
             this.place_ghost();
-            this.ghost.set(Some(Ghost {
-                kind,
-                label,
-                width: row.w,
-            }));
+            this.ghost.set(Some(Ghost { kind, label, width: row.w }));
             if motion::reduced() {
                 this.ghost_opacity.set(1.0);
             } else {
@@ -402,8 +372,7 @@ impl Arranger {
             this.locate();
         });
         let this = self.clone();
-        self.ticker
-            .replace(Some(set_interval(SCROLL_EVERY, move || this.edge_scroll())));
+        self.ticker.replace(Some(set_interval(SCROLL_EVERY, move || this.edge_scroll())));
     }
 
     fn moved(&self, event: &ResponderEvent) {
@@ -419,10 +388,7 @@ impl Arranger {
     fn edge_scroll(&self) {
         let (pointer, panes) = {
             let g = self.geometry.borrow();
-            (
-                g.pointer,
-                [(g.chosen, &self.left), (g.available, &self.right)],
-            )
+            (g.pointer, [(g.chosen, &self.left), (g.available, &self.right)])
         };
         for (rect, pane) in panes {
             let Some(rect) = rect.filter(|r| r.contains(pointer)) else {
@@ -482,12 +448,8 @@ impl Arranger {
             None => {
                 if !motion::reduced() && shown {
                     let g = self.geometry.borrow();
-                    let _ = self
-                        .ghost_x
-                        .spring(g.origin[0] - g.root[0], Spring::new(BASE));
-                    let _ = self
-                        .ghost_y
-                        .spring(g.origin[1] - g.root[1], Spring::new(BASE));
+                    let _ = self.ghost_x.spring(g.origin[0] - g.root[0], Spring::new(BASE));
+                    let _ = self.ghost_y.spring(g.origin[1] - g.root[1], Spring::new(BASE));
                     let _ = self.ghost_scale.timing(1.0, BASE, Easing::EaseInOut);
                 }
                 BASE
@@ -498,13 +460,10 @@ impl Arranger {
             self.source.set(None);
         } else {
             let this = self.clone();
-            self.hide.replace(Some(set_timeout(
-                Duration::from_millis(linger as u64),
-                move || {
-                    this.ghost.set(None);
-                    this.source.set(None);
-                },
-            )));
+            self.hide.replace(Some(set_timeout(Duration::from_millis(linger as u64), move || {
+                this.ghost.set(None);
+                this.source.set(None);
+            })));
         }
     }
 
@@ -515,11 +474,7 @@ impl Arranger {
         let this = self.clone();
         self.owner.run(|| {
             request_animation_frame(move |_| {
-                let buttons = if add {
-                    &this.add_buttons
-                } else {
-                    &this.remove_buttons
-                };
+                let buttons = if add { &this.add_buttons } else { &this.remove_buttons };
                 let button = buttons.borrow().get(&key).copied();
                 if let Some(button) = button {
                     button.focus();
@@ -534,10 +489,8 @@ impl Arranger {
             return;
         };
         // Focus goes to the next row's ×, else the previous row's, else back to the item's +.
-        let next = items
-            .get(index + 1)
-            .or(index.checked_sub(1).and_then(|i| items.get(i)))
-            .map(|i| (i.key.clone(), false));
+        let next =
+            items.get(index + 1).or(index.checked_sub(1).and_then(|i| items.get(i))).map(|i| (i.key.clone(), false));
         // A row returns to the source of its key; a structural item to the source of its kind.
         let back = || match removed.kind {
             ArrangeKind::Row(_) => Some((removed.key.clone(), true)),
@@ -559,30 +512,18 @@ impl Arranger {
 
     fn add(self: &Rc<Self>, key: &str) {
         let sections = self.sections.get_untracked();
-        let keys: Vec<String> = sections
-            .iter()
-            .flat_map(|s| s.items.iter().map(|i| i.key.clone()))
-            .collect();
+        let keys: Vec<String> = sections.iter().flat_map(|s| s.items.iter().map(|i| i.key.clone())).collect();
         let at = keys.iter().position(|k| k == key);
         let count = self.chosen.get_untracked().len();
         motion::glide();
         (self.actions.insert)(key, count);
         // The + stays when its item can be added again; else the focus goes to the next +, else
         // the previous one, else the new row's ×.
-        let still = self
-            .sections
-            .get_untracked()
-            .iter()
-            .any(|s| s.items.iter().any(|i| i.key == key));
+        let still = self.sections.get_untracked().iter().any(|s| s.items.iter().any(|i| i.key == key));
         if still {
             return;
         }
-        let neighbour = at
-            .and_then(|at| {
-                keys.get(at + 1)
-                    .or(at.checked_sub(1).and_then(|i| keys.get(i)))
-            })
-            .cloned();
+        let neighbour = at.and_then(|at| keys.get(at + 1).or(at.checked_sub(1).and_then(|i| keys.get(i)))).cloned();
         match neighbour {
             Some(k) => self.focus_button(k, true),
             None => {
@@ -605,42 +546,22 @@ impl Arranger {
     }
 
     fn dimmed(&self, source: &Source) -> f32 {
-        if self.source.get().as_ref() == Some(source) {
-            0.4
-        } else {
-            1.0
-        }
+        if self.source.get().as_ref() == Some(source) { 0.4 } else { 1.0 }
     }
 
     fn cursor(&self) -> Cursor {
-        if self.active.get() {
-            Cursor::Grabbing
-        } else {
-            Cursor::Grab
-        }
+        if self.active.get() { Cursor::Grabbing } else { Cursor::Grab }
     }
 }
 
 /// The drag gesture of a row, `source` once it starts.
-fn draggable(
-    row: View,
-    arr: &Rc<Arranger>,
-    source: Source,
-    kind: ArrangeKind,
-    label: LabelFn,
-) -> View {
+fn draggable(row: View, arr: &Rc<Arranger>, source: Source, kind: ArrangeKind, label: LabelFn) -> View {
     let row_ref = element_ref();
     let (start, moved, released, lost) = (arr.clone(), arr.clone(), arr.clone(), arr.clone());
     row.element_ref(&row_ref)
-        .claim_touches(TouchClaim::on_pan(
-            PanActivation::default()
-                .active_offset_x(px(4.0))
-                .active_offset_y(px(4.0)),
-        ))
+        .claim_touches(TouchClaim::on_pan(PanActivation::default().active_offset_x(px(4.0)).active_offset_y(px(4.0))))
         .keep_touches(true)
-        .on_responder_grant(move |e: &ResponderEvent| {
-            start.start(source.clone(), kind, label(), row_ref, e)
-        })
+        .on_responder_grant(move |e: &ResponderEvent| start.start(source.clone(), kind, label(), row_ref, e))
         .on_responder_move(move |e: &ResponderEvent| moved.moved(e))
         .on_responder_release(move |e: &ResponderEvent| {
             released.moved(e);
@@ -652,24 +573,11 @@ fn draggable(
 
 /// A row's content as the destination draws it.
 fn content(kind: ArrangeKind, label: impl Fn() -> SharedString + 'static) -> View {
-    let body = view()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex_row()
-        .items_center()
-        .gap(px(S2));
+    let body = view().flex_1().min_w(px(0.0)).flex_row().items_center().gap(px(S2));
     match kind {
         ArrangeKind::Row(leading) => body
-            .child(
-                leading.map(|i| icon(i, IconSize::Md).text_color(move || theme().muted_foreground)),
-            )
-            .child(
-                text(label)
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_size(tokens::body_size())
-                    .number_of_lines(2),
-            ),
+            .child(leading.map(|i| icon(i, IconSize::Md).text_color(move || theme().muted_foreground)))
+            .child(text(label).flex_1().min_w(px(0.0)).text_size(tokens::body_size()).number_of_lines(2)),
         ArrangeKind::Header => body
             .child(
                 text(label)
@@ -679,10 +587,7 @@ fn content(kind: ArrangeKind, label: impl Fn() -> SharedString + 'static) -> Vie
                     .font_weight(FontWeight::MEDIUM)
                     .number_of_lines(2),
             )
-            .child(
-                icon(IconName::ChevronDown, IconSize::Sm)
-                    .text_color(move || theme().muted_foreground),
-            ),
+            .child(icon(IconName::ChevronDown, IconSize::Sm).text_color(move || theme().muted_foreground)),
         ArrangeKind::Separator => body.child(separator().flex_1()),
         ArrangeKind::Spacer => body.child(
             view()
@@ -718,12 +623,7 @@ fn chosen_row(arr: &Rc<Arranger>, item: ReadSignal<ArrangeItem>, index: ReadSign
                 let arr = arr.clone();
                 on_key_with(
                     keys,
-                    KeyOptions {
-                        when: When::NotEditing,
-                        repeat: true,
-                        for_focus: true,
-                        ..Default::default()
-                    },
+                    KeyOptions { when: When::NotEditing, repeat: true, for_focus: true, ..Default::default() },
                     move |_| arr.step(index.get_untracked(), delta),
                 );
             }
@@ -777,14 +677,8 @@ fn chosen_row(arr: &Rc<Arranger>, item: ReadSignal<ArrangeItem>, index: ReadSign
             ..Default::default()
         })
         .accessibility_actions(vec![
-            AccessibilityActionDef {
-                name: "increment".into(),
-                label: None,
-            },
-            AccessibilityActionDef {
-                name: "decrement".into(),
-                label: None,
-            },
+            AccessibilityActionDef { name: "increment".into(), label: None },
+            AccessibilityActionDef { name: "decrement".into(), label: None },
         ])
         .on_accessibility_action({
             let arr = arr.clone();
@@ -811,25 +705,15 @@ fn chosen_row(arr: &Rc<Arranger>, item: ReadSignal<ArrangeItem>, index: ReadSign
         .on_layout({
             let (arr, key) = (arr.clone(), key.clone());
             move |b: &Bounds<Points>| {
-                arr.frames
-                    .borrow_mut()
-                    .insert(key.clone(), (b.origin.y.0, b.size.height.0));
+                arr.frames.borrow_mut().insert(key.clone(), (b.origin.y.0, b.size.height.0));
             }
         })
         .child(grip)
         .child(content(kind, move || name()))
-        .child(icon_btn_ref(
-            IconName::X,
-            remove_name,
-            Variant::Ghost,
-            Size::Sm,
-            false,
-            Some(&remove),
-            {
-                let arr = arr.clone();
-                move || arr.remove(index.get_untracked())
-            },
-        ));
+        .child(icon_btn_ref(IconName::X, remove_name, Variant::Ghost, Size::Sm, false, Some(&remove), {
+            let arr = arr.clone();
+            move || arr.remove(index.get_untracked())
+        }));
     draggable(row, arr, source, kind, label)
 }
 
@@ -861,42 +745,17 @@ fn available_row(arr: &Rc<Arranger>, item: ReadSignal<ArrangeSource>) -> View {
         })
         .transition_opacity()
         .duration(move || motion::ms(FAST))
-        .child(
-            text(move || name())
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(tokens::body_size())
-                .number_of_lines(2),
-        )
-        .child(icon_btn_ref(
-            IconName::Plus,
-            add_name,
-            Variant::Ghost,
-            Size::Sm,
-            false,
-            Some(&add),
-            {
-                let arr = arr.clone();
-                move || arr.add(&key)
-            },
-        ));
+        .child(text(move || name()).flex_1().min_w(px(0.0)).text_size(tokens::body_size()).number_of_lines(2))
+        .child(icon_btn_ref(IconName::Plus, add_name, Variant::Ghost, Size::Sm, false, Some(&add), {
+            let arr = arr.clone();
+            move || arr.add(&key)
+        }));
     draggable(row, arr, source, kind, label)
 }
 
 /// A pane: its title over a fixed-height card that scrolls inside.
-fn pane(
-    arr: &Rc<Arranger>,
-    left: bool,
-    title: TextFn,
-    test_id: String,
-    column: View,
-    overlay: Option<View>,
-) -> View {
-    let scroller = if left {
-        arr.left.scroll
-    } else {
-        arr.right.scroll
-    };
+fn pane(arr: &Rc<Arranger>, left: bool, title: TextFn, test_id: String, column: View, overlay: Option<View>) -> View {
+    let scroller = if left { arr.left.scroll } else { arr.right.scroll };
     let arr = arr.clone();
     view()
         .flex_1()
@@ -975,14 +834,9 @@ pub fn arranger(
         move || {
             if arr.active.get() {
                 let arr = arr.clone();
-                on_key_with(
-                    "escape",
-                    KeyOptions {
-                        when: When::Always,
-                        ..Default::default()
-                    },
-                    move |_| arr.finish(DropTarget::Cancel),
-                );
+                on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| {
+                    arr.finish(DropTarget::Cancel)
+                });
             }
         }
     });
@@ -1051,13 +905,7 @@ pub fn arranger(
         .child(each(
             {
                 let arr = arr.clone();
-                move || {
-                    arr.sections
-                        .get()
-                        .into_iter()
-                        .filter(|s| !s.items.is_empty())
-                        .collect::<Vec<_>>()
-                }
+                move || arr.sections.get().into_iter().filter(|s| !s.items.is_empty()).collect::<Vec<_>>()
             },
             |s: &ArrangeSection| s.key.clone(),
             {
@@ -1096,11 +944,7 @@ pub fn arranger(
         .opacity({
             let arr = arr.clone();
             move || {
-                if arr.target.get() == DropTarget::Remove {
-                    1.0_f32
-                } else {
-                    0.0
-                }
+                if arr.target.get() == DropTarget::Remove { 1.0_f32 } else { 0.0 }
             }
         });
 
@@ -1154,22 +998,8 @@ pub fn arranger(
         let arr = arr.clone();
         Box::new(move || (arr.labels.available_title)())
     };
-    let left = pane(
-        &arr,
-        true,
-        left_title,
-        format!("{id}-chosen"),
-        left_column,
-        None,
-    );
-    let right = pane(
-        &arr,
-        false,
-        right_title,
-        format!("{id}-available"),
-        right_column,
-        Some(remove_wash),
-    );
+    let left = pane(&arr, true, left_title, format!("{id}-chosen"), left_column, None);
+    let right = pane(&arr, false, right_title, format!("{id}-available"), right_column, Some(remove_wash));
     view()
         .flex_row()
         .items_stretch()
@@ -1179,32 +1009,15 @@ pub fn arranger(
         .child(left)
         .child(right)
         // Out of the row's flow (no gap), over both panes and unclipped by their scrolling.
-        .child(
-            view()
-                .absolute()
-                .top_0()
-                .left_0()
-                .pointer_events(PointerEvents::None)
-                .child(ghost),
-        )
+        .child(view().absolute().top_0().left_0().pointer_events(PointerEvents::None).child(ghost))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const CHOSEN: Rect = Rect {
-        x: 0.0,
-        y: 100.0,
-        w: 200.0,
-        h: 400.0,
-    };
-    const AVAILABLE: Rect = Rect {
-        x: 216.0,
-        y: 100.0,
-        w: 200.0,
-        h: 400.0,
-    };
+    const CHOSEN: Rect = Rect { x: 0.0, y: 100.0, w: 200.0, h: 400.0 };
+    const AVAILABLE: Rect = Rect { x: 216.0, y: 100.0, w: 200.0, h: 400.0 };
     /// Three rows 36 tall from the pane's top.
     const MIDS: [f32; 3] = [118.0, 154.0, 190.0];
 
@@ -1228,37 +1041,19 @@ mod tests {
     #[test]
     fn a_move_counts_without_the_dragged_row_and_its_own_place_cancels() {
         let drop = |y, from| drop_target(at(y), CHOSEN, AVAILABLE, &MIDS, DragSource::Chosen(from));
-        assert_eq!(
-            drop(480.0, 0),
-            DropTarget::Move(2),
-            "downwards: the dragged row is not counted"
-        );
+        assert_eq!(drop(480.0, 0), DropTarget::Move(2), "downwards: the dragged row is not counted");
         assert_eq!(drop(160.0, 0), DropTarget::Move(1));
         assert_eq!(drop(105.0, 2), DropTarget::Move(0), "upwards");
-        assert_eq!(
-            drop(140.0, 0),
-            DropTarget::Cancel,
-            "just below itself is where it is"
-        );
-        assert_eq!(
-            drop(105.0, 0),
-            DropTarget::Cancel,
-            "above itself is where it is"
-        );
+        assert_eq!(drop(140.0, 0), DropTarget::Cancel, "just below itself is where it is");
+        assert_eq!(drop(105.0, 0), DropTarget::Cancel, "above itself is where it is");
         assert_eq!(drop(140.0, 1), DropTarget::Cancel, "its own gap above");
     }
 
     #[test]
     fn the_available_pane_takes_back_only_chosen_items_and_elsewhere_cancels() {
         let right = [300.0, 200.0];
-        assert_eq!(
-            drop_target(right, CHOSEN, AVAILABLE, &MIDS, DragSource::Chosen(1)),
-            DropTarget::Remove
-        );
-        assert_eq!(
-            drop_target(right, CHOSEN, AVAILABLE, &MIDS, DragSource::Available),
-            DropTarget::Cancel
-        );
+        assert_eq!(drop_target(right, CHOSEN, AVAILABLE, &MIDS, DragSource::Chosen(1)), DropTarget::Remove);
+        assert_eq!(drop_target(right, CHOSEN, AVAILABLE, &MIDS, DragSource::Available), DropTarget::Cancel);
         for outside in [[50.0, 50.0], [208.0, 200.0], [50.0, 520.0]] {
             assert_eq!(
                 drop_target(outside, CHOSEN, AVAILABLE, &MIDS, DragSource::Chosen(0)),

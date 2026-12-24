@@ -6,26 +6,28 @@
 //! flight a refresh is only remembered (`pending_refresh`) and a write is refused with a toast;
 //! a mode switch (one at a time) waits for it instead and then goes first (`end_busy`).
 
-use crate::device::{backend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome};
+use crate::device::{DeviceError, DeviceRead, DeviceTarget, WriteOutcome, backend};
 use crate::diagnostics::{noted, noted_command, noted_experimental};
-use crate::i18n::{self, setting_label, t, tf, Key, Lang};
+use crate::i18n::{self, Key, Lang, setting_label, t, tf};
 use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
-use crate::profile_store::{resolve_profile_store, LoadOutcome, NshStorageProfileStore, ProfileStore, ProfileStoreError, LEGACY_PROFILES_KEY};
+use crate::profile_store::{
+    LEGACY_PROFILES_KEY, LoadOutcome, NshStorageProfileStore, ProfileStore, ProfileStoreError, resolve_profile_store,
+};
 pub use crate::profile_store::{Profiles, Source, StoredProfile};
 use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
 use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
-use moncontrol_protocol::short_models::write as short_write;
-use moncontrol_protocol::model::{ModelId, Snapshot};
 use moncontrol_protocol::catalog::Risk;
+use moncontrol_protocol::model::{ModelId, Snapshot};
 use moncontrol_protocol::plan::{Change, Effect, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportedProfile, ModeProfile};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
+use moncontrol_protocol::short_models::write as short_write;
 use moncontrol_protocol::{ModelInfo, SettingView};
-use nsh_core::element::DialogCloser;
 use nsh_core::desktop::Display;
-use nsh_core::element::desktop::{displays, WindowRef};
+use nsh_core::element::DialogCloser;
+use nsh_core::element::desktop::{WindowRef, displays};
 use nsh_core::platform::{Lifecycle, Os};
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -35,8 +37,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Context as TaskContext, Poll, Waker};
 use std::sync::{Arc, OnceLock};
+use std::task::{Context as TaskContext, Poll, Waker};
 
 pub const PREFS_KEY: &str = "prefs_v1";
 const USAGE_KEY: &str = "usage_v1";
@@ -114,8 +116,10 @@ mod watch_tests {
         for os in [Os::MacOs, Os::Windows, Os::Linux] {
             for lifecycle in [Lifecycle::Active, Lifecycle::Inactive, Lifecycle::Background] {
                 assert!(!should_watch_actively(false, lifecycle, os));
-                assert_eq!(should_watch_actively(true, lifecycle, os),
-                    os == Os::Linux || lifecycle != Lifecycle::Background);
+                assert_eq!(
+                    should_watch_actively(true, lifecycle, os),
+                    os == Os::Linux || lifecycle != Lifecycle::Background
+                );
             }
         }
     }
@@ -400,10 +404,8 @@ fn profile_save_error_text(error: &ProfileStoreError) -> String {
 pub fn reminder_session_tag() -> &'static str {
     static SESSION_TAG: OnceLock<String> = OnceLock::new();
     SESSION_TAG.get_or_init(|| {
-        let startup_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
+        let startup_ms =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         format!("{}-{:x}", std::process::id(), startup_ms)
     })
 }
@@ -425,12 +427,7 @@ fn parse_reminder_notification_id(raw: &str) -> Option<u64> {
 /// Human-readable monitor identification for multi-monitor notifications, banners, and dialogs.
 pub fn reminder_monitor_label(pending: &PendingReminder, product: Option<&str>) -> String {
     let short = pending.model.info().short_name;
-    if let Some(serial) = pending
-        .serial
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(serial) = pending.serial.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         format!("{short} ({serial})")
     } else if let Some(prod) = product.map(str::trim).filter(|s| !s.is_empty()) {
         format!("{short} ({prod})")
@@ -476,7 +473,9 @@ pub fn error_text(e: &DeviceError) -> String {
 pub fn refusal_text(r: &Refusal) -> String {
     match r {
         Refusal::HdrUnknown => t(Key::HdrUnknown).into(),
-        Refusal::NotAvailableInHdr { id } => tf(Key::SettingNotAvailableInHdr, &[("label", &setting_label(id, i18n::current()))]),
+        Refusal::NotAvailableInHdr { id } => {
+            tf(Key::SettingNotAvailableInHdr, &[("label", &setting_label(id, i18n::current()))])
+        }
         Refusal::ModeNotAvailableInHdr { .. } => t(Key::ReasonHdrMonitor).into(),
         Refusal::NotAvailable { id } => tf(Key::SettingNotAvailable, &[("label", &setting_label(id, i18n::current()))]),
         Refusal::ModeUnavailable { .. } => t(Key::ModeUnavailable).into(),
@@ -502,11 +501,12 @@ fn review_body(review: &Review) -> String {
             i18n::option_label(id, *from, lang),
             i18n::option_label(id, *to, lang)
         ),
-        Change::Mode { from, to } if from == to => tf(Key::ConfirmModeRestore, &[("mode", &i18n::mode_label(to, lang))]),
-        Change::Mode { from, to } => tf(
-            Key::ConfirmModeChange,
-            &[("from", &i18n::mode_label(from, lang)), ("to", &i18n::mode_label(to, lang))],
-        ),
+        Change::Mode { from, to } if from == to => {
+            tf(Key::ConfirmModeRestore, &[("mode", &i18n::mode_label(to, lang))])
+        }
+        Change::Mode { from, to } => {
+            tf(Key::ConfirmModeChange, &[("from", &i18n::mode_label(from, lang)), ("to", &i18n::mode_label(to, lang))])
+        }
     };
     let effects = effect_lines(&review.effects);
     if effects.is_empty() { change } else { format!("{change}\n{effects}") }
@@ -567,7 +567,10 @@ impl LiveCapture {
     fn matches(&self, saved: &ModeProfile) -> bool {
         saved.model == self.profile.model
             && saved.mode == self.profile.mode
-            && self.compared.iter().all(|ptr| saved.data.pointer(ptr).is_some_and(|v| self.profile.data.pointer(ptr) == Some(v)))
+            && self
+                .compared
+                .iter()
+                .all(|ptr| saved.data.pointer(ptr).is_some_and(|v| self.profile.data.pointer(ptr) == Some(v)))
     }
 }
 
@@ -583,12 +586,8 @@ fn live_capture(r: &DeviceRead, snap: &Snapshot) -> Option<LiveCapture> {
     if profile.mode != mode {
         return None;
     }
-    let unavailable = snap
-        .settings
-        .iter()
-        .filter(|v| !v.available)
-        .filter_map(|v| r.model.profile_field_pointer(v.id))
-        .collect();
+    let unavailable =
+        snap.settings.iter().filter(|v| !v.available).filter_map(|v| r.model.profile_field_pointer(v.id)).collect();
     let scoped = r.model.mode_scoped_settings();
     let compared = snap
         .settings
@@ -730,9 +729,15 @@ impl Store {
         effect(move || {
             let shown = win.state().is_none_or(|state| state.visible);
             // Only the window state drives this effect, not the shared visibility set.
-            untracked(|| visible.update(|windows| {
-                if shown { windows.insert(id); } else { windows.remove(id); }
-            }));
+            untracked(|| {
+                visible.update(|windows| {
+                    if shown {
+                        windows.insert(id);
+                    } else {
+                        windows.remove(id);
+                    }
+                })
+            });
         });
         cleanup(move || {
             // NSH 0.11.0 keeps Signal::is_live private; try_get is its public liveness guard.
@@ -749,31 +754,33 @@ impl Store {
             return;
         }
         let this = *self;
-        Owner::detached().run(move || spawn(async move {
-            loop {
-                let wanted = this.desired_watch_mode.with(|mode| *mode);
-                let previous = this.sent_watch_mode.with(|mode| *mode);
-                if wanted == previous {
-                    break;
-                }
-                match blocking(move || backend().set_watch_mode(wanted)).await {
-                    Ok(Ok(())) => {
-                        this.sent_watch_mode.replace(wanted);
-                        if previous == WatchMode::Background && wanted == WatchMode::Active {
-                            this.refresh_if_idle();
+        Owner::detached().run(move || {
+            spawn(async move {
+                loop {
+                    let wanted = this.desired_watch_mode.with(|mode| *mode);
+                    let previous = this.sent_watch_mode.with(|mode| *mode);
+                    if wanted == previous {
+                        break;
+                    }
+                    match blocking(move || backend().set_watch_mode(wanted)).await {
+                        Ok(Ok(())) => {
+                            this.sent_watch_mode.replace(wanted);
+                            if previous == WatchMode::Background && wanted == WatchMode::Active {
+                                this.refresh_if_idle();
+                            }
+                        }
+                        result => {
+                            log::debug!("could not synchronize daemon watch mode: {result:?}");
+                            // Don't spin on an unavailable backend; a later transition retries.
+                            if this.desired_watch_mode.with(|mode| *mode) == wanted {
+                                break;
+                            }
                         }
                     }
-                    result => {
-                        log::debug!("could not synchronize daemon watch mode: {result:?}");
-                        // Don't spin on an unavailable backend; a later transition retries.
-                        if this.desired_watch_mode.with(|mode| *mode) == wanted {
-                            break;
-                        }
-                    }
                 }
-            }
-            this.watch_mode_syncing.replace(false);
-        }));
+                this.watch_mode_syncing.replace(false);
+            })
+        });
     }
 
     fn trigger_probe(&self) {
@@ -782,15 +789,17 @@ impl Store {
             return;
         }
         let this = *self;
-        Owner::detached().run(move || spawn(async move {
-            while this.probe_pending.replace(false) {
-                let result = blocking(|| backend().probe_devices()).await;
-                if !matches!(result, Ok(Ok(()))) {
-                    log::debug!("could not probe devices: {result:?}");
+        Owner::detached().run(move || {
+            spawn(async move {
+                while this.probe_pending.replace(false) {
+                    let result = blocking(|| backend().probe_devices()).await;
+                    if !matches!(result, Ok(Ok(()))) {
+                        log::debug!("could not probe devices: {result:?}");
+                    }
                 }
-            }
-            this.probe_in_flight.replace(false);
-        }));
+                this.probe_in_flight.replace(false);
+            })
+        });
     }
 
     fn refresh_if_idle(&self) {
@@ -849,7 +858,8 @@ impl Store {
     }
     /// The user turned experimental writes on for the connected model.
     pub fn experimental_on(&self) -> bool {
-        self.experimental_offered() && self.info().is_some_and(|i| self.prefs.with(|p| p.experimental_models.iter().any(|k| k == i.key)))
+        self.experimental_offered()
+            && self.info().is_some_and(|i| self.prefs.with(|p| p.experimental_models.iter().any(|k| k == i.key)))
     }
     /// Whether `id` is written as an experiment on the connected model.
     pub fn experimental(&self, id: &str) -> bool {
@@ -860,7 +870,9 @@ impl Store {
     pub fn experimental_block(&self) -> Option<String> {
         self.read.with(|r| match r.as_ref().map(|r| (r.model, &r.values)) {
             Some((ModelId::Short(m), values)) => match m.hdr(values) {
-                Some(false) => ModelId::Short(m).recognized_mode(values).is_none().then(|| t(Key::ExperimentalModeUnknown).into()),
+                Some(false) => {
+                    ModelId::Short(m).recognized_mode(values).is_none().then(|| t(Key::ExperimentalModeUnknown).into())
+                }
                 Some(true) => Some(t(Key::ReasonHdrMonitor).into()),
                 None => Some(t(Key::ExperimentalHdrUnknown).into()),
             },
@@ -911,8 +923,7 @@ impl Store {
         self.pending_reminders.get()
     }
     fn pending_reminder_by_id(&self, id: u64) -> Option<PendingReminder> {
-        self.pending_reminders
-            .with_untracked(|list| list.iter().find(|p| p.id == id).cloned())
+        self.pending_reminders.with_untracked(|list| list.iter().find(|p| p.id == id).cloned())
     }
     pub fn current_target(&self) -> Option<DeviceTarget> {
         self.read.with_untracked(|r| r.as_ref().map(DeviceRead::target))
@@ -921,13 +932,8 @@ impl Store {
         self.profiles.get()
     }
     pub fn stored_profiles_for_model(&self, model: ModelId) -> Vec<StoredProfile> {
-        self.profiles.with(|m| {
-            model
-                .picture_modes()
-                .iter()
-                .filter_map(|&mode| m.get(&(model, mode)).cloned())
-                .collect()
-        })
+        self.profiles
+            .with(|m| model.picture_modes().iter().filter_map(|&mode| m.get(&(model, mode)).cloned()).collect())
     }
     /// Whether the connected model has saved copies to back up (reactive).
     pub fn has_stored_profiles(&self) -> bool {
@@ -945,10 +951,7 @@ impl Store {
         // only the settings the monitor reports available are compared. A matching copy must
         // also have an acknowledged backup, including any pending legacy migration.
         let synced = self.live.with(|live| live.as_ref().is_some_and(|l| l.matches(&saved.profile)));
-        if synced
-            && !self.backup_save_failed.get()
-            && !self.migration_pending.get()
-        {
+        if synced && !self.backup_save_failed.get() && !self.migration_pending.get() {
             ModeSync::Synced
         } else {
             ModeSync::Saved
@@ -1044,12 +1047,8 @@ impl Store {
     /// `pending_reminders`. Setting `suppressed` before calling `closer.close()` guarantees
     /// the dialog's await continuation treats the close as already handled (zero sends).
     fn clear_reminder_ui(&self, id: u64) {
-        if self
-            .pending_reminders
-            .with_untracked(|list| list.iter().any(|p| p.id == id))
-        {
-            self.pending_reminders
-                .update(|list| list.retain(|p| p.id != id));
+        if self.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id)) {
+            self.pending_reminders.update(|list| list.retain(|p| p.id != id));
         }
         self.reminder_reply_in_flight.with(|set| {
             set.remove(&id);
@@ -1071,9 +1070,7 @@ impl Store {
     }
 
     fn clear_all_reminder_ui(&self) {
-        let ids: Vec<u64> = self
-            .pending_reminders
-            .with_untracked(|list| list.iter().map(|p| p.id).collect());
+        let ids: Vec<u64> = self.pending_reminders.with_untracked(|list| list.iter().map(|p| p.id).collect());
         for id in ids {
             self.clear_reminder_ui(id);
         }
@@ -1086,11 +1083,7 @@ impl Store {
     }
 
     fn reminder_product_for_path(&self, device_path: &str) -> Option<String> {
-        self.read.with_untracked(|r| {
-            r.as_ref()
-                .filter(|r| r.path == device_path)
-                .and_then(|r| r.product.clone())
-        })
+        self.read.with_untracked(|r| r.as_ref().filter(|r| r.path == device_path).and_then(|r| r.product.clone()))
     }
 
     /// Opt in or out of Panel Protect reminder polling & OS notification delivery.
@@ -1128,12 +1121,8 @@ impl Store {
 
         Owner::detached().run(move || {
             spawn(async move {
-                let is_owner = blocking(|| backend().is_ipc_owner())
-                    .await
-                    .unwrap_or(false);
-                if this.reminder_toggle_gen.with(|g| *g) != toggle_gen
-                    || !this.desired_reminders.with(|d| *d)
-                {
+                let is_owner = blocking(|| backend().is_ipc_owner()).await.unwrap_or(false);
+                if this.reminder_toggle_gen.with(|g| *g) != toggle_gen || !this.desired_reminders.with(|d| *d) {
                     return;
                 }
                 if !is_owner {
@@ -1144,9 +1133,7 @@ impl Store {
                 }
 
                 let perm = notifications::request_permission().await;
-                if this.reminder_toggle_gen.with(|g| *g) != toggle_gen
-                    || !this.desired_reminders.with(|d| *d)
-                {
+                if this.reminder_toggle_gen.with(|g| *g) != toggle_gen || !this.desired_reminders.with(|d| *d) {
                     return;
                 }
                 match perm {
@@ -1155,9 +1142,7 @@ impl Store {
                         let res = blocking(|| backend().set_reminders_enabled(true)).await;
                         // If the user turned reminders off while `set_reminders_enabled(true)` was
                         // in flight, force-disable again so Off wins regardless of worker ordering.
-                        if this.reminder_toggle_gen.with(|g| *g) != toggle_gen
-                            || !this.desired_reminders.with(|d| *d)
-                        {
+                        if this.reminder_toggle_gen.with(|g| *g) != toggle_gen || !this.desired_reminders.with(|d| *d) {
                             if !this.desired_reminders.with(|d| *d) {
                                 let _ = blocking(|| backend().set_reminders_enabled(false)).await;
                             }
@@ -1204,10 +1189,7 @@ impl Store {
         if self.reminder_reply_in_flight.with(|set| set.contains(&id)) {
             return;
         }
-        if self
-            .reminder_dialog_open
-            .with(|open| open.as_ref().is_some_and(|d| d.id == id))
-        {
+        if self.reminder_dialog_open.with(|open| open.as_ref().is_some_and(|d| d.id == id)) {
             return;
         }
         // Replacing a dialog for a different monitor suppresses its auto-dismiss continuation
@@ -1229,39 +1211,21 @@ impl Store {
         for choice in &pending.choices {
             match choice {
                 ReminderReply::Execute => {
-                    actions.push((
-                        "execute",
-                        i18n::text(Key::ReminderActionExecute, lang).to_string(),
-                    ));
+                    actions.push(("execute", i18n::text(Key::ReminderActionExecute, lang).to_string()));
                 }
                 ReminderReply::Later => {
-                    actions.push((
-                        "later",
-                        i18n::text(Key::ReminderActionLater, lang).to_string(),
-                    ));
+                    actions.push(("later", i18n::text(Key::ReminderActionLater, lang).to_string()));
                 }
                 ReminderReply::Cancel => {
                     actions.push(("cancel", i18n::text(Key::Cancel, lang).to_string()));
                 }
             }
         }
-        let cancel = (
-            "dismiss",
-            i18n::text(Key::ReminderActionDismiss, lang).to_string(),
-        );
+        let cancel = ("dismiss", i18n::text(Key::ReminderActionDismiss, lang).to_string());
 
-        let (answer, closer) = ui::show_choices(ChoiceDialog {
-            title,
-            body: full_body,
-            actions,
-            cancel,
-        });
+        let (answer, closer) = ui::show_choices(ChoiceDialog { title, body: full_body, actions, cancel });
         let suppressed = Rc::new(Cell::new(false));
-        self.reminder_dialog_open.replace(Some(OpenReminderDialog {
-            id,
-            closer,
-            suppressed: Rc::clone(&suppressed),
-        }));
+        self.reminder_dialog_open.replace(Some(OpenReminderDialog { id, closer, suppressed: Rc::clone(&suppressed) }));
 
         let this = *self;
         // Run detached from whichever transient view (Overview banner / tray popup) triggered
@@ -1312,13 +1276,16 @@ impl Store {
                 let path = still_pending.device_path;
                 let model = still_pending.model;
                 let event = still_pending.event;
-                let res =
-                    blocking(move || {
-                        noted_command(format!("answer the Panel Protect reminder: {reply:?}"), backend().reply_reminder(id, &path, event, reply), |accepted| {
+                let res = blocking(move || {
+                    noted_command(
+                        format!("answer the Panel Protect reminder: {reply:?}"),
+                        backend().reply_reminder(id, &path, event, reply),
+                        |accepted| {
                             if *accepted { "sent, accepted" } else { "sent, not acknowledged" }
-                        })
-                    })
-                    .await;
+                        },
+                    )
+                })
+                .await;
                 this.reminder_reply_in_flight.with(|set| {
                     set.remove(&id);
                 });
@@ -1401,10 +1368,7 @@ impl Store {
             }
             DaemonEvent::ReminderDue(pending) => {
                 let id = pending.id;
-                if self
-                    .pending_reminders
-                    .with_untracked(|list| list.iter().any(|p| p.id == id))
-                {
+                if self.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id)) {
                     return;
                 }
                 let (title, body) = reminder_copy(pending.event, i18n::current());
@@ -1416,13 +1380,11 @@ impl Store {
                 let this = *self;
                 Owner::detached().run(move || {
                     spawn(async move {
-                        let notif =
-                            Notification::new(reminder_notification_id(id), title, full_body);
+                        let notif = Notification::new(reminder_notification_id(id), title, full_body);
                         let shown = notifications::show(notif).await;
                         log::info!("panel protect OS notification: id={id}, shown={shown}");
-                        let still_active = this
-                            .pending_reminders
-                            .with_untracked(|list| list.iter().any(|p| p.id == id));
+                        let still_active =
+                            this.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id));
                         if shown {
                             if !still_active {
                                 notifications::close(reminder_notification_id(id));
@@ -1439,9 +1401,8 @@ impl Store {
                         let _ = blocking(|| backend().pause_reminder_polling()).await;
                         ui::toast(Tone::Danger, t(Key::ReminderDeliveryFailed));
                         // 2. Open the native decision dialog immediately so this already-consumed event is not lost.
-                        let still_active_now = this
-                            .pending_reminders
-                            .with_untracked(|list| list.iter().any(|p| p.id == id));
+                        let still_active_now =
+                            this.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id));
                         if still_active_now {
                             crate::show_main_window();
                             this.open_reminder_dialog(id);
@@ -1504,7 +1465,8 @@ impl Store {
             Some(RecoveryOwner::Mode { target, from, profile, error }) => {
                 let reached = gave_up.is_none()
                     && self.mode() == Some(target)
-                    && (target != from || self.live.with_untracked(|l| l.as_ref().is_some_and(|l| l.matches(&profile))));
+                    && (target != from
+                        || self.live.with_untracked(|l| l.as_ref().is_some_and(|l| l.matches(&profile))));
                 if !reached {
                     ui::toast(Tone::Danger, switch_failed_text(target, &error));
                 }
@@ -1841,7 +1803,8 @@ impl Store {
     /// What a write of `id` asked for, as the app shows it now.
     fn aim(&self, id: &str) -> WriteAim {
         let pinned = self.current_key().map(|(_, mode)| mode);
-        let scoped = self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.mode_scoped_settings().contains(&id)));
+        let scoped =
+            self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.mode_scoped_settings().contains(&id)));
         let model = self.read.with_untracked(|r| r.as_ref().map(|r| r.model));
         WriteAim { target: self.current_target(), model, mode: pinned.filter(|_| scoped), scoped, pinned }
     }
@@ -1880,7 +1843,9 @@ impl Store {
     /// The end of a write flow: `unexpect`, except for a row whose outcome a recovery still defers.
     fn release(&self, id: &'static str, ticket: u64) {
         let deferred = self.recovery.with_untracked(|r| {
-            r.as_ref().is_some_and(|r| matches!(&r.owner, Some(RecoveryOwner::Row { id: i, ticket: t, .. }) if *i == id && *t == ticket))
+            r.as_ref().is_some_and(
+                |r| matches!(&r.owner, Some(RecoveryOwner::Row { id: i, ticket: t, .. }) if *i == id && *t == ticket),
+            )
         });
         if !deferred {
             self.unexpect(id, ticket);
@@ -1957,9 +1922,16 @@ impl Store {
             Ok(Err(e)) if reconnect_class(&e) => {
                 self.note_error(&e);
                 let owner = match row {
-                    Some((id, ticket)) => self.optimistic.with_untracked(|m| m.get(id).copied()).filter(|_| self.owns(id, ticket)).map(|value| {
-                        RecoveryOwner::Row { id, ticket, value, text: tf(Key::RowWriteFailed, &[("reason", &error_text(&e))]) }
-                    }),
+                    Some((id, ticket)) => {
+                        self.optimistic.with_untracked(|m| m.get(id).copied()).filter(|_| self.owns(id, ticket)).map(
+                            |value| RecoveryOwner::Row {
+                                id,
+                                ticket,
+                                value,
+                                text: tf(Key::RowWriteFailed, &[("reason", &error_text(&e))]),
+                            },
+                        )
+                    }
                     None => switch.map(|p| RecoveryOwner::Mode {
                         target: p.mode,
                         from: pinned.unwrap_or(p.mode),
@@ -2100,7 +2072,8 @@ impl Store {
         this.write_flows.with(|n| *n += 1);
         Owner::detached().run(move || {
             spawn(async move {
-                let superseded = || commit.is_some_and(|(key, seq)| this.color_commits.with(|m| m.get(key) != Some(&seq)));
+                let superseded =
+                    || commit.is_some_and(|(key, seq)| this.color_commits.with(|m| m.get(key) != Some(&seq)));
                 for (id, value, ticket, aim) in &writes {
                     let (id, value, ticket) = (*id, *value, *ticket);
                     if superseded() {
@@ -2149,7 +2122,9 @@ impl Store {
         let this = self;
         let t1 = target.clone();
         let row = Some((id, ticket));
-        let first = blocking(move || noted(format!("set {id} = {value}"), backend().set(t1.as_ref(), id, value, None))).await.map_err(|e| e.to_string());
+        let first = blocking(move || noted(format!("set {id} = {value}"), backend().set(t1.as_ref(), id, value, None)))
+            .await
+            .map_err(|e| e.to_string());
         let ok = matches!(first, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
         let Some(mut review) = this.finish_write(first, row, aim.pinned) else {
             return WriteEnd::Done(ok);
@@ -2180,7 +2155,11 @@ impl Store {
             // nothing and returns the new plan, which is asked again.
             let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(review.from_mode) };
             let t2 = target.clone();
-            let second = blocking(move || noted(format!("set {id} = {value}"), backend().set(t2.as_ref(), id, value, Some(&reviewed)))).await.map_err(|e| e.to_string());
+            let second = blocking(move || {
+                noted(format!("set {id} = {value}"), backend().set(t2.as_ref(), id, value, Some(&reviewed)))
+            })
+            .await
+            .map_err(|e| e.to_string());
             let ok = matches!(second, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
             match this.finish_write(second, row, aim.pinned) {
                 Some(new_review) => review = new_review,
@@ -2199,9 +2178,11 @@ impl Store {
             return WriteEnd::Done(false);
         };
         self.writing.set(Some(id));
-        let result = blocking(move || noted_experimental(id, value, mode, backend().experimental_set(&target, model, id, value, mode)))
-            .await
-            .map_err(|e| e.to_string());
+        let result = blocking(move || {
+            noted_experimental(id, value, mode, backend().experimental_set(&target, model, id, value, mode))
+        })
+        .await
+        .map_err(|e| e.to_string());
         let sent = match result {
             Ok(Ok(sent)) => sent,
             other => {
@@ -2223,7 +2204,9 @@ impl Store {
                 self.set_experimental(false);
                 let found = sent.write.read_back.filter(|v| *v != value);
                 let text = match found {
-                    Some(found) => tf(Key::ExperimentalDiffers, &[("value", &value.to_string()), ("found", &found.to_string())]),
+                    Some(found) => {
+                        tf(Key::ExperimentalDiffers, &[("value", &value.to_string()), ("found", &found.to_string())])
+                    }
                     None => t(Key::ExperimentalUnexpected).to_string(),
                 };
                 self.fail_row(id, ticket, text);
@@ -2304,7 +2287,9 @@ impl Store {
             SwitchRequest::Offer(o) => {
                 let same = self.current_target().as_ref() == Some(&o.target)
                     && self.current_key() == Some((o.profile.model, o.mode))
-                    && self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.hdr_from_status(&r.status) == Ok(r.hdr) && r.hdr.is_some()));
+                    && self.read.with_untracked(|r| {
+                        r.as_ref().is_some_and(|r| r.model.hdr_from_status(&r.status) == Ok(r.hdr) && r.hdr.is_some())
+                    });
                 if !same {
                     ui::toast(Tone::Danger, t(Key::OfferStale));
                     return None;
@@ -2327,7 +2312,10 @@ impl Store {
         let from_mode = self.starting_mode(&req);
         self.writing.set(Some("mode"));
         let (p1, t1) = (profile.clone(), target.clone());
-        let first = blocking(move || noted(format!("switch to mode {mode}"), backend().switch_mode(t1.as_ref(), &p1, None))).await.map_err(|e| e.to_string());
+        let first =
+            blocking(move || noted(format!("switch to mode {mode}"), backend().switch_mode(t1.as_ref(), &p1, None)))
+                .await
+                .map_err(|e| e.to_string());
         let reviewed = self.settle(first, None, Some(from_mode), Some(&profile));
         self.end_busy();
         let Some(mut review) = reviewed else { return };
@@ -2338,7 +2326,8 @@ impl Store {
 
         loop {
             if prompt_required {
-                let allow_remember = !retry && matches!(req, SwitchRequest::Saved(..))
+                let allow_remember = !retry
+                    && matches!(req, SwitchRequest::Saved(..))
                     && !has_risky_effects(profile.model, &review.effects)
                     && self.prefs.with_untracked(|p| p.confirm_mode_switch);
                 let lang = i18n::current();
@@ -2350,7 +2339,10 @@ impl Store {
                     let (answer, _) = ui::show_choices(ChoiceDialog {
                         title,
                         body: review_body(&review),
-                        actions: vec![("apply", t(Key::Apply).into()), ("apply_always", t(Key::ApplyDontAskAgain).into())],
+                        actions: vec![
+                            ("apply", t(Key::Apply).into()),
+                            ("apply_always", t(Key::ApplyDontAskAgain).into()),
+                        ],
                         cancel: ("cancel", t(Key::Cancel).into()),
                     });
                     answer.await.ok().and_then(|r| r.action)
@@ -2361,7 +2353,8 @@ impl Store {
                         confirm: ("apply", t(Key::Apply).into()),
                         destructive: false,
                         cancel: ("cancel", t(Key::Cancel).into()),
-                    }).await
+                    })
+                    .await
                 };
                 match answer.as_deref() {
                     Some("apply_always") if allow_remember => self.update_prefs(|p| p.confirm_mode_switch = false),
@@ -2384,7 +2377,11 @@ impl Store {
             // monitor or the copy changed meanwhile it sends nothing and the new plan is asked.
             let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(from_mode) };
             let (p2, t2) = (profile.clone(), target.clone());
-            let second = blocking(move || noted(format!("switch to mode {mode}"), backend().switch_mode(t2.as_ref(), &p2, Some(&reviewed)))).await.map_err(|e| e.to_string());
+            let second = blocking(move || {
+                noted(format!("switch to mode {mode}"), backend().switch_mode(t2.as_ref(), &p2, Some(&reviewed)))
+            })
+            .await
+            .map_err(|e| e.to_string());
             let again = self.settle(second, None, Some(from_mode), Some(&profile));
             self.end_busy();
             match again {
@@ -2452,7 +2449,10 @@ impl Store {
         if !self.try_begin_write() {
             return;
         }
-        let result = blocking(move || noted_command("start Panel Protect".into(), backend().panel_protect(target.as_ref()), |()| "sent")).await;
+        let result = blocking(move || {
+            noted_command("start Panel Protect".into(), backend().panel_protect(target.as_ref()), |()| "sent")
+        })
+        .await;
         match result {
             Ok(Ok(())) => {
                 let now = unix_ms() as u64;
@@ -2498,8 +2498,7 @@ impl Store {
     }
 
     fn update_usage_for_model(&self, model: ModelId, f: impl FnOnce(&mut Usage)) {
-        self.usage
-            .update(|u| f(u.entry(model.info().key.to_string()).or_default()));
+        self.usage.update(|u| f(u.entry(model.info().key.to_string()).or_default()));
         save(USAGE_KEY, &self.usage.get_untracked());
     }
 
@@ -2556,11 +2555,8 @@ pub(crate) fn start_preview() {
 
     effect(move || {
         let visible = s.visible_windows.with(|windows| !windows.is_empty());
-        let mode = if should_watch_actively(visible, lifecycle(), os()) {
-            WatchMode::Active
-        } else {
-            WatchMode::Background
-        };
+        let mode =
+            if should_watch_actively(visible, lifecycle(), os()) { WatchMode::Active } else { WatchMode::Background };
         s.sync_watch_mode(mode);
     });
     let topology = stored(None);
@@ -2602,9 +2598,7 @@ pub(crate) fn start_preview() {
             let Some(id) = parse_reminder_notification_id(&pressed_id) else {
                 continue;
             };
-            if s.pending_reminders
-                .with_untracked(|list| list.iter().any(|p| p.id == id))
-            {
+            if s.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id)) {
                 crate::show_main_window();
                 s.open_reminder_dialog(id);
             }
@@ -2619,12 +2613,8 @@ pub(crate) fn start_preview() {
         let init_dev = backend();
         spawn(async move {
             let dev_owner = init_dev.clone();
-            let is_owner = blocking(move || dev_owner.is_ipc_owner())
-                .await
-                .unwrap_or(false);
-            if s.reminder_toggle_gen.with(|g| *g) != startup_gen
-                || !s.desired_reminders.with(|d| *d)
-            {
+            let is_owner = blocking(move || dev_owner.is_ipc_owner()).await.unwrap_or(false);
+            if s.reminder_toggle_gen.with(|g| *g) != startup_gen || !s.desired_reminders.with(|d| *d) {
                 return;
             }
             if !is_owner {
@@ -2634,17 +2624,13 @@ pub(crate) fn start_preview() {
             }
 
             let perm = notifications::permission().await;
-            if s.reminder_toggle_gen.with(|g| *g) != startup_gen
-                || !s.desired_reminders.with(|d| *d)
-            {
+            if s.reminder_toggle_gen.with(|g| *g) != startup_gen || !s.desired_reminders.with(|d| *d) {
                 return;
             }
             if perm == NotificationPermission::Granted {
                 let dev_enable = init_dev.clone();
                 let res = blocking(move || dev_enable.set_reminders_enabled(true)).await;
-                if s.reminder_toggle_gen.with(|g| *g) != startup_gen
-                    || !s.desired_reminders.with(|d| *d)
-                {
+                if s.reminder_toggle_gen.with(|g| *g) != startup_gen || !s.desired_reminders.with(|d| *d) {
                     if !s.desired_reminders.with(|d| *d) {
                         let dev_disable = init_dev.clone();
                         let _ = blocking(move || dev_disable.set_reminders_enabled(false)).await;

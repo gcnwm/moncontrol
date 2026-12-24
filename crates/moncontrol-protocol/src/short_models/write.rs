@@ -103,17 +103,31 @@ impl ShortModel {
     /// Plan setting `id` to `value` from fresh `values` ([`GUARDS`] at least; unread settings are
     /// silent). `from_mode` is the picture mode the user saw. HDR must be reported off: what these
     /// models do with the settings in HDR is unknown.
-    pub fn plan_experimental(self, values: &[u8], id: &str, value: i32, from_mode: &str) -> Result<ShortWrite, Refusal> {
+    pub fn plan_experimental(
+        self,
+        values: &[u8],
+        id: &str,
+        value: i32,
+        from_mode: &str,
+    ) -> Result<ShortWrite, Refusal> {
         self.plan_experimental_in(ENABLED, values, id, value, from_mode)
     }
 
-    fn plan_experimental_in(self, enabled: bool, values: &[u8], id: &str, value: i32, from_mode: &str) -> Result<ShortWrite, Refusal> {
+    fn plan_experimental_in(
+        self,
+        enabled: bool,
+        values: &[u8],
+        id: &str,
+        value: i32,
+        from_mode: &str,
+    ) -> Result<ShortWrite, Refusal> {
         let model = ModelId::Short(self);
         if !enabled || !self.reports_hdr() {
             return Err(Refusal::ReadOnlyModel { model });
         }
         self.validate(values).map_err(|e| Refusal::Codec { message: e.to_string() })?;
-        let info = self.catalog().iter().find(|s| s.id == id).ok_or_else(|| Refusal::UnknownSetting { id: id.to_owned() })?;
+        let info =
+            self.catalog().iter().find(|s| s.id == id).ok_or_else(|| Refusal::UnknownSetting { id: id.to_owned() })?;
         let Some(&(id, command)) = SETTINGS.iter().find(|(key, _)| *key == id) else {
             return Err(Refusal::Blocked { id: info.id, reason: "not open to experimental writes" });
         };
@@ -131,7 +145,10 @@ impl ShortModel {
         let mode = self.mode(values).ok_or(Refusal::StartingModeUnknown)?;
         if mode != from_mode {
             let expected = self.picture_modes().iter().copied().find(|m| *m == from_mode);
-            return Err(expected.map_or(Refusal::StartingModeUnknown, |expected| Refusal::ModeChanged { expected, found: Some(mode) }));
+            return Err(expected.map_or(Refusal::StartingModeUnknown, |expected| Refusal::ModeChanged {
+                expected,
+                found: Some(mode),
+            }));
         }
         let from = self.number(values, command).ok_or(Refusal::NotAvailable { id })?;
         Ok(ShortWrite { model: self, id, command, from, to: value })
@@ -217,7 +234,11 @@ mod tests {
             let ModelId::Short(m) = info.id else { continue };
             assert!(!info.writable);
             for id in ["brightness", "contrast"] {
-                assert!(m.catalog().iter().any(|s| s.id == id && s.risk == crate::catalog::Risk::Blocked), "{} {id}", info.key);
+                assert!(
+                    m.catalog().iter().any(|s| s.id == id && s.risk == crate::catalog::Risk::Blocked),
+                    "{} {id}",
+                    info.key
+                );
             }
         }
     }
@@ -229,7 +250,10 @@ mod tests {
         assert_eq!(hdr(b"002"), Err(Refusal::HdrUnknown));
         assert_eq!(hdr(b"---"), Err(Refusal::HdrUnknown));
         assert_eq!(plan(&values(&[(50, b"---")]), "brightness", 60), Err(Refusal::StartingModeUnknown));
-        assert_eq!(plan(&values(&[(50, b"001")]), "brightness", 60), Err(Refusal::ModeChanged { expected: "user", found: Some("fps") }));
+        assert_eq!(
+            plan(&values(&[(50, b"001")]), "brightness", 60),
+            Err(Refusal::ModeChanged { expected: "user", found: Some("fps") })
+        );
         assert_eq!(plan(&values(&[(16, b"---")]), "brightness", 60), Err(Refusal::NotAvailable { id: "brightness" }));
         assert_eq!(plan(&[0; 11], "brightness", 60), Err(Refusal::NotAvailable { id: "brightness" }));
         assert!(matches!(plan(&[], "brightness", 60), Err(Refusal::Codec { .. })));

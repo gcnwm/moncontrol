@@ -23,7 +23,10 @@ pub const PRESS_ICON: f32 = 0.95;
 /// `BASE`, ease-in-out; jumps under reduced motion.
 pub fn glide() {
     if !reduced() {
-        animate_layout(nsh_core::LayoutAnimation::all(nsh_core::LayoutTransition::new(nsh_core::LayoutCurve::EaseInEaseOut, BASE)));
+        animate_layout(nsh_core::LayoutAnimation::all(nsh_core::LayoutTransition::new(
+            nsh_core::LayoutCurve::EaseInEaseOut,
+            BASE,
+        )));
     }
 }
 

@@ -2,8 +2,8 @@
 //! A few rows are drawn here rather than by their domain: the input list, the KVM mask, the
 //! Panel Protect actions and the timer's durations.
 
-use crate::controls::{page_row, Availability};
-use crate::i18n::{self, setting_label, t, tf, Key, Lang};
+use crate::controls::{Availability, page_row};
+use crate::i18n::{self, Key, Lang, setting_label, t, tf};
 use crate::osd::{self, Category, Group};
 use crate::store::{reminder_banner_text, store};
 use crate::ui::{self, BannerVariant, IconName, Size, Variant};
@@ -14,10 +14,7 @@ use nsh_core::prelude::*;
 pub fn page(c: Category) -> impl IntoElement {
     let s = store();
     let model = computed(move || s.model());
-    view()
-        .gap(px(ui::tokens::S6))
-        .child(status_banners(c))
-        .child(dynamic(move || {
+    view().gap(px(ui::tokens::S6)).child(status_banners(c)).child(dynamic(move || {
         let model = model.get();
         untracked(|| match model {
             Some(model) => groups_view(model, c).key("groups").into_element(),
@@ -78,21 +75,35 @@ pub fn reminder_banner() -> impl IntoElement {
 pub fn status_banners(c: Category) -> impl IntoElement {
     let s = store();
     let pip_off = move || c == Category::Pip && s.hdr() && s.model().is_some_and(osd::menus_known);
-    when(move || pip_off() || s.cleaning(), move || {
-        ui::motion::glide();
-        view()
-            .gap(px(ui::tokens::S2))
-            .child(when(pip_off, move || {
-                ui::banner(BannerVariant::Warning, move || t(Key::PipHdr).into(), None)
-            }))
-            .child(when(move || s.cleaning(), move || {
-                ui::banner(
-                    BannerVariant::Info,
-                    move || tf(Key::Cleaning, &[("n", &s.cleaning_minutes_left().unwrap_or(0).to_string())]).into(),
-                    Some(ui::btn(|| SharedString::from(t(Key::ScreenBack)), Variant::Ghost, Size::Sm, move || s.end_cleaning()).into_element()),
-                )
-            }))
-    })
+    when(
+        move || pip_off() || s.cleaning(),
+        move || {
+            ui::motion::glide();
+            view()
+                .gap(px(ui::tokens::S2))
+                .child(when(pip_off, move || ui::banner(BannerVariant::Warning, move || t(Key::PipHdr).into(), None)))
+                .child(when(
+                    move || s.cleaning(),
+                    move || {
+                        ui::banner(
+                            BannerVariant::Info,
+                            move || {
+                                tf(Key::Cleaning, &[("n", &s.cleaning_minutes_left().unwrap_or(0).to_string())]).into()
+                            },
+                            Some(
+                                ui::btn(
+                                    || SharedString::from(t(Key::ScreenBack)),
+                                    Variant::Ghost,
+                                    Size::Sm,
+                                    move || s.end_cleaning(),
+                                )
+                                .into_element(),
+                            ),
+                        )
+                    },
+                ))
+        },
+    )
 }
 
 /// Settings a page leaves out while a condition holds (the Modes page's per-mode exclusions):
@@ -173,12 +184,15 @@ fn build_group(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<
             .map(|(i, &id)| {
                 let hide = hide.clone();
                 ui::FormItem::Revealed(
-                    when(move || !hide(id), move || {
-                        view().children(items_for(model, id).into_iter().enumerate().map(|(j, item)| match item {
-                            ui::FormItem::Row(r) if i > 0 || j > 0 => ui::divided(r).into_element(),
-                            ui::FormItem::Row(r) | ui::FormItem::Revealed(r) => r,
-                        }))
-                    })
+                    when(
+                        move || !hide(id),
+                        move || {
+                            view().children(items_for(model, id).into_iter().enumerate().map(|(j, item)| match item {
+                                ui::FormItem::Row(r) if i > 0 || j > 0 => ui::divided(r).into_element(),
+                                ui::FormItem::Row(r) | ui::FormItem::Revealed(r) => r,
+                            }))
+                        },
+                    )
                     .into_element(),
                 )
             })
@@ -186,7 +200,11 @@ fn build_group(model: ModelId, g: &'static Group, hide: Option<Hide>) -> Option<
     };
     // A title that only repeats its first row's name (the switch that heads the card: "AI
     // Crosshair" over AI Crosshair) is left out; the row names the group.
-    let repeats = |k: Key| [Lang::En, Lang::Zh].iter().any(|&l| ids.first().is_some_and(|first| i18n::text(k, l) == setting_label(first, l)));
+    let repeats = |k: Key| {
+        [Lang::En, Lang::Zh]
+            .iter()
+            .any(|&l| ids.first().is_some_and(|first| i18n::text(k, l) == setting_label(first, l)))
+    };
     let title = g.title.filter(|&k| !repeats(k)).map(|k| ui::txt(move || t(k).into()));
     // What the reduction depends on was read in the MPG 322UR QD-OLED X24's OSD.
     let footer = g.footer.filter(|&k| k != Key::FooterReducing || osd::menus_known(model));
@@ -201,12 +219,19 @@ fn rows_for(model: ModelId, id: &'static str, level: Option<u8>) -> Vec<ui::Form
         None => page_row(id),
     };
     match id {
-        "crosshair_x" => crate::controls::crosshair_position_row(["crosshair_x", "crosshair_y"], level.unwrap_or(0)).into_iter().collect(),
-        "crosshair_y" => Vec::new(),
-        // The crosshair's custom color: one color field for the three channels.
-        "crosshair_r" => crate::controls::custom_color_row(["crosshair_r", "crosshair_g", "crosshair_b"], "crosshair_color_mode", 1, level.unwrap_or(0))
+        "crosshair_x" => crate::controls::crosshair_position_row(["crosshair_x", "crosshair_y"], level.unwrap_or(0))
             .into_iter()
             .collect(),
+        "crosshair_y" => Vec::new(),
+        // The crosshair's custom color: one color field for the three channels.
+        "crosshair_r" => crate::controls::custom_color_row(
+            ["crosshair_r", "crosshair_g", "crosshair_b"],
+            "crosshair_color_mode",
+            1,
+            level.unwrap_or(0),
+        )
+        .into_iter()
+        .collect(),
         "crosshair_g" | "crosshair_b" => Vec::new(),
         // The input list and the KVM bits are the MPG 322UR QD-OLED X24's.
         "input_source" | "kvm_upstream" if !osd::menus_known(model) => page_row(id).into_iter().collect(),
@@ -228,15 +253,18 @@ fn input_rows() -> Vec<AnyElement> {
                 None,
                 move || name.into(),
                 None,
-                when(move || current() == Some(v), || {
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(ui::tokens::S1))
-                        .text_color(move || theme().muted_foreground)
-                        .child(ui::icon(IconName::Check, ui::IconSize::Sm).text_color(ui::tokens::accent))
-                        .child(text(|| t(Key::CurrentMode)).text_size(ui::tokens::caption_size()))
-                }),
+                when(
+                    move || current() == Some(v),
+                    || {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(ui::tokens::S1))
+                            .text_color(move || theme().muted_foreground)
+                            .child(ui::icon(IconName::Check, ui::IconSize::Sm).text_color(ui::tokens::accent))
+                            .child(text(|| t(Key::CurrentMode)).text_size(ui::tokens::caption_size()))
+                    },
+                ),
             )
             .test_id(&format!("input-{v}"))
             .into_element()
@@ -270,7 +298,12 @@ pub fn reminders_row() -> AnyElement {
         None,
         || t(Key::PanelProtectReminders).into(),
         Some(Box::new(move || {
-            t(if s.panel_reminders_enabled() { Key::PanelProtectRemindersOnHint } else { Key::PanelProtectRemindersOffHint }).into()
+            t(if s.panel_reminders_enabled() {
+                Key::PanelProtectRemindersOnHint
+            } else {
+                Key::PanelProtectRemindersOffHint
+            })
+            .into()
         })),
         ui::toggle_switch(
             Prop::bind(move || s.panel_reminders_enabled()),
@@ -331,15 +364,17 @@ fn duration_row() -> AnyElement {
                     crate::controls::communicating,
                     control,
                 ))
-                .child(ui::btn_with(
-                    || SharedString::from(t(Key::EditDurations)),
-                    Variant::Ghost,
-                    Size::Sm,
-                    None,
-                    Prop::bind(move || !editable()),
-                    move || open.set(true),
-                )
-                .element_ref(&trigger)),
+                .child(
+                    ui::btn_with(
+                        || SharedString::from(t(Key::EditDurations)),
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        Prop::bind(move || !editable()),
+                        move || open.set(true),
+                    )
+                    .element_ref(&trigger),
+                ),
         ))
         .child(when(move || open.get(), move || durations_dialog(open, trigger)))
         .test_id(id)

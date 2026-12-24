@@ -9,7 +9,7 @@
 //! has it unavailable.
 
 use crate::device::DeviceTarget;
-use crate::i18n::{self, option_label, setting_label, t, tf, Key, Lang};
+use crate::i18n::{self, Key, Lang, option_label, setting_label, t, tf};
 use crate::osd;
 use crate::store::store;
 use crate::ui::{self, Choice, IconName, IconOption, SegOption, Variant};
@@ -77,7 +77,9 @@ pub fn availability(id: &str) -> Availability {
         }
         // Not the gate's "Turn on … to change this.": it can't be changed here either way.
         let known = s.model().is_some_and(osd::menus_known);
-        let reason = i18n::unavailable_reason(id, i18n::current()).filter(|_| known).unwrap_or_else(|| t(Key::ReasonUnavailable));
+        let reason = i18n::unavailable_reason(id, i18n::current())
+            .filter(|_| known)
+            .unwrap_or_else(|| t(Key::ReasonUnavailable));
         return Availability::ReadOnlyUnavailable(reason.to_string());
     }
     if s.hdr() && s.model().is_some_and(|m| m.refused_in_hdr(id)) {
@@ -120,7 +122,9 @@ fn segmented_fits(id: &str, options: &[(i32, &str)]) -> bool {
 
 /// Whether `id`'s control is a slider with a value readout.
 fn is_slider(id: &str, domain: Domain) -> bool {
-    id != "crosshair_icon" && matches!(domain, Domain::Range { .. } | Domain::Position { .. } | Domain::Color) && id != "alarm_clock_preset"
+    id != "crosshair_icon"
+        && matches!(domain, Domain::Range { .. } | Domain::Position { .. } | Domain::Color)
+        && id != "alarm_clock_preset"
 }
 
 /// The control of setting `id` (domain fixed at build: rows are made per model).
@@ -132,20 +136,21 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
     match (id, domain) {
         ("crosshair_icon", Domain::Range { min, max }) => crosshair_icons(id, min, max),
         ("alarm_clock_preset", _) => timer_duration(),
-        (_, Domain::Bool) => {
-            ui::toggle_switch_with(
-                Prop::bind(move || value() == Some(1)),
-                a11y,
-                Prop::bind(off),
-                move |on| s.set_setting(id, on as i32),
-                move || s.row_error(id).is_some(),
-            )
-            .into_element()
-        }
+        (_, Domain::Bool) => ui::toggle_switch_with(
+            Prop::bind(move || value() == Some(1)),
+            a11y,
+            Prop::bind(off),
+            move |on| s.set_setting(id, on as i32),
+            move || s.row_error(id).is_some(),
+        )
+        .into_element(),
         (_, Domain::Enum { options }) if segmented_fits(id, options) => ui::segmented(
             options
                 .iter()
-                .map(|&(v, _)| SegOption { value: v, label: Box::new(move || option_label(id, v, i18n::current()).into()) })
+                .map(|&(v, _)| SegOption {
+                    value: v,
+                    label: Box::new(move || option_label(id, v, i18n::current()).into()),
+                })
                 .collect(),
             move || value().unwrap_or(i32::MIN),
             off,
@@ -157,7 +162,11 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
             move || {
                 options
                     .iter()
-                    .map(|&(v, _)| Choice { value: v.to_string().into(), title: option_label(id, v, i18n::current()).into(), disabled: false })
+                    .map(|&(v, _)| Choice {
+                        value: v.to_string().into(),
+                        title: option_label(id, v, i18n::current()).into(),
+                        disabled: false,
+                    })
                     .collect()
             },
             move || value().map(|v| v.to_string().into()),
@@ -263,7 +272,7 @@ fn edit_aim(id: &str) -> Option<(DeviceTarget, Option<&'static str>)> {
 
 /// The crosshair's two catalogued coordinates as one screen-space draft and precision bar.
 pub fn crosshair_position_row(ids: [&'static str; 2], level: u8) -> Option<ui::FormItem> {
-    use ui::position_picker::{position_picker, PositionBounds, PositionLabels, ReticleAppearance};
+    use ui::position_picker::{PositionBounds, PositionLabels, ReticleAppearance, position_picker};
     let Domain::Position { max: max_x } = domain_of(ids[0])? else { return None };
     let Domain::Position { max: max_y } = domain_of(ids[1])? else { return None };
     let s = store();
@@ -276,21 +285,29 @@ pub fn crosshair_position_row(ids: [&'static str; 2], level: u8) -> Option<ui::F
             icon: Box::new(move || IconName::Crosshair(s.shown_value("crosshair_icon").unwrap_or(0).clamp(0, 7) as u8)),
             size: Box::new(move || s.shown_value("crosshair_size").unwrap_or(1)),
             rgb: Box::new(move || {
-                (s.shown_value("crosshair_color_mode") == Some(1)).then(|| [
-                    s.shown_value("crosshair_r").unwrap_or(255),
-                    s.shown_value("crosshair_g").unwrap_or(255),
-                    s.shown_value("crosshair_b").unwrap_or(255),
-                ])
+                (s.shown_value("crosshair_color_mode") == Some(1)).then(|| {
+                    [
+                        s.shown_value("crosshair_r").unwrap_or(255),
+                        s.shown_value("crosshair_g").unwrap_or(255),
+                        s.shown_value("crosshair_b").unwrap_or(255),
+                    ]
+                })
             }),
         },
         PositionLabels {
             preview: ui::txt(|| t(Key::CrosshairPositionLabel).into()),
-            value_text: Box::new(|[x, y]| tf(Key::CrosshairPositionValue, &[("x", &x.to_string()), ("y", &y.to_string())]).into()),
+            value_text: Box::new(|[x, y]| {
+                tf(Key::CrosshairPositionValue, &[("x", &x.to_string()), ("y", &y.to_string())]).into()
+            }),
             hint: ui::txt(|| t(Key::CrosshairPositionHint).into()),
             x_name: ui::txt(move || label(ids[0]).into()),
             y_name: ui::txt(move || label(ids[1]).into()),
-            x_edit: Box::new(move |v| tf(Key::EditValue, &[("name", &label(ids[0])), ("value", &v.to_string())]).into()),
-            y_edit: Box::new(move |v| tf(Key::EditValue, &[("name", &label(ids[1])), ("value", &v.to_string())]).into()),
+            x_edit: Box::new(move |v| {
+                tf(Key::EditValue, &[("name", &label(ids[0])), ("value", &v.to_string())]).into()
+            }),
+            y_edit: Box::new(move |v| {
+                tf(Key::EditValue, &[("name", &label(ids[1])), ("value", &v.to_string())]).into()
+            }),
         },
         off,
         move |axis| s.row_writing(ids[axis]),
@@ -312,20 +329,42 @@ pub fn crosshair_position_row(ids: [&'static str; 2], level: u8) -> Option<ui::F
         .test_id("crosshair-position")
         // With enlarged text the preview takes the next line: a press on it moves the crosshair,
         // so it never lies over the coordinate fields.
-        .flex_row().flex_wrap().content_center().items_center().justify_end().gap(px(ui::tokens::S3))
-        .py(px(ui::tokens::S2)).pl(px(f32::from(level) * ui::tokens::INDENT))
-        .child(view().flex_1().min_w(ui::tokens::label_min_w(ui::tokens::COORDINATES_W)).gap(px(ui::tokens::S2))
-            .child(text(move || t(Key::CrosshairPosition)).text_size(ui::tokens::body_size()))
-            .child(when(move || error().is_none() && !reason().is_empty(), move || {
-                text(description(ids[0], false)).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)
-            }))
-            .child(when(move || error().is_some(), move || {
-                ui::motion::glide();
-                let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
-                view().role(AccessibilityRole::Alert).bind_motion(&enter)
-                    .child(text(move || error().unwrap_or_default()).text_size(ui::tokens::caption_size()).text_color(ui::tokens::danger))
-            }))
-            .child(picker.coordinates))
+        .flex_row()
+        .flex_wrap()
+        .content_center()
+        .items_center()
+        .justify_end()
+        .gap(px(ui::tokens::S3))
+        .py(px(ui::tokens::S2))
+        .pl(px(f32::from(level) * ui::tokens::INDENT))
+        .child(
+            view()
+                .flex_1()
+                .min_w(ui::tokens::label_min_w(ui::tokens::COORDINATES_W))
+                .gap(px(ui::tokens::S2))
+                .child(text(move || t(Key::CrosshairPosition)).text_size(ui::tokens::body_size()))
+                .child(when(
+                    move || error().is_none() && !reason().is_empty(),
+                    move || {
+                        text(description(ids[0], false))
+                            .text_size(ui::tokens::caption_size())
+                            .text_color(move || theme().muted_foreground)
+                    },
+                ))
+                .child(when(
+                    move || error().is_some(),
+                    move || {
+                        ui::motion::glide();
+                        let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
+                        view().role(AccessibilityRole::Alert).bind_motion(&enter).child(
+                            text(move || error().unwrap_or_default())
+                                .text_size(ui::tokens::caption_size())
+                                .text_color(ui::tokens::danger),
+                        )
+                    },
+                ))
+                .child(picker.coordinates),
+        )
         .child(picker.preview);
     Some(ui::FormItem::Row(row.into_element()))
 }
@@ -396,7 +435,9 @@ pub fn value_label(id: &str, v: i32) -> String {
     let s = store();
     // A model with its own option list never borrows a name from another's.
     match s.setting(id) {
-        Some(own) if !s.model().is_some_and(osd::menus_known) => i18n::reported_label(own.domain, own.ui_value, v, i18n::current()),
+        Some(own) if !s.model().is_some_and(osd::menus_known) => {
+            i18n::reported_label(own.domain, own.ui_value, v, i18n::current())
+        }
         _ => option_label(id, v, i18n::current()),
     }
 }
@@ -434,7 +475,8 @@ pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_not
     let domain = domain_of(id)?;
     let s = store();
     let read_only = move || availability(id).is_read_only();
-    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id, move |v| value_label(id, v)));
+    let control_or_value = when(move || !read_only(), move || control(id, domain))
+        .otherwise(move || read_only_value(id, move |v| value_label(id, v)));
     // A slider's spinner is in its value readout; every other control has an overlay before it.
     let trailing = if is_slider(id, domain) {
         view().flex_row().items_center().child(control_or_value)
@@ -446,7 +488,10 @@ pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_not
     // the control keeps the full one as its accessible name.
     let shown = move || if level > 0 { i18n::context_label(id, i18n::current()) } else { label(id) };
     let error: Box<dyn Fn() -> Option<SharedString>> = Box::new(move || s.row_error(id).map(Into::into));
-    Some(ui::row_with_error(level, icon, move || shown().into(), Some(Box::new(describe)), Some(error), trailing).test_id(id))
+    Some(
+        ui::row_with_error(level, icon, move || shown().into(), Some(Box::new(describe)), Some(error), trailing)
+            .test_id(id),
+    )
 }
 
 /// A row of a page: `setting_row` placed by the OSD rules (indent, Custom-only reveal with its
@@ -463,11 +508,14 @@ pub fn page_row_at(id: &'static str, level: u8) -> Option<ui::FormItem> {
             domain_of(id)?;
             let s = store();
             Some(ui::FormItem::Revealed(
-                when(move || s.value(selector) == Some(want), move || {
-                    ui::motion::glide();
-                    let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
-                    setting_row(id, level, None, true).map(|r| ui::divided(r).bind_motion(&enter))
-                })
+                when(
+                    move || s.value(selector) == Some(want),
+                    move || {
+                        ui::motion::glide();
+                        let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
+                        setting_row(id, level, None, true).map(|r| ui::divided(r).bind_motion(&enter))
+                    },
+                )
                 .into_element(),
             ))
         }
@@ -499,8 +547,13 @@ pub fn disclosure(
     content: impl IntoElement,
 ) -> AnyElement {
     let s = store();
-    ui::disclosure(title, move || s.prefs().group_open(id, default_open), move |open| s.update_prefs(|p| p.set_group_open(id, open)), content)
-        .into_element()
+    ui::disclosure(
+        title,
+        move || s.prefs().group_open(id, default_open),
+        move |open| s.update_prefs(|p| p.set_group_open(id, open)),
+        content,
+    )
+    .into_element()
 }
 
 /// An RGB color of three `Color` settings (`ids`: red, green, blue) as a color field: when the
@@ -542,12 +595,20 @@ pub fn custom_color_row(ids: [&'static str; 3], selector: &'static str, want: i3
     }
     let s = store();
     Some(ui::FormItem::Revealed(
-        when(move || s.value(selector) == Some(want), move || {
-            ui::motion::glide();
-            let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
-            let trailing = ui::busy_overlay(move || ids.iter().any(|id| s.row_writing(id)), communicating, color_setting(ids, || t(Key::CustomColor).into()).unwrap_or_else(|| view().into_element()));
-            ui::divided(ui::row(level, None, || t(Key::CustomColor).into(), None, trailing).test_id("custom-color")).bind_motion(&enter)
-        })
+        when(
+            move || s.value(selector) == Some(want),
+            move || {
+                ui::motion::glide();
+                let enter = motion().entering(ui::motion::fade_in(ui::motion::FAST));
+                let trailing = ui::busy_overlay(
+                    move || ids.iter().any(|id| s.row_writing(id)),
+                    communicating,
+                    color_setting(ids, || t(Key::CustomColor).into()).unwrap_or_else(|| view().into_element()),
+                );
+                ui::divided(ui::row(level, None, || t(Key::CustomColor).into(), None, trailing).test_id("custom-color"))
+                    .bind_motion(&enter)
+            },
+        )
         .into_element(),
     ))
 }

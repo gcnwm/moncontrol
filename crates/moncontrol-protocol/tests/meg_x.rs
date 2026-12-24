@@ -155,16 +155,9 @@ const FOUR: &[(&str, usize)] = &[
     ("Gaming.AIGaugePositionX", 223),
     ("Gaming.AIGaugePositionY", 227),
 ];
-const THREE: &[(&str, usize)] = &[
-    ("Gaming.AICrosshairColorR", 152),
-    ("Gaming.AICrosshairColorG", 155),
-    ("Gaming.AICrosshairColorB", 158),
-];
-const ZERO: &[&str] = &[
-    "PIPPBP.AudioSwitch",
-    "PIPPBP.DisplaySwitch",
-    "PIPPBP.PBPCustomizeAdjustment",
-];
+const THREE: &[(&str, usize)] =
+    &[("Gaming.AICrosshairColorR", 152), ("Gaming.AICrosshairColorG", 155), ("Gaming.AICrosshairColorB", 158)];
+const ZERO: &[&str] = &["PIPPBP.AudioSwitch", "PIPPBP.DisplaySwitch", "PIPPBP.PBPCustomizeAdjustment"];
 
 fn values() -> Payload {
     let mut v = [0; 256];
@@ -239,25 +232,11 @@ fn parser_reads_every_il_field_at_its_offset() {
 }
 
 fn snapshot_value(v: &Payload, id: &str) -> i32 {
-    MEG_X
-        .snapshot(v, &status())
-        .unwrap()
-        .settings
-        .iter()
-        .find(|s| s.id == id)
-        .unwrap()
-        .value
+    MEG_X.snapshot(v, &status()).unwrap().settings.iter().find(|s| s.id == id).unwrap().value
 }
 
 fn snapshot_available(v: &Payload, s: &Payload, id: &str) -> bool {
-    MEG_X
-        .snapshot(v, s)
-        .unwrap()
-        .settings
-        .iter()
-        .find(|x| x.id == id)
-        .unwrap()
-        .available
+    MEG_X.snapshot(v, s).unwrap().settings.iter().find(|x| x.id == id).unwrap().available
 }
 
 #[test]
@@ -265,15 +244,9 @@ fn crosshair_is_read_one_below_the_device_index() {
     for (byte, index) in [(b'3', 2), (b'0', -1)] {
         let mut v = values();
         v[7] = byte;
-        assert_eq!(
-            get(&load_state(&v, &status()).unwrap(), "Gaming.Crosshair"),
-            index
-        );
+        assert_eq!(get(&load_state(&v, &status()).unwrap(), "Gaming.Crosshair"), index);
         assert_eq!(snapshot_value(&v, "crosshair_icon"), index);
-        assert_eq!(
-            snapshot_available(&v, &status(), "crosshair_icon"),
-            index >= 0
-        );
+        assert_eq!(snapshot_available(&v, &status(), "crosshair_icon"), index >= 0);
     }
 }
 
@@ -293,21 +266,10 @@ fn hdr_brightness_is_unavailable_when_its_status_disables_it_even_under_eotf_boo
 
 #[test]
 fn rgb_brightness_maps_the_device_step_to_percent() {
-    for (byte, percent) in [
-        (b'0', 20),
-        (b'1', 40),
-        (b'2', 60),
-        (b'3', 80),
-        (b'4', 100),
-        (b'5', 20),
-        (0xff, 20),
-    ] {
+    for (byte, percent) in [(b'0', 20), (b'1', 40), (b'2', 60), (b'3', 80), (b'4', 100), (b'5', 20), (0xff, 20)] {
         let mut v = values();
         v[133] = byte;
-        assert_eq!(
-            get(&load_state(&v, &status()).unwrap(), "Global.RGBBrightness"),
-            percent
-        );
+        assert_eq!(get(&load_state(&v, &status()).unwrap(), "Global.RGBBrightness"), percent);
         assert_eq!(snapshot_value(&v, "rgb_brightness"), percent);
     }
 }
@@ -327,13 +289,7 @@ fn ai_sr_position_needs_ai_sr_on_and_size_not_3() {
         let mut s = status();
         s[144] = enabled;
         let p = load_state(&v, &s).unwrap();
-        assert_eq!(
-            (
-                get(&p, "Gaming.AISRPositionX"),
-                get(&p, "Gaming.AISRPositionY")
-            ),
-            expected
-        );
+        assert_eq!((get(&p, "Gaming.AISRPositionX"), get(&p, "Gaming.AISRPositionY")), expected);
     }
 }
 
@@ -342,10 +298,7 @@ fn ai_care_active_mode_is_read_only_with_the_sensor_on() {
     let mut v = values();
     v[23] = b'2';
     let path = "Gaming.AICareSensorActiveMode";
-    assert_eq!(
-        get(&load_state(&v, &status()).unwrap(), path),
-        get(&Profile::new(Mode::Eco), path)
-    );
+    assert_eq!(get(&load_state(&v, &status()).unwrap(), path), get(&Profile::new(Mode::Eco), path));
     v[22] = b'1';
     assert_eq!(get(&load_state(&v, &status()).unwrap(), path), 2);
 }
@@ -359,10 +312,7 @@ fn bytes_outside_the_il_table_are_never_read() {
             *byte = b'7';
         }
     }
-    assert_eq!(
-        load_state(&noisy, &status()).unwrap(),
-        load_state(&values(), &status()).unwrap()
-    );
+    assert_eq!(load_state(&noisy, &status()).unwrap(), load_state(&values(), &status()).unwrap());
 }
 
 #[test]
@@ -506,10 +456,7 @@ fn picture_modes_follow_gis_mode_list_for_145() {
     let id = MEG_X;
     let mut v = values();
     assert_eq!(id.picture_modes(), MODE_KEYS);
-    assert_eq!(
-        id.snapshot(&v, &status()).unwrap().available_modes,
-        MODE_KEYS
-    );
+    assert_eq!(id.snapshot(&v, &status()).unwrap().available_modes, MODE_KEYS);
     for (index, at, key) in [
         (0, 42, "eco"),
         (1, 43, "user"),
@@ -532,17 +479,8 @@ fn picture_modes_follow_gis_mode_list_for_145() {
         s[at] = b'0';
         let snap = id.snapshot(&v, &s).unwrap();
         assert_eq!(snap.mode, key);
-        assert_eq!(
-            snap.available_modes,
-            MODE_KEYS
-                .into_iter()
-                .filter(|&k| k != key)
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            id.mode_blocked_while_hdr(key),
-            matches!(key, "srgb" | "adobe_rgb" | "display_p3" | "black_white")
-        );
+        assert_eq!(snap.available_modes, MODE_KEYS.into_iter().filter(|&k| k != key).collect::<Vec<_>>());
+        assert_eq!(id.mode_blocked_while_hdr(key), matches!(key, "srgb" | "adobe_rgb" | "display_p3" | "black_white"));
     }
     for byte in [b';', b'<', b'=', b'>', b'B', 0x2f, 0xff] {
         v[71] = byte;
@@ -558,10 +496,7 @@ fn picture_modes_follow_gis_mode_list_for_145() {
     let Domain::Enum { options } = mode.domain else {
         panic!("mode must be an enum");
     };
-    assert_eq!(
-        options.iter().map(|&(i, _)| i).collect::<Vec<_>>(),
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17]
-    );
+    assert_eq!(options.iter().map(|&(i, _)| i).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17]);
 }
 
 #[test]
@@ -585,19 +520,12 @@ fn registry_identifies_the_meg_x_by_its_reported_index_only() {
     assert_eq!(info.name, "MSI MEG X");
     assert_eq!(info.short_name, "MEG X");
     assert_eq!(serde_json::to_value(id).unwrap(), info.key);
-    let usb = [0x3FA3, 0x3FA4].map(|pid| UsbId {
-        vid: 0x1462,
-        pid,
-        interface: 0,
-    });
+    let usb = [0x3FA3, 0x3FA4].map(|pid| UsbId { vid: 0x1462, pid, interface: 0 });
     assert_eq!(info.usb_ids, usb);
     assert!(!info.writable && !info.panel_protect);
     assert_eq!(by_gi_index(145).map(|m| m.id), Some(id));
     assert_eq!(by_key("meg_x").map(|m| m.id), Some(id));
-    assert_eq!(
-        by_usb(0x1462, 0x3FA3, 0).map(|m| m.id),
-        Some(ModelId::Mpg341cqrQdOledX36)
-    );
+    assert_eq!(by_usb(0x1462, 0x3FA3, 0).map(|m| m.id), Some(ModelId::Mpg341cqrQdOledX36));
     assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(X24));
     for model in [X24, ModelId::Mpg271qrQdOledX50] {
         assert_eq!(model.info().usb_ids, [usb[1]]);
@@ -627,12 +555,7 @@ fn snapshot_reads_the_documented_layout() {
     assert_eq!(view("gamma").value, 3);
     assert!(view("brightness").available && !view("contrast").available);
     assert!(snap.settings.iter().all(|x| !x.writable));
-    assert!(
-        snap.settings
-            .iter()
-            .map(|s| s.id)
-            .eq(MEG_X.catalog().iter().map(|s| s.id))
-    );
+    assert!(snap.settings.iter().map(|s| s.id).eq(MEG_X.catalog().iter().map(|s| s.id)));
 }
 
 #[test]
@@ -642,110 +565,51 @@ fn reports_are_checked_per_model() {
     assert_eq!(id.check_status_report(&status()), Ok(()));
     // MAG271KPD7 shares the MEG X's CR at 245.
     assert_eq!(ModelId::Mag271kpd7.check_values_report(&values()), Ok(()));
-    for (other, offset) in [
-        (X24, 197),
-        (ModelId::Mpg271qrQdOledX50, 161),
-        (ModelId::Mpg341cqrQdOledX36, 185),
-    ] {
+    for (other, offset) in [(X24, 197), (ModelId::Mpg271qrQdOledX50, 161), (ModelId::Mpg341cqrQdOledX36, 185)] {
         let mut v = values();
         v[offset..].fill(0);
         v[offset] = b'\r';
         assert_eq!(other.check_values_report(&v), Ok(()));
-        assert_eq!(
-            id.check_values_report(&v),
-            Err(CodecError::MissingTerminator { offset: 245 })
-        );
-        assert_eq!(
-            other.check_values_report(&values()),
-            Err(CodecError::MissingTerminator { offset })
-        );
+        assert_eq!(id.check_values_report(&v), Err(CodecError::MissingTerminator { offset: 245 }));
+        assert_eq!(other.check_values_report(&values()), Err(CodecError::MissingTerminator { offset }));
     }
     for at in 6..=158 {
         let mut s = status();
         s[159] = 0;
         s[at] = b'\r';
-        assert_eq!(
-            id.check_status_report(&s),
-            Err(CodecError::MissingTerminator { offset: 159 })
-        );
+        assert_eq!(id.check_status_report(&s), Err(CodecError::MissingTerminator { offset: 159 }));
     }
     let mut s = status();
     s[159] = 0;
     s[255] = b'\r';
     assert_eq!(id.check_status_report(&s), Ok(()));
-    assert!(matches!(
-        id.check_values_report(&status()),
-        Err(CodecError::BadHeader { .. })
-    ));
-    assert!(matches!(
-        id.check_status_report(&values()),
-        Err(CodecError::BadHeader { .. })
-    ));
-    assert!(matches!(
-        id.snapshot(&values()[..200], &status()),
-        Err(CodecError::BadLength { .. })
-    ));
-    assert!(matches!(
-        id.snapshot(&values(), &status()[..200]),
-        Err(CodecError::BadLength { .. })
-    ));
+    assert!(matches!(id.check_values_report(&status()), Err(CodecError::BadHeader { .. })));
+    assert!(matches!(id.check_status_report(&values()), Err(CodecError::BadHeader { .. })));
+    assert!(matches!(id.snapshot(&values()[..200], &status()), Err(CodecError::BadLength { .. })));
+    assert!(matches!(id.snapshot(&values(), &status()[..200]), Err(CodecError::BadLength { .. })));
     assert_eq!(id.hdr_from_status(&status()), Ok(None));
-    assert!(matches!(
-        id.hdr_from_status(&status()[..200]),
-        Err(CodecError::BadLength { .. })
-    ));
+    assert!(matches!(id.hdr_from_status(&status()[..200]), Err(CodecError::BadLength { .. })));
 }
 
 #[test]
 fn every_write_path_refuses() {
     let (v, s) = (values(), status());
-    let ctx = Context {
-        hdr_active: Some(false),
-    };
+    let ctx = Context { hdr_active: Some(false) };
     let id = MEG_X;
     let read_only = Some(Refusal::ReadOnlyModel { model: id });
-    let profile = ModeProfile {
-        model: id,
-        mode: "user",
-        data: serde_json::json!({}),
-    };
+    let profile = ModeProfile { model: id, mode: "user", data: serde_json::json!({}) };
     for confirm in [false, true] {
-        assert_eq!(
-            id.plan_set(&v, &s, ctx, "brightness", 50, confirm).err(),
-            read_only
-        );
-        assert_eq!(
-            id.plan_switch_mode(&v, &s, ctx, &profile, confirm).err(),
-            read_only
-        );
+        assert_eq!(id.plan_set(&v, &s, ctx, "brightness", 50, confirm).err(), read_only);
+        assert_eq!(id.plan_switch_mode(&v, &s, ctx, &profile, confirm).err(), read_only);
     }
     assert_eq!(id.plan_set(&v, &s, ctx, "nope", 1, true).err(), read_only);
-    let reviewed = Reviewed {
-        fingerprint: PlanFingerprint(1),
-        from_mode: Some("eco"),
-    };
-    for c in [
-        Confirmation::None,
-        Confirmation::Preview,
-        Confirmation::Reviewed(reviewed),
-    ] {
-        assert_eq!(
-            id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(),
-            read_only
-        );
-        assert_eq!(
-            id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(),
-            read_only
-        );
+    let reviewed = Reviewed { fingerprint: PlanFingerprint(1), from_mode: Some("eco") };
+    for c in [Confirmation::None, Confirmation::Preview, Confirmation::Reviewed(reviewed)] {
+        assert_eq!(id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
+        assert_eq!(id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(), read_only);
     }
-    let other_profile = ModeProfile {
-        model: X24,
-        ..profile.clone()
-    };
-    assert_eq!(
-        id.plan_switch_mode(&v, &s, ctx, &other_profile, true).err(),
-        read_only
-    );
+    let other_profile = ModeProfile { model: X24, ..profile.clone() };
+    assert_eq!(id.plan_switch_mode(&v, &s, ctx, &other_profile, true).err(), read_only);
     assert!(id.protected_offsets().is_empty());
 
     // Even a valid plan from the MPG 322UR QD-OLED X24 must not pass the transport check.
@@ -758,30 +622,14 @@ fn every_write_path_refuses() {
     other_status[138] = b'\r';
     other_status[115] = b'0';
     other_status[26] = b'0';
-    let plan = X24
-        .plan_set(&other_values, &other_status, ctx, "sharpness", 2, true)
-        .unwrap();
+    let plan = X24.plan_set(&other_values, &other_status, ctx, "sharpness", 2, true).unwrap();
     for payload in [v.as_slice(), &plan.payload, &[]] {
-        assert_eq!(
-            id.check_write_payload(payload),
-            Err(CodecError::Unsupported { what: "writing" })
-        );
+        assert_eq!(id.check_write_payload(payload), Err(CodecError::Unsupported { what: "writing" }));
     }
     assert_eq!(id.verify(&plan, &v), (0..v.len()).collect::<Vec<_>>());
-    assert_eq!(
-        id.capture_profile(&v, &s),
-        Err(CodecError::Unsupported {
-            what: "profile capture"
-        })
-    );
-    assert_eq!(
-        id.validate_profile(&profile),
-        Err(ImportError::UnknownModel(145))
-    );
-    assert_eq!(
-        import_gi_export(r#"[{"ModelIndex": 145}]"#).unwrap_err(),
-        ImportError::UnknownModel(145)
-    );
+    assert_eq!(id.capture_profile(&v, &s), Err(CodecError::Unsupported { what: "profile capture" }));
+    assert_eq!(id.validate_profile(&profile), Err(ImportError::UnknownModel(145)));
+    assert_eq!(import_gi_export(r#"[{"ModelIndex": 145}]"#).unwrap_err(), ImportError::UnknownModel(145));
     assert_eq!(id.profile_value_pointer("brightness"), None);
     assert_eq!(id.profile_field_pointer("brightness"), None);
 }

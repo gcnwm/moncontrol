@@ -1,11 +1,10 @@
 use moncontrol_daemon::{
-    AppliedDeviceRead, DaemonConfig, DaemonDeviceInfo, DaemonError, DaemonEvent, DaemonHost,
-    HardwareTransport, IpcClient, IpcClientError, IpcEndpoint, IpcStartError, PlanExecResult,
-    PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderClearReason,
-    ReminderReplyOutcome, Request, Response, PROTOCOL_VERSION,
+    AppliedDeviceRead, DaemonConfig, DaemonDeviceInfo, DaemonError, DaemonEvent, DaemonHost, HardwareTransport,
+    IpcClient, IpcClientError, IpcEndpoint, IpcStartError, PROTOCOL_VERSION, PlanExecResult, PlanTxError,
+    PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderClearReason, ReminderReplyOutcome, Request, Response,
 };
 #[cfg(unix)]
-use moncontrol_daemon::{ResponseEnvelope, MAX_FRAME_BYTES};
+use moncontrol_daemon::{MAX_FRAME_BYTES, ResponseEnvelope};
 use moncontrol_hid::{DeviceInfo, HidError, PROBE_BATCH};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
@@ -14,7 +13,7 @@ use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 fn research() -> PathBuf {
@@ -24,17 +23,13 @@ fn research() -> PathBuf {
 fn load_report(name: &str) -> Vec<u8> {
     let text = std::fs::read_to_string(research().join("snapshots").join(name)).expect("read research report");
     let rx = text.lines().rfind(|l| l.starts_with("RX=")).expect("RX line");
-    let bytes: Vec<u8> = rx[3..]
-        .split('-')
-        .map(|h| u8::from_str_radix(h, 16).unwrap())
-        .collect();
+    let bytes: Vec<u8> = rx[3..].split('-').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
     assert_eq!(bytes.len(), 257);
     bytes[1..].to_vec()
 }
 
 fn load_fps_profile() -> moncontrol_protocol::profiles::ModeProfile {
-    let raw = std::fs::read_to_string(research().join("backup/current_config.txt"))
-        .expect("read GI export");
+    let raw = std::fs::read_to_string(research().join("backup/current_config.txt")).expect("read GI export");
     import_gi_export(&raw)
         .expect("import GI export")
         .into_iter()
@@ -93,9 +88,7 @@ struct FakeTransport {
 
 impl FakeTransport {
     fn empty() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(FakeState::default())),
-        }
+        Self { state: Arc::new(Mutex::new(FakeState::default())) }
     }
 
     fn single_x24() -> Self {
@@ -165,11 +158,7 @@ impl FakeTransport {
 
     fn push_poll(&self, path: &str, frame: Vec<u8>) {
         let mut st = self.state.lock().unwrap();
-        st.devices
-            .get_mut(path)
-            .unwrap()
-            .poll_queue
-            .push_back(frame);
+        st.devices.get_mut(path).unwrap().poll_queue.push_back(frame);
     }
 
     fn set_mismatch_offsets(&self, path: &str, offsets: Vec<usize>) {
@@ -237,11 +226,7 @@ impl HardwareTransport for FakeTransport {
     fn read_reports(&self, path: &str) -> Result<RawReportsRead, HidError> {
         let st = self.state.lock().unwrap();
         let dev = st.devices.get(path).ok_or(HidError::NotFound)?;
-        Ok(RawReportsRead {
-            info: dev.info.clone(),
-            values: dev.values.clone(),
-            status: dev.status.clone(),
-        })
+        Ok(RawReportsRead { info: dev.info.clone(), values: dev.values.clone(), status: dev.status.clone() })
     }
 
     fn execute_plan_tx<F>(
@@ -260,10 +245,7 @@ impl HardwareTransport for FakeTransport {
         }
         let mut st = self.state.lock().unwrap();
         st.plan_tx_calls += 1;
-        let dev = st
-            .devices
-            .get_mut(path)
-            .ok_or(PlanTxError::Hid(HidError::NotFound))?;
+        let dev = st.devices.get_mut(path).ok_or(PlanTxError::Hid(HidError::NotFound))?;
         if let Some(exp) = expected_serial
             && dev.info.serial.as_deref() != Some(exp)
         {
@@ -280,37 +262,25 @@ impl HardwareTransport for FakeTransport {
             hdr: Some(dev.hdr),
         };
         let hdr = (!dev.unknown_hdr).then_some(dev.hdr);
-        let plan = plan_fn(model, &pre_read.values, &pre_read.status, hdr)
-            .map_err(PlanTxError::Refused)?;
+        let plan = plan_fn(model, &pre_read.values, &pre_read.status, hdr).map_err(PlanTxError::Refused)?;
 
         if plan.wire_changes.is_empty() {
-            return Ok(PlanTxOutcome::NoChange {
-                plan,
-                read: pre_read,
-            });
+            return Ok(PlanTxOutcome::NoChange { plan, read: pre_read });
         }
         if !apply {
-            return Ok(PlanTxOutcome::DryRun {
-                plan,
-                read: pre_read,
-            });
+            return Ok(PlanTxOutcome::DryRun { plan, read: pre_read });
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(PlanTxError::DeadlineExceeded);
         }
 
         st.apply_calls += 1;
-        let dev = st
-            .devices
-            .get_mut(path)
-            .ok_or(PlanTxError::Hid(HidError::NotFound))?;
+        let dev = st.devices.get_mut(path).ok_or(PlanTxError::Hid(HidError::NotFound))?;
         if dev.fail_post_write_read {
             return Err(PlanTxError::PostWriteRead {
                 model,
                 plan: Box::new(plan),
-                error: HidError::PostWriteRead(Box::new(HidError::Timeout {
-                    what: "a stable snapshot",
-                })),
+                error: HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" })),
             });
         }
         let mut after_values = plan.expected_values.clone();
@@ -335,11 +305,7 @@ impl HardwareTransport for FakeTransport {
         })
     }
 
-    fn panel_protect_short(
-        &self,
-        path: &str,
-        expected_serial: Option<&str>,
-    ) -> Result<Option<Vec<u8>>, HidError> {
+    fn panel_protect_short(&self, path: &str, expected_serial: Option<&str>) -> Result<Option<Vec<u8>>, HidError> {
         let mut st = self.state.lock().unwrap();
         let dev = st.devices.get(path).ok_or(HidError::NotFound)?;
         if let Some(exp) = expected_serial
@@ -358,14 +324,8 @@ impl HardwareTransport for FakeTransport {
             st.polled_paths.push(path.to_owned());
             let hook = st.on_poll.clone();
             let dev = st.devices.get_mut(path).ok_or(HidError::NotFound)?;
-            let frame = dev
-                .poll_queue
-                .pop_front()
-                .unwrap_or_else(|| dev.default_poll.clone());
-            let handle = FakeReminderHandle {
-                path: path.to_owned(),
-                connection_id: dev.connection_id,
-            };
+            let frame = dev.poll_queue.pop_front().unwrap_or_else(|| dev.default_poll.clone());
+            let handle = FakeReminderHandle { path: path.to_owned(), connection_id: dev.connection_id };
             (frame, handle, hook)
         };
         if let Some(h) = hook {
@@ -387,17 +347,9 @@ impl HardwareTransport for FakeTransport {
         if dev.connection_id != handle.connection_id {
             return Err(HidError::NotFound);
         }
-        let wire = dev
-            .info
-            .model
-            .encode_reminder_reply(event, reply)
-            .map_err(HidError::InvalidReminderReply)?
-            .to_vec();
+        let wire = dev.info.model.encode_reminder_reply(event, reply).map_err(HidError::InvalidReminderReply)?.to_vec();
         st.sent_replies.push((handle.path, event, reply, wire));
-        Ok(ReminderReplyOutcome {
-            accepted: true,
-            raw: Some(pad_short_frame(b"5600+\r")),
-        })
+        Ok(ReminderReplyOutcome { accepted: true, raw: Some(pad_short_frame(b"5600+\r")) })
     }
 }
 
@@ -417,21 +369,12 @@ impl TempEndpoint {
             let dir = PathBuf::from(format!("/tmp/mc-d-{}-{}-{id}", std::process::id(), tag));
             let _ = std::fs::remove_dir_all(&dir);
             let sock = dir.join("d.sock");
-            Self {
-                dir,
-                endpoint: IpcEndpoint::unix_socket(sock),
-            }
+            Self { dir, endpoint: IpcEndpoint::unix_socket(sock) }
         }
         #[cfg(windows)]
         {
-            let name = format!(
-                r"\\.\pipe\moncontrol-test-{}-{}-{id}",
-                std::process::id(),
-                tag
-            );
-            Self {
-                endpoint: IpcEndpoint::named_pipe(name),
-            }
+            let name = format!(r"\\.\pipe\moncontrol-test-{}-{}-{id}", std::process::id(), tag);
+            Self { endpoint: IpcEndpoint::named_pipe(name) }
         }
     }
 }
@@ -446,8 +389,7 @@ impl Drop for TempEndpoint {
 }
 
 fn wait_for_event(rx: &mpsc::Receiver<DaemonEvent>, timeout: Duration) -> DaemonEvent {
-    rx.recv_timeout(timeout)
-        .expect("expected DaemonEvent before timeout")
+    rx.recv_timeout(timeout).expect("expected DaemonEvent before timeout")
 }
 
 fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
@@ -562,9 +504,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
     });
     assert!(matches!(
         refused,
-        Err(IpcClientError::Daemon(DaemonError::Refused(
-            Refusal::NeedsConfirmation { id: "mprt", .. }
-        )))
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation { id: "mprt", .. })))
     ));
     assert_eq!(transport.apply_calls(), 0);
 
@@ -598,10 +538,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
     // Clean shutdown works quickly even with `client` still open and unlinks Unix socket.
     let shutdown_start = Instant::now();
     host.shutdown();
-    assert!(
-        shutdown_start.elapsed() < Duration::from_secs(1),
-        "shutdown should not hang waiting on idle IPC clients"
-    );
+    assert!(shutdown_start.elapsed() < Duration::from_secs(1), "shutdown should not hang waiting on idle IPC clients");
     #[cfg(unix)]
     {
         let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
@@ -698,10 +635,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
     assert_eq!(mm.result, PlanExecResult::Mismatch);
     assert_eq!(mm.mismatched, vec![72]);
     assert_eq!(transport.apply_calls(), 1);
-    assert!(matches!(
-        wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::DeviceUpdated(_)
-    ));
+    assert!(matches!(wait_for_event(&ev_rx, Duration::from_secs(1)), DaemonEvent::DeviceUpdated(_)));
 
     // PostWriteRead preserves model, plan, and message over IPC.
     transport.set_mismatch_offsets("/fake/x24-0", Vec::new());
@@ -716,11 +650,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
         apply: true,
     });
     match pwr {
-        Err(IpcClientError::Daemon(DaemonError::PostWriteRead {
-            model,
-            plan,
-            message,
-        })) => {
+        Err(IpcClientError::Daemon(DaemonError::PostWriteRead { model, plan, message })) => {
             assert_eq!(model, ModelId::Mpg322urQdOledX24);
             assert_eq!(plan.id, "brightness");
             assert_eq!(plan.wire_changes.len(), 1);
@@ -797,10 +727,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
     };
     assert_eq!(applied_mode.result, PlanExecResult::Verified);
     assert_eq!(transport.apply_calls(), 3);
-    assert!(matches!(
-        wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::DeviceUpdated(_)
-    ));
+    assert!(matches!(wait_for_event(&ev_rx, Duration::from_secs(1)), DaemonEvent::DeviceUpdated(_)));
 
     host.shutdown();
 }
@@ -830,10 +757,7 @@ fn ipc_version_mismatch_oversized_frame_and_multiple_devices() {
     let vm = client.request_with_version(99, Request::Ping);
     assert!(matches!(
         vm,
-        Err(IpcClientError::Daemon(DaemonError::VersionMismatch {
-            daemon: PROTOCOL_VERSION,
-            client: 99,
-        }))
+        Err(IpcClientError::Daemon(DaemonError::VersionMismatch { daemon: PROTOCOL_VERSION, client: 99 }))
     ));
 
     // Multiple devices selection rules.
@@ -847,17 +771,10 @@ fn ipc_version_mismatch_oversized_frame_and_multiple_devices() {
         other => panic!("expected MultipleDevices, got {other:?}"),
     }
     assert!(matches!(
-        client.request(Request::ReadDevice {
-            path: Some("/fake/nope".into()),
-        }),
+        client.request(Request::ReadDevice { path: Some("/fake/nope".into()) }),
         Err(IpcClientError::Daemon(DaemonError::NotFound { .. }))
     ));
-    let selected = match client
-        .request(Request::ReadDevice {
-            path: Some("/fake/mon-b".into()),
-        })
-        .unwrap()
-    {
+    let selected = match client.request(Request::ReadDevice { path: Some("/fake/mon-b".into()) }).unwrap() {
         Response::DeviceRead { read } => read,
         other => panic!("unexpected response: {other:?}"),
     };
@@ -879,13 +796,7 @@ fn ipc_version_mismatch_oversized_frame_and_multiple_devices() {
         let n = reader.read_line(&mut line).expect("read error response");
         assert!(n > 0);
         let env: ResponseEnvelope = serde_json::from_str(&line).expect("valid error envelope");
-        assert!(matches!(
-            env,
-            ResponseEnvelope::Err {
-                error: DaemonError::InvalidRequest { .. },
-                ..
-            }
-        ));
+        assert!(matches!(env, ResponseEnvelope::Err { error: DaemonError::InvalidRequest { .. }, .. }));
     }
 
     // Daemon still serves normal clients cleanly after oversized frame rejection.
@@ -913,29 +824,13 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
     let handle = host.handle();
 
     // Wrong expected_serial is rejected before touching any write.
-    let wrong_sn = handle.plan_set(
-        Some("/fake/x24-0"),
-        Some("WRONG-SERIAL"),
-        "brightness",
-        69,
-        false,
-        None,
-        true,
-    );
+    let wrong_sn = handle.plan_set(Some("/fake/x24-0"), Some("WRONG-SERIAL"), "brightness", 69, false, None, true);
     assert!(matches!(wrong_sn, Err(DaemonError::NotFound { .. })));
     assert_eq!(transport.apply_calls(), 0);
 
     // Matching (path, serial) executes in one atomic plan_tx call.
     let ok = handle
-        .plan_set(
-            Some("/fake/x24-0"),
-            Some("SN001"),
-            "brightness",
-            69,
-            false,
-            None,
-            true,
-        )
+        .plan_set(Some("/fake/x24-0"), Some("SN001"), "brightness", 69, false, None, true)
         .expect("matching serial apply");
     assert_eq!(ok.result, PlanExecResult::Verified);
     assert_eq!(transport.plan_tx_calls(), 1);
@@ -947,9 +842,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         Err(DaemonError::NotFound { .. })
     ));
     assert_eq!(transport.panel_protect_calls(), 0);
-    handle
-        .panel_protect_manual(Some("/fake/x24-0"), Some("SN001"))
-        .expect("in-process manual panel protect");
+    handle.panel_protect_manual(Some("/fake/x24-0"), Some("SN001")).expect("in-process manual panel protect");
     assert_eq!(transport.panel_protect_calls(), 1);
 
     // Over IPC wire, `panel_protect_manual` is rejected as InvalidRequest with 0 calls.
@@ -960,7 +853,10 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
         let mut raw = UnixStream::connect(sock_path).expect("raw connect");
         raw.write_all(
-            format!(r#"{{"protocol_version":{PROTOCOL_VERSION},"request":{{"op":"panel_protect_manual","path":null}}}}"#).as_bytes(),
+            format!(
+                r#"{{"protocol_version":{PROTOCOL_VERSION},"request":{{"op":"panel_protect_manual","path":null}}}}"#
+            )
+            .as_bytes(),
         )
         .unwrap();
         raw.write_all(b"\n").unwrap();
@@ -968,13 +864,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         let mut line = String::new();
         BufReader::new(raw).read_line(&mut line).unwrap();
         let env: ResponseEnvelope = serde_json::from_str(&line).expect("error envelope");
-        assert!(matches!(
-            env,
-            ResponseEnvelope::Err {
-                error: DaemonError::InvalidRequest { .. },
-                ..
-            }
-        ));
+        assert!(matches!(env, ResponseEnvelope::Err { error: DaemonError::InvalidRequest { .. }, .. }));
         assert_eq!(transport.panel_protect_calls(), 1);
     }
 
@@ -986,11 +876,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         Err(IpcClientError::Daemon(DaemonError::Timeout { .. }))
     ));
     match client.request(Request::ReadReports { path: None }).unwrap() {
-        Response::Reports {
-            model,
-            values,
-            status,
-        } => {
+        Response::Reports { model, values, status } => {
             assert_eq!(model, ModelId::Mpg322urQdOledX24);
             assert_eq!(values.len(), 256);
             assert_eq!(status.len(), 256);
@@ -1000,7 +886,14 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
 
     // A probe takes only a small batch of `CommandType`s from the read list: no writes (28),
     // identifiers (51) or unknown IDs. A valid one reaches this transport, which can't probe.
-    for (ids, valid) in [(vec![16], true), (vec![], false), (vec![16; PROBE_BATCH + 1], false), (vec![16, 28], false), (vec![51], false), (vec![9999], false)] {
+    for (ids, valid) in [
+        (vec![16], true),
+        (vec![], false),
+        (vec![16; PROBE_BATCH + 1], false),
+        (vec![16, 28], false),
+        (vec![51], false),
+        (vec![9999], false),
+    ] {
         let path = "/fake/x24-0".to_owned();
         match client.request(Request::Probe { path, ids: ids.clone(), pause: true }) {
             Err(IpcClientError::Daemon(DaemonError::Unsupported { .. })) if valid => {}
@@ -1045,19 +938,10 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
     raw.shutdown(Shutdown::Write).unwrap();
     let mut resp = String::new();
     let _ = BufReader::new(raw).read_line(&mut resp);
-    assert!(
-        !resp.contains("pong"),
-        "unterminated frame must never dispatch Ping: {resp:?}"
-    );
+    assert!(!resp.contains("pong"), "unterminated frame must never dispatch Ping: {resp:?}");
     if !resp.is_empty() {
         let env: ResponseEnvelope = serde_json::from_str(&resp).expect("valid error envelope");
-        assert!(matches!(
-            env,
-            ResponseEnvelope::Err {
-                error: DaemonError::InvalidRequest { .. },
-                ..
-            }
-        ));
+        assert!(matches!(env, ResponseEnvelope::Err { error: DaemonError::InvalidRequest { .. }, .. }));
     }
     host.shutdown();
 
@@ -1072,9 +956,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
         let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
         let env = ResponseEnvelope::Err {
             protocol_version: 99,
-            error: DaemonError::Busy {
-                message: "some other error from v99 daemon".into(),
-            },
+            error: DaemonError::Busy { message: "some other error from v99 daemon".into() },
         };
         let mut out = serde_json::to_vec(&env).unwrap();
         out.push(b'\n');
@@ -1088,10 +970,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
     assert!(
         matches!(
             err,
-            Err(IpcClientError::Daemon(DaemonError::VersionMismatch {
-                daemon: 99,
-                client: PROTOCOL_VERSION,
-            }))
+            Err(IpcClientError::Daemon(DaemonError::VersionMismatch { daemon: 99, client: PROTOCOL_VERSION }))
         ),
         "mismatched protocol_version header must always yield VersionMismatch, got {err:?}"
     );
@@ -1153,10 +1032,7 @@ fn ipc_unix_override_parent_preserves_safe_mode_rejects_writable_and_locks_insta
     let swapped_ino = std::fs::symlink_metadata(sock_path).unwrap().ino();
     assert_ne!(swapped_ino, orig_ino);
     host.shutdown();
-    assert!(
-        sock_path.exists(),
-        "shutdown must not unlink a socket belonging to a different inode"
-    );
+    assert!(sock_path.exists(), "shutdown must not unlink a socket belonging to a different inode");
     assert_eq!(std::fs::symlink_metadata(sock_path).unwrap().ino(), swapped_ino);
     drop(other_listener);
 
@@ -1280,16 +1156,11 @@ fn reminder_zero_unknown_and_malformed_frames_produce_no_prompt_and_no_reply() {
     .expect("start daemon");
 
     host.handle().set_reminders_enabled(true).unwrap();
-    wait_until(Duration::from_secs(2), || {
-        transport.poll_calls() >= expected_polls
-    });
+    wait_until(Duration::from_secs(2), || transport.poll_calls() >= expected_polls);
     host.handle().set_reminders_enabled(false).unwrap();
 
     assert!(ev_rx.try_recv().is_err(), "no prompt must be emitted");
-    assert!(
-        transport.sent_replies().is_empty(),
-        "zero replies must be sent"
-    );
+    assert!(transport.sent_replies().is_empty(), "zero replies must be sent");
     host.shutdown();
 }
 
@@ -1325,56 +1196,33 @@ fn reminder_dedup_consume_on_read_invalid_reply_explicit_reply_and_stale_second_
         other => panic!("expected ReminderDue, got {other:?}"),
     };
     assert_eq!(pending.event, ReminderEvent::ShortTime);
-    assert_eq!(
-        pending.choices,
-        vec![ReminderReply::Execute, ReminderReply::Cancel]
-    );
+    assert_eq!(pending.choices, vec![ReminderReply::Execute, ReminderReply::Cancel]);
 
     // Wait for duplicate ShortTime + Zero polls to pass; neither duplicates nor clears.
     wait_until(Duration::from_secs(2), || transport.poll_calls() >= 4);
-    assert!(
-        ev_rx.try_recv().is_err(),
-        "duplicate ShortTime and Zero must not emit extra events"
-    );
+    assert!(ev_rx.try_recv().is_err(), "duplicate ShortTime and Zero must not emit extra events");
 
     // ShortTime + Later is disallowed -> InvalidReply, 0 sends, pending stays alive.
-    let bad = handle.reply_reminder(
-        pending.id,
-        &pending.device_path,
-        ReminderEvent::ShortTime,
-        ReminderReply::Later,
-    );
+    let bad = handle.reply_reminder(pending.id, &pending.device_path, ReminderEvent::ShortTime, ReminderReply::Later);
     assert!(matches!(bad, Err(DaemonError::InvalidReply { .. })));
     assert!(transport.sent_replies().is_empty());
 
     // Explicit Cancel sends exact wire command once and emits ReminderCleared(Replied(Cancel)).
     let outcome = handle
-        .reply_reminder(
-            pending.id,
-            &pending.device_path,
-            ReminderEvent::ShortTime,
-            ReminderReply::Cancel,
-        )
+        .reply_reminder(pending.id, &pending.device_path, ReminderEvent::ShortTime, ReminderReply::Cancel)
         .expect("cancel reply");
     assert!(outcome.accepted);
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: pending.id,
-            reason: ReminderClearReason::Replied(ReminderReply::Cancel),
-        }
+        DaemonEvent::ReminderCleared { id: pending.id, reason: ReminderClearReason::Replied(ReminderReply::Cancel) }
     );
     let replies = transport.sent_replies();
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].3, b"5b00;30000\r");
 
     // Second click with same id is refused as StaleReminder with 0 additional sends.
-    let stale = handle.reply_reminder(
-        pending.id,
-        &pending.device_path,
-        ReminderEvent::ShortTime,
-        ReminderReply::Cancel,
-    );
+    let stale =
+        handle.reply_reminder(pending.id, &pending.device_path, ReminderEvent::ShortTime, ReminderReply::Cancel);
     assert!(matches!(stale, Err(DaemonError::StaleReminder { .. })));
     assert_eq!(transport.sent_replies().len(), 1);
 
@@ -1385,29 +1233,14 @@ fn reminder_dedup_consume_on_read_invalid_reply_explicit_reply_and_stale_second_
         other => panic!("expected ReminderDue(ShortTimeWithLater), got {other:?}"),
     };
     assert_eq!(later_rem.event, ReminderEvent::ShortTimeWithLater);
-    assert_eq!(
-        later_rem.choices,
-        vec![
-            ReminderReply::Execute,
-            ReminderReply::Later,
-            ReminderReply::Cancel,
-        ]
-    );
+    assert_eq!(later_rem.choices, vec![ReminderReply::Execute, ReminderReply::Later, ReminderReply::Cancel,]);
     let later_out = handle
-        .reply_reminder(
-            later_rem.id,
-            &later_rem.device_path,
-            ReminderEvent::ShortTimeWithLater,
-            ReminderReply::Later,
-        )
+        .reply_reminder(later_rem.id, &later_rem.device_path, ReminderEvent::ShortTimeWithLater, ReminderReply::Later)
         .expect("later reply");
     assert!(later_out.accepted);
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: later_rem.id,
-            reason: ReminderClearReason::Replied(ReminderReply::Later),
-        }
+        DaemonEvent::ReminderCleared { id: later_rem.id, reason: ReminderClearReason::Replied(ReminderReply::Later) }
     );
     let replies = transport.sent_replies();
     assert_eq!(replies.len(), 2);
@@ -1421,19 +1254,11 @@ fn reminder_dedup_consume_on_read_invalid_reply_explicit_reply_and_stale_second_
     };
     assert_eq!(exec_rem.event, ReminderEvent::LongTime);
     handle
-        .reply_reminder(
-            exec_rem.id,
-            &exec_rem.device_path,
-            ReminderEvent::LongTime,
-            ReminderReply::Execute,
-        )
+        .reply_reminder(exec_rem.id, &exec_rem.device_path, ReminderEvent::LongTime, ReminderReply::Execute)
         .expect("execute reply");
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: exec_rem.id,
-            reason: ReminderClearReason::Replied(ReminderReply::Execute),
-        }
+        DaemonEvent::ReminderCleared { id: exec_rem.id, reason: ReminderClearReason::Replied(ReminderReply::Execute) }
     );
     assert_eq!(transport.sent_replies().len(), 3);
     assert_eq!(transport.sent_replies()[2].3, b"5b00;30001\r");
@@ -1476,24 +1301,13 @@ fn reminder_bound_to_opened_handle_blocks_replacement_even_without_serial() {
     transport.add_x24("/fake/x24-0", None);
 
     // Sending Execute MUST fail on the original bound handle and deliver ZERO bytes to the replacement.
-    let err = handle.reply_reminder(
-        rem.id,
-        &rem.device_path,
-        ReminderEvent::ShortTime,
-        ReminderReply::Execute,
-    );
+    let err = handle.reply_reminder(rem.id, &rem.device_path, ReminderEvent::ShortTime, ReminderReply::Execute);
     assert!(matches!(err, Err(DaemonError::NotFound { .. })));
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem.id,
-            reason: ReminderClearReason::Disconnected,
-        }
+        DaemonEvent::ReminderCleared { id: rem.id, reason: ReminderClearReason::Disconnected }
     );
-    assert!(
-        transport.sent_replies().is_empty(),
-        "replacement monitor must receive ZERO bytes"
-    );
+    assert!(transport.sent_replies().is_empty(), "replacement monitor must receive ZERO bytes");
 
     host.shutdown();
 }
@@ -1529,20 +1343,12 @@ fn reminder_ttl_expires_with_zero_sends_and_rejects_late_reply() {
     // Even with a 60 s poll interval, the reminder expires promptly after `reminder_ttl`.
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem.id,
-            reason: ReminderClearReason::Expired,
-        }
+        DaemonEvent::ReminderCleared { id: rem.id, reason: ReminderClearReason::Expired }
     );
     assert!(transport.sent_replies().is_empty());
 
     // Late reply returns StaleReminder and sends ZERO bytes.
-    let late = handle.reply_reminder(
-        rem.id,
-        &rem.device_path,
-        ReminderEvent::ShortTime,
-        ReminderReply::Execute,
-    );
+    let late = handle.reply_reminder(rem.id, &rem.device_path, ReminderEvent::ShortTime, ReminderReply::Execute);
     assert!(matches!(late, Err(DaemonError::StaleReminder { .. })));
     assert!(transport.sent_replies().is_empty());
 
@@ -1568,8 +1374,11 @@ fn ipc_activate_emits_event_without_blocking_behind_hid() {
             ..DaemonConfig::default()
         },
         transport.clone(),
-        move |event| { let _ = event_tx.send(event); },
-    ).unwrap();
+        move |event| {
+            let _ = event_tx.send(event);
+        },
+    )
+    .unwrap();
     host.handle().set_reminders_enabled(true).unwrap();
     entered_rx.recv_timeout(Duration::from_secs(1)).expect("worker is blocked in HID");
 
@@ -1593,8 +1402,11 @@ fn ipc_activate_version_mismatch_is_rejected() {
     let host = DaemonHost::start(
         DaemonConfig { endpoint: Some(tmp.endpoint.clone()), ..DaemonConfig::default() },
         transport.clone(),
-        move |event| { let _ = event_tx.send(event); },
-    ).unwrap();
+        move |event| {
+            let _ = event_tx.send(event);
+        },
+    )
+    .unwrap();
     let mut client = IpcClient::connect(&tmp.endpoint).unwrap();
     assert!(matches!(
         client.request_with_version(PROTOCOL_VERSION - 1, Request::Activate),
@@ -1629,7 +1441,10 @@ fn ipc_client_custom_timeout_bounds_a_silent_peer() {
     let elapsed = start.elapsed();
     release_tx.send(()).unwrap();
     peer.join().unwrap();
-    assert!(matches!(result, Err(IpcClientError::Io(ref err)) if err.kind() == std::io::ErrorKind::TimedOut), "{result:?}");
+    assert!(
+        matches!(result, Err(IpcClientError::Io(ref err)) if err.kind() == std::io::ErrorKind::TimedOut),
+        "{result:?}"
+    );
     assert!(elapsed < Duration::from_secs(1), "client used the default timeout: {elapsed:?}");
 }
 
@@ -1668,9 +1483,7 @@ fn multi_monitor_disable_halts_remaining_device_polls_immediately() {
     handle.set_reminders_enabled(true).unwrap();
 
     // Wait until worker is inside device A's poll.
-    polled_a_rx
-        .recv_timeout(Duration::from_secs(1))
-        .expect("mon-a poll started");
+    polled_a_rx.recv_timeout(Duration::from_secs(1)).expect("mon-a poll started");
 
     // Disable reminders from another thread while worker is still polling mon-a.
     let disabler_handle = handle.clone();
@@ -1720,10 +1533,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     assert!(handle.dismiss_reminder(rem1.id).unwrap());
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem1.id,
-            reason: ReminderClearReason::Dismissed,
-        }
+        DaemonEvent::ReminderCleared { id: rem1.id, reason: ReminderClearReason::Dismissed }
     );
     assert!(transport.sent_replies().is_empty());
 
@@ -1731,11 +1541,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     handle.set_reminders_enabled(false).unwrap();
     let polls_after_disable = transport.poll_calls();
     std::thread::sleep(Duration::from_millis(60));
-    assert_eq!(
-        transport.poll_calls(),
-        polls_after_disable,
-        "disabling reminders must stop polling immediately"
-    );
+    assert_eq!(transport.poll_calls(), polls_after_disable, "disabling reminders must stop polling immediately");
 
     // Re-enable with pending reminder then disable -> ReminderCleared(Disabled).
     transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30003\r"));
@@ -1747,10 +1553,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     handle.set_reminders_enabled(false).unwrap();
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem2.id,
-            reason: ReminderClearReason::Disabled,
-        }
+        DaemonEvent::ReminderCleared { id: rem2.id, reason: ReminderClearReason::Disabled }
     );
 
     // Automatic disconnect clear during active polling.
@@ -1763,10 +1566,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     transport.remove_device("/fake/x24-0");
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem3.id,
-            reason: ReminderClearReason::Disconnected,
-        }
+        DaemonEvent::ReminderCleared { id: rem3.id, reason: ReminderClearReason::Disconnected }
     );
     assert!(transport.sent_replies().is_empty());
     host.shutdown();
@@ -1795,19 +1595,11 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
         other => panic!("expected ReminderDue, got {other:?}"),
     };
     transport2.set_serial("/fake/x24-0", Some("SN-DIFFERENT"));
-    let serial_err = h2.reply_reminder(
-        rem4.id,
-        &rem4.device_path,
-        ReminderEvent::ShortTime,
-        ReminderReply::Execute,
-    );
+    let serial_err = h2.reply_reminder(rem4.id, &rem4.device_path, ReminderEvent::ShortTime, ReminderReply::Execute);
     assert!(matches!(serial_err, Err(DaemonError::StaleReminder { .. })));
     assert_eq!(
         wait_for_event(&ev_rx2, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem4.id,
-            reason: ReminderClearReason::Disconnected,
-        }
+        DaemonEvent::ReminderCleared { id: rem4.id, reason: ReminderClearReason::Disconnected }
     );
     assert!(transport2.sent_replies().is_empty());
 
@@ -1822,10 +1614,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     host2.shutdown();
     assert_eq!(
         wait_for_event(&ev_rx2, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem5.id,
-            reason: ReminderClearReason::Disabled,
-        }
+        DaemonEvent::ReminderCleared { id: rem5.id, reason: ReminderClearReason::Disabled }
     );
 
     // 4. pause_reminder_polling stops future polls immediately while keeping an already-consumed
@@ -1855,30 +1644,15 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     h3.pause_reminder_polling().unwrap();
     let polls_after_pause = transport3.poll_calls();
     std::thread::sleep(Duration::from_millis(60));
-    assert_eq!(
-        transport3.poll_calls(),
-        polls_after_pause,
-        "pause_reminder_polling must stop polling immediately"
-    );
-    assert!(
-        ev_rx3.try_recv().is_err(),
-        "pause_reminder_polling must not clear already-consumed pending reminder"
-    );
+    assert_eq!(transport3.poll_calls(), polls_after_pause, "pause_reminder_polling must stop polling immediately");
+    assert!(ev_rx3.try_recv().is_err(), "pause_reminder_polling must not clear already-consumed pending reminder");
     let out = h3
-        .reply_reminder(
-            rem6.id,
-            &rem6.device_path,
-            ReminderEvent::ShortTime,
-            ReminderReply::Cancel,
-        )
+        .reply_reminder(rem6.id, &rem6.device_path, ReminderEvent::ShortTime, ReminderReply::Cancel)
         .expect("already-consumed reminder stays answerable after pause");
     assert!(out.accepted);
     assert_eq!(
         wait_for_event(&ev_rx3, Duration::from_secs(1)),
-        DaemonEvent::ReminderCleared {
-            id: rem6.id,
-            reason: ReminderClearReason::Replied(ReminderReply::Cancel),
-        }
+        DaemonEvent::ReminderCleared { id: rem6.id, reason: ReminderClearReason::Replied(ReminderReply::Cancel) }
     );
     assert_eq!(transport3.sent_replies().len(), 1);
     host3.shutdown();
@@ -1888,18 +1662,16 @@ const X24_PATH: &str = "/fake/x24-0";
 
 fn start_in_process(transport: &FakeTransport) -> DaemonHost {
     DaemonHost::start(
-        DaemonConfig {
-            enable_ipc: false,
-            poll_interval: Duration::from_secs(60),
-            ..DaemonConfig::default()
-        },
+        DaemonConfig { enable_ipc: false, poll_interval: Duration::from_secs(60), ..DaemonConfig::default() },
         transport.clone(),
         |_| {},
     )
     .expect("start daemon")
 }
 
-fn needs_confirmation(result: Result<moncontrol_daemon::DaemonPlanOutcome, DaemonError>) -> (Vec<Effect>, PlanFingerprint) {
+fn needs_confirmation(
+    result: Result<moncontrol_daemon::DaemonPlanOutcome, DaemonError>,
+) -> (Vec<Effect>, PlanFingerprint) {
     match result {
         Err(DaemonError::Refused(Refusal::NeedsConfirmation { effects, fingerprint: Some(fp), .. })) => (effects, fp),
         other => panic!("expected NeedsConfirmation with a fingerprint, got {other:?}"),
@@ -1996,9 +1768,12 @@ fn sdr_switches_for_srgb_adobe_rgb_display_p3_and_black_white_and_hdr_refusal() 
         let host = start_in_process(&transport);
         let handle = host.handle();
         let profile = profiles.iter().find(|p| p.profile.mode == mode).unwrap().profile.clone();
-        let (_, fp) = needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, profile.clone(), false, None, true));
+        let (_, fp) =
+            needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, profile.clone(), false, None, true));
         assert_eq!(transport.apply_calls(), 0);
-        let result = handle.plan_switch_mode(Some(X24_PATH), None, profile.clone(), true, reviewed(fp, Some("user")), true).unwrap();
+        let result = handle
+            .plan_switch_mode(Some(X24_PATH), None, profile.clone(), true, reviewed(fp, Some("user")), true)
+            .unwrap();
         assert_eq!(result.result, PlanExecResult::Verified);
         assert_eq!(result.read.unwrap().values[71], byte);
         assert_eq!(transport.apply_calls(), 1);
@@ -2168,7 +1943,12 @@ fn ipc_refusals_carry_the_change_and_starting_mode() {
     transport.set_value_byte(X24_PATH, 40, b'0');
     let reviewed = WireReviewed { fingerprint: fp.to_string(), from_mode: None };
     match client.request(plan_set_request(true, Some(reviewed), true)) {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged { change, from_mode, fingerprint, .. }))) => {
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged {
+            change,
+            from_mode,
+            fingerprint,
+            ..
+        }))) => {
             assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
             assert_eq!(from_mode, "user");
             assert_ne!(fingerprint, fp);
@@ -2201,7 +1981,11 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
     };
     let fp = match client.request(request("ai_brightness", None)) {
         Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation {
-            effects, change: Some(change), from_mode: Some("user"), fingerprint: Some(fp), ..
+            effects,
+            change: Some(change),
+            from_mode: Some("user"),
+            fingerprint: Some(fp),
+            ..
         }))) => {
             assert_eq!(effects, vec![Effect { id: "adaptive_dim", from: 1, to: 0 }]);
             assert_eq!(change, Change::Setting { id: "ai_brightness", from: 0, to: 1 });
@@ -2238,8 +2022,10 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
         other => panic!("expected verified plan, got {other:?}"),
     }
     assert_eq!(transport.apply_calls(), 1);
-    assert!(matches!(client.request(request("adaptive_dim", None)),
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::Blocked { id: "adaptive_dim", .. })))));
+    assert!(matches!(
+        client.request(request("adaptive_dim", None)),
+        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::Blocked { id: "adaptive_dim", .. })))
+    ));
     assert_eq!(transport.apply_calls(), 1);
     host.shutdown();
 }

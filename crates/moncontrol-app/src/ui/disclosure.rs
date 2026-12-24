@@ -9,11 +9,11 @@
 //! - [`disclosure`]: a header the user opens and closes (a chevron that turns), its expanded
 //!   state exposed on the header button; the caller owns the open state (and may persist it).
 
-use super::form::{divided, FormItem};
-use super::icon::{icon, IconName, IconSize};
+use super::form::{FormItem, divided};
+use super::icon::{IconName, IconSize, icon};
 use super::motion::{self, BASE, INSTANT};
 use super::tokens::{self, H_SM, S1, S2, S3};
-use nsh_base::{button, collapsible, theme, CollapsibleElement};
+use nsh_base::{CollapsibleElement, button, collapsible, theme};
 use nsh_core::element::Spring;
 use nsh_core::prelude::*;
 

@@ -138,17 +138,10 @@ const FOUR: &[(&str, usize)] = &[
     ("Global.OSDPositionY", 138),
 ];
 // Three-digit decimal fields starting at n.
-const THREE: &[(&str, usize)] = &[
-    ("Gaming.AICrosshairColorR", 152),
-    ("Gaming.AICrosshairColorG", 155),
-    ("Gaming.AICrosshairColorB", 158),
-];
+const THREE: &[(&str, usize)] =
+    &[("Gaming.AICrosshairColorR", 152), ("Gaming.AICrosshairColorG", 155), ("Gaming.AICrosshairColorB", 158)];
 // Action buttons the parser always resets.
-const ZERO: &[&str] = &[
-    "PIPPBP.AudioSwitch",
-    "PIPPBP.DisplaySwitch",
-    "PIPPBP.PBPCustomizeAdjustment",
-];
+const ZERO: &[&str] = &["PIPPBP.AudioSwitch", "PIPPBP.DisplaySwitch", "PIPPBP.PBPCustomizeAdjustment"];
 
 /// Expected values layout from GI's `SetLongCommand`: header, CR at 185, zeros after.
 fn values() -> [u8; 256] {
@@ -181,9 +174,7 @@ fn parse(v: &[u8; 256], s: &[u8; 256]) -> Profile {
 fn get(p: &Profile, path: &str) -> i32 {
     match Profile::find_cmd(path) {
         Some(c) => p.value(c),
-        None => p.num(
-            Profile::find_num(path).unwrap_or_else(|| panic!("{path} is not a profile field")),
-        ),
+        None => p.num(Profile::find_num(path).unwrap_or_else(|| panic!("{path} is not a profile field"))),
     }
 }
 
@@ -260,10 +251,7 @@ fn values_follow_the_status_flags() {
     s[53] = b'0'; // Brightness item disabled
     let p = parse(&v, &s);
     let brightness = Profile::find_cmd("Image.Brightness").unwrap();
-    assert_eq!(
-        p.value(brightness),
-        Profile::new(Mode::Eco).value(brightness)
-    );
+    assert_eq!(p.value(brightness), Profile::new(Mode::Eco).value(brightness));
     assert!(!p.enabled(brightness));
 }
 
@@ -276,11 +264,7 @@ fn hdr_brightness_follows_display_hdr() {
     let hdr = Profile::find_cmd("Image.HDRBrightness").unwrap();
     let available = |v: &Payload, s: &Payload| {
         let snap = MPG341CQR_QD_OLED_X36.snapshot(v, s).unwrap();
-        snap.settings
-            .iter()
-            .find(|x| x.id == "hdr_brightness")
-            .unwrap()
-            .available
+        snap.settings.iter().find(|x| x.id == "hdr_brightness").unwrap().available
     };
     let p = parse(&v, &s);
     assert!(p.enabled(hdr));
@@ -322,17 +306,10 @@ fn status_is_the_shared_part_plus_optix_scope_ratio() {
 fn ai_care_active_mode_is_read_only_with_the_sensor_on() {
     let mut v = values();
     v[23] = 0x32;
-    let default =
-        Profile::new(Mode::Eco).value(Profile::find_cmd("Gaming.AICareSensorActiveMode").unwrap());
-    assert_eq!(
-        get(&parse(&v, &status()), "Gaming.AICareSensorActiveMode"),
-        default
-    );
+    let default = Profile::new(Mode::Eco).value(Profile::find_cmd("Gaming.AICareSensorActiveMode").unwrap());
+    assert_eq!(get(&parse(&v, &status()), "Gaming.AICareSensorActiveMode"), default);
     v[22] = 0x31;
-    assert_eq!(
-        get(&parse(&v, &status()), "Gaming.AICareSensorActiveMode"),
-        2
-    );
+    assert_eq!(get(&parse(&v, &status()), "Gaming.AICareSensorActiveMode"), 2);
 }
 
 #[test]
@@ -342,20 +319,10 @@ fn catalog_is_the_mpg322ur_catalog_on_fields_the_mpg341cqr_reads_and_all_blocked
     read.extend(MIN_SEC.iter().map(|&(_, at, _)| at));
     read.extend(FOUR.iter().map(|&(_, at)| at));
     read.extend(THREE.iter().map(|&(_, at)| at));
-    let catalog: Vec<_> = MPG341CQR_QD_OLED_X36
-        .catalog()
-        .iter()
-        .map(|s| s.id)
-        .collect();
+    let catalog: Vec<_> = MPG341CQR_QD_OLED_X36.catalog().iter().map(|s| s.id).collect();
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
         let reads = read.contains(&wire_span(t).start);
-        assert_eq!(
-            catalog.contains(&s.id),
-            reads,
-            "{} at {:?}",
-            s.id,
-            wire_span(t)
-        );
+        assert_eq!(catalog.contains(&s.id), reads, "{} at {:?}", s.id, wire_span(t));
     }
     for s in MPG341CQR_QD_OLED_X36.catalog() {
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
@@ -381,37 +348,17 @@ fn catalog_is_the_mpg322ur_catalog_on_fields_the_mpg341cqr_reads_and_all_blocked
 fn registry_identifies_the_mpg341cqr_by_its_reported_index_only() {
     let id = MPG341CQR_QD_OLED_X36;
     let info = id.info();
-    assert_eq!(
-        (info.key, info.gi_model_index),
-        ("mpg341cqr_qd_oled_x36", 137)
-    );
+    assert_eq!((info.key, info.gi_model_index), ("mpg341cqr_qd_oled_x36", 137));
     assert_eq!(info.name, "MSI MPG 341CQR QD-OLED X36");
     assert_eq!(info.short_name, "MPG 341CQR X36");
     assert_eq!(serde_json::to_value(id).unwrap(), info.key);
-    let shared = UsbId {
-        vid: 0x1462,
-        pid: 0x3FA4,
-        interface: 0,
-    };
-    assert_eq!(
-        info.usb_ids,
-        [
-            UsbId {
-                vid: 0x1462,
-                pid: 0x3FA3,
-                interface: 0
-            },
-            shared,
-        ]
-    );
+    let shared = UsbId { vid: 0x1462, pid: 0x3FA4, interface: 0 };
+    assert_eq!(info.usb_ids, [UsbId { vid: 0x1462, pid: 0x3FA3, interface: 0 }, shared,]);
     assert!(!info.writable && !info.panel_protect);
     assert_eq!(by_gi_index(137).map(|m| m.id), Some(id));
     assert_eq!(by_usb(0x1462, 0x3FA3, 0).map(|m| m.id), Some(id));
     assert!(by_usb(0x1462, 0x3FA3, 1).is_none());
-    assert_eq!(
-        by_usb(0x1462, 0x3FA4, 0).map(|m| m.id),
-        Some(ModelId::Mpg322urQdOledX24)
-    );
+    assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(ModelId::Mpg322urQdOledX24));
     for model in [ModelId::Mpg322urQdOledX24, ModelId::Mpg271qrQdOledX50] {
         assert_eq!(model.info().usb_ids, [shared]);
     }
@@ -468,134 +415,61 @@ fn reports_are_checked_per_model() {
     let id = MPG341CQR_QD_OLED_X36;
     assert_eq!(id.check_values_report(&values()), Ok(()));
     assert_eq!(id.check_status_report(&status()), Ok(()));
-    for (other, offset) in [
-        (ModelId::Mpg322urQdOledX24, 197),
-        (ModelId::Mpg271qrQdOledX50, 161),
-    ] {
+    for (other, offset) in [(ModelId::Mpg322urQdOledX24, 197), (ModelId::Mpg271qrQdOledX50, 161)] {
         let mut v = [0u8; 256];
         v[..6].copy_from_slice(b"5b001q");
         v[offset] = b'\r';
-        assert_eq!(
-            id.check_values_report(&v),
-            Err(CodecError::MissingTerminator { offset: 185 })
-        );
-        assert_eq!(
-            other.check_values_report(&values()),
-            Err(CodecError::MissingTerminator { offset })
-        );
+        assert_eq!(id.check_values_report(&v), Err(CodecError::MissingTerminator { offset: 185 }));
+        assert_eq!(other.check_values_report(&values()), Err(CodecError::MissingTerminator { offset }));
     }
     let mut s = status();
     s[138] = b'1';
     s[98] = b'\r';
-    assert_eq!(
-        id.check_status_report(&s),
-        Err(CodecError::MissingTerminator { offset: 99 })
-    );
+    assert_eq!(id.check_status_report(&s), Err(CodecError::MissingTerminator { offset: 99 }));
     s[99] = b'\r';
     assert_eq!(id.check_status_report(&s), Ok(()));
     let mut bad = values();
     bad[5] = b'x';
-    assert!(matches!(
-        id.check_values_report(&bad),
-        Err(CodecError::BadHeader { .. })
-    ));
-    assert!(matches!(
-        id.check_status_report(&values()),
-        Err(CodecError::BadHeader { .. })
-    ));
-    assert!(matches!(
-        id.snapshot(&values()[..200], &status()),
-        Err(CodecError::BadLength { .. })
-    ));
+    assert!(matches!(id.check_values_report(&bad), Err(CodecError::BadHeader { .. })));
+    assert!(matches!(id.check_status_report(&values()), Err(CodecError::BadHeader { .. })));
+    assert!(matches!(id.snapshot(&values()[..200], &status()), Err(CodecError::BadLength { .. })));
     // No HDR evidence in this model's status report.
     assert_eq!(id.hdr_from_status(&status()), Ok(None));
-    assert!(matches!(
-        id.hdr_from_status(&status()[..200]),
-        Err(CodecError::BadLength { .. })
-    ));
+    assert!(matches!(id.hdr_from_status(&status()[..200]), Err(CodecError::BadLength { .. })));
 }
 
 #[test]
 fn every_write_path_refuses() {
     let (v, s) = (values(), status());
-    let ctx = Context {
-        hdr_active: Some(false),
-    };
+    let ctx = Context { hdr_active: Some(false) };
     let id = MPG341CQR_QD_OLED_X36;
     let read_only = Some(Refusal::ReadOnlyModel { model: id });
-    assert_eq!(
-        id.plan_set(&v, &s, ctx, "brightness", 50, false).err(),
-        read_only
-    );
-    assert_eq!(
-        id.plan_set(&v, &s, ctx, "brightness", 50, true).err(),
-        read_only
-    );
+    assert_eq!(id.plan_set(&v, &s, ctx, "brightness", 50, false).err(), read_only);
+    assert_eq!(id.plan_set(&v, &s, ctx, "brightness", 50, true).err(), read_only);
     assert_eq!(id.plan_set(&v, &s, ctx, "nope", 1, true).err(), read_only);
-    let profile = ModeProfile {
-        model: id,
-        mode: "user",
-        data: serde_json::json!({}),
-    };
-    assert_eq!(
-        id.plan_switch_mode(&v, &s, ctx, &profile, true).err(),
-        read_only
-    );
-    let reviewed = Reviewed {
-        fingerprint: PlanFingerprint(1),
-        from_mode: Some("eco"),
-    };
-    for c in [
-        Confirmation::None,
-        Confirmation::Preview,
-        Confirmation::Reviewed(reviewed),
-    ] {
-        assert_eq!(
-            id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(),
-            read_only
-        );
-        assert_eq!(
-            id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(),
-            read_only
-        );
+    let profile = ModeProfile { model: id, mode: "user", data: serde_json::json!({}) };
+    assert_eq!(id.plan_switch_mode(&v, &s, ctx, &profile, true).err(), read_only);
+    let reviewed = Reviewed { fingerprint: PlanFingerprint(1), from_mode: Some("eco") };
+    for c in [Confirmation::None, Confirmation::Preview, Confirmation::Reviewed(reviewed)] {
+        assert_eq!(id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
+        assert_eq!(id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(), read_only);
     }
     // A profile of another model is refused as read-only first, not as a mismatch.
-    let mpg322ur_profile = ModeProfile {
-        model: ModelId::Mpg322urQdOledX24,
-        ..profile.clone()
-    };
-    assert_eq!(
-        id.plan_switch_mode(&v, &s, ctx, &mpg322ur_profile, true)
-            .err(),
-        read_only
-    );
+    let mpg322ur_profile = ModeProfile { model: ModelId::Mpg322urQdOledX24, ..profile.clone() };
+    assert_eq!(id.plan_switch_mode(&v, &s, ctx, &mpg322ur_profile, true).err(), read_only);
     assert!(id.protected_offsets().is_empty());
 
     // The transport's last check refuses any payload, even a well-formed one.
     let plan = moncontrol_plan_stub();
     for payload in [v.as_slice(), &plan.payload, &[]] {
-        assert_eq!(
-            id.check_write_payload(payload),
-            Err(CodecError::Unsupported { what: "writing" })
-        );
+        assert_eq!(id.check_write_payload(payload), Err(CodecError::Unsupported { what: "writing" }));
     }
     assert_eq!(id.verify(&plan, &v), (0..v.len()).collect::<Vec<_>>());
 
     // No profiles: nothing to switch to, nothing to import.
-    assert_eq!(
-        id.capture_profile(&v, &s),
-        Err(CodecError::Unsupported {
-            what: "profile capture"
-        })
-    );
-    assert_eq!(
-        id.validate_profile(&profile),
-        Err(ImportError::UnknownModel(137))
-    );
-    assert_eq!(
-        import_gi_export(r#"[{"ModelIndex": 137}]"#).unwrap_err(),
-        ImportError::UnknownModel(137)
-    );
+    assert_eq!(id.capture_profile(&v, &s), Err(CodecError::Unsupported { what: "profile capture" }));
+    assert_eq!(id.validate_profile(&profile), Err(ImportError::UnknownModel(137)));
+    assert_eq!(import_gi_export(r#"[{"ModelIndex": 137}]"#).unwrap_err(), ImportError::UnknownModel(137));
     assert_eq!(id.profile_value_pointer("brightness"), None);
     assert_eq!(id.profile_field_pointer("brightness"), None);
 }
@@ -612,15 +486,6 @@ fn moncontrol_plan_stub() -> moncontrol_protocol::Plan {
     s[115] = b'0';
     s[26] = b'0';
     mpg322ur
-        .plan_set(
-            &v,
-            &s,
-            Context {
-                hdr_active: Some(false),
-            },
-            "sharpness",
-            2,
-            true,
-        )
+        .plan_set(&v, &s, Context { hdr_active: Some(false) }, "sharpness", 2, true)
         .expect("the MPG 322UR QD-OLED X24 plans")
 }

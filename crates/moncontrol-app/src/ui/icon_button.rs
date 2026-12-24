@@ -1,7 +1,7 @@
 //! `IconButton`: square, icon-only, its `label` both the accessibility name and the tooltip.
 
-use super::button::{ink, pressable, Size, Variant};
-use super::icon::{icon, IconName, IconSize};
+use super::button::{Size, Variant, ink, pressable};
+use super::icon::{IconName, IconSize, icon};
 use super::motion::PRESS_ICON;
 use super::tokens::{self, H_MD, H_SM};
 use super::tooltip::hint;

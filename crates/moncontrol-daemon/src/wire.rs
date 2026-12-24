@@ -6,7 +6,7 @@
 //! over IPC — it is available only as an in-process worker command for the confirmed app UI.
 
 use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply};
-use moncontrol_protocol::model::{ModelId, MODELS};
+use moncontrol_protocol::model::{MODELS, ModelId};
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
 use serde::{Deserialize, Serialize};
@@ -117,40 +117,20 @@ impl WireReviewed {
 pub enum Response {
     Pong,
     Activated,
-    Devices {
-        devices: Vec<DaemonDeviceInfo>,
-    },
-    DeviceRead {
-        read: DaemonDeviceRead,
-    },
-    Reports {
-        model: ModelId,
-        values: Vec<u8>,
-        status: Vec<u8>,
-    },
-    ProbeCandidates {
-        candidates: Vec<DaemonProbeCandidate>,
-    },
-    Probed {
-        batch: DaemonProbeBatch,
-    },
-    PlanOutcome {
-        outcome: Box<DaemonPlanOutcome>,
-    },
+    Devices { devices: Vec<DaemonDeviceInfo> },
+    DeviceRead { read: DaemonDeviceRead },
+    Reports { model: ModelId, values: Vec<u8>, status: Vec<u8> },
+    ProbeCandidates { candidates: Vec<DaemonProbeCandidate> },
+    Probed { batch: DaemonProbeBatch },
+    PlanOutcome { outcome: Box<DaemonPlanOutcome> },
 }
 
 /// Top-level versioned response envelope sent by the daemon.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ResponseEnvelope {
-    Ok {
-        protocol_version: u32,
-        response: Response,
-    },
-    Err {
-        protocol_version: u32,
-        error: DaemonError,
-    },
+    Ok { protocol_version: u32, response: Response },
+    Err { protocol_version: u32, error: DaemonError },
 }
 
 /// Serializable monitor descriptor matching [`moncontrol_hid::DeviceInfo`].
@@ -164,34 +144,19 @@ pub struct DaemonDeviceInfo {
 
 impl From<DeviceInfo> for DaemonDeviceInfo {
     fn from(d: DeviceInfo) -> Self {
-        Self {
-            path: d.path,
-            serial: d.serial,
-            product: d.product,
-            model: d.model,
-        }
+        Self { path: d.path, serial: d.serial, product: d.product, model: d.model }
     }
 }
 
 impl From<&DeviceInfo> for DaemonDeviceInfo {
     fn from(d: &DeviceInfo) -> Self {
-        Self {
-            path: d.path.clone(),
-            serial: d.serial.clone(),
-            product: d.product.clone(),
-            model: d.model,
-        }
+        Self { path: d.path.clone(), serial: d.serial.clone(), product: d.product.clone(), model: d.model }
     }
 }
 
 impl From<DaemonDeviceInfo> for DeviceInfo {
     fn from(d: DaemonDeviceInfo) -> Self {
-        Self {
-            path: d.path,
-            serial: d.serial,
-            product: d.product,
-            model: d.model,
-        }
+        Self { path: d.path, serial: d.serial, product: d.product, model: d.model }
     }
 }
 
@@ -404,22 +369,14 @@ fn lookup_setting_id(id: &str, allow_mode: bool) -> Option<&'static str> {
     if allow_mode && id == "mode" {
         return Some("mode");
     }
-    MODELS
-        .iter()
-        .flat_map(|m| m.id.catalog())
-        .find(|info| info.id == id)
-        .map(|info| info.id)
+    MODELS.iter().flat_map(|m| m.id.catalog()).find(|info| info.id == id).map(|info| info.id)
 }
 
 fn lookup_setting_id_for_model(model: ModelId, id: &str, allow_mode: bool) -> Option<&'static str> {
     if allow_mode && id == "mode" {
         return Some("mode");
     }
-    model
-        .catalog()
-        .iter()
-        .find(|info| info.id == id)
-        .map(|info| info.id)
+    model.catalog().iter().find(|info| info.id == id).map(|info| info.id)
 }
 
 fn lookup_blocked(id: &str, reason: &str) -> Option<(&'static str, &'static str)> {
@@ -431,23 +388,16 @@ fn lookup_blocked(id: &str, reason: &str) -> Option<(&'static str, &'static str)
 }
 
 fn lookup_protected(offset: usize, name: &str) -> Option<&'static str> {
-    MODELS
-        .iter()
-        .flat_map(|m| m.id.protected_offsets())
-        .find(|&&(o, n)| o == offset && n == name)
-        .map(|&(_, n)| n)
+    MODELS.iter().flat_map(|m| m.id.protected_offsets()).find(|&&(o, n)| o == offset && n == name).map(|&(_, n)| n)
 }
 
 fn lookup_mode(mode: &str) -> Option<&'static str> {
-    MODELS
-        .iter()
-        .flat_map(|m| m.id.picture_modes().iter().copied())
-        .find(|&m| m == mode)
+    MODELS.iter().flat_map(|m| m.id.picture_modes().iter().copied()).find(|&m| m == mode)
 }
 
 mod serde_mode_profile {
     use moncontrol_protocol::profiles::ModeProfile;
-    use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
     use serde_json::Value;
 
     pub fn serialize<S: Serializer>(profile: &ModeProfile, s: S) -> Result<S::Ok, S::Error> {
@@ -508,20 +458,16 @@ fn decode_effects(model: Option<ModelId>, effects: Vec<WireEffect>) -> Result<Ve
                 None => lookup_setting_id(&e.id, false),
             }
             .ok_or_else(|| format!("unknown effect setting id {:?}", e.id))?;
-            Ok(Effect {
-                id,
-                from: e.from,
-                to: e.to,
-            })
+            Ok(Effect { id, from: e.from, to: e.to })
         })
         .collect()
 }
 
 mod serde_plan {
-    use super::{decode_change, decode_effects, lookup_setting_id_for_model, WireByteChange, WireChange, WireEffect};
+    use super::{WireByteChange, WireChange, WireEffect, decode_change, decode_effects, lookup_setting_id_for_model};
     use moncontrol_protocol::model::ModelId;
     use moncontrol_protocol::plan::{ByteChange, Plan};
-    use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
     #[derive(Deserialize)]
     struct WirePlan {
@@ -544,15 +490,8 @@ mod serde_plan {
             .ok_or_else(|| de::Error::custom(format!("unknown plan setting id {:?}", wire.id)))?;
         let effects = decode_effects(Some(wire.model), wire.effects).map_err(de::Error::custom)?;
         let change = decode_change(Some(wire.model), wire.change).map_err(de::Error::custom)?;
-        let wire_changes = wire
-            .wire_changes
-            .into_iter()
-            .map(|c| ByteChange {
-                offset: c.offset,
-                from: c.from,
-                to: c.to,
-            })
-            .collect();
+        let wire_changes =
+            wire.wire_changes.into_iter().map(|c| ByteChange { offset: c.offset, from: c.from, to: c.to }).collect();
         Ok(Plan {
             model: wire.model,
             id,
@@ -583,23 +522,37 @@ mod serde_boxed_plan {
 
 mod serde_refusal {
     use super::{
-        decode_change, decode_effects, lookup_blocked, lookup_mode, lookup_protected, lookup_setting_id,
-        WireChange, WireEffect,
+        WireChange, WireEffect, decode_change, decode_effects, lookup_blocked, lookup_mode, lookup_protected,
+        lookup_setting_id,
     };
     use moncontrol_protocol::model::ModelId;
     use moncontrol_protocol::plan::{PlanFingerprint, Refusal};
-    use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
     #[derive(Deserialize)]
     #[serde(tag = "code", rename_all = "snake_case")]
     enum WireRefusal {
-        UnknownSetting { id: String },
-        Blocked { id: String, reason: String },
-        OutOfDomain { id: String, value: i32 },
-        NotAvailable { id: String },
+        UnknownSetting {
+            id: String,
+        },
+        Blocked {
+            id: String,
+            reason: String,
+        },
+        OutOfDomain {
+            id: String,
+            value: i32,
+        },
+        NotAvailable {
+            id: String,
+        },
         HdrUnknown,
-        NotAvailableInHdr { id: String },
-        ModeNotAvailableInHdr { mode: String },
+        NotAvailableInHdr {
+            id: String,
+        },
+        ModeNotAvailableInHdr {
+            mode: String,
+        },
         NeedsConfirmation {
             id: String,
             effects: Vec<WireEffect>,
@@ -610,16 +563,37 @@ mod serde_refusal {
             #[serde(default)]
             fingerprint: Option<String>,
         },
-        PlanChanged { id: String, effects: Vec<WireEffect>, change: WireChange, from_mode: String, fingerprint: String },
+        PlanChanged {
+            id: String,
+            effects: Vec<WireEffect>,
+            change: WireChange,
+            from_mode: String,
+            fingerprint: String,
+        },
         StartingModeUnknown,
         UnreviewedConfirm,
-        ModeChanged { expected: String, found: Option<String> },
-        ProtectedFieldTouched { offset: usize, name: String },
+        ModeChanged {
+            expected: String,
+            found: Option<String>,
+        },
+        ProtectedFieldTouched {
+            offset: usize,
+            name: String,
+        },
         PreliminaryWriteRequired,
-        Codec { message: String },
-        ModeUnavailable { mode: String },
-        WrongModel { expected: ModelId, got: ModelId },
-        ReadOnlyModel { model: ModelId },
+        Codec {
+            message: String,
+        },
+        ModeUnavailable {
+            mode: String,
+        },
+        WrongModel {
+            expected: ModelId,
+            got: ModelId,
+        },
+        ReadOnlyModel {
+            model: ModelId,
+        },
     }
 
     pub fn serialize<S: Serializer>(refusal: &Refusal, s: S) -> Result<S::Ok, S::Error> {
@@ -630,43 +604,37 @@ mod serde_refusal {
         match WireRefusal::deserialize(d)? {
             WireRefusal::UnknownSetting { id } => Ok(Refusal::UnknownSetting { id }),
             WireRefusal::Blocked { id, reason } => {
-                let (id, reason) = lookup_blocked(&id, &reason).ok_or_else(|| {
-                    de::Error::custom(format!("unknown blocked setting {id:?}"))
-                })?;
+                let (id, reason) = lookup_blocked(&id, &reason)
+                    .ok_or_else(|| de::Error::custom(format!("unknown blocked setting {id:?}")))?;
                 Ok(Refusal::Blocked { id, reason })
             }
             WireRefusal::OutOfDomain { id, value } => {
-                let id = lookup_setting_id(&id, false).ok_or_else(|| {
-                    de::Error::custom(format!("unknown out_of_domain setting {id:?}"))
-                })?;
+                let id = lookup_setting_id(&id, false)
+                    .ok_or_else(|| de::Error::custom(format!("unknown out_of_domain setting {id:?}")))?;
                 Ok(Refusal::OutOfDomain { id, value })
             }
             WireRefusal::NotAvailable { id } => {
-                let id = lookup_setting_id(&id, false).ok_or_else(|| {
-                    de::Error::custom(format!("unknown not_available setting {id:?}"))
-                })?;
+                let id = lookup_setting_id(&id, false)
+                    .ok_or_else(|| de::Error::custom(format!("unknown not_available setting {id:?}")))?;
                 Ok(Refusal::NotAvailable { id })
             }
             WireRefusal::HdrUnknown => Ok(Refusal::HdrUnknown),
             WireRefusal::NotAvailableInHdr { id } => {
-                let id = lookup_setting_id(&id, false).ok_or_else(|| {
-                    de::Error::custom(format!("unknown not_available_in_hdr setting {id:?}"))
-                })?;
+                let id = lookup_setting_id(&id, false)
+                    .ok_or_else(|| de::Error::custom(format!("unknown not_available_in_hdr setting {id:?}")))?;
                 Ok(Refusal::NotAvailableInHdr { id })
             }
             WireRefusal::ModeNotAvailableInHdr { mode } => {
-                let mode = lookup_mode(&mode)
-                    .ok_or_else(|| de::Error::custom(format!("unknown picture mode {mode:?}")))?;
+                let mode =
+                    lookup_mode(&mode).ok_or_else(|| de::Error::custom(format!("unknown picture mode {mode:?}")))?;
                 Ok(Refusal::ModeNotAvailableInHdr { mode })
             }
             WireRefusal::NeedsConfirmation { id, effects, change, from_mode, fingerprint } => {
-                let id = lookup_setting_id(&id, true).ok_or_else(|| {
-                    de::Error::custom(format!("unknown needs_confirmation setting {id:?}"))
-                })?;
+                let id = lookup_setting_id(&id, true)
+                    .ok_or_else(|| de::Error::custom(format!("unknown needs_confirmation setting {id:?}")))?;
                 let effects = decode_effects(None, effects).map_err(de::Error::custom)?;
-                let fingerprint = fingerprint
-                    .map(|f| f.parse::<PlanFingerprint>().map_err(de::Error::custom))
-                    .transpose()?;
+                let fingerprint =
+                    fingerprint.map(|f| f.parse::<PlanFingerprint>().map_err(de::Error::custom)).transpose()?;
                 let change = change.map(|c| decode_change(None, c).map_err(de::Error::custom)).transpose()?;
                 let from_mode = from_mode
                     .map(|m| lookup_mode(&m).ok_or_else(|| de::Error::custom(format!("unknown picture mode {m:?}"))))
@@ -676,9 +644,8 @@ mod serde_refusal {
             WireRefusal::StartingModeUnknown => Ok(Refusal::StartingModeUnknown),
             WireRefusal::UnreviewedConfirm => Ok(Refusal::UnreviewedConfirm),
             WireRefusal::PlanChanged { id, effects, change, from_mode, fingerprint } => {
-                let id = lookup_setting_id(&id, true).ok_or_else(|| {
-                    de::Error::custom(format!("unknown plan_changed setting {id:?}"))
-                })?;
+                let id = lookup_setting_id(&id, true)
+                    .ok_or_else(|| de::Error::custom(format!("unknown plan_changed setting {id:?}")))?;
                 let effects = decode_effects(None, effects).map_err(de::Error::custom)?;
                 let fingerprint = fingerprint.parse::<PlanFingerprint>().map_err(de::Error::custom)?;
                 let change = decode_change(None, change).map_err(de::Error::custom)?;
@@ -690,25 +657,20 @@ mod serde_refusal {
                 let expected = lookup_mode(&expected)
                     .ok_or_else(|| de::Error::custom(format!("unknown picture mode {expected:?}")))?;
                 let found = found
-                    .map(|m| {
-                        lookup_mode(&m).ok_or_else(|| de::Error::custom(format!("unknown picture mode {m:?}")))
-                    })
+                    .map(|m| lookup_mode(&m).ok_or_else(|| de::Error::custom(format!("unknown picture mode {m:?}"))))
                     .transpose()?;
                 Ok(Refusal::ModeChanged { expected, found })
             }
             WireRefusal::ProtectedFieldTouched { offset, name } => {
-                let name = lookup_protected(offset, &name).ok_or_else(|| {
-                    de::Error::custom(format!(
-                        "unknown protected field {name:?} at offset {offset}"
-                    ))
-                })?;
+                let name = lookup_protected(offset, &name)
+                    .ok_or_else(|| de::Error::custom(format!("unknown protected field {name:?} at offset {offset}")))?;
                 Ok(Refusal::ProtectedFieldTouched { offset, name })
             }
             WireRefusal::PreliminaryWriteRequired => Ok(Refusal::PreliminaryWriteRequired),
             WireRefusal::Codec { message } => Ok(Refusal::Codec { message }),
             WireRefusal::ModeUnavailable { mode } => {
-                let mode = lookup_mode(&mode)
-                    .ok_or_else(|| de::Error::custom(format!("unknown picture mode {mode:?}")))?;
+                let mode =
+                    lookup_mode(&mode).ok_or_else(|| de::Error::custom(format!("unknown picture mode {mode:?}")))?;
                 Ok(Refusal::ModeUnavailable { mode })
             }
             WireRefusal::WrongModel { expected, got } => Ok(Refusal::WrongModel { expected, got }),
@@ -725,20 +687,14 @@ mod tests {
 
     #[test]
     fn wire_roundtrip_activate_request_and_response() {
-        let request = RequestEnvelope {
-            protocol_version: PROTOCOL_VERSION,
-            request: Request::Activate,
-        };
+        let request = RequestEnvelope { protocol_version: PROTOCOL_VERSION, request: Request::Activate };
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"op\":\"activate\""));
         let decoded: RequestEnvelope = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.protocol_version, 17);
         assert!(matches!(decoded.request, Request::Activate));
 
-        let response = ResponseEnvelope::Ok {
-            protocol_version: PROTOCOL_VERSION,
-            response: Response::Activated,
-        };
+        let response = ResponseEnvelope::Ok { protocol_version: PROTOCOL_VERSION, response: Response::Activated };
         let json = serde_json::to_string(&response).unwrap();
         assert!(json.contains("\"op\":\"activated\""));
         assert!(matches!(
@@ -755,9 +711,7 @@ mod tests {
         let legacy_set = r#"{"protocol_version":1,"request":{"op":"plan_set","path":null,"id":"brightness","value":69,"confirm":false,"apply":false}}"#;
         let parsed: RequestEnvelope = serde_json::from_str(legacy_set).expect("legacy PlanSet");
         match parsed.request {
-            Request::PlanSet {
-                expected_serial, ..
-            } => assert_eq!(expected_serial, None),
+            Request::PlanSet { expected_serial, .. } => assert_eq!(expected_serial, None),
             other => panic!("unexpected request: {other:?}"),
         }
     }
@@ -801,11 +755,7 @@ mod tests {
     #[test]
     fn wire_roundtrip_all_refusal_variants() {
         let model = ModelId::Mpg322urQdOledX24;
-        let blocked = model
-            .catalog()
-            .iter()
-            .find(|s| s.risk == Risk::Blocked)
-            .expect("at least one blocked setting");
+        let blocked = model.catalog().iter().find(|s| s.risk == Risk::Blocked).expect("at least one blocked setting");
         let (prot_off, prot_name) = model.protected_offsets()[0];
         let mode_key = model.picture_modes()[0];
 
@@ -823,38 +773,22 @@ mod tests {
                 fingerprint: Some(PlanFingerprint(0xab)),
             },
             Refusal::ProtectedFieldTouched { offset: 93, name: "pip_source" },
-            Refusal::Blocked {
-                id: blocked.id,
-                reason: blocked.notes,
-            },
-            Refusal::OutOfDomain {
-                id: "brightness",
-                value: 999,
-            },
-            Refusal::NotAvailable {
-                id: "hdr_brightness",
-            },
+            Refusal::Blocked { id: blocked.id, reason: blocked.notes },
+            Refusal::OutOfDomain { id: "brightness", value: 999 },
+            Refusal::NotAvailable { id: "hdr_brightness" },
             Refusal::HdrUnknown,
             Refusal::NotAvailableInHdr { id: "ai_vision" },
             Refusal::ModeNotAvailableInHdr { mode: mode_key },
             Refusal::NeedsConfirmation {
                 id: "mprt",
-                effects: vec![Effect {
-                    id: "adaptive_sync",
-                    from: 1,
-                    to: 0,
-                }],
+                effects: vec![Effect { id: "adaptive_sync", from: 1, to: 0 }],
                 change: Some(Change::Setting { id: "mprt", from: 0, to: 1 }),
                 from_mode: Some(mode_key),
                 fingerprint: Some(PlanFingerprint(0x00ab_cdef_0123_4567)),
             },
             Refusal::NeedsConfirmation {
                 id: "mode",
-                effects: vec![Effect {
-                    id: "brightness",
-                    from: 70,
-                    to: 50,
-                }],
+                effects: vec![Effect { id: "brightness", from: 70, to: 50 }],
                 change: Some(Change::Mode { from: mode_key, to: model.picture_modes()[1] }),
                 from_mode: Some(mode_key),
                 fingerprint: None,
@@ -868,11 +802,7 @@ mod tests {
             },
             Refusal::PlanChanged {
                 id: "mprt",
-                effects: vec![Effect {
-                    id: "adaptive_sync",
-                    from: 0,
-                    to: 1,
-                }],
+                effects: vec![Effect { id: "adaptive_sync", from: 0, to: 1 }],
                 change: Change::Setting { id: "brightness", from: 20, to: 69 },
                 from_mode: mode_key,
                 fingerprint: PlanFingerprint(7),
@@ -881,40 +811,18 @@ mod tests {
             Refusal::UnreviewedConfirm,
             Refusal::ModeChanged { expected: mode_key, found: Some(model.picture_modes()[1]) },
             Refusal::ModeChanged { expected: mode_key, found: None },
-            Refusal::ProtectedFieldTouched {
-                offset: prot_off,
-                name: prot_name,
-            },
+            Refusal::ProtectedFieldTouched { offset: prot_off, name: prot_name },
             Refusal::PreliminaryWriteRequired,
-            Refusal::Codec {
-                message: "bad length".into(),
-            },
+            Refusal::Codec { message: "bad length".into() },
             Refusal::ModeUnavailable { mode: mode_key },
-            Refusal::WrongModel {
-                expected: model,
-                got: model,
-            },
-            Refusal::ReadOnlyModel {
-                model: ModelId::Mpg271qrQdOledX50,
-            },
-            Refusal::ReadOnlyModel {
-                model: ModelId::Mpg341cqrQdOledX36,
-            },
-            Refusal::ReadOnlyModel {
-                model: ModelId::Mag401qr20,
-            },
-            Refusal::ReadOnlyModel {
-                model: ModelId::Mag271kpd7,
-            },
-            Refusal::ReadOnlyModel {
-                model: ModelId::Mag322urd16,
-            },
-            Refusal::ReadOnlyModel {
-                model: ModelId::Short(moncontrol_protocol::short_models::ShortModel::Mpg321urQd),
-            },
-            Refusal::ReadOnlyModel {
-                model: ModelId::MegX,
-            },
+            Refusal::WrongModel { expected: model, got: model },
+            Refusal::ReadOnlyModel { model: ModelId::Mpg271qrQdOledX50 },
+            Refusal::ReadOnlyModel { model: ModelId::Mpg341cqrQdOledX36 },
+            Refusal::ReadOnlyModel { model: ModelId::Mag401qr20 },
+            Refusal::ReadOnlyModel { model: ModelId::Mag271kpd7 },
+            Refusal::ReadOnlyModel { model: ModelId::Mag322urd16 },
+            Refusal::ReadOnlyModel { model: ModelId::Short(moncontrol_protocol::short_models::ShortModel::Mpg321urQd) },
+            Refusal::ReadOnlyModel { model: ModelId::MegX },
         ];
 
         for refusal in refusals {
@@ -925,10 +833,7 @@ mod tests {
             let json = serde_json::to_string(&env).expect("serialize refusal");
             let back: ResponseEnvelope = serde_json::from_str(&json).expect("deserialize refusal");
             match back {
-                ResponseEnvelope::Err {
-                    error: DaemonError::Refused(got),
-                    ..
-                } => {
+                ResponseEnvelope::Err { error: DaemonError::Refused(got), .. } => {
                     assert_eq!(got, refusal);
                 }
                 other => panic!("unexpected envelope: {other:?}"),
@@ -946,16 +851,8 @@ mod tests {
             payload: vec![0xAA; 256],
             expected_values: vec![0xBB; 256],
             verify_mirrored: Vec::new(),
-            effects: vec![Effect {
-                id: "contrast",
-                from: 70,
-                to: 65,
-            }],
-            wire_changes: vec![ByteChange {
-                offset: 72,
-                from: 0x76,
-                to: 0x75,
-            }],
+            effects: vec![Effect { id: "contrast", from: 70, to: 65 }],
+            wire_changes: vec![ByteChange { offset: 72, from: 0x76, to: 0x75 }],
         };
         let env = ResponseEnvelope::Err {
             protocol_version: PROTOCOL_VERSION,
@@ -969,15 +866,7 @@ mod tests {
         assert!(!json.contains("payload"));
         let back: ResponseEnvelope = serde_json::from_str(&json).expect("deserialize");
         match back {
-            ResponseEnvelope::Err {
-                error:
-                    DaemonError::PostWriteRead {
-                        model,
-                        plan,
-                        message,
-                    },
-                ..
-            } => {
+            ResponseEnvelope::Err { error: DaemonError::PostWriteRead { model, plan, message }, .. } => {
                 assert_eq!(model, ModelId::Mpg322urQdOledX24);
                 assert_eq!(plan.id, "brightness");
                 assert_eq!(plan.value, 69);

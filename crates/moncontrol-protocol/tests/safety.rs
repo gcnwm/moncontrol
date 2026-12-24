@@ -1,10 +1,10 @@
 //! Safety properties of the write planner, checked on real captured device states.
 
-use std::path::PathBuf;
 use moncontrol_protocol::catalog::{Domain, Risk};
-use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, snapshot, verify, PROTECTED_OFFSETS};
-use moncontrol_protocol::models::mpg322ur_x24::{settings::SETTINGS, Payload};
+use moncontrol_protocol::models::mpg322ur_x24::plan::{PROTECTED_OFFSETS, plan_set, snapshot, verify};
+use moncontrol_protocol::models::mpg322ur_x24::{Payload, settings::SETTINGS};
 use moncontrol_protocol::plan::{Context, Refusal};
+use std::path::PathBuf;
 
 fn research() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research")
@@ -30,8 +30,12 @@ fn mode_capture(name: &str) -> (Payload, Payload) {
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let decode = |key: &str| -> Payload {
         let hex = json[key].as_str().unwrap();
-        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-            .collect::<Vec<_>>().try_into().expect("256-byte captured report")
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("256-byte captured report")
     };
     (decode("values"), decode("status"))
 }
@@ -64,7 +68,14 @@ fn candidates(d: &Domain) -> Vec<i32> {
 #[test]
 fn every_planned_write_never_touches_protected_bytes() {
     let mut planned = 0;
-    for base in ["x24-presence-all-restored", "x24-presence-adaptive-dim-on", "x24-pip-on", "x24-dsc-on", "x24-ai-light-sensor-on", "x24-screen-size-1610"] {
+    for base in [
+        "x24-presence-all-restored",
+        "x24-presence-adaptive-dim-on",
+        "x24-pip-on",
+        "x24-dsc-on",
+        "x24-ai-light-sensor-on",
+        "x24-screen-size-1610",
+    ] {
         let (v, s) = pair(base);
         for st in SETTINGS.iter().filter(|s| s.risk != Risk::Blocked) {
             for val in candidates(&st.domain) {
@@ -108,8 +119,15 @@ fn safe_settings_change_only_their_own_bytes() {
 #[test]
 fn noop_write_is_byte_identical_to_device_for_written_fields() {
     let (v, s) = pair("x24-presence-all-restored");
-    let plan = plan_set(&v, &s, SDR, "brightness", snapshot(&v, &s).unwrap()
-        .iter().find(|x| x.id == "brightness").unwrap().value, false).unwrap();
+    let plan = plan_set(
+        &v,
+        &s,
+        SDR,
+        "brightness",
+        snapshot(&v, &s).unwrap().iter().find(|x| x.id == "brightness").unwrap().value,
+        false,
+    )
+    .unwrap();
     assert!(plan.wire_changes.is_empty(), "{:?}", plan.wire_changes);
 }
 
@@ -131,7 +149,10 @@ fn blocked_and_invalid_requests_are_refused() {
     assert!(matches!(plan_set(&v, &s, SDR, "nope", 1, true), Err(Refusal::UnknownSetting { .. })));
     assert!(matches!(plan_set(&v, &s, SDR, "brightness", 101, true), Err(Refusal::OutOfDomain { .. })));
     for value in [3, 4, 6] {
-        assert!(matches!(plan_set(&v, &s, SDR, "screen_size", value, true), Err(Refusal::OutOfDomain { .. })), "{value}");
+        assert!(
+            matches!(plan_set(&v, &s, SDR, "screen_size", value, true), Err(Refusal::OutOfDomain { .. })),
+            "{value}"
+        );
     }
     assert!(matches!(plan_set(&v, &s, SDR, "display_hdr", 3, true), Err(Refusal::OutOfDomain { .. })));
     assert!(matches!(plan_set(&v, &s, SDR, "gamma", -1, true), Err(Refusal::OutOfDomain { .. })));
@@ -200,14 +221,19 @@ fn sdr_switches_to_srgb_adobe_rgb_display_p3_and_black_white() {
         for (key, byte) in [("srgb", 0x38), ("adobe_rgb", 0x39), ("display_p3", 0x3a), ("black_white", 0x37)] {
             let target = profiles.iter().find(|p| p.mode == key).unwrap();
             if base == "x24-ai-light-sensor-on" && key != "black_white" {
-                assert_eq!(MODEL.plan_switch_mode(&v, &s, SDR, target, true).unwrap_err(), Refusal::ModeUnavailable { mode: target.mode });
+                assert_eq!(
+                    MODEL.plan_switch_mode(&v, &s, SDR, target, true).unwrap_err(),
+                    Refusal::ModeUnavailable { mode: target.mode }
+                );
                 continue;
             }
             let plan = MODEL.plan_switch_mode(&v, &s, SDR, target, true).unwrap();
             assert_eq!(plan.payload[71], byte, "{base} {key}");
             assert!(MODEL.verify(&plan, &plan.expected_values).is_empty());
-            assert!(matches!(MODEL.plan_switch_mode(&v, &s, SDR, target, false),
-                Err(Refusal::NeedsConfirmation { id: "mode", .. })));
+            assert!(matches!(
+                MODEL.plan_switch_mode(&v, &s, SDR, target, false),
+                Err(Refusal::NeedsConfirmation { id: "mode", .. })
+            ));
         }
     }
 }
@@ -218,8 +244,13 @@ fn capture_2026_11_29_sdr_mode_switches() {
     const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
     // Like the snapshot and GI-export tests in this file, this requires the research fixture
     // bundle. Missing/malformed captures must fail, never silently skip the regression.
-    for (base, mode) in [("gi-srgb", "srgb"), ("gi-adobe-rgb", "adobe_rgb"),
-        ("gi-display-p3", "display_p3"), ("black-white", "black_white"), ("osd-srgb", "srgb")] {
+    for (base, mode) in [
+        ("gi-srgb", "srgb"),
+        ("gi-adobe-rgb", "adobe_rgb"),
+        ("gi-display-p3", "display_p3"),
+        ("black-white", "black_white"),
+        ("osd-srgb", "srgb"),
+    ] {
         let (v, s) = mode_capture(&format!("{base}-before"));
         let (after, status) = mode_capture(&format!("{base}-after"));
         let target = MODEL.capture_profile(&after, &status).unwrap();
@@ -259,7 +290,11 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
         for key in ["srgb", "adobe_rgb", "display_p3"] {
             let target = profiles.iter().find(|p| p.mode == key).unwrap();
             let plan = MODEL.plan_switch_mode(&live, &s, SDR, target, true).unwrap();
-            assert!(plan.effects.contains(&Effect { id: "ai_brightness", from: ai.into(), to: 0 }), "{key}: {:?}", plan.effects);
+            assert!(
+                plan.effects.contains(&Effect { id: "ai_brightness", from: ai.into(), to: 0 }),
+                "{key}: {:?}",
+                plan.effects
+            );
             assert_eq!(plan.payload[29], 0xff, "GI disables AI Brightness on this path");
             assert_eq!(plan.payload[30], live[30], "never send a global Level reset");
             assert_eq!(plan.expected_values[30], live[30], "keep expected values usable by fake/demo backends");
@@ -274,7 +309,11 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
             after[71] = live[71];
             assert_eq!(MODEL.verify(&plan, &after), vec![71], "the mode itself still verifies");
             after[71] = plan.expected_values[71];
-            assert_eq!(MODEL.plan_fingerprint(&live, &plan), fingerprint, "verification must not change the reviewed plan");
+            assert_eq!(
+                MODEL.plan_fingerprint(&live, &plan),
+                fingerprint,
+                "verification must not change the reviewed plan"
+            );
 
             // An explicitly changed level must still verify, even on this disabled-AI path.
             // This fabricated plan only tests the verifier; no transport is involved.
@@ -302,10 +341,10 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
 #[test]
 fn every_non_reserved_payload_offset_is_catalogued_or_protected() {
     use moncontrol_protocol::models::mpg322ur_x24::{
-        codec::{build_values, VALUES_CR},
-        fields::{Cmd, CMD_FIELDS},
-        settings::{wire_span, TARGETS},
         Mode, Profile,
+        codec::{VALUES_CR, build_values},
+        fields::{CMD_FIELDS, Cmd},
+        settings::{TARGETS, wire_span},
     };
 
     let mut p = Profile::new(Mode::User);
@@ -332,7 +371,10 @@ fn every_non_reserved_payload_offset_is_catalogued_or_protected() {
 #[test]
 fn every_changed_byte_is_requested_setting_or_named_effect() {
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_x24::{load_state, plan::{hdr_from_status, MODE_OFFSET}};
+    use moncontrol_protocol::models::mpg322ur_x24::{
+        load_state,
+        plan::{MODE_OFFSET, hdr_from_status},
+    };
     use moncontrol_protocol::plan::Effect;
     const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -349,7 +391,9 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
         }
         let v = parse_report(&std::fs::read_to_string(entry.path()).unwrap());
         let s = parse_report(&std::fs::read_to_string(status).unwrap());
-        if let (Some(v), Some(s)) = (v, s) && load_state(&v, &s).is_ok() {
+        if let (Some(v), Some(s)) = (v, s)
+            && load_state(&v, &s).is_ok()
+        {
             states.push((base.to_owned(), v, s));
         }
     }
@@ -378,12 +422,15 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
                     }
                     assert!(
                         plan.effects.iter().any(|e| span_of(e.id).contains(&ch.offset)),
-                        "{base} {}={val}: unnamed byte {ch:?}, effects {:?}", st.id, plan.effects
+                        "{base} {}={val}: unnamed byte {ch:?}, effects {:?}",
+                        st.id,
+                        plan.effects
                     );
                     match plan_set(v, s, ctx, st.id, val, false) {
                         Err(Refusal::NeedsConfirmation { effects, .. }) => assert!(
                             effects.iter().any(|e| span_of(e.id).contains(&ch.offset)),
-                            "{base} {}={val}: unconfirmed effects omit {ch:?}", st.id
+                            "{base} {}={val}: unconfirmed effects omit {ch:?}",
+                            st.id
                         ),
                         other => panic!("{base} {}={val}: unconfirmed side effect: {other:?}", st.id),
                     }
@@ -396,12 +443,18 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
     assert!(adaptive_dim_effect, "no Adaptive Dim effect exercised");
 
     let mut switch_states: Vec<_> = [
-        "x24-presence-adaptive-dim-on", "x24-presence-all-restored", "x24-hdr-on",
-        "x24-ai-light-sensor-on", "x24-pip-on", "x24-dsc-on",
-    ].map(|base| {
+        "x24-presence-adaptive-dim-on",
+        "x24-presence-all-restored",
+        "x24-hdr-on",
+        "x24-ai-light-sensor-on",
+        "x24-pip-on",
+        "x24-dsc-on",
+    ]
+    .map(|base| {
         let (v, s) = pair(base);
         (base, v, s)
-    }).into();
+    })
+    .into();
     let (mut v, s) = pair("x24-presence-adaptive-dim-on");
     v[29] = b'1';
     switch_states.push(("Adaptive Dim and AI Brightness both on", v, s));
@@ -416,13 +469,19 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
                     for ch in &plan.wire_changes {
                         assert!(
                             ch.offset == MODE_OFFSET || plan.effects.iter().any(|e| span_of(e.id).contains(&ch.offset)),
-                            "{base} -> {}: unnamed byte {ch:?}, effects {:?}", target.mode, plan.effects
+                            "{base} -> {}: unnamed byte {ch:?}, effects {:?}",
+                            target.mode,
+                            plan.effects
                         );
                     }
                     assert!(verify(&plan, &plan.expected_values).is_empty());
                 }
-                Err(Refusal::ModeUnavailable { .. } | Refusal::ModeNotAvailableInHdr { .. }
-                    | Refusal::PreliminaryWriteRequired | Refusal::ProtectedFieldTouched { .. }) => {}
+                Err(
+                    Refusal::ModeUnavailable { .. }
+                    | Refusal::ModeNotAvailableInHdr { .. }
+                    | Refusal::PreliminaryWriteRequired
+                    | Refusal::ProtectedFieldTouched { .. },
+                ) => {}
                 Err(e) => panic!("{base} -> {}: {e}", target.mode),
             }
         }
@@ -443,8 +502,10 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
     assert!(dim.available && !dim.writable);
     assert_eq!(dim.risk, Risk::Blocked);
     for value in [0, 1] {
-        assert!(matches!(plan_set(&v, &s, SDR, "adaptive_dim", value, true),
-            Err(Refusal::Blocked { id: "adaptive_dim", .. })));
+        assert!(matches!(
+            plan_set(&v, &s, SDR, "adaptive_dim", value, true),
+            Err(Refusal::Blocked { id: "adaptive_dim", .. })
+        ));
     }
     let expected_effects = vec![Effect { id: "adaptive_dim", from: 1, to: 0 }];
     for value in [1, 2] {
@@ -454,7 +515,13 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
             Err(Refusal::NeedsConfirmation { effects, .. }) if effects == expected_effects));
         let change = Change::Setting { id: "ai_brightness", from: 0, to: value };
         let fp = match MODEL.plan_set_with(&v, &s, SDR, "ai_brightness", value, Confirmation::None) {
-            Err(Refusal::NeedsConfirmation { id: "ai_brightness", effects, change: Some(got), from_mode: Some("user"), fingerprint: Some(fp) }) => {
+            Err(Refusal::NeedsConfirmation {
+                id: "ai_brightness",
+                effects,
+                change: Some(got),
+                from_mode: Some("user"),
+                fingerprint: Some(fp),
+            }) => {
                 assert_eq!(effects, expected_effects);
                 assert_eq!(got, change);
                 fp
@@ -509,7 +576,7 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
 #[test]
 fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_x24::{load_state, plan::MODE_OFFSET, Mode};
+    use moncontrol_protocol::models::mpg322ur_x24::{Mode, load_state, plan::MODE_OFFSET};
     use std::collections::BTreeSet;
     const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -529,7 +596,14 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     for target in imported_profiles() {
         let mode = Mode::from_key(target.mode).unwrap();
         if !modes.get(mode) {
-            assert!(matches!(MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true), Err(Refusal::ModeUnavailable { .. })), "{}", target.mode);
+            assert!(
+                matches!(
+                    MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true),
+                    Err(Refusal::ModeUnavailable { .. })
+                ),
+                "{}",
+                target.mode
+            );
             continue;
         }
         match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true) {
@@ -539,7 +613,9 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
                 for ch in &plan.wire_changes {
                     assert!(
                         ch.offset == MODE_OFFSET || PROTECTED_OFFSETS.iter().all(|(o, _)| *o != ch.offset),
-                        "{} touches protected offset {}", target.mode, ch.offset
+                        "{} touches protected offset {}",
+                        target.mode,
+                        ch.offset
                     );
                     assert!(allowed.contains(&ch.offset), "{} touches uncatalogued offset {}", target.mode, ch.offset);
                 }
@@ -574,7 +650,10 @@ fn mode_switch_enforces_catalog_domains() {
     let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
     assert_eq!(plan.payload[83], 0x30 + 90);
     assert!(plan_set(&v, &s, SDR, "six_axis_g", 90, false).is_ok());
-    assert_eq!(plan_set(&v, &s, SDR, "six_axis_g", 91, false).unwrap_err(), Refusal::OutOfDomain { id: "six_axis_g", value: 91 });
+    assert_eq!(
+        plan_set(&v, &s, SDR, "six_axis_g", 91, false).unwrap_err(),
+        Refusal::OutOfDomain { id: "six_axis_g", value: 91 }
+    );
 
     // 2. A tampered FPS profile with an out-of-domain mode-scoped field is refused. A tampered
     // global field (Screen Size) is not the switch's to apply: it is ignored, not refused.
@@ -679,7 +758,11 @@ fn multi_icon_detection_write_and_parent_gating() {
         let plan = MPG322UR_X24.plan_switch_mode(&values, &s, SDR, &with_multi_icon(det, lvl), true).unwrap();
         assert_eq!(plan.payload[178], values[178], "({det}, {lvl})");
         assert_eq!(plan.payload[179], values[179], "({det}, {lvl})");
-        assert!(untouched(&plan, "multi_icon_detection") && untouched(&plan, "multi_icon_level"), "({det}, {lvl}): {:?}", plan.wire_changes);
+        assert!(
+            untouched(&plan, "multi_icon_detection") && untouched(&plan, "multi_icon_level"),
+            "({det}, {lvl}): {:?}",
+            plan.wire_changes
+        );
         assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
     }
 }
@@ -697,11 +780,7 @@ fn oled_care_and_pip_parent_gates_enforced() {
     for id in ["pip_size", "pip_ratio", "pip_position"] {
         let view = snap_off.iter().find(|x| x.id == id).unwrap();
         assert!(!view.available && !view.writable, "{id} should be unavailable when pip == 0");
-        assert_eq!(
-            plan_set(&v, &s, SDR, id, 1, true).unwrap_err(),
-            Refusal::NotAvailable { id },
-            "{id}"
-        );
+        assert_eq!(plan_set(&v, &s, SDR, id, 1, true).unwrap_err(), Refusal::NotAvailable { id }, "{id}");
     }
 
     // Mode switch with adaptive_sync=1, pip=1, pip_size=2: interlock clears pip to 0, so
@@ -767,7 +846,11 @@ fn oled_care_and_pip_parent_gates_enforced() {
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([1, true, true]);
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
     let static_enable = MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
-    assert!(untouched(&static_enable, "static_screen_detection") && untouched(&static_enable, "static_screen_level"), "{:?}", static_enable.wire_changes);
+    assert!(
+        untouched(&static_enable, "static_screen_detection") && untouched(&static_enable, "static_screen_level"),
+        "{:?}",
+        static_enable.wire_changes
+    );
     assert_eq!(static_enable.payload[115], v_static_off[115]);
     assert!(MPG322UR_X24.verify(&static_enable, &static_enable.expected_values).is_empty());
 }
@@ -832,7 +915,11 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         fps_ai.data["cmds"]["Gaming.AIBrightness"] = json!([mode, true, true]);
         fps_ai.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([custom, true, true]);
         let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_ai, true).unwrap();
-        assert!(untouched(&plan, "ai_brightness") && untouched(&plan, "ai_brightness_custom"), "{:?}", plan.wire_changes);
+        assert!(
+            untouched(&plan, "ai_brightness") && untouched(&plan, "ai_brightness_custom"),
+            "{:?}",
+            plan.wire_changes
+        );
         assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
     }
 
@@ -850,11 +937,7 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         for val in [0, max_val] {
             let plan = plan_set(&v, &s, SDR, id, val, false).unwrap();
             assert!(plan.effects.is_empty(), "{id}={val}");
-            assert!(
-                plan.wire_changes.iter().all(|c| c.offset == off),
-                "{id}={val} touched {:?}",
-                plan.wire_changes
-            );
+            assert!(plan.wire_changes.iter().all(|c| c.offset == off), "{id}={val} touched {:?}", plan.wire_changes);
             assert_eq!(plan.payload[off], 0x30 + val as u8);
             assert!(verify(&plan, &plan.expected_values).is_empty());
         }
@@ -862,10 +945,7 @@ fn phase_6_2_settings_domains_and_parent_gates() {
             plan_set(&v, &s, SDR, id, max_val + 1, true).unwrap_err(),
             Refusal::OutOfDomain { id, value: max_val + 1 }
         );
-        assert_eq!(
-            plan_set(&v, &s, SDR, id, -1, true).unwrap_err(),
-            Refusal::OutOfDomain { id, value: -1 }
-        );
+        assert_eq!(plan_set(&v, &s, SDR, id, -1, true).unwrap_err(), Refusal::OutOfDomain { id, value: -1 });
     }
 
     // 3. Multi-predicate gated coordinates: alarm_clock_x/y, refresh_rate_x/y, pip_x/y.
@@ -892,10 +972,7 @@ fn phase_6_2_settings_domains_and_parent_gates() {
             for id in [x_id, y_id] {
                 let view = snap.iter().find(|x| x.id == id).unwrap();
                 assert!(!view.available && !view.writable, "{id} with sw={sw:#x} pos={pos:#x}");
-                assert_eq!(
-                    plan_set(&vx, &s, SDR, id, 10, true).unwrap_err(),
-                    Refusal::NotAvailable { id }
-                );
+                assert_eq!(plan_set(&vx, &s, SDR, id, 10, true).unwrap_err(), Refusal::NotAvailable { id });
             }
         }
 
@@ -911,9 +988,7 @@ fn phase_6_2_settings_domains_and_parent_gates() {
             assert!(plan.effects.is_empty(), "{id}={val}");
             assert!(!plan.wire_changes.is_empty());
             assert!(
-                plan.wire_changes
-                    .iter()
-                    .all(|c| (span_start..span_start + 4).contains(&c.offset)),
+                plan.wire_changes.iter().all(|c| (span_start..span_start + 4).contains(&c.offset)),
                 "{id}={val} touched {:?}",
                 plan.wire_changes
             );
@@ -941,10 +1016,7 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         for id in ["pip_x", "pip_y"] {
             let view = snap.iter().find(|x| x.id == id).unwrap();
             assert!(!view.available && !view.writable, "{id} with sw={sw:#x} pos={pos:#x}");
-            assert_eq!(
-                plan_set(&vx, base_s, SDR, id, 50, true).unwrap_err(),
-                Refusal::NotAvailable { id }
-            );
+            assert_eq!(plan_set(&vx, base_s, SDR, id, 50, true).unwrap_err(), Refusal::NotAvailable { id });
         }
     }
     let mut pv_custom = pv;
@@ -1015,9 +1087,9 @@ fn phase_6_2_settings_domains_and_parent_gates() {
 
 #[test]
 fn wire_span_matches_codec_for_every_catalog_target() {
-    use moncontrol_protocol::models::mpg322ur_x24::codec::{build_values, PAYLOAD_LEN};
+    use moncontrol_protocol::models::mpg322ur_x24::codec::{PAYLOAD_LEN, build_values};
     use moncontrol_protocol::models::mpg322ur_x24::fields::cmd::CUR_MODE;
-    use moncontrol_protocol::models::mpg322ur_x24::settings::{raw_wire_value, wire_span, Target, TARGETS};
+    use moncontrol_protocol::models::mpg322ur_x24::settings::{TARGETS, Target, raw_wire_value, wire_span};
     use moncontrol_protocol::models::mpg322ur_x24::{Mode, Profile};
 
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
@@ -1108,7 +1180,7 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
 fn mode_switch_changes_only_mode_scoped_settings() {
     use moncontrol_protocol::model::ModelId;
     use moncontrol_protocol::models::mpg322ur_x24::settings::MODE_SCOPED;
-    use moncontrol_protocol::models::mpg322ur_x24::{load_state, plan::MODE_OFFSET, Mode};
+    use moncontrol_protocol::models::mpg322ur_x24::{Mode, load_state, plan::MODE_OFFSET};
     use std::collections::BTreeSet;
     const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -1157,12 +1229,19 @@ fn mode_switch_changes_only_mode_scoped_settings() {
             };
             checked += 1;
             for ch in &plan.wire_changes {
-                assert!(allowed.contains(&ch.offset), "{base} -> {}: offset {} is outside the mode's picture settings", target.mode, ch.offset);
+                assert!(
+                    allowed.contains(&ch.offset),
+                    "{base} -> {}: offset {} is outside the mode's picture settings",
+                    target.mode,
+                    ch.offset
+                );
             }
             for e in &plan.effects {
                 assert!(
                     span_of(e.id).any(|o| allowed.contains(&o)),
-                    "{base} -> {}: effect on global {}", target.mode, e.id
+                    "{base} -> {}: effect on global {}",
+                    target.mode,
+                    e.id
                 );
             }
             assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
@@ -1239,7 +1318,9 @@ fn mode_switch_preserves_live_bytes_when_source_and_target_contrast_are_unobserv
         let observed = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
         assert_eq!(observed.payload[73], 0x80);
         assert_eq!(observed.expected_values[73], 0x80);
-        assert!(observed.wire_changes.iter().any(|change| change.offset == 73 && change.from == 0x76 && change.to == 0x80));
+        assert!(
+            observed.wire_changes.iter().any(|change| change.offset == 73 && change.from == 0x76 && change.to == 0x80)
+        );
         assert!(observed.effects.iter().any(|effect| effect.id == "contrast" && effect.from == 70 && effect.to == 80));
         assert_ne!(MODEL.plan_fingerprint(&v, &observed), fingerprint);
     }

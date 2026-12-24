@@ -4,15 +4,16 @@
 //! byte-level path.
 
 use moncontrol_daemon::{
-    DaemonConfig, DaemonDeviceRead, DaemonError, DaemonEvent, DaemonHandle, DaemonHost,
-    DaemonPlanOutcome, ExperimentalFailure, ExperimentalWrite, HardwareTransport, HidTransport, IpcClient, IpcClientError, IpcConnectError,
-    IpcEndpoint, IpcStartError, PlanExecResult, ProbeBatch, ProbeCandidate, Request, Response, WatchMode,
+    DaemonConfig, DaemonDeviceRead, DaemonError, DaemonEvent, DaemonHandle, DaemonHost, DaemonPlanOutcome,
+    ExperimentalFailure, ExperimentalWrite, HardwareTransport, HidTransport, IpcClient, IpcClientError,
+    IpcConnectError, IpcEndpoint, IpcStartError, PlanExecResult, ProbeBatch, ProbeCandidate, Request, Response,
+    WatchMode,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
-use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +34,13 @@ pub enum ActivateOutcome {
 /// Release builds never honor the debug demo environment.
 pub fn is_demo_mode() -> bool {
     #[cfg(debug_assertions)]
-    { std::env::var_os("MONCONTROL_DEMO_SNAPSHOT").is_some() }
+    {
+        std::env::var_os("MONCONTROL_DEMO_SNAPSHOT").is_some()
+    }
     #[cfg(not(debug_assertions))]
-    { false }
+    {
+        false
+    }
 }
 
 pub fn try_activate_endpoint(endpoint: &IpcEndpoint) -> ActivateOutcome {
@@ -45,9 +50,11 @@ pub fn try_activate_endpoint(endpoint: &IpcEndpoint) -> ActivateOutcome {
 fn activate_endpoint_with_timeout(endpoint: &IpcEndpoint, timeout: Duration) -> ActivateOutcome {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
         // SAFETY: Grants the existing app permission to focus its own window; no pointers.
-        unsafe { AllowSetForegroundWindow(ASFW_ANY); }
+        unsafe {
+            AllowSetForegroundWindow(ASFW_ANY);
+        }
     }
     let mut client = match IpcClient::connect_with_timeout(endpoint, timeout) {
         Ok(client) => client,
@@ -59,9 +66,9 @@ fn activate_endpoint_with_timeout(endpoint: &IpcEndpoint, timeout: Duration) -> 
     };
     match client.request(Request::Activate) {
         Ok(Response::Activated) => ActivateOutcome::Activated,
-        Err(IpcClientError::Daemon(
-            DaemonError::VersionMismatch { .. } | DaemonError::InvalidRequest { .. },
-        )) => ActivateOutcome::RunningOtherVersion,
+        Err(IpcClientError::Daemon(DaemonError::VersionMismatch { .. } | DaemonError::InvalidRequest { .. })) => {
+            ActivateOutcome::RunningOtherVersion
+        }
         other => {
             log::debug!("existing app activation failed: {other:?}");
             ActivateOutcome::Failed
@@ -96,10 +103,7 @@ pub struct DeviceTarget {
 
 impl DeviceRead {
     pub fn target(&self) -> DeviceTarget {
-        DeviceTarget {
-            path: self.path.clone(),
-            serial: self.serial.clone(),
-        }
+        DeviceTarget { path: self.path.clone(), serial: self.serial.clone() }
     }
 }
 
@@ -200,7 +204,14 @@ pub trait DeviceBackend: Send + Sync + 'static {
     ) -> Result<WriteOutcome, DeviceError>;
     /// Try setting `id` of a read-only short-command model (development builds only). `model`
     /// is the one it was turned on for, `from_mode` the picture mode the user saw.
-    fn experimental_set(&self, _target: &DeviceTarget, _model: ModelId, _id: &str, _value: i32, _from_mode: &str) -> Result<ExperimentalSet, DeviceError> {
+    fn experimental_set(
+        &self,
+        _target: &DeviceTarget,
+        _model: ModelId,
+        _id: &str,
+        _value: i32,
+        _from_mode: &str,
+    ) -> Result<ExperimentalSet, DeviceError> {
         Err(DeviceError::Unsupported)
     }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError>;
@@ -241,8 +252,7 @@ enum DaemonState {
     Stopped,
 }
 
-type StartHost = dyn Fn(DaemonConfig, mpsc::Sender<DaemonEvent>) -> Result<DaemonHost, IpcStartError>
-    + Send + Sync;
+type StartHost = dyn Fn(DaemonConfig, mpsc::Sender<DaemonEvent>) -> Result<DaemonHost, IpcStartError> + Send + Sync;
 
 /// Real device backend hosting `moncontrol_daemon::DaemonHost` in-process.
 ///
@@ -294,9 +304,9 @@ impl DaemonBackend {
         self.claim_instance();
         match &*self.state.lock().unwrap_or_else(|p| p.into_inner()) {
             DaemonState::Running(host) => Ok(host.handle()),
-            DaemonState::Secondary { .. } => Err(DeviceError::Hid(
-                "another MonControl instance is already running".into(),
-            )),
+            DaemonState::Secondary { .. } => {
+                Err(DeviceError::Hid("another MonControl instance is already running".into()))
+            }
             DaemonState::Unstarted | DaemonState::Stopped => {
                 Err(DeviceError::Hid("embedded daemon is shut down".into()))
             }
@@ -317,20 +327,13 @@ impl DaemonState {
 }
 
 fn outcome_from_daemon(o: DaemonPlanOutcome) -> Result<WriteOutcome, DeviceError> {
-    let read: DeviceRead = o
-        .read
-        .ok_or_else(|| DeviceError::Hid("daemon returned plan outcome without snapshot".into()))?
-        .into();
+    let read: DeviceRead =
+        o.read.ok_or_else(|| DeviceError::Hid("daemon returned plan outcome without snapshot".into()))?.into();
     match o.result {
         PlanExecResult::Verified => Ok(WriteOutcome::Applied(read)),
         PlanExecResult::NoChange => Ok(WriteOutcome::NoChange(read)),
-        PlanExecResult::Mismatch => Ok(WriteOutcome::Mismatch {
-            read,
-            offsets: o.mismatched,
-        }),
-        PlanExecResult::DryRun => Err(DeviceError::Hid(
-            "unexpected dry-run outcome for applied write".into(),
-        )),
+        PlanExecResult::Mismatch => Ok(WriteOutcome::Mismatch { read, offsets: o.mismatched }),
+        PlanExecResult::DryRun => Err(DeviceError::Hid("unexpected dry-run outcome for applied write".into())),
     }
 }
 
@@ -361,24 +364,29 @@ impl DeviceBackend for DaemonBackend {
                 }
                 Err(IpcStartError::AlreadyRunning) => {
                     let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() { break; }
+                    if remaining.is_zero() {
+                        break;
+                    }
                     match activate_endpoint_with_timeout(&endpoint, remaining.min(Duration::from_secs(2))) {
-                        ActivateOutcome::Activated => { activated = true; break; }
+                        ActivateOutcome::Activated => {
+                            activated = true;
+                            break;
+                        }
                         ActivateOutcome::RunningOtherVersion => break,
                         ActivateOutcome::NotRunning | ActivateOutcome::Failed => {
                             let remaining = deadline.saturating_duration_since(Instant::now());
-                            if remaining.is_zero() { break; }
+                            if remaining.is_zero() {
+                                break;
+                            }
                             std::thread::sleep(Duration::from_millis(25).min(remaining));
                         }
                     }
                 }
                 Err(IpcStartError::Io(err)) => {
-                    log::warn!("failed to start local IPC server ({err}); continuing without IPC server or reminder polling");
-                    let fallback = DaemonConfig {
-                        enable_ipc: false,
-                        allow_reminders: false,
-                        ..self.config.clone()
-                    };
+                    log::warn!(
+                        "failed to start local IPC server ({err}); continuing without IPC server or reminder polling"
+                    );
+                    let fallback = DaemonConfig { enable_ipc: false, allow_reminders: false, ..self.config.clone() };
                     match (self.start_host)(fallback, tx.clone()) {
                         Ok(host) => {
                             *state = DaemonState::Running(Arc::new(host));
@@ -428,9 +436,7 @@ impl DeviceBackend for DaemonBackend {
     ) -> Result<WriteOutcome, DeviceError> {
         let path = target.map(|t| t.path.as_str());
         let serial = target.and_then(|t| t.serial.as_deref());
-        let outcome = self
-            .handle()?
-            .plan_set(path, serial, id, value, reviewed.is_some(), reviewed.copied(), true)?;
+        let outcome = self.handle()?.plan_set(path, serial, id, value, reviewed.is_some(), reviewed.copied(), true)?;
         outcome_from_daemon(outcome)
     }
 
@@ -453,7 +459,14 @@ impl DeviceBackend for DaemonBackend {
         outcome_from_daemon(outcome)
     }
 
-    fn experimental_set(&self, target: &DeviceTarget, model: ModelId, id: &str, value: i32, from_mode: &str) -> Result<ExperimentalSet, DeviceError> {
+    fn experimental_set(
+        &self,
+        target: &DeviceTarget,
+        model: ModelId,
+        id: &str,
+        value: i32,
+        from_mode: &str,
+    ) -> Result<ExperimentalSet, DeviceError> {
         match self.handle()?.experimental_write(&target.path, target.serial.as_deref(), model, id, value, from_mode) {
             Ok(done) => Ok(ExperimentalSet { write: done.write, read: done.read.map(Into::into) }),
             Err(ExperimentalFailure::NotSent(e)) => Err(e.into()),
@@ -489,9 +502,7 @@ impl DeviceBackend for DaemonBackend {
         event: ReminderEvent,
         reply: ReminderReply,
     ) -> Result<bool, DeviceError> {
-        let outcome = self
-            .handle()?
-            .reply_reminder(id, device_path, event, reply)?;
+        let outcome = self.handle()?.reply_reminder(id, device_path, event, reply)?;
         Ok(outcome.accepted)
     }
 
@@ -522,11 +533,7 @@ impl DeviceBackend for DaemonBackend {
         if let Some(host) = running {
             host.shutdown();
         }
-        let _ = self
-            .event_tx
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take();
+        let _ = self.event_tx.lock().unwrap_or_else(|p| p.into_inner()).take();
     }
 }
 
@@ -643,16 +650,29 @@ mod demo {
                     values.extend_from_slice(value);
                     values.push(b'\r');
                 }
-                return Some(Self { model: ModelId::Short(m), state: Mutex::new((values, vec![])),
-                    hdr: false, latency: Default::default(), fail_writes: false });
+                return Some(Self {
+                    model: ModelId::Short(m),
+                    state: Mutex::new((values, vec![])),
+                    hdr: false,
+                    latency: Default::default(),
+                    fail_writes: false,
+                });
             }
             let values = report(&format!("{base}-values.txt"))?;
             let status = report(&format!("{base}-status.txt"))?;
             let hdr = std::env::var("MONCONTROL_DEMO_HDR").is_ok_and(|v| v == "1");
             let latency_ms = std::env::var("MONCONTROL_DEMO_LATENCY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
             let fail_writes = std::env::var("MONCONTROL_DEMO_FAIL_WRITES").is_ok_and(|v| v == "1");
-            log::warn!("demo monitor from {base} (hdr: {hdr}, latency: {latency_ms} ms, fail writes: {fail_writes}); no hardware is used");
-            Some(Self { model: ModelId::Mpg322urQdOledX24, state: Mutex::new((values, status)), hdr, latency: std::time::Duration::from_millis(latency_ms), fail_writes })
+            log::warn!(
+                "demo monitor from {base} (hdr: {hdr}, latency: {latency_ms} ms, fail writes: {fail_writes}); no hardware is used"
+            );
+            Some(Self {
+                model: ModelId::Mpg322urQdOledX24,
+                state: Mutex::new((values, status)),
+                hdr,
+                latency: std::time::Duration::from_millis(latency_ms),
+                fail_writes,
+            })
         }
 
         pub fn write_feedback() -> Option<String> {
@@ -753,15 +773,33 @@ mod demo {
             self.wait();
             Ok(self.snapshot())
         }
-        fn set(&self, _: Option<&DeviceTarget>, id: &str, value: i32, reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
+        fn set(
+            &self,
+            _: Option<&DeviceTarget>,
+            id: &str,
+            value: i32,
+            reviewed: Option<&Reviewed>,
+        ) -> Result<WriteOutcome, DeviceError> {
             let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
             self.plan_and_apply(|v, s, ctx| self.model.plan_set_with(v, s, ctx, id, value, confirmation))
         }
-        fn switch_mode(&self, _: Option<&DeviceTarget>, profile: &ModeProfile, reviewed: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
+        fn switch_mode(
+            &self,
+            _: Option<&DeviceTarget>,
+            profile: &ModeProfile,
+            reviewed: Option<&Reviewed>,
+        ) -> Result<WriteOutcome, DeviceError> {
             let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
             self.plan_and_apply(|v, s, ctx| self.model.plan_switch_mode_with(v, s, ctx, profile, confirmation))
         }
-        fn experimental_set(&self, _: &DeviceTarget, model: ModelId, id: &str, value: i32, from_mode: &str) -> Result<ExperimentalSet, DeviceError> {
+        fn experimental_set(
+            &self,
+            _: &DeviceTarget,
+            model: ModelId,
+            id: &str,
+            value: i32,
+            from_mode: &str,
+        ) -> Result<ExperimentalSet, DeviceError> {
             self.write_gate()?;
             let ModelId::Short(m) = self.model else { return Err(DeviceError::Unsupported) };
             if model != self.model {
@@ -773,7 +811,13 @@ mod demo {
             if let Some(slot) = state.0.as_chunks_mut::<11>().0.iter_mut().find(|slot| slot[..7] == frame[..7]) {
                 *slot = frame;
             }
-            let write = ExperimentalWrite { from: write.from(), to: value, read_back: write.read_back(&state.0), acknowledged: true, unexpected: Vec::new() };
+            let write = ExperimentalWrite {
+                from: write.from(),
+                to: value,
+                read_back: write.read_back(&state.0),
+                acknowledged: true,
+                unexpected: Vec::new(),
+            };
             Ok(ExperimentalSet { write, read: Some(self.read_of(&state)) })
         }
         fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> {
@@ -825,7 +869,13 @@ mod demo {
 
         #[test]
         fn the_demo_monitor_is_never_backed_up() {
-            let demo = DemoBackend { model: ModelId::Mpg322urQdOledX24, state: Mutex::new((Vec::new(), Vec::new())), hdr: false, latency: Default::default(), fail_writes: false };
+            let demo = DemoBackend {
+                model: ModelId::Mpg322urQdOledX24,
+                state: Mutex::new((Vec::new(), Vec::new())),
+                hdr: false,
+                latency: Default::default(),
+                fail_writes: false,
+            };
             assert!(!demo.backs_up_profiles());
         }
     }

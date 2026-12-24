@@ -1,11 +1,11 @@
 //! `Select`: one choice from a list, on the same popup surface as `Menu` and `Popover`.
 
-use super::button::{pressable, Variant};
-use super::icon::{icon, IconName, IconSize};
+use super::button::{Variant, pressable};
+use super::icon::{IconName, IconSize, icon};
 use super::motion::PRESS;
 use super::motion::{self as m, BASE, D2, SLOW};
 use super::tokens::{self, H_MD, H_SM, OPTION_H, POPUP_MIN_W, S1, S2};
-use nsh_base::{select, theme, SelectEntry, SelectItem};
+use nsh_base::{SelectEntry, SelectItem, select, theme};
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 use nsh_core::{GlassEffect, platform::Os};
@@ -19,7 +19,11 @@ pub struct Choice {
 
 /// The popup surface shared by select, menu and popover.
 pub fn popup_surface(s: StyleRefinement) -> StyleRefinement {
-    let s = if matches!(os(), Os::MacOs | Os::Windows) { s.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR)) } else { s };
+    let s = if matches!(os(), Os::MacOs | Os::Windows) {
+        s.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR))
+    } else {
+        s
+    };
     s.p(px(S1))
         .min_w(px(POPUP_MIN_W))
         .rounded(tokens::radius_lg())
@@ -93,7 +97,9 @@ pub fn choice_select(
 /// The highlighted option takes the platform accent (classes reach the theme's named tokens).
 fn item_class() -> &'static str {
     match os() {
-        Os::MacOs => "rounded-md focus:bg-accent-mac focus:text-accent-mac-foreground selected:font-medium disabled:opacity-50",
+        Os::MacOs => {
+            "rounded-md focus:bg-accent-mac focus:text-accent-mac-foreground selected:font-medium disabled:opacity-50"
+        }
         Os::Windows => "rounded-sm focus:bg-accent selected:font-medium disabled:opacity-50",
         _ => "rounded-md focus:bg-primary focus:text-primary-foreground selected:font-medium disabled:opacity-50",
     }

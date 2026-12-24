@@ -28,11 +28,7 @@ pub fn mark_cleaned(u: &mut Usage, now_ms: u64) {
 pub fn format_duration(seconds: u64) -> String {
     let minutes = seconds / 60;
     let hours = minutes / 60;
-    if hours > 99 {
-        format!("{}d {}h", hours / 24, hours % 24)
-    } else {
-        format!("{hours}h {:02}min", minutes % 60)
-    }
+    if hours > 99 { format!("{}d {}h", hours / 24, hours % 24) } else { format!("{hours}h {:02}min", minutes % 60) }
 }
 
 #[cfg(test)]

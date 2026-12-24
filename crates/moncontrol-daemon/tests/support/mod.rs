@@ -2,8 +2,8 @@
 #![allow(dead_code)]
 
 use moncontrol_daemon::{
-    AppliedDeviceRead, DaemonConfig, DeviceInfo, HardwareTransport, HidError, PlanTxError,
-    PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
+    AppliedDeviceRead, DaemonConfig, DeviceInfo, HardwareTransport, HidError, PlanTxError, PlanTxOutcome,
+    RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
 };
 use moncontrol_protocol::{
     model::ModelId,
@@ -32,11 +32,13 @@ pub fn config() -> DaemonConfig {
 }
 
 pub fn report(base: &str, kind: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../research/snapshots/{base}-{kind}.txt"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../research/snapshots/{base}-{kind}.txt"));
     let text = std::fs::read_to_string(path).unwrap();
     text.lines().rfind(|line| line.starts_with("RX=")).unwrap()[3..]
-        .split('-').skip(1).map(|hex| u8::from_str_radix(hex, 16).unwrap()).collect()
+        .split('-')
+        .skip(1)
+        .map(|hex| u8::from_str_radix(hex, 16).unwrap())
+        .collect()
 }
 
 pub fn device(serial: &str) -> RawDeviceRead {
@@ -54,12 +56,7 @@ pub fn device(serial: &str) -> RawDeviceRead {
 }
 
 pub fn copy_read(read: &RawDeviceRead) -> RawDeviceRead {
-    RawDeviceRead {
-        info: read.info.clone(),
-        values: read.values.clone(),
-        status: read.status.clone(),
-        hdr: read.hdr,
-    }
+    RawDeviceRead { info: read.info.clone(), values: read.values.clone(), status: read.status.clone(), hdr: read.hdr }
 }
 
 #[derive(Default)]
@@ -104,7 +101,9 @@ impl HardwareTransport for Fake {
     fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
         self.edit(|state| {
             state.lists.push(Instant::now());
-            if state.reverse_order { state.devices.reverse(); }
+            if state.reverse_order {
+                state.devices.reverse();
+            }
             Ok(state.devices.iter().map(|read| read.info.clone()).collect())
         })
     }
@@ -124,8 +123,7 @@ impl HardwareTransport for Fake {
             if let Some(error) = state.read_errors.pop_front() {
                 return Err(error);
             }
-            state.devices.iter().find(|read| read.info.path == path)
-                .map(copy_read).ok_or(HidError::NotFound)
+            state.devices.iter().find(|read| read.info.path == path).map(copy_read).ok_or(HidError::NotFound)
         })
     }
 
@@ -135,19 +133,28 @@ impl HardwareTransport for Fake {
     }
 
     fn execute_plan_tx<F>(
-        &self, path: &str, serial: Option<&str>, apply: bool,
-        deadline: Option<Instant>, plan_fn: F,
+        &self,
+        path: &str,
+        serial: Option<&str>,
+        apply: bool,
+        deadline: Option<Instant>,
+        plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
-    where F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal> {
+    where
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+    {
         self.edit(|state| {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 return Err(PlanTxError::DeadlineExceeded);
             }
-            let read = state.devices.iter_mut().find(|read| read.info.path == path
-                && serial.is_none_or(|serial| read.info.serial.as_deref() == Some(serial)))
+            let read = state
+                .devices
+                .iter_mut()
+                .find(|read| {
+                    read.info.path == path && serial.is_none_or(|serial| read.info.serial.as_deref() == Some(serial))
+                })
                 .ok_or(PlanTxError::Hid(HidError::NotFound))?;
-            let plan = plan_fn(read.info.model, &read.values, &read.status, read.hdr)
-                .map_err(PlanTxError::Refused)?;
+            let plan = plan_fn(read.info.model, &read.values, &read.status, read.hdr).map_err(PlanTxError::Refused)?;
             if plan.wire_changes.is_empty() {
                 return Ok(PlanTxOutcome::NoChange { plan, read: copy_read(read) });
             }
@@ -161,13 +168,21 @@ impl HardwareTransport for Fake {
                 state.detached = Some(copy_read(read));
                 state.devices.clear();
                 return Err(PlanTxError::PostWriteRead {
-                    model: MODEL, plan: Box::new(plan), error: HidError::NotFound,
+                    model: MODEL,
+                    plan: Box::new(plan),
+                    error: HidError::NotFound,
                 });
             }
-            Ok(PlanTxOutcome::Applied { plan, read: AppliedDeviceRead {
-                info: read.info.clone(), values: read.values.clone(), status: read.status.clone(),
-                hdr: read.hdr.unwrap(), mismatched: Vec::new(),
-            } })
+            Ok(PlanTxOutcome::Applied {
+                plan,
+                read: AppliedDeviceRead {
+                    info: read.info.clone(),
+                    values: read.values.clone(),
+                    status: read.status.clone(),
+                    hdr: read.hdr.unwrap(),
+                    mismatched: Vec::new(),
+                },
+            })
         })
     }
 
@@ -183,8 +198,7 @@ impl HardwareTransport for Fake {
             {
                 device.info.model = model;
             }
-            let info = state.devices.iter().find(|read| read.info.path == path)
-                .ok_or(HidError::NotFound)?.info.clone();
+            let info = state.devices.iter().find(|read| read.info.path == path).ok_or(HidError::NotFound)?.info.clone();
             if !info.model.info().panel_protect {
                 return Err(HidError::Unsupported);
             }
@@ -196,7 +210,10 @@ impl HardwareTransport for Fake {
     }
 
     fn send_reminder_reply_on(
-        &self, handle: Self::ReminderHandle, _: ReminderEvent, _: ReminderReply,
+        &self,
+        handle: Self::ReminderHandle,
+        _: ReminderEvent,
+        _: ReminderReply,
     ) -> Result<ReminderReplyOutcome, HidError> {
         self.edit(|state| {
             if !state.devices.iter().any(|read| read.info.path == handle.path && read.info.serial == handle.serial) {

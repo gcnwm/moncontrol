@@ -57,14 +57,8 @@ fn replays_exact_2026_11_26_captured_frames() {
     assert_eq!(pad_short_report(poll_cmd), poll_out);
 
     // Captured ShortTime event decodes identically with and without leading 0x01.
-    assert_eq!(
-        X24.decode_reminder(&short_time_in),
-        Some(ReminderPoll::Event(ReminderEvent::ShortTime))
-    );
-    assert_eq!(
-        X24.decode_reminder(&short_time_in[1..]),
-        Some(ReminderPoll::Event(ReminderEvent::ShortTime))
-    );
+    assert_eq!(X24.decode_reminder(&short_time_in), Some(ReminderPoll::Event(ReminderEvent::ShortTime)));
+    assert_eq!(X24.decode_reminder(&short_time_in[1..]), Some(ReminderPoll::Event(ReminderEvent::ShortTime)));
 
     // Captured zero frame decodes to ReminderPoll::Zero with and without leading 0x01.
     assert_eq!(X24.decode_reminder(&zero_in), Some(ReminderPoll::Zero));
@@ -213,11 +207,7 @@ fn enforces_full_event_reply_matrix() {
         ReminderEvent::ForcedLongTime,
         ReminderEvent::ShortTimeWithLater,
     ];
-    let all_replies = [
-        ReminderReply::Cancel,
-        ReminderReply::Execute,
-        ReminderReply::Later,
-    ];
+    let all_replies = [ReminderReply::Cancel, ReminderReply::Execute, ReminderReply::Later];
 
     for event in all_events {
         for reply in all_replies {
@@ -263,10 +253,7 @@ fn reminder_types_serde_and_error_display() {
     assert_eq!(serde_json::to_string(&ReminderEvent::LongTime).unwrap(), "\"long_time\"");
     assert_eq!(serde_json::to_string(&ReminderEvent::ForcedShortTime).unwrap(), "\"forced_short_time\"");
     assert_eq!(serde_json::to_string(&ReminderEvent::ForcedLongTime).unwrap(), "\"forced_long_time\"");
-    assert_eq!(
-        serde_json::to_string(&ReminderEvent::ShortTimeWithLater).unwrap(),
-        "\"short_time_with_later\""
-    );
+    assert_eq!(serde_json::to_string(&ReminderEvent::ShortTimeWithLater).unwrap(), "\"short_time_with_later\"");
     assert_eq!(
         serde_json::from_str::<ReminderEvent>("\"short_time_with_later\"").unwrap(),
         ReminderEvent::ShortTimeWithLater
@@ -275,18 +262,13 @@ fn reminder_types_serde_and_error_display() {
     assert_eq!(serde_json::to_string(&ReminderReply::Cancel).unwrap(), "\"cancel\"");
     assert_eq!(serde_json::to_string(&ReminderReply::Execute).unwrap(), "\"execute\"");
     assert_eq!(serde_json::to_string(&ReminderReply::Later).unwrap(), "\"later\"");
-    assert_eq!(
-        serde_json::from_str::<ReminderReply>("\"execute\"").unwrap(),
-        ReminderReply::Execute
-    );
+    assert_eq!(serde_json::from_str::<ReminderReply>("\"execute\"").unwrap(), ReminderReply::Execute);
 
     let unsupported = ReminderReplyError::UnsupportedModel { model: X24 };
     assert!(unsupported.to_string().contains("mpg322ur_qd_oled_x24"));
 
-    let disallowed = ReminderReplyError::DisallowedReply {
-        event: ReminderEvent::ShortTime,
-        reply: ReminderReply::Later,
-    };
+    let disallowed =
+        ReminderReplyError::DisallowedReply { event: ReminderEvent::ShortTime, reply: ReminderReply::Later };
     let msg = disallowed.to_string();
     assert!(msg.contains("Later") && msg.contains("ShortTime"));
 }

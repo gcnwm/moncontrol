@@ -119,9 +119,8 @@ pub fn parse_file(bytes: &[u8]) -> Result<Profiles, ParseFileError> {
         Some(version) => return Err(ParseFileError::UnsupportedVersion(version)),
         None => return Err(ParseFileError::Malformed("missing or invalid profile file version".to_owned())),
     }
-    let entries = value["profiles"]
-        .as_array()
-        .ok_or_else(|| ParseFileError::Malformed("missing profiles array".to_owned()))?;
+    let entries =
+        value["profiles"].as_array().ok_or_else(|| ParseFileError::Malformed("missing profiles array".to_owned()))?;
     parse_entries(entries).map_err(ParseFileError::Malformed)
 }
 
@@ -143,9 +142,7 @@ fn sync_parent_dir(parent: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
     let wide = |path: &Path| -> io::Result<Vec<u16>> {
         let mut wide: Vec<_> = path.as_os_str().encode_wide().collect();
         if wide.contains(&0) {
@@ -262,7 +259,9 @@ impl ProfileStore for FileProfileStore {
                 Err(ParseFileError::UnsupportedVersion(version)) => {
                     Err(ProfileStoreError::Io(format!("unsupported profile file version {version}")))
                 }
-                Err(ParseFileError::Malformed(reason)) => Ok(LoadOutcome::CorruptSetAside { aside: self.set_aside()?, reason }),
+                Err(ParseFileError::Malformed(reason)) => {
+                    Ok(LoadOutcome::CorruptSetAside { aside: self.set_aside()?, reason })
+                }
             }
         })();
         if result.is_err() {
@@ -274,7 +273,9 @@ impl ProfileStore for FileProfileStore {
     fn save(&self, profiles: &Profiles) -> Result<(), ProfileStoreError> {
         let _guard = self.io_lock.lock().unwrap();
         if self.preserve_existing.load(Ordering::Relaxed) {
-            return Err(ProfileStoreError::Io("preserving an unreadable or unsupported profile file; restart after resolving it".to_owned()));
+            return Err(ProfileStoreError::Io(
+                "preserving an unreadable or unsupported profile file; restart after resolving it".to_owned(),
+            ));
         }
         let bytes = serde_json::to_vec_pretty(&serde_json::json!({
             "version": PROFILE_FILE_VERSION,
@@ -314,7 +315,8 @@ impl ProfileStore for NshStorageProfileStore {
     }
 
     fn save(&self, profiles: &Profiles) -> Result<(), ProfileStoreError> {
-        let text = serde_json::to_string(&serialize_entries(profiles)).map_err(|error| ProfileStoreError::Io(error.to_string()))?;
+        let text = serde_json::to_string(&serialize_entries(profiles))
+            .map_err(|error| ProfileStoreError::Io(error.to_string()))?;
         Storage::set_item(LEGACY_PROFILES_KEY, text).map_err(|_| ProfileStoreError::QuotaExceeded)
     }
 
@@ -389,7 +391,9 @@ mod tests {
     }
 
     fn assert_no_tmp(dir: &Path) {
-        assert!(fs::read_dir(dir).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+        assert!(
+            fs::read_dir(dir).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().ends_with(".tmp"))
+        );
     }
 
     #[test]
@@ -419,10 +423,17 @@ mod tests {
         legacy["profile"]["mode"] = serde_json::json!("hdr");
         legacy["profile"]["data"]["cmds"]["Image.Brightness"][0] = serde_json::json!(30);
         for version in [1, 2] {
-            for entries in [vec![legacy.clone()], vec![legacy.clone(), canonical.clone()], vec![canonical.clone(), legacy.clone()]] {
-                fs::write(store.path(), serde_json::to_vec(&serde_json::json!({
-                    "version": version, "profiles": entries,
-                })).unwrap()).unwrap();
+            for entries in
+                [vec![legacy.clone()], vec![legacy.clone(), canonical.clone()], vec![canonical.clone(), legacy.clone()]]
+            {
+                fs::write(
+                    store.path(),
+                    serde_json::to_vec(&serde_json::json!({
+                        "version": version, "profiles": entries,
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
                 let LoadOutcome::Loaded(loaded) = store.load().unwrap() else { panic!("loaded") };
                 assert_eq!(loaded.len(), 1);
                 let copy = loaded.get(&(ModelId::Mpg322urQdOledX24, "srgb")).unwrap();
@@ -487,10 +498,13 @@ mod tests {
     fn only_v1_and_v2_profile_files_are_supported() {
         for version in [0, 1, 2, 3, u64::MAX] {
             let bytes = serde_json::to_vec(&serde_json::json!({ "version": version, "profiles": [] })).unwrap();
-            assert_eq!(parse_file(&bytes), match version {
-                1 | 2 => Ok(Profiles::new()),
-                _ => Err(ParseFileError::UnsupportedVersion(version)),
-            });
+            assert_eq!(
+                parse_file(&bytes),
+                match version {
+                    1 | 2 => Ok(Profiles::new()),
+                    _ => Err(ParseFileError::UnsupportedVersion(version)),
+                }
+            );
         }
     }
 
