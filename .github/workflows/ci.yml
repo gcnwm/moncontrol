@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: '1.100'
+
+jobs:
+  check:
+    name: Check (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        # setup-nsh extracts under RUNNER_TEMP and then moves the result into
+        # RUNNER_TOOL_CACHE. On Windows those are on different drives (D: and C:),
+        # and Windows PowerShell's Move-Item can't move a folder across drives, so
+        # install into RUNNER_TEMP instead.
+        env:
+          RUNNER_TOOL_CACHE: ${{ runner.temp }}
+        with:
+          version: v0.11.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-check-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Only suites that run without private research/ data. App flows use synthetic reports.
+      - run: cargo test --locked --workspace --lib
+      - run: cargo test --locked -p moncontrol-app --test app
+      - run: cargo test --locked -p moncontrol-app --test single_instance
+      - run: cargo test --locked -p moncontrol-app --test packaging
+      - run: cargo test --locked -p moncontrol-protocol --test repo_rules
+      - run: nsh check
+        working-directory: crates/moncontrol-app

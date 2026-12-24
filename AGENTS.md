@@ -186,7 +186,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   but only when the published dev `latest.json` doesn't already offer this commit's version
   (uploaded last, so a failed publish is retried); otherwise only the `version` job runs. A
   manual run on `main` (`gh workflow run release.yml --ref main`) publishes at once. Merging a PR
-  runs nothing.
+  does not publish a release (it runs `.github/workflows/ci.yml` instead).
   - The version is `BASE-dev.N`, with `N` the commit count. `BASE` is `nsh.json`'s version, or its
     next patch once `vVERSION` is tagged.
   - `scripts/release-version.sh <ref>` computes channel, version, build and tag.
@@ -201,10 +201,14 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Publishing:** the publish job signs `latest.json` with the `NSH_UPDATE_KEY` Actions secret,
   `nsh keygen`'s `.secret` for `updater.publicKey`. Never commit it. It also writes patches from
   the channel's previous archives.
-- **CI tests:** CI has no `research/`, so it runs clippy, `nsh check` and offline tests including
-  synthetic headless app flows and single-instance IPC. The full `cargo test --workspace` stays a local
-  check before merging.
-- **Pull requests:** no automatic runs. `gh workflow run release.yml --ref <branch>` runs the
+- **CI (`ci.yml`):** pull requests targeting `main` and pushes to `main` automatically run
+  `.github/workflows/ci.yml` on `macos-15` and `windows-latest` (superseded PR runs cancel;
+  `main` push runs always finish). Because CI has no `research/`, it runs
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, `nsh check`, and the
+  research-free offline test suites (`--workspace --lib`, `moncontrol-app`'s `app`,
+  `single_instance`, and `packaging`, and `moncontrol-protocol`'s `repo_rules`). The full
+  `scripts/verify.sh` / `cargo test --workspace` stays a local check before merging.
+- **Manual release dry runs:** `gh workflow run release.yml --ref <branch>` runs the release
   checks and builds the dev packages as workflow artifacts, without publishing.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
