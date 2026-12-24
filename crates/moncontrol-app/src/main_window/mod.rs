@@ -7,8 +7,10 @@ mod diagnostics;
 #[cfg(debug_assertions)]
 mod gallery;
 mod modes;
+mod oled_care;
 mod overview;
 mod preferences;
+mod shortlist;
 
 pub use modes::ProfileCommand;
 
@@ -29,15 +31,10 @@ pub enum Page {
 }
 
 impl Page {
-    /// The OSD menus with a page of their own: all but OLED Care, which Overview holds (D1).
-    fn menus() -> impl Iterator<Item = Category> {
-        Category::ALL.into_iter().filter(|&c| c != Category::OledCare)
-    }
-
     /// Sidebar order (also the order of the `mod+1`… shortcuts).
     pub fn all() -> Vec<Page> {
         let mut v = vec![Page::Overview];
-        v.extend(Page::menus().map(Page::Monitor));
+        v.extend(Category::ALL.map(Page::Monitor));
         v.push(Page::Preferences);
         #[cfg(debug_assertions)]
         v.push(Page::Gallery);
@@ -60,13 +57,11 @@ impl Page {
         }
     }
 
-    /// The stored page key → its page; keys of the earlier layout map to their successor (OLED
-    /// Care's settings now live on Overview).
+    /// The stored page key → its page; keys of the earlier layout map to their successor.
     pub fn from_key(k: &str) -> Page {
         let k = match k {
             "settings" => "gaming",
             "profiles" => "modes",
-            "oled_care" => "dashboard",
             k => k,
         };
         Page::all().into_iter().find(|p| p.key() == k).unwrap_or(Page::Overview)
@@ -124,7 +119,7 @@ pub fn request_profile_command(command: ProfileCommand) {
 fn sidebar_entries() -> Vec<NavEntry<Page>> {
     let item = |p: Page| NavEntry::Item { page: p, id: p.key(), icon: p.icon(), label: ui::txt(move || t(p.label()).into()) };
     let mut v = vec![item(Page::Overview), NavEntry::Section(ui::txt(|| t(Key::NavMonitor).into()))];
-    v.extend(Page::menus().map(|c| item(Page::Monitor(c))));
+    v.extend(Category::ALL.map(|c| item(Page::Monitor(c))));
     v
 }
 
@@ -229,7 +224,7 @@ pub fn shell() -> impl IntoElement {
                             .flex_1()
                             .child(
                                 view()
-                                    // Centered in the pane, at most CONTENT_MAX_W wide: a wide window adds
+                                    // Centered in the pane, at most `CONTENT_MAX_W` wide: a wide window adds
                                     // even margins instead of stranding the page at the left edge.
                                     .self_center()
                                     .w_full()
@@ -253,6 +248,7 @@ pub fn shell() -> impl IntoElement {
 fn page_view(p: Page) -> AnyElement {
     match p {
         Page::Overview => overview::page().into_element(),
+        Page::Monitor(Category::OledCare) => oled_care::page().into_element(),
         Page::Monitor(Category::Modes) => modes::page().into_element(),
         Page::Monitor(c) => category::page(c).into_element(),
         Page::Preferences => preferences::page().into_element(),
@@ -272,8 +268,8 @@ mod tests {
         }
         assert_eq!(Page::from_key("settings"), Page::Monitor(Category::Gaming));
         assert_eq!(Page::from_key("profiles"), Page::Monitor(Category::Modes));
-        assert_eq!(Page::from_key("oled_care"), Page::Overview, "OLED Care moved into Overview");
-        assert!(!Page::all().contains(&Page::Monitor(Category::OledCare)));
+        assert_eq!(Page::from_key("oled_care"), Page::Monitor(Category::OledCare));
+        assert_eq!(Page::from_key("dashboard"), Page::Overview);
         assert_eq!(Page::from_key("nonsense"), Page::Overview);
         assert_eq!(Page::all()[1], Page::Monitor(Category::AiNavigator), "the OSD's order follows Overview");
     }

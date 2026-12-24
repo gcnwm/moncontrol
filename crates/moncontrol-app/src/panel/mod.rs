@@ -4,6 +4,8 @@
 mod controls;
 mod header;
 
+pub use header::mode_select;
+
 use crate::i18n::{self, t, tf, Key};
 use crate::store::{error_text, reminder_banner_text, store};
 use crate::ui::{self, BannerVariant, IconName, Size, Variant};

@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_QUICK_CONTROLS: &[&str] = &["brightness", "sdr_brightness_mode", "low_blue_light", "auto_dim", "static_screen_detection"];
 
+/// Overview's quick controls until the user picks their own.
+pub const DEFAULT_OVERVIEW_CONTROLS: &[&str] = &["brightness"];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -13,6 +16,8 @@ pub struct Prefs {
     pub confirm_mode_switch: bool,
     /// Setting ids shown in the tray panel, in order.
     pub quick_controls: Vec<String>,
+    /// Setting ids (and `mode`) of Overview's quick controls, in order.
+    pub overview_controls: Vec<String>,
     /// Disclosure groups the user collapsed (main window), by id.
     pub collapsed_groups: Vec<String>,
     /// Disclosure groups the user expanded, by id: with `collapsed_groups` it records the user's
@@ -100,6 +105,7 @@ impl Default for Prefs {
             language: "system".into(),
             confirm_mode_switch: true,
             quick_controls: DEFAULT_QUICK_CONTROLS.iter().map(|s| s.to_string()).collect(),
+            overview_controls: DEFAULT_OVERVIEW_CONTROLS.iter().map(|s| s.to_string()).collect(),
             collapsed_groups: Vec::new(),
             expanded_groups: Vec::new(),
             page: "dashboard".into(),
@@ -154,6 +160,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn overview_and_the_tray_keep_separate_lists() {
+        let p: Prefs = serde_json::from_str(r#"{"quick_controls":["gamma"]}"#).unwrap();
+        assert_eq!(p.overview_controls, DEFAULT_OVERVIEW_CONTROLS, "preferences saved before Overview had a list");
+        let p: Prefs = serde_json::from_str(r#"{"overview_controls":[]}"#).unwrap();
+        assert!(p.overview_controls.is_empty(), "an emptied list stays empty");
+        assert_eq!(p.quick_controls, DEFAULT_QUICK_CONTROLS);
+    }
 
     #[test]
     fn mode_switch_confirmation_defaults_true_and_false_roundtrips() {

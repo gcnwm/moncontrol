@@ -40,7 +40,7 @@ pub fn header() -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap(px(ui::tokens::S2))
-                .child(mode_select())
+                .child(mode_select(Variant::Ghost))
                 .child(view().flex_1())
                 .child(since_clean()),
         )
@@ -125,14 +125,15 @@ pub fn mode_choices() -> Vec<Choice> {
         .collect()
 }
 
-pub fn mode_select() -> impl IntoElement {
+/// The picture-mode select, shared with Overview.
+pub fn mode_select(variant: Variant) -> impl IntoElement {
     let s = store();
     ui::choice_select(
         mode_choices,
         move || s.mode().map(SharedString::from),
         move || s.mode().map(|m| mode_label(m, i18n::current())).unwrap_or_else(|| "—".into()).into(),
         || SharedString::from(i18n::setting_label("mode", i18n::current())),
-        Variant::Ghost,
+        variant,
         true,
         Prop::bind(move || s.write_block().is_some()),
         move |v| {
