@@ -4,7 +4,7 @@ Thank you for contributing. Read [AGENTS.md](AGENTS.md) for architecture and saf
 
 ## Prerequisites
 
-- **Rust** `1.100` (edition 2024) with `clippy`
+- **Rust** `1.100` (edition 2024) with `clippy` and `rustfmt`
 - **NSH CLI** `0.11.0` (for `nsh check` and `nsh package`)
 - **Linux:** GTK 4.14+ (Ubuntu 22.04's system GTK 4.6 is too old) and `appimagetool` for AppImage builds
 - **Windows:** Inno Setup 6 (`iscc.exe`) for `.exe` installers
@@ -16,6 +16,15 @@ cargo build --workspace --all-targets
 cd crates/moncontrol-app && nsh check
 ```
 
+## Formatting
+
+CI refuses Rust code that `cargo fmt --all` would change. To check it before each commit, turn on the hook once per clone:
+
+```sh
+git config core.hooksPath .githooks
+git config blame.ignoreRevsFile .git-blame-ignore-revs  # git blame skips the formatting commit
+```
+
 ## Tests
 
 Some integration tests read private hardware captures and golden vectors from `research/` (not included in the public repository).
@@ -25,6 +34,7 @@ Some integration tests read private hardware captures and golden vectors from `r
 These checks run without `research/`. CI (`.github/workflows/ci.yml`) runs them on macOS and Windows for every pull request, except `cli_smoke`. `scripts/app-flows.sh` runs the headless app flows in several processes:
 
 ```sh
+cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --lib --test cli_smoke --test single_instance --test packaging --test repo_rules
 scripts/app-flows.sh

@@ -204,7 +204,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **CI (`ci.yml`):** pull requests targeting `main` and pushes to `main` automatically run
   `.github/workflows/ci.yml` on `macos-15` and `windows-latest` (superseded PR runs cancel;
   `main` push runs always finish). Because CI has no `research/`, it runs
-  `cargo clippy --locked --workspace --all-targets -- -D warnings`, `nsh check`, and the
+  `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `nsh check`, and the
   research-free offline test suites (`--workspace --lib`, `moncontrol-app`'s `app`,
   `single_instance`, and `packaging`, and `moncontrol-protocol`'s `repo_rules`). The full
   `scripts/verify.sh` / `cargo test --workspace` stays a local check before merging.
@@ -241,6 +241,9 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 
 ## Conventions
 
+- Format Rust with `cargo fmt --all` (`rustfmt.toml`); CI refuses anything else. `git config core.hooksPath .githooks`
+  checks it before each commit. `#[rustfmt::skip]` is only for the generated `fields.rs` and tables laid out by hand.
+  Commits listed in `.git-blame-ignore-revs` must keep their SHA: never rebase or squash them.
 - Keep exact `=` dependency version pins in `Cargo.toml` (prefer latest compatible versions).
 - Workspace `edition = "2024"`, `rust-version = "1.100"`, license MIT.
 - No I/O in `moncontrol-protocol` (`std::fs`, `hidapi`, network belong outside it).
@@ -272,7 +275,7 @@ Labels:
 - Each acceptance criterion or regression risk has a test that fails without the change.
 - While developing, only what the change touches and affects is tested: unit tests first, then the flows by name.
 - `scripts/verify.sh` passes once the PR is finished, before it is merged, and again if code changes after that: all
-  tests, clippy with warnings denied, and `nsh check`.
+  tests, `cargo fmt --all -- --check`, clippy with warnings denied, and `nsh check`.
 - For UI changes, `nsh test --target macos --filter "page <key>"` passes on the demo monitor for each page the change
   touches (all of them when it changes a shared control's look), and you have looked at the screenshots in
   `.nsh/out/`: light and dark, en-US and zh-CN, 960 and 760. They follow `DESIGN.md`.

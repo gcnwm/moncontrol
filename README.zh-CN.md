@@ -210,6 +210,7 @@ scripts/package.sh linux
 cargo test --workspace
 
 # 无夹具依赖检查（无需 research/；除 cli_smoke 外，CI 会在每个 PR 上运行）
+cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --lib --test cli_smoke --test single_instance --test packaging --test repo_rules
 scripts/app-flows.sh

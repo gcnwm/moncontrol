@@ -214,6 +214,7 @@ Full workspace tests include offline golden vectors and captures stored in the s
 cargo test --workspace
 
 # Data-free checks (no research/ required; CI runs these on every pull request, except cli_smoke)
+cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --lib --test cli_smoke --test single_instance --test packaging --test repo_rules
 scripts/app-flows.sh
