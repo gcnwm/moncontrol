@@ -249,6 +249,55 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
   }, 120000);
 }
 
+// The README's pictures, before their frame. `scripts/readme-screenshots.sh` runs these on the demo
+// monitor and frames them. The usage record and the saved modes are examples: a first launch has none.
+const readmeModel = "mpg322ur_qd_oled_x24";
+const readmeStorage = {
+  usage_v1: JSON.stringify({ [readmeModel]: { total_seconds: 1382 * 3600, since_clean_seconds: 9 * 3600 + 25 * 60, last_clean_unix_ms: Date.now() - 26 * 3600 * 1000 } }),
+  mode_profiles_v1: JSON.stringify(
+    ["eco", "user", "premium_color", "fps", "racing", "rts", "rpg", "black_white", "srgb", "adobe_rgb", "display_p3"].map((mode) => ({
+      profile: { model: readmeModel, mode, data: { cmds: { "Image.Brightness": [70, true, true] }, nums: {} } },
+      source: "monitor",
+    })),
+  ),
+  __moncontrol_ephemeral_profiles: "1",
+};
+for (const shot of matrix.filter((s) => s.width === 960)) {
+  const name = `${shot.locale}-${shot.scheme}`;
+  const run = hostPlatform() === shot.platform ? test : test.skip;
+  const launch = async (storage: Record<string, string>) => {
+    const app = await open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height, storage });
+    await app.setViewport(shot.width, shot.height);
+    await app.waitFor("id:nav-dashboard");
+    return app;
+  };
+  run(`readme ${name}`, async () => {
+    const app = await launch({ ...readmeStorage, __moncontrol_hide_gallery: "1" });
+    // Only Overview is shown in both schemes.
+    const shown = pages.filter(([page]) => page === "dashboard" || (shot.scheme === "light" && ["ai", "gaming", "modes"].includes(page)));
+    for (const [page, marker] of shown) {
+      await app.press(`id:nav-${page}`);
+      await app.waitFor(marker);
+      await app.wait(600);
+      await capture(app, `.nsh/out/readme/${name}-${page}.png`);
+    }
+  }, 60000);
+  if (shot.scheme === "dark") continue;
+  // The gallery draws the tray panel at its real size; the script cuts it out.
+  run(`readme tray ${name}`, async () => {
+    const app = await launch(readmeStorage);
+    await app.press("id:nav-gallery");
+    await app.waitFor("text:IconButton");
+    await app.scroll("id:page-scroll", 8000);
+    await app.hover("id:nav-gallery");
+    await app.wait(600);
+    await capture(app, `.nsh/out/readme/${name}-gallery.png`);
+    const at = app.layout("id:gallery-tray-panel");
+    if (!at) throw new Error("no tray panel");
+    console.log(`readme-tray ${name} ${at.x} ${at.y} ${at.width} ${at.height}`);
+  }, 60000);
+}
+
 test.skip("pages windows (needs a Windows host: Mica, Acrylic and caption buttons are drawn by Windows)", () => {});
 test.skip("pages linux (needs a Linux desktop: GTK chrome and a tray-less session)", () => {});
 

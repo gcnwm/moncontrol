@@ -356,3 +356,18 @@ mod reviewed_plans {
         assert_ne!(MPG322UR_X24.plan_fingerprint(&v, &plan), MPG322UR_X24.plan_fingerprint(&v, &mode));
     }
 }
+
+/// Titles read as series, model, suffix; the panel type stays out, and no two models look the same.
+#[test]
+fn short_names_are_series_model_suffix() {
+    let mut seen = std::collections::HashSet::new();
+    for info in moncontrol_protocol::model::MODELS {
+        let short = info.short_name;
+        let (series, model) = short.split_once(' ').unwrap_or_else(|| panic!("{short}: no series"));
+        assert!(["MPG", "MAG", "MEG", "PAG", "AG"].contains(&series), "{short}");
+        assert!(!short.contains("OLED") && !model.is_empty(), "{short}");
+        assert!(seen.insert(short), "{short} names two models");
+    }
+    let short = |id: ModelId| id.info().short_name;
+    assert_eq!(short(ModelId::Mpg322urQdOledX24), "MPG 322UR X24");
+}

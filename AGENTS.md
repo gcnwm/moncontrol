@@ -125,6 +125,8 @@ cd crates/moncontrol-app && nsh check                       # app; nsh test --ta
 Verification before claiming done: `cargo test -p moncontrol-protocol` must pass offline. Live
 writes require the monitor connected and Gaming Intelligence closed. HDR may be on, under invariant 3.
 
+`scripts/readme-screenshots.sh` retakes every README picture on the demo monitor (macOS) and frames them.
+
 ## Golden vectors & `research/`
 
 `crates/moncontrol-protocol/tests/golden.rs` checks `codec`, `behavior`, `profile`, and `fields`

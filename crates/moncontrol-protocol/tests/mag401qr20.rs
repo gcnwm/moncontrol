@@ -437,7 +437,7 @@ fn registry_identifies_the_mag401qr20_by_its_reported_index_only() {
     let info = id.info();
     assert_eq!((info.key, info.gi_model_index), ("mag401qr20", 153));
     assert_eq!(info.name, "MSI MAG401QR20");
-    assert_eq!(info.short_name, "MAG401QR20");
+    assert_eq!(info.short_name, "MAG 401QR20");
     assert_eq!(serde_json::to_value(id).unwrap(), info.key);
     assert_eq!(
         info.usb_ids,

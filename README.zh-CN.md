@@ -6,7 +6,7 @@
 
 MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OSD 一致的完整设置窗口）与脚本友好的命令行工具（`moncontrol`），默认采用 dry-run 预演、联动规则审查以及写入后回读校验，确保每次修改可控且安全。
 
-> **以下截图**均为应用连接真实 **MSI MPG 322UR QD-OLED X24** 显示器时截取。
+> **以下截图**中的设置读取自真实的 **MSI MPG 322UR QD-OLED X24** 显示器，使用时长为示例数据。
 
 <p align="center">
   <img src="docs/screenshots/overview-zh.png" alt="MonControl 概览（浅色与深色）— OLED 保护与面板清洁" width="88%" />

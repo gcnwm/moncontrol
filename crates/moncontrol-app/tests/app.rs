@@ -6420,7 +6420,7 @@ fn experimental_writes_wait_for_a_confirmed_warning() -> Result<(), String> {
 
     app.press("id:nav-preferences")?;
     app.on_dialog(|d| {
-        assert!(d.message.as_deref().is_some_and(|m| m.contains("MSI MPG271QRX QD OLED") && m.contains("never changed")), "{:?}", d.message);
+        assert!(d.message.as_deref().is_some_and(|m| m.contains("MPG 271QRX") && !m.contains("OLED") && m.contains("never changed")), "{:?}", d.message);
         DialogAnswer::Press("Cancel".to_owned())
     });
     app.press("id:experimental-writes >> role:switch")?;

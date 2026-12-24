@@ -513,7 +513,7 @@ fn registry_identifies_the_mpgoled322urdy24_by_its_reported_index_only() {
     let info = id.info();
     assert_eq!((info.key, info.gi_model_index), ("mpgoled322urdy24", 149));
     assert_eq!(info.name, "MSI MPGOLED322URDY24");
-    assert_eq!(info.short_name, "MPGOLED322URDY24");
+    assert_eq!(info.short_name, "MPG 322URD Y24");
     assert_eq!(serde_json::to_value(id).unwrap(), info.key);
     let usb = [0x3FA3, 0x3FA4].map(|pid| UsbId {
         vid: 0x1462,

@@ -128,8 +128,9 @@ fn sidebar_entries() -> Vec<NavEntry<Page>> {
 fn sidebar_bar(page: Memo<Page>) -> View {
     let button = move |p: Page| ui::nav_button(p.key(), p.icon(), move || t(p.label()).into(), move || page.get() == p, move || go(p));
     let bar = view().flex_row().items_center().gap(px(ui::tokens::S1)).pt(px(ui::tokens::S2)).child(button(Page::Preferences));
+    // The README's pictures show the window as released, without the gallery.
     #[cfg(debug_assertions)]
-    let bar = bar.child(button(Page::Gallery));
+    let bar = bar.child((nsh_core::storage::Storage::get_item("__moncontrol_hide_gallery").as_deref() != Some("1")).then(|| button(Page::Gallery)));
     bar
 }
 
