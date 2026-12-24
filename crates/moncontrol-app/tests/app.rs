@@ -6000,6 +6000,13 @@ fn application_menu_commands_open_the_window_on_their_page() -> Result<(), Strin
     // Existing preferences: the app starts in the tray, with no window.
     let mut app = start_with_storage(Root::of::<App>(), en_storage(None), Clock::system());
     assert!(app.window_ids()?.is_empty());
+    // The first read saves User's copy, which enables Back up and rebuilds the menu. NSH gives the
+    // rebuilt items new ids and drops a choice of an old one, so choose only after that.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !app_menu_actions(&app).iter().any(|(_, a)| a.label == "Back up profiles…" && a.enabled) {
+        assert!(std::time::Instant::now() < deadline, "Back up is never enabled");
+        app.idle(Duration::from_millis(20))?;
+    }
     choose_app_menu(&mut app, "Gaming Features");
     app.wait_for("id:alarm_clock_preset")?;
     assert_eq!(app.window_ids()?, vec!["main".to_owned()]);
