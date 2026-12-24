@@ -391,6 +391,16 @@ pub fn read_only_reading(id: &str) -> Option<i32> {
     store().setting(id).filter(|v| v.available).map(|v| v.value)
 }
 
+/// The name of value `v` of setting `id` on the connected model.
+pub fn value_label(id: &str, v: i32) -> String {
+    let s = store();
+    // A model with its own option list never borrows a name from another's.
+    match s.setting(id) {
+        Some(own) if !s.model().is_some_and(osd::menus_known) => i18n::reported_label(own.domain, own.ui_value, v, i18n::current()),
+        _ => option_label(id, v, i18n::current()),
+    }
+}
+
 /// The muted value of a read-only setting: `shown` of the reading, "—" while there is none.
 pub fn read_only_value(id: &'static str, shown: impl Fn(i32) -> String + 'static) -> impl IntoElement {
     text(move || read_only_reading(id).map_or_else(|| "—".to_string(), &shown))
@@ -424,13 +434,7 @@ pub fn setting_row(id: &'static str, level: u8, icon: Option<IconName>, show_not
     let domain = domain_of(id)?;
     let s = store();
     let read_only = move || availability(id).is_read_only();
-    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id, move |v| {
-        // A model with its own option list never borrows a name from another's.
-        match s.setting(id) {
-            Some(own) if !s.model().is_some_and(osd::menus_known) => i18n::reported_label(own.domain, own.ui_value, v, i18n::current()),
-            _ => option_label(id, v, i18n::current()),
-        }
-    }));
+    let control_or_value = when(move || !read_only(), move || control(id, domain)).otherwise(move || read_only_value(id, move |v| value_label(id, v)));
     // A slider's spinner is in its value readout; every other control has an overlay before it.
     let trailing = if is_slider(id, domain) {
         view().flex_row().items_center().child(control_or_value)

@@ -745,10 +745,10 @@ fn flows() -> Result<(), String> {
 
     // 3–6 on the main window, organised as the monitor's OSD.
     let mut app = start(windowed_root::<MainPreview>());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("label:静态画面检测")?;
 
-    // 3–4. Static screen detection is a switch disclosure on Overview: off hides its children
+    // 3–4. Static screen detection is a switch disclosure on OLED Care: off hides its children
     // (they are not greyed), on shows them again, usable.
     app.wait_for("text:开始时间")?;
     assert!(!app.shows("打开“静态画面检测”后可更改。"), "{}", shot(&app));
@@ -870,13 +870,11 @@ fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
 
     // 1. exposure_v1 is cleared on Store startup.
     app.wait_for("text:Total use")?;
-    app.wait_for("text:Pixel Shift")?;
     assert!(!storage.entries().contains_key("exposure_v1"));
 
-    // 2. Overview shows seeded usage and the OLED care settings, and does not show burn-in heatmap.
+    // 2. Overview shows seeded usage, and does not show burn-in heatmap.
     app.wait_for("text:0h 02min")?;
     app.wait_for("text:0h 01min")?;
-    assert!(app.shows("Pixel Shift"), "{}", shot(&app));
     assert!(!app.shows("Burn-in heatmap"), "{}", shot(&app));
     assert!(!app.shows("Start recording"), "{}", shot(&app));
     assert!(!app.shows("Collecting data"), "{}", shot(&app));
@@ -908,7 +906,6 @@ fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
     let mut app2 = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_001_000)));
     app2.wait_for("text:0h 03min")?;
     app2.wait_for("text:0h 02min")?;
-    app2.wait_for("text:Pixel Shift")?;
     assert!(!app2.shows("Burn-in heatmap"), "{}", shot(&app2));
 
     app2.press("label:Preferences")?;
@@ -1375,9 +1372,9 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
         Clock::system(),
     );
 
-    // 1–2. Overview holds the OLED care settings (D1): multi_icon_detection, its burn-in note,
+    // 1–2. OLED Care holds multi_icon_detection, its burn-in note,
     //      and multi_icon_level inside its disclosure, one level in.
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:multi_icon_detection")?;
     app.wait_for("id:multi_icon_detection >> text:Off reduces burn-in protection.")?;
     app.wait_for("id:multi_icon_level")?;
@@ -1521,9 +1518,9 @@ fn panel_reminders_default_off_and_opt_in_permission_matrix() -> Result<(), Stri
     let en_prefs = r#"{"language":"en"}"#.to_owned();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
 
-    // 1. Default panel_reminders is false: zero enable calls on startup, switch visible & off on Overview.
+    // 1. Default panel_reminders is false: zero enable calls on startup, switch visible & off on OLED Care.
     app.wait_for("id:panel-protect-reminders")?;
     assert!(app.shows("Panel Protect notifications"), "{}", shot(&app));
     assert!(app.shows("Off: your monitor's own OSD handles reminders"), "{}", shot(&app));
@@ -1597,7 +1594,7 @@ fn startup_with_revoked_permission_resets_persisted_opt_in() -> Result<(), Strin
     let seeded_prefs = r#"{"language":"en","panel_reminders":true}"#.to_owned();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), seeded_prefs)]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
 
     app.wait_for("id:panel-protect-reminders")?;
     app.wait_until("panel_reminders reset to false", Duration::from_secs(3), |s| {
@@ -1621,7 +1618,7 @@ fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
     // Emit ShortTime twice with same id -> deduplicated to 1 OS notification.
@@ -1779,7 +1776,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     assert_eq!(backend.replies()[4].3, ReminderReply::Execute);
     assert!(!app.shows("No record yet"), "ACKed Execute must record last_clean_unix_ms: {}", shot(&app));
     assert!(app.shows("0h 00min"), "ACKed Execute must reset since_clean_seconds to 0: {}", shot(&app));
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("label:Static Screen Detection")?;
     assert!(
         app.screen().accessibility_state("label:Static Screen Detection")?.disabled,
@@ -1830,7 +1827,7 @@ fn reminder_cleared_on_disconnect_closes_notification_and_blocks_stale_click() -
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
     // Case A: ReminderCleared(Disconnected) while pending closes OS notification & ignores stale click.
@@ -1888,7 +1885,7 @@ fn reminder_delivery_failure_opens_fallback_dialog_and_disables_future_polling()
     let seeded_prefs = r#"{"language":"en","panel_reminders":true}"#.to_owned();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), seeded_prefs)]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
 
     // Startup enables polling since permission is Granted.
     app.wait_until("startup enabled polling", Duration::from_secs(3), |_| {
@@ -2040,7 +2037,7 @@ fn multi_monitor_reminders_stay_tracked_and_transient_error_preserves_banner() -
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
     // Emit reminders for two distinct monitors: monitor-a and monitor-b MUST both stay active.
@@ -2113,7 +2110,7 @@ fn cross_session_stale_notification_id_is_ignored() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
     backend.push_event(DaemonEvent::ReminderDue(make_pending(1, ReminderEvent::ShortTime)));
@@ -2167,7 +2164,7 @@ fn toggle_off_while_enable_or_permission_in_flight_wins_cleanly() -> Result<(), 
         storage.clone(),
         Clock::system(),
     );
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
     // Case A: Toggle Off while OS permission prompt (`request_permission`) is still in flight.
@@ -2252,7 +2249,7 @@ fn non_ipc_owner_and_busy_backend_refuse_reminder_polling() -> Result<(), String
         r#"{"language":"en","panel_reminders":true}"#.to_owned(),
     )]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
-    app.press("id:nav-dashboard")?;
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
     app.wait_until("startup resets non-owner panel_reminders", Duration::from_secs(3), |s| {
         s.accessibility_state("label:Panel Protect notifications")
@@ -2486,7 +2483,7 @@ fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let mut app = start_on(Os::Windows, windowed_root::<MainPreview>(), en_storage(None), Clock::system());
     app.set_viewport(Size::new(px(760.0), px(520.0)))?;
-    app.wait_for("id:pixel_shift")?;
+    app.wait_for("id:overview-mode")?;
     let height = |app: &Headless, sel: &str| app.screen().layout(sel).unwrap().unwrap().bounds.size.height.0;
     app.press("id:nav-modes")?;
     app.wait_for("id:tab-user")?;
@@ -2501,7 +2498,8 @@ fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
     app.idle(Duration::from_millis(200))?;
     assert!(height(&app, "id:tab-user") > 24.0, "the tab grew");
     for (page, marker) in [
-        ("dashboard", "id:pixel_shift"),
+        ("dashboard", "id:overview-oled_care"),
+        ("oled_care", "id:pixel_shift"),
         ("ai", "id:crosshair"),
         ("gaming", "id:alarm_clock_preset"),
         ("modes", "id:tab-user"),
@@ -2649,6 +2647,7 @@ fn a_read_only_model_shows_one_based_levels() -> Result<(), String> {
     *backend.model.lock().unwrap() = ModelId::Mpg271qrQdOledX50;
     *backend.state.lock().unwrap() = fixtures::mpg271qr_qd_oled_x50();
     let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.press("id:nav-oled_care")?;
     app.wait_for("id:static_screen_level >> text:3")?;
     app.wait_for("id:auto_dim_level >> text:6")?;
     app.wait_for("id:multi_logo_level >> text:Level 1")?;
@@ -2720,6 +2719,16 @@ fn a_short_command_model_shows_only_what_it_reported() -> Result<(), String> {
     *backend.state.lock().unwrap() = (values, Vec::new());
 
     let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    // Overview: what it reported, no cleaning (it has no Panel Protect).
+    app.wait_for("id:overview-brightness >> text:70")?;
+    app.wait_for("id:overview-mode >> text:sRGB")?;
+    app.wait_for("id:overview-input_source >> text:2")?;
+    app.wait_for("id:overview-total_use")?;
+    app.wait_for("text:MonControl can only read this model's settings for now")?;
+    assert_eq!(app.screen().count("role:button[Clean screen]")?, 0);
+    assert_eq!(app.screen().count("text:Since last cleaning")?, 0);
+    assert_eq!(app.screen().count("id:overview-quick")?, 0, "nothing to control on a read-only model");
+    app.press("id:nav-oled_care")?;
     // Static Screen Detection is off here; its level is still a value the monitor reported.
     app.wait_for("id:static_screen_detection >> text:Off")?;
     app.wait_for("id:static_screen_level >> text:5")?;
@@ -2758,7 +2767,8 @@ fn a_short_command_model_shows_only_what_it_reported() -> Result<(), String> {
 fn every_page_renders_on_each_desktop() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let pages = [
-        ("dashboard", "id:pixel_shift"),
+        ("dashboard", "id:overview-oled_care"),
+        ("oled_care", "id:pixel_shift"),
         ("ai", "id:crosshair"),
         ("gaming", "id:alarm_clock_preset"),
         ("modes", "id:tab-user"),
@@ -3319,6 +3329,18 @@ fn mode_switch_still_prompts_for_side_effects_offers_and_plan_changed_when_skip_
     assert_eq!(backend.write_count(), 1);
     assert!(!confirmation_pref(&storage), "mandatory prompts don't change the preference");
     Ok(())
+}
+
+/// Waits for the monitor's state rather than the screen: `wait_until` looks again only when
+/// something was drawn, and the page shown may not show what is written.
+fn wait_device(app: &mut Headless, what: &str, done: impl Fn() -> bool) -> Result<(), String> {
+    for _ in 0..100 {
+        if done() {
+            return Ok(());
+        }
+        app.idle(Duration::from_millis(50))?;
+    }
+    Err(format!("{what} never happened; on screen: {}", shot(app)))
 }
 
 fn start_probe(storage: Arc<MemoryStorage>) -> Headless {
@@ -4066,7 +4088,7 @@ fn a_newer_color_commit_drops_the_older_commits_unsent_channels() -> Result<(), 
         let snap = MODEL.snapshot(&r.values, &r.status).unwrap();
         ["crosshair_r", "crosshair_g", "crosshair_b"].map(|id| snap.settings.iter().find(|v| v.id == id).unwrap().value)
     };
-    app.wait_until("the second color", Duration::from_secs(3), |_| rgb(&backend) == [30, 255, 40])
+    wait_device(&mut app, "the second color", || rgb(&backend) == [30, 255, 40])
         .map_err(|e| format!("{e}; {:?}", rgb(&backend)))?;
     app.idle(Duration::from_millis(300))?;
     assert_eq!(rgb(&backend), [30, 255, 40], "the second color wins");
@@ -4658,24 +4680,170 @@ fn phase1_tab_strip_selection_follows_its_owner() -> Result<(), String> {
     Ok(())
 }
 
-// ---- UI round 2, Phase 2: pages (Overview holds OLED Care, AI Navigator's crosshair, the
+// ---- UI round 2, Phase 2: pages (OLED Care, Overview, AI Navigator's crosshair, the
 // ---- Modes page's tabs and per-mode hiding). Kept together.
 
-/// OLED Care has no page of its own (D1): its settings are on Overview, each detection a switch
-/// disclosure; a stored `oled_care` page opens Overview.
+/// OLED Care is a page of the Monitor group, between PIP/PBP and General as on the OSD, and a
+/// stored `oled_care` page opens it.
 #[test]
-fn phase2_overview_holds_oled_care_and_old_page_key_migrates() -> Result<(), String> {
+fn oled_care_has_its_own_page_and_the_stored_page_opens_it() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","page":"oled_care"}"#.to_owned())]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
     app.wait_for("id:pixel_shift")?;
-    assert!(app.screen().accessibility_state("id:nav-dashboard")?.selected, "the old OLED Care page opens Overview");
-    assert_eq!(app.screen().count("id:nav-oled_care")?, 0, "no OLED Care sidebar entry");
+    assert!(app.screen().accessibility_state("id:nav-oled_care")?.selected);
+    let top = |app: &Headless, sel: &str| app.screen().layout(sel).unwrap().unwrap_or_else(|| panic!("no {sel}")).bounds.origin.y.0;
+    assert!(top(&app, "id:nav-pip") < top(&app, "id:nav-oled_care") && top(&app, "id:nav-oled_care") < top(&app, "id:nav-general"));
     for id in ["clean-screen", "protect_notice", "panel-protect-reminders", "static_screen_detection", "static_screen_level", "multi_logo_detection", "multi_logo_level", "v_split_detection", "auto_dim", "auto_dim_level"] {
         app.wait_for(&format!("id:{id}")).map_err(|e| format!("{id}: {e}"))?;
     }
-    assert!(!app.shows("Panel care"), "the summary card is gone: {}", shot(&app));
+    assert_eq!(app.screen().count("id:protect_notice")?, 1);
     assert!(app.shows("Reducing effect depends on Brightness or DisplayHDR."), "OSD notice footers stay");
+    // At the smallest window the whole list still fits above the bottom bar.
+    app.set_viewport(Size::new(px(760.0), px(520.0)))?;
+    app.idle(Duration::from_millis(100))?;
+    let general = app.screen().layout("id:nav-general")?.ok_or("no General")?.bounds;
+    assert!(general.origin.y.0 + general.size.height.0 <= top(&app, "id:nav-preferences"), "{general:?}");
+    Ok(())
+}
+
+fn overview_list(storage: &MemoryStorage) -> Vec<String> {
+    serde_json::from_str::<moncontrol_app::prefs::Prefs>(&storage.entries()["prefs_v1"]).unwrap().overview_controls
+}
+
+/// Overview: the panel's care above the monitor's state above the quick controls; each fact opens
+/// the page it comes from, and looking writes nothing.
+#[test]
+fn overview_leads_with_care_and_each_fact_opens_its_page() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.wait_for("id:overview-since_clean >> role:button[Clean screen]")?;
+    app.wait_for("id:overview-oled_care >> text:3 off")?;
+    app.wait_for("id:overview-hdr >> text:Off")?;
+    app.wait_for("id:overview-input_source >> text:DP")?;
+    app.wait_for("role:button[Picture mode, User]")?;
+    // Brightness is a control here, so it isn't repeated as a fact.
+    app.wait_for("id:overview-quick >> id:brightness >> role:adjustable")?;
+    assert_eq!(app.screen().count("id:overview-brightness")?, 0);
+    let y = |app: &Headless, id: &str| center(app, &format!("id:{id}")).map(|c| c.1);
+    let order = ["overview-since_clean", "overview-oled_care", "overview-hdr", "overview-quick"].map(|id| y(&app, id).unwrap());
+    assert!(order.is_sorted(), "{order:?}");
+    for (fact, page) in [("mode", "modes"), ("hdr", "gaming"), ("adaptive_sync", "gaming"), ("input_source", "input"), ("oled_care", "oled_care"), ("pixel_shift", "oled_care")] {
+        app.press(&format!("id:overview-{fact} >> role:button"))?;
+        app.wait_until(page, Duration::from_secs(3), |s| s.accessibility_state(&format!("id:nav-{page}")).is_ok_and(|a| a.selected))?;
+        app.press("id:nav-dashboard")?;
+        app.wait_for("id:overview-mode")?;
+    }
+    assert_eq!(backend.write_count(), 0);
+
+    // A protection turned off on its page counts here.
+    app.press("id:nav-oled_care")?;
+    app.press("label:Static Screen Detection")?;
+    app.wait_for_gone("id:static_screen_level", Duration::from_secs(3))?;
+    app.press("id:nav-dashboard")?;
+    app.wait_for("id:overview-oled_care >> text:4 off")?;
+    Ok(())
+}
+
+/// The facts keep one line each, unclipped, down to the smallest window.
+#[test]
+fn overview_facts_stay_on_one_line() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.wait_for("id:overview-total_use")?;
+    let origin = |app: &Headless, id: &str| app.screen().layout(&format!("id:overview-{id}")).unwrap().unwrap().bounds.origin;
+    for width in [1600.0, 960.0, 760.0] {
+        app.set_viewport(Size::new(px(width), px(520.0)))?;
+        app.idle(Duration::from_millis(100))?;
+        for row in [["oled_care", "pixel_shift", "protect_notice", "total_use"], ["hdr", "input_source", "adaptive_sync", "mode"]] {
+            let at = row.map(|id| origin(&app, id));
+            assert!(at.iter().all(|o| o.y == at[0].y), "{width}: {row:?} {at:?}");
+        }
+        assert_eq!(clipped_texts(&app), Vec::<String>::new(), "{width}");
+    }
+    Ok(())
+}
+
+/// Overview's quick controls are its own list: picked in a dialog, usable at once, kept over a
+/// restart, and apart from the tray's.
+#[test]
+fn overview_quick_controls_are_picked_by_the_user() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","quick_controls":["gamma"],"overview_controls":["brightness","other_model_setting"]}"#.to_owned())]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    app.press("id:overview-quick >> role:button[Edit…]")?;
+    app.wait_for("id:overview-available >> role:button[Add Low Blue Light]")?;
+    assert_eq!(app.screen().count("role:button[Add Group]")?, 0, "no layout entries on Overview");
+    app.press("id:overview-available >> role:button[Add Low Blue Light]")?;
+    app.press("id:overview-available >> role:button[Add Picture mode]")?;
+    app.press("id:overview-chosen >> role:button[Remove Brightness]")?;
+    app.press("role:button[Done]")?;
+    app.wait_for_gone("id:overview-chosen", Duration::from_secs(3))?;
+    assert_eq!(overview_list(&storage), ["other_model_setting", "low_blue_light", "mode"], "another model's entry keeps its place");
+    assert_eq!(quick_list(&storage), ["gamma"], "the tray's list is its own");
+    assert_eq!(backend.write_count(), 0, "picking writes nothing");
+    assert_eq!(app.screen().count("id:overview-quick >> id:brightness")?, 0);
+    app.wait_for("id:overview-quick >> id:quick-mode")?;
+    app.press("id:overview-quick >> label:Low Blue Light")?;
+    wait_device(&mut app, "the write", || backend.write_count() == 1)?;
+    drop(app);
+
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    app.wait_for("id:overview-quick >> id:low_blue_light")?;
+    // From the keyboard: Escape closes the dialog.
+    app.press("id:overview-quick >> role:button[Edit…]")?;
+    app.press("role:button[Restore default]")?;
+    app.wait_for("id:overview-chosen >> role:button[Remove Brightness]")?;
+    assert_eq!(overview_list(&storage), ["brightness"]);
+    app.press("id:overview-chosen >> role:button[Remove Brightness]")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("id:overview-chosen", Duration::from_secs(3))?;
+    app.wait_for("text:/No quick controls/")?;
+    Ok(())
+}
+
+/// The list's dialog fits the smallest window with its commands in reach.
+#[test]
+fn overview_dialog_fits_the_smallest_window() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.set_viewport(Size::new(px(760.0), px(520.0)))?;
+    app.press("id:overview-quick >> role:button[Edit…]")?;
+    app.wait_for("id:overview-available")?;
+    app.idle(Duration::from_millis(500))?;
+    let done = app.screen().layout("role:button[Done]")?.ok_or("no Done")?.bounds;
+    let list = app.screen().layout("id:overview-available")?.ok_or("no list")?.bounds;
+    assert!(done.origin.y.0 + done.size.height.0 <= 520.0, "{done:?}");
+    assert!(list.origin.y.0 + list.size.height.0 <= done.origin.y.0 && list.size.height.0 > 150.0, "{list:?} {done:?}");
+    Ok(())
+}
+
+/// With HDR on the quick Brightness is HDR Brightness, which is what the monitor takes then; while
+/// its reports disagree the HDR state is unknown, not guessed.
+#[test]
+fn overview_follows_hdr() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    backend.set_hdr(true);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.wait_for("id:overview-hdr >> text:—")?;
+    drop(app);
+    backend.set_hdr_reports(true);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.wait_for("id:overview-hdr >> text:On")?;
+    app.wait_for("id:overview-quick >> id:hdr_brightness")?;
+    assert_eq!(app.screen().count("id:overview-quick >> id:brightness")?, 0);
+    Ok(())
+}
+
+/// Without a monitor Overview says so once, with Retry, and shows no empty cards.
+#[test]
+fn overview_without_a_monitor_offers_retry() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    *backend.read_error.lock().unwrap() = Some(DeviceError::NotFound);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    app.wait_for("text:No supported monitor found")?;
+    app.wait_for("role:button[Retry]")?;
+    assert!(!app.shows("Total use") && !app.shows("Since last cleaning"), "{}", shot(&app));
     Ok(())
 }
 
@@ -5389,7 +5557,7 @@ fn phase3_only_the_newest_edit_of_a_setting_is_sent() -> Result<(), String> {
     app.press("id:probe-color-second")?;
     app.idle(Duration::from_millis(200))?;
     release_read(&backend, &gate);
-    app.wait_until("the color landed", Duration::from_secs(5), |_| {
+    wait_device(&mut app, "the color landed", || {
         let r = backend.snapshot();
         let snap = MODEL.snapshot(&r.values, &r.status).unwrap();
         ["crosshair_r", "crosshair_b"].map(|id| snap.settings.iter().find(|v| v.id == id).unwrap().value) == [30, 40]
@@ -6023,7 +6191,7 @@ fn application_menu_commands_open_the_window_on_their_page() -> Result<(), Strin
     app.press("role:button[Cancel]")?;
     app.wait_for_gone("text:Choose modes to back up", Duration::from_secs(3))?;
     choose_app_menu(&mut app, "Overview");
-    app.wait_for("id:pixel_shift")?;
+    app.wait_for("id:overview-oled_care")?;
     choose_app_menu(&mut app, "Modes");
     app.wait_for("id:tab-user")?;
     app.idle(Duration::from_millis(200))?;

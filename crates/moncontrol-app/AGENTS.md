@@ -37,7 +37,8 @@ From `crates/moncontrol-app/`:
 
 ```sh
 nsh check
-nsh test --target macos   # screenshot matrix into .nsh/out/<config>/ (create the folders first)
+nsh test --target macos --filter "page dashboard"   # one page's screenshots into .nsh/out/<config>/ (create the folders first)
+nsh test --target macos   # every page and the gallery; only when a change reaches them all
 ```
 
 Without the monitor, debug builds can run against a captured state, with no hardware involved:
@@ -133,8 +134,8 @@ write and mode switch the store sends, and `noted_command` Panel Protect and rem
 
 ## Layout (main window)
 
-- The sidebar mirrors the monitor's OSD: Overview (usage, Panel Protect, all OLED Care settings),
-  then AI Navigator, Gaming Features, Modes, Input Source, PIP/PBP, General; Preferences (and the
+- The sidebar mirrors the monitor's OSD: Overview (panel care, status, the user's quick controls), then AI
+  Navigator, Gaming Features, Modes, Input Source, PIP/PBP, OLED Care, General; Preferences (and the
   debug Components gallery) sit on the bottom bar. `src/osd.rs` places every catalogued setting
   (`GROUPS`, `DISCLOSURES`, `hidden_in_mode`), and its tests fail when a catalog id has no place.
 - Pages are built from `src/ui/` pieces (`form_group`, `switch_disclosure`, `disclosure`,

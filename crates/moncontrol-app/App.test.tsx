@@ -14,17 +14,18 @@ type Shot = { platform: "macos" | "windows"; locale: "en-US" | "zh-CN"; scheme: 
 
 // Each page and a row it must show before its picture is taken (a missing card fails the run).
 const pages: [string, string][] = [
-  ["dashboard", "id:pixel_shift"],
+  ["dashboard", "id:overview-mode"],
   ["ai", "id:crosshair"],
   ["gaming", "id:adaptive_sync"],
   ["modes", "id:tab-user"],
   ["input", "id:input-2"],
   ["pip", "id:pip"],
+  ["oled_care", "id:pixel_shift"],
   ["general", "id:power_led"],
   ["preferences", "id:confirm-mode-switch"],
 ];
 // Pages longer than the window: also taken scrolled to their end.
-const long = new Set(["dashboard", "ai", "gaming", "modes", "general", "preferences"]);
+const long = new Set(["ai", "gaming", "modes", "oled_care", "general", "preferences"]);
 
 const matrix: Shot[] = [];
 for (const scheme of ["light", "dark"] as const) {
@@ -44,15 +45,22 @@ async function capture(app: Awaited<ReturnType<typeof open>>, path: string) {
   }
 }
 
+function openShot(shot: Shot) {
+  return open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height, storage: { __moncontrol_ephemeral_profiles: "1" } });
+}
+
+// One test per page and configuration, so a change takes only the pictures it touches:
+//   nsh test --target macos --filter "page dashboard"                        one page, every configuration
+//   nsh test --target macos --filter "page dashboard macos-zh-CN-light-960"  one picture
 for (const shot of matrix) {
   const name = `${shot.platform}-${shot.locale}-${shot.scheme}-${shot.width}`;
   const run = hostPlatform() === shot.platform ? test : test.skip;
-  run(`pages ${name}`, async () => {
-    const app = await open(".", { platform: shot.platform, colorScheme: shot.scheme, locale: shot.locale, width: shot.width, height: shot.height, storage: { __moncontrol_ephemeral_profiles: "1" } });
-    // The main window opens at its default size; take it to the size under test.
-    await app.setViewport(shot.width, shot.height);
-    await app.waitFor("id:nav-dashboard");
-    for (const [page, marker] of pages) {
+  for (const [page, marker] of pages) {
+    run(`page ${page} ${name}`, async () => {
+      const app = await openShot(shot);
+      // The main window opens at its default size; take it to the size under test.
+      await app.setViewport(shot.width, shot.height);
+      await app.waitFor("id:nav-dashboard");
       await app.press(`id:nav-${page}`);
       await app.waitFor(marker);
       await app.wait(400);
@@ -61,12 +69,20 @@ for (const shot of matrix) {
         await app.scroll("id:page-scroll", 4000);
         await capture(app, `.nsh/out/${name}/${page}-end.png`);
       }
-    }
-    // Overview again, now mounted after the monitor's first read.
-    await app.press("id:nav-dashboard");
-    await app.waitFor("id:pixel_shift");
-    await app.wait(400);
-    await capture(app, `.nsh/out/${name}/dashboard-revisit.png`);
+      if (page === "dashboard") {
+        // The dialog that picks its quick controls (preferences only; nothing is written).
+        await app.press(shot.locale === "zh-CN" ? "role:button[编辑…]" : "role:button[Edit…]");
+        await app.waitFor("id:overview-chosen");
+        await app.wait(800);
+        await capture(app, `.nsh/out/${name}/dashboard-edit.png`);
+      }
+    }, 60000);
+  }
+
+  run(`gallery ${name}`, async () => {
+    const app = await openShot(shot);
+    await app.setViewport(shot.width, shot.height);
+    await app.waitFor("id:nav-dashboard");
     // A slider's number opened for typing (Escape closes it; nothing is written). Skipped when
     // Brightness is disabled (the HDR demo state).
     await app.press("id:nav-modes");
@@ -200,7 +216,7 @@ for (const shot of matrix.filter((s) => s.width !== 1440)) {
       return;
     }
     let reportsHdr = false;
-    for (const page of ["dashboard", "ai", "gaming", "modes", "input", "pip", "general"]) {
+    for (const page of ["dashboard", "ai", "gaming", "modes", "input", "pip", "oled_care", "general"]) {
       await app.press(`id:nav-${page}`);
       await app.wait(400);
       if (page === "gaming") reportsHdr = app.count("id:hdr") > 0;

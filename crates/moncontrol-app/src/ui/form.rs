@@ -3,8 +3,9 @@
 //! hairline (drawn once, by each row after the first), and an optional footer note under it.
 //! Title and footer sit on the rows' content spine (`S3` inside the card).
 
-use super::tokens::{self, S1, S2, S3};
-use nsh_base::theme;
+use super::motion::INSTANT;
+use super::tokens::{self, FACT_MIN_W, S0, S1, S2, S3};
+use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 /// Reactive interface text.
@@ -77,4 +78,48 @@ pub fn form_group<T: Into<FormItem>>(title: Option<TextFn>, rows: impl IntoItera
 /// A page of groups, spaced as separate sections.
 pub fn form_page(groups: impl IntoIterator<Item = AnyElement>) -> View {
     view().gap(px(tokens::S6)).children(groups)
+}
+
+/// A row of short facts, evenly spaced on the card's content spine; those that don't fit (larger
+/// text) take the next line.
+pub fn facts(items: impl IntoIterator<Item = AnyElement>) -> View {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(S3))
+        .py(px(S2))
+        .children(items.into_iter().map(|item| view().flex_1().min_w(tokens::with_text(FACT_MIN_W)).child(item).into_element()))
+}
+
+/// One fact: its name in a caption over its value. With `on_press` it is a button named
+/// `label, value` that opens where the value comes from.
+pub fn fact(label: impl Fn() -> SharedString + 'static, value: impl Fn() -> SharedString + 'static, on_press: Option<Box<dyn Fn()>>) -> AnyElement {
+    let (label, value) = (std::rc::Rc::new(label), std::rc::Rc::new(value));
+    let name = {
+        let (label, value) = (label.clone(), value.clone());
+        move || SharedString::from(format!("{}, {}", label(), value()))
+    };
+    let lines = view()
+        .gap(px(S0))
+        .child(text(move || label()).text_size(tokens::caption_size()).text_color(move || theme().muted_foreground).number_of_lines(2))
+        .child(text(move || value()).text_size(tokens::body_size()).tabular_nums().number_of_lines(2));
+    let Some(on_press) = on_press else {
+        return lines.py(px(S1)).into_element();
+    };
+    button()
+        .accessibility_label(Prop::bind(move || Some(name())))
+        .on_press(move |_: &()| on_press())
+        .py(px(S1))
+        // The wash reaches past the text, which stays on the card's content spine.
+        .mx(px(-S2))
+        .px(px(S2))
+        .rounded(tokens::radius)
+        .transition_colors()
+        .duration(INSTANT)
+        .ease_out()
+        .hover(|s| s.bg(move || theme().foreground.opacity(0.04)))
+        .active(|s| s.bg(move || theme().foreground.opacity(0.08)))
+        .focus_visible(tokens::focus_ring)
+        .child(lines)
+        .into_element()
 }

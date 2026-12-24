@@ -913,6 +913,9 @@ fn pane(
         .child(
             view()
                 .h(px(ARRANGE_H))
+                // Lower where the window is (Overview's dialog in the smallest one).
+                .flex_shrink(1.0)
+                .min_h(px(0.0))
                 .rounded(tokens::radius_lg)
                 .border(tokens::separator_width())
                 .border_color(tokens::card_stroke)
@@ -1169,7 +1172,7 @@ pub fn arranger(
     );
     view()
         .flex_row()
-        .items_start()
+        .items_stretch()
         .gap(px(S4))
         .element_ref(&arr.root)
         .test_id(&format!("{id}-arranger"))

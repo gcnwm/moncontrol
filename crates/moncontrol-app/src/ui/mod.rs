@@ -37,7 +37,7 @@ pub use color_field::{color_field, ColorLabels};
 pub use dialog::{ask, show_choices, ChoiceDialog, Confirm};
 pub use disclosure::{disclosure, switch_disclosure};
 pub use field::field;
-pub use form::{divided, form_card, form_group, form_page, group_footer, group_title, txt, FormItem, TextFn};
+pub use form::{divided, fact, facts, form_card, form_group, form_page, group_footer, group_title, txt, FormItem, TextFn};
 pub use icon::{icon, IconName, IconSize};
 pub use icon_button::{icon_btn, icon_btn_ref};
 pub use icon_choice::{icon_choice, IconOption};

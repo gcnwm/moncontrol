@@ -18,19 +18,21 @@ from `src/ui/motion.rs`. Platform differences live only in `src/ui/{material,tok
 
 ## Information architecture (mirrors the monitor's OSD)
 
-The sidebar follows six of the OSD's seven top-level menus (operator, FW `.015`, 2026-11-27) so a
-setting is where the user finds it on the monitor; the seventh, MSI OLED Care, is Overview (D1,
-2026-11-28: the panel's care is what Overview is for). ★ = the monitor greys it out while HDR is on.
+The sidebar follows the OSD's seven top-level menus (operator, FW `.015`, 2026-11-27) so a
+setting is where the user finds it on the monitor. Overview, above them, leads with the panel's
+care and holds the user's quick controls (#126, #127, 2026-12-24; it reverses D1 of 2026-11-28, which had put OLED Care on Overview). ★ = the monitor
+greys it out while HDR is on.
 
 | Sidebar (EN / ZH) | OSD menu | Contents (catalog ids) |
 |---|---|---|
-| Overview / 概览 | MSI OLED Care | Panel: time since cleaning (large figure) with Clean screen, last cleaning date, total use, protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
+| Overview / 概览 | — | OLED Care (time since cleaning with Clean screen, protections, total use), the monitor's status, and the user's quick controls. See "Overview" below |
 | *Monitor / 显示器* (section title) | | |
 | AI Navigator / AI 导航 | AI Navigator | crosshair (+ icon, color Adaptive / Custom with a color field for Custom, size, Position: a draggable screen preview with precision X/Y entries), ai_vision★, presence_sensing (read-only, "AI Care Sensor" / "AI Care 传感器", + adaptive_dim read-only), ai_brightness★ (+ level), ai_light_sensor★ ("AI 光传感器") |
 | Gaming Features / 游戏功能 | Gaming Features | kvm_upstream (read-only, decoded from the evidenced bit map), mprt (shown as the OSD's "SLMB"), optix_scope★ (+ ratio), sdr_brightness_mode★, corner_uniformity, display_hdr (+ hdr_brightness, only while HDR is on), dsc, adaptive_sync, alarm_clock ("Timer", + slots, position, X/Y), refresh_rate_overlay (+ position, X/Y), screen_size |
 | Modes / 模式 | Modes | The 11 picture modes as tabs (the monitor's mode selected; a press switches from the saved copy, after the switch's own confirmation by default), the current mode's picture settings as that mode shows them (brightness, contrast, sharpness, image enhancement, color temperature + RGB, low blue light, saturation, gamma, six-axis in a collapsed disclosure); title bar: Back up profiles… and a "⋯" menu (Import Gaming Intelligence profiles…, Restore profiles…) |
 | Input Source / 输入源 | Input Source | input_source (read-only list), type_c_pd_charge (read-only), auto_scan |
 | PIP/PBP / 画中画 / 分屏 | PIP/PBP (whole menu ★) | pip (+ size, ratio, position, X/Y), pbp (read-only) |
+| OLED Care / OLED 护理 | MSI OLED Care | Panel, with Panel Protect only: time since cleaning (large figure) with Clean screen, last cleaning date, protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
 | General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
 | Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language; Startup and background (keep running, open at login); Updates (macOS and Windows: version and last check with Check Now, check automatically, update channel); Confirmations (confirm before switching picture mode); Quick controls (the tray arranger, title + hint); command-line tool |
 
@@ -56,8 +58,11 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
 - Names follow the OSD; "MSI OLED Care" drops the brand. "Gaming Features" keeps the OSD's word
   "Features" (normally a wrapper word to avoid) so the label matches the monitor.
 - The OSD decides category, order, names, which children it hides with their switch and which it
-  greys; the protocol decides domains, writability and side effects. A stored `oled_care` page
-  opens Overview; `mod+1`… follow the six-menu sidebar (Overview, then the menus; Preferences 8).
+  greys; the protocol decides domains, writability and side effects. `mod+1`… follow the sidebar
+  (Overview, then the seven menus; Preferences 9).
+- A page none of whose settings the model has says "MonControl can't read these settings on this
+  model", and stays in the sidebar: hiding it would move the shortcuts. It never says that the monitor
+  lacks the menu, which is unknown for most models.
 - A group title that only repeats its first row's name (the switch heading the card: "AI
   Crosshair", "Optix Scope", "Static Screen Detection", "Auto DIM Control", "AI Brightness") is
   left out (`category::build_group`); titles that add something stay ("Panel", "Element
@@ -68,6 +73,31 @@ setting is where the user finds it on the monitor; the seventh, MSI OLED Care, i
   the full label. Segmented and icon-choice groups are named with their setting.
 - Option names follow the OSD where they differ from the catalog: Screen Size's "4:3 (Forced)",
   "16:9 (Forced)", "16:10 (Forced)", "24.5\"", "27\"" (`i18n::OPTION_OVERRIDES`).
+
+### Overview
+
+It answers two questions at a glance: how is the panel doing, and what does the monitor run with
+now? Below them it holds the few controls the user picked. One column, three cards:
+
+1. **OLED Care**, the page's subject: the time since the last cleaning is its only large figure, with
+   Clean screen beside it; under it Protections, Pixel Shift, Protect Notice and total use. Without
+   Panel Protect the figure is left out; without OLED Care settings only the total use is left.
+2. **Status:** HDR, input source, Adaptive-Sync, picture mode, all of equal weight.
+3. **Quick controls:** the user's own list (`prefs.overview_controls`), Brightness by default. They are
+   the ordinary setting rows, with the same checks, confirmations and errors. "Edit…" opens the tray's
+   arranger in a dialog, without groups, separators and spaces, and with Restore default. The tray's
+   list is separate.
+
+- **Facts** (`ui::fact`: caption over value) open the page they come from; hover shows it. No chevrons:
+  the sidebar is the navigation. Total use opens nothing.
+- **Brightness is not repeated:** it is a fact only on read-only models, which have no quick controls.
+  While HDR is on its control is HDR Brightness, unless that is in the list itself.
+- **Unknown is "—":** a mode the model doesn't recognize, HDR reports that disagree, a setting the
+  monitor didn't answer for. A fact the model has nothing for is left out.
+- **Protections** counts switches only: "All on", "Off: Taskbar Detection", "3 off", or "2 not
+  reported". What is off comes first; a silent one is never counted as on or off. It isn't a score.
+- **Motion:** fact hover and press: a wash, `INSTANT`. The dialog rises and fades (`SLOW`). Values
+  change without motion. Reduced motion: the dialog only fades.
 
 ## Platforms and density
 
@@ -239,7 +269,7 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 | Verification mismatch | The row error; the danger toast only in the tray panel |
 | Reconnecting (after a write or mode switch, the monitor drops off or the read-back fails or mismatches) | The last values stay; rows and mode tabs are disabled (no reason line, no banner); the asked value and spinner stay on the row or the modes strip; re-reads at 1/2/4/8 s, reads only; ends at the first good read; on give-up the normal failure and not-connected states; a switch whose recovery read shows the mode unreached gets the toast "Couldn't switch to {mode}. {reason}", a reached one is a success |
 | Capability not supported by the model | The control is hidden |
-| Panel Protect reminder due | Banners on Overview & tray ("Review reminder") + session-scoped OS notification opening the native decision dialog (explicit `Run Panel Protect`, optional `Later`, explicit `Cancel`; native `Dismiss` bound to Escape with zero HID writes) |
+| Panel Protect reminder due | Banners on Overview, OLED Care & tray ("Review reminder") + session-scoped OS notification opening the native decision dialog (explicit `Run Panel Protect`, optional `Later`, explicit `Cancel`; native `Dismiss` bound to Escape with zero HID writes) |
 | Optional CLI install (Preferences) | Install status, target path, `PATH` tip, conflict banner, Install / Uninstall (a stale copy offers Update and Uninstall side by side) |
 | Linux desktop without a tray | The main window opens at every launch; closing it quits unless "Keep running after the window closes" is on |
 
@@ -408,7 +438,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | Preferences | Diagnostic report dialog | Rises and fades like the durations dialog (`SLOW`, leaves `BASE`); a spinner turns while the monitor is read, its count changes in place; the text fades in once, `FAST`. The dialog keeps its size, and the note under the text swaps in place | Fade, `INSTANT`; spinner static |
 | Main | Safe saved switch confirmation | Native 3-button alert (Apply / Apply & don't ask again / Cancel); system focus and presentation. Opt-out skips only safe saved switches; risky effects, offers and changed plans always ask | System reduced-motion behavior |
 | Main | Modes page: a mode's hidden settings leave / return as the mode changes | Rows come and go with the read (no motion: they change with the whole page's data) | Same |
-| Overview / AI Navigator | Switch disclosure children appear / leave (including AI Care Sensor's read-only Adaptive Dim) | `Collapsible` reveal (see All) | Instant |
+| OLED Care / AI Navigator | Switch disclosure children appear / leave (including AI Care Sensor's read-only Adaptive Dim) | `Collapsible` reveal (see All) | Instant |
 | Main | Import / backup / restore preview list | Rows enter one by one, 30 ms apart, rising 8pt, `SLOWER` | Appear at once |
 | Panel | Panel content appears | Fades in rising 4pt, `SLOW` ease-out | Appears at once |
 | Panel | HDR badge appears / leaves | Fades in, scale 0.9→1, `BASE`; leaves `FAST` | Instant |
@@ -527,7 +557,7 @@ Design review:
 3. **Hierarchy:** one accent (selection and on-states); banners only for PIP/PBP in HDR, cleaning
    and reminders.
 4. **Restraint:** "Modes & import" became part of Modes (round 2: profiles' commands moved to the
-   title bar); Overview holds OLED Care's controls (round 2, D1) instead of a read-only summary;
+   title bar); OLED Care has its own page again, and Overview keeps to facts and the controls the user picked (#126, #127);
    the only user-collapsed group is six-axis color (rarely changed); other children follow their
    switch.
 5. **Structure:** see Alignment.

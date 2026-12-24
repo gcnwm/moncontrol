@@ -260,8 +260,11 @@ Labels:
 
 **Done means**
 - Each acceptance criterion or regression risk has a test that fails without the change.
-- `scripts/verify.sh` passes: all tests, clippy with warnings denied, and `nsh check`.
-- For UI changes, `nsh test --target macos` passes on the demo monitor and you have looked at the screenshots in
+- While developing, only what the change touches and affects is tested: unit tests first, then the flows by name.
+- `scripts/verify.sh` passes once the PR is finished, before it is merged, and again if code changes after that: all
+  tests, clippy with warnings denied, and `nsh check`.
+- For UI changes, `nsh test --target macos --filter "page <key>"` passes on the demo monitor for each page the change
+  touches (all of them when it changes a shared control's look), and you have looked at the screenshots in
   `.nsh/out/`: light and dark, en-US and zh-CN, 960 and 760. They follow `DESIGN.md`.
 - For `needs-hardware`, the PR body has a `## Hardware test` checklist: for each step, the exact commands (dry run,
   `--apply`, `show`, restore) and the expected result.

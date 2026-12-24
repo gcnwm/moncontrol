@@ -21,17 +21,19 @@ pub fn page(c: Category) -> impl IntoElement {
         let model = model.get();
         untracked(|| match model {
             Some(model) => groups_view(model, c).key("groups").into_element(),
-            None => ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, Some(retry())).key("none").into_element(),
+            None => not_connected().key("none").into_element(),
         })
     }))
 }
 
-fn retry() -> AnyElement {
+/// What a page shows without a monitor.
+pub fn not_connected() -> View {
     let s = store();
-    ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.refresh()).into_element()
+    let retry = ui::btn(|| SharedString::from(t(Key::Retry)), Variant::Secondary, Size::Sm, move || s.refresh());
+    ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, Some(retry.into_element()))
 }
 
-/// Pending Panel Protect reminders on Overview, each with its "Review reminder".
+/// Pending Panel Protect reminders on Overview and OLED Care, each with its "Review reminder".
 pub fn reminder_banner() -> impl IntoElement {
     let s = store();
     when(
@@ -97,8 +99,16 @@ pub fn status_banners(c: Category) -> impl IntoElement {
 /// read in a binding, so rows leave and come back as it changes.
 pub type Hide = std::rc::Rc<dyn Fn(&str) -> bool>;
 
-/// Every group of page `c` that has rows for `model`.
+/// Whether page `c` has a setting of `model` to show.
+pub fn has_settings(model: ModelId, c: Category) -> bool {
+    osd::groups(c).any(|g| !card_ids(model, g).is_empty())
+}
+
+/// Every group of page `c` that has rows for `model`; a page without any says so.
 pub fn groups_view(model: ModelId, c: Category) -> View {
+    if !has_settings(model, c) {
+        return ui::empty(IconName::Info, || t(Key::NothingReadHere).into(), None, None);
+    }
     groups_view_where(model, c, |_| true, None)
 }
 

@@ -285,7 +285,7 @@ pub fn hidden_in_mode(mode: &str, ai_light_sensor_on: bool) -> impl Fn(&str) -> 
     move |id: &str| by_mode.contains(&id) || by_sensor.contains(&id)
 }
 
-/// The settings summarised on Overview (the OSD's "OLED Panel Info.").
+/// The protections Overview sums up (the OSD's "OLED Panel Info.").
 pub const PANEL_INFO: &[&str] = &[
     "pixel_shift",
     "static_screen_detection",

@@ -33,6 +33,8 @@ pub const PANEL_W: f32 = 320.0;
 pub const SIDEBAR_W: f32 = 200.0;
 /// Main window content column, widest.
 pub const CONTENT_MAX_W: f32 = 760.0;
+/// The narrowest fact of a [`super::facts`] row: four fit the smallest window.
+pub const FACT_MIN_W: f32 = 104.0;
 /// The app's own title bar band (macOS, Windows).
 pub const TITLE_BAR_H: f32 = 40.0;
 /// Trailing control lane of a row, widest.

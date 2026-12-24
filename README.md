@@ -22,7 +22,7 @@ MonControl provides a native desktop app (tray panel + full OSD-mirrored setting
 
 ## Features
 
-- **Native desktop app (macOS, Windows, Linux)** — Lightweight tray panel for quick adjustments (brightness, SDR brightness, Low Blue Light, OLED Care toggles, Panel Protect) and a full main window organized to mirror the monitor's OSD (`Overview`, `AI Navigator`, `Gaming Features`, `Modes`, `Input Source`, `PIP/PBP`, `General`, `Preferences`).
+- **Native desktop app (macOS, Windows, Linux)** — Lightweight tray panel for quick adjustments (brightness, SDR brightness, Low Blue Light, OLED Care toggles, Panel Protect) and a full main window organized to mirror the monitor's OSD (`Overview`, `AI Navigator`, `Gaming Features`, `Modes`, `Input Source`, `PIP/PBP`, `OLED Care`, `General`, `Preferences`). Overview shows the panel's care and the monitor's status, with the quick controls you pick.
 - **Bilingual UI** — English and Simplified Chinese, switchable in Preferences.
 - **OLED Care & Panel Protect** — Tracks panel usage and time since last cleaning, triggers Panel Protect cleaning with confirmation, and offers opt-in native Panel Protect reminder notifications.
 - **HDR-aware writes** — Works while HDR is active: OSD-disabled items are greyed out cleanly, HDR Brightness is exposed under DisplayHDR (including under EOTF Boost), and HDR state must be confirmed by both the dedicated HDR read and the status report before any write.
