@@ -1346,10 +1346,11 @@ mod ipc_routing_tests {
     use super::*;
     use crate::commands::execute_with_endpoint;
     use moncontrol_daemon::{
-        AppliedDeviceRead, DaemonConfig, DaemonError, DaemonEvent, DaemonHost, HardwareTransport,
-        IpcEndpoint, PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead,
-        ReminderReplyOutcome, ResponseEnvelope, PROTOCOL_VERSION,
+        AppliedDeviceRead, DaemonConfig, DaemonEvent, DaemonHost, HardwareTransport, IpcEndpoint,
+        PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
     };
+    #[cfg(unix)]
+    use moncontrol_daemon::{DaemonError, ResponseEnvelope, PROTOCOL_VERSION};
     use moncontrol_protocol::plan::Refusal;
     use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
     use std::sync::atomic::{AtomicU64, Ordering};

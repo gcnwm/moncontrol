@@ -2,8 +2,10 @@ use moncontrol_daemon::{
     AppliedDeviceRead, DaemonConfig, DaemonDeviceInfo, DaemonError, DaemonEvent, DaemonHost,
     HardwareTransport, IpcClient, IpcClientError, IpcEndpoint, IpcStartError, PlanExecResult,
     PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderClearReason,
-    ReminderReplyOutcome, Request, Response, ResponseEnvelope, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    ReminderReplyOutcome, Request, Response, PROTOCOL_VERSION,
 };
+#[cfg(unix)]
+use moncontrol_daemon::{ResponseEnvelope, MAX_FRAME_BYTES};
 use moncontrol_hid::{DeviceInfo, HidError, PROBE_BATCH};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
