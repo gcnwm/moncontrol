@@ -133,9 +133,9 @@ fn short_snapshot<G>(
     lock: impl Fn(Duration) -> Result<G, HidError>,
 ) -> Result<Vec<u8>, HidError> {
     // Share one contention budget across all batches. Never hold the lock while yielding.
-    let start = Instant::now();
+    let start = io.now();
     let budget = Duration::from_millis(6800);
-    let remaining = || budget.checked_sub(start.elapsed())
+    let remaining = || budget.checked_sub(io.now() - start)
         .filter(|&left| left >= timeout)
         .ok_or(HidError::Timeout { what: "short snapshot" });
     let acquire = || lock(remaining()?.min(LOCK_TIMEOUT));
@@ -195,6 +195,10 @@ pub(crate) trait ShortIo {
     fn send(&self, report: &[u8; SHORT_LEN]) -> Result<(), HidError>;
     /// One input report, or an empty one after `timeout`.
     fn receive(&self, timeout: Duration) -> Result<Vec<u8>, HidError>;
+    /// The clock timeouts are measured on, so a scripted monitor needn't really wait.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 impl ShortIo for hidapi::HidDevice {
@@ -243,8 +247,8 @@ pub(crate) fn send_and_wait(
     tx[0] = 0x01;
     tx[1..=query.len()].copy_from_slice(query);
     io.send(&tx)?;
-    let start = Instant::now();
-    while let Some(left) = timeout.checked_sub(start.elapsed()).filter(|t| !t.is_zero()) {
+    let start = io.now();
+    while let Some(left) = timeout.checked_sub(io.now() - start).filter(|t| !t.is_zero()) {
         let raw = io.receive(left.clamp(Duration::from_millis(1), Duration::from_millis(200)))?;
         if accept(&raw) {
             return Ok(Some(raw));
@@ -284,7 +288,7 @@ fn probe_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
 
     const BRIGHTNESS: &[u8] = b"5b00400100\r";
@@ -294,12 +298,26 @@ mod tests {
     /// A query and its answers, in order.
     type Script = (&'static [u8], VecDeque<&'static [u8]>);
 
-    /// Answers each query from a script and records everything sent.
-    #[derive(Default)]
+    /// Answers each query from a script and records everything sent. Waiting only moves its own
+    /// clock, so no test depends on how late the machine's timers are.
     struct FakeMonitor {
+        start: Instant,
+        waited: Cell<Duration>,
         script: RefCell<Vec<Script>>,
         queue: RefCell<VecDeque<Vec<u8>>>,
         sent: RefCell<Vec<Vec<u8>>>,
+    }
+
+    impl Default for FakeMonitor {
+        fn default() -> Self {
+            Self {
+                start: Instant::now(),
+                waited: Cell::default(),
+                script: RefCell::default(),
+                queue: RefCell::default(),
+                sent: RefCell::default(),
+            }
+        }
     }
 
     impl FakeMonitor {
@@ -340,9 +358,13 @@ mod tests {
         fn receive(&self, timeout: Duration) -> Result<Vec<u8>, HidError> {
             let next = self.queue.borrow_mut().pop_front();
             if next.is_none() {
-                std::thread::sleep(timeout);
+                self.waited.set(self.waited.get() + timeout);
             }
             Ok(next.unwrap_or_default())
+        }
+
+        fn now(&self) -> Instant {
+            self.start + self.waited.get()
         }
     }
 
@@ -365,7 +387,7 @@ mod tests {
             .on(b"5800400\r", &[b"", BRIGHTNESS])
             .on(b"5800410\r", &[BRIGHTNESS])
             .on(b"5800420\r", &[b"5b00402009!"]);
-        let locks = std::cell::Cell::new(0);
+        let locks = Cell::new(0);
         let values = short_snapshot(&io, m, timeout, |_| {
             locks.set(locks.get() + 1);
             Ok(())
@@ -389,7 +411,7 @@ mod tests {
         let m = ShortModel::Mpg271qrx;
         let io = FakeMonitor::default().on(UART_VERSION_QUERY, &[b"5b00150V21\r"]).on(b"5800400\r", &[BRIGHTNESS]);
         let first_round = 1 + m.reads(Some(21)).len().div_ceil(2);
-        let locks = std::cell::Cell::new(0);
+        let locks = Cell::new(0);
         let values = short_snapshot(&io, m, Duration::from_millis(2), |_| {
             locks.set(locks.get() + 1);
             if locks.get() > first_round { Err(HidError::Busy) } else { Ok(()) }
@@ -398,16 +420,15 @@ mod tests {
         assert!(m.snapshot(&values, &[]).unwrap().settings.iter().any(|s| s.id == "brightness" && s.available));
     }
 
-    /// One round of these 66 silent reads takes about 4 s and two take more than the 6.8 s budget, so
-    /// it runs out in the second. The first keeps room for the slow timers of a CI machine.
+    /// At the timeout `read_reports` uses, one round of these reads fits the 6.8 s budget and two
+    /// don't, so it runs out in the second, which must keep what the first read.
     #[test]
     fn a_mostly_silent_monitor_is_still_read() {
         use moncontrol_protocol::short_models::ShortModel;
         let m = ShortModel::Mpg271qrx;
         let io = FakeMonitor::default().on(UART_VERSION_QUERY, &[b"5b00150V21\r"]).on(b"5800400\r", &[BRIGHTNESS]);
-        let start = Instant::now();
-        let values = short_snapshot(&io, m, Duration::from_millis(60), |_| Ok(())).unwrap();
-        assert!(start.elapsed() < Duration::from_millis(7500), "{:?}", start.elapsed());
+        let values = short_snapshot(&io, m, Duration::from_millis(100), |_| Ok(())).unwrap();
+        assert!(io.waited.get() <= Duration::from_millis(6800), "{:?}", io.waited);
         let sent = io.sent.borrow().len();
         let reads = m.reads(Some(21)).len();
         assert!((1 + reads..1 + 2 * reads).contains(&sent), "the budget ends in the second round: {sent}");
