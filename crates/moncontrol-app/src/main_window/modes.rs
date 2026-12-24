@@ -61,7 +61,7 @@ fn backup_error_text(e: &BackupError, raw_text: &str) -> String {
             tf(Key::BackupDuplicateMode, &[("mode", &mode_label(mode, lang))])
         }
         BackupError::MixedModels => t(Key::BackupMixed).into(),
-        BackupError::WrongModel { got, .. } => tf(Key::BackupWrongModel, &[("name", got.info().name)]),
+        BackupError::WrongModel { got, .. } => tf(Key::BackupWrongModel, &[("name", got.info().short_name)]),
         BackupError::InvalidProfile { index, .. } => {
             tf(Key::BackupBadProfile, &[("n", &(index + 1).to_string())])
         }
@@ -159,7 +159,7 @@ fn import_gi_text(text: &str, epoch: u64, pending: Signal<Option<(u64, Pending)>
             if let (Some(first), Some(model)) = (items.first(), s.model())
                 && first.profile.model != model
             {
-                ui::toast(ui::Tone::Danger, tf(Key::ImportOtherModel, &[("name", first.profile.model.info().name)]));
+                ui::toast(ui::Tone::Danger, tf(Key::ImportOtherModel, &[("name", first.profile.model.info().short_name)]));
             }
             pending.set(Some((epoch, Pending::ImportGi(items))));
         }

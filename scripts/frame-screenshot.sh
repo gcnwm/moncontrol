@@ -18,7 +18,8 @@
 #   --panel        IN is a tray-panel capture: crop to the panel first
 #   --canvas WxH   center on a fixed-size background (to match other shots)
 #
-# Environment: PAD (margin, px), BG (background color, default none).
+# Environment: PAD (margin, px), BG (background color, default none),
+# RADIUS (corners, px).
 # Needs ImageMagick 7 (`magick`).
 set -euo pipefail
 
@@ -88,7 +89,7 @@ if [[ $layout == split && $# -eq 2 ]]; then
     set -- "$tmp/split.png"
 fi
 
-radius=30
+radius=${RADIUS:-30}
 shots=()
 for i in "$@"; do
     n=${#shots[@]}

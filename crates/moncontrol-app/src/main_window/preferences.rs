@@ -333,7 +333,7 @@ fn cli_tool_card() -> impl IntoElement {
 /// owner try the first writes. Turning it on is confirmed; it stays off until then.
 fn experimental_section() -> impl IntoElement {
     let s = store();
-    let model = move || s.info().map_or("", |i| i.name);
+    let model = move || s.info().map_or("", |i| i.short_name);
     let change = move |on: bool| {
         if !on {
             s.set_experimental(false);
