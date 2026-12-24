@@ -6,6 +6,8 @@ Safe, cross-platform control of supported MSI monitors over USB HID — without 
 
 MonControl provides a native desktop app (tray panel + full OSD-mirrored settings window) and a scriptable CLI (`moncontrol`) with dry-run planning, interlock review, and post-write verification.
 
+**Documentation:** [User Guide](docs/guide.md) · [CLI Reference](docs/cli.md) · [Contributing](CONTRIBUTING.md)
+
 > **Screenshots below** show the app with settings read from a real **MSI MPG 322UR QD-OLED X24**; the usage times are examples.
 
 <p align="center">
@@ -82,14 +84,14 @@ Download packaged builds from [GitHub Releases](https://github.com/gcnwm/moncont
 
 ### macOS (Apple Silicon)
 
-1. Download `MonControl-<version>-macos-aarch64.dmg` from Releases and drag **MonControl** to `/Applications`.
+1. Download `MonControl-<version>-<build>-macos-arm64.dmg` from Releases and drag **MonControl** to `/Applications`.
 2. Connect the monitor's USB upstream cable (USB-B or USB-C).
 3. Launch MonControl. If the build is ad-hoc signed, allow it via **System Settings → Privacy & Security** on first launch.
 4. Optional: open **Preferences** to install the bundled `moncontrol` CLI into your user PATH and enable **Open at login**.
 
 ### Windows (x86_64)
 
-1. Download the per-user Inno Setup installer (`MonControl-<version>-windows-x86_64-setup.exe`) or the portable archive (`MonControl-<version>-windows-x86_64-portable.zip`) from Releases.
+1. Download the per-user Inno Setup installer (`MonControl-<version>-<build>-windows-x86_64-setup.exe`) or the portable archive (`MonControl-<version>-<build>-windows-x86_64-portable.zip`) from Releases.
 2. **Close MSI Gaming Intelligence** before using MonControl (MonControl acquires the vendor `USB_HID` mutex, but closing Gaming Intelligence prevents background polling conflicts).
 3. Run the installer (no administrator privileges required; optionally add `moncontrol.exe` to your user `PATH` during setup or from **Preferences**).
 
@@ -115,7 +117,7 @@ Linux packages are built locally (CI currently publishes macOS and Windows binar
 
 ## CLI Usage
 
-Install `moncontrol` from **Preferences → Command-line tool** in the desktop app, or run it from source with `cargo run -p moncontrol-cli -- ...`.
+Install `moncontrol` from **Preferences → Command-line tool (moncontrol)** in the desktop app, or run it from source with `cargo run -p moncontrol-cli -- ...`. See the [CLI Reference](docs/cli.md) for all commands, flags, JSON schemas, exit codes, and error kinds.
 
 When the desktop app is running, `moncontrol` automatically routes commands through the app's local IPC so the UI stays in sync and HID access is never contested. When the app is closed, it falls back transparently to direct HID access with cross-process locking.
 
@@ -150,7 +152,7 @@ MSI Gaming Intelligence changes almost every setting by rewriting the entire 256
 1. **Stable double-read** — Reads values and status twice and requires identical snapshots before planning.
 2. **Evidence-backed catalog** — Only catalogued settings are writable, each with an evidence-backed value domain. High-risk controls (input source, KVM, PBP, Type-C PD charging, presence sensing, hotkeys, OSD rotate) are read-only.
 3. **Strict HDR gating** — Requires agreement between the dedicated HDR read and the status report (`hdr_unknown` refuses all writes otherwise). While HDR is on, HDR-disabled settings and unsupported modes are refused and outgoing payloads follow Gaming Intelligence's HDR disable rules.
-4. **Interlock & byte-level review** — Applies interlock rules, verifies no protected offset changes, requires explicit confirmation for side effects, and pins confirmed writes to a cryptographic `PlanFingerprint` and starting mode.
+4. **Interlock & byte-level review** — Applies interlock rules, verifies no protected offset changes, requires explicit confirmation for side effects, and pins confirmed writes to a `PlanFingerprint` (a digest of the plan) and starting mode.
 5. **No two-step writes** — Refuses writes that would require a preliminary hardware write (`PreliminaryWriteRequired`).
 6. **Post-write verification** — Re-reads the monitor after sending and verifies every written byte matches the expected state.
 
@@ -205,26 +207,23 @@ scripts/package.sh linux
 
 ## Verification
 
-Full workspace tests include offline golden vectors and captures stored in the separately synced `research/` directory:
+Full workspace tests include offline golden vectors and captures stored in the separately synced `research/` directory. See [CONTRIBUTING.md](CONTRIBUTING.md#tests) for the full test breakdown.
 
 ```sh
 # Full suite (requires ../research or ./research fixture directory)
 cargo test --workspace
 
-# Data-free checks (run in CI without research/)
+# Data-free checks (no research/ required; CI runs these on every pull request, except cli_smoke)
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace --lib
-cargo test --locked -p moncontrol-cli --test cli_smoke
-cargo test --locked -p moncontrol-hid
-cargo test --locked -p moncontrol-app --test packaging
-cargo test --locked -p moncontrol-protocol --test repo_rules
+cargo test --locked --workspace --lib --test cli_smoke --test single_instance --test packaging --test repo_rules
+scripts/app-flows.sh
 (cd crates/moncontrol-app && nsh check)
 ```
 
 - `tests/golden.rs`: 223 real device snapshots and 1,947 single changes, byte-exact against the vendor oracle.
 - `tests/safety.rs`: planner safety properties on captured states, including mode switching and HDR gating.
 - `tests/model.rs`, `tests/profiles.rs`: model registry dispatch and Gaming Intelligence export import.
-- `moncontrol-app/tests/app.rs`: headless UI, reminder, profile persistence, and CLI installer tests against a captured device state.
+- `moncontrol-app/tests/app.rs`: headless UI, reminder, profile persistence, and CLI installer tests using synthetic reports (runs without `research/`).
 - Live hardware verification on Windows (combined write + read-back verification) and macOS (USB-C discovery and stable reads).
 
 ## License

@@ -17,6 +17,7 @@ from `src/ui/motion.rs`. Platform differences live only in `src/ui/{material,tok
   QD-OLED X24; "X24" is its refresh-rate tier, not the model). The brand and the panel type
   (QD-OLED, WOLED) stay out. "QD" alone stays: it tells two LCD models apart (MAG 274QRF and
   MAG 274QRF QD). The diagnostic report and the CLI give the full name.
+  Many models are supported read-only; the MSI MPG 322UR QD-OLED X24 is the only writable one.
 
 ## Information architecture (mirrors the monitor's OSD)
 
@@ -36,9 +37,9 @@ greys it out while HDR is on.
 | PIP/PBP / 画中画 / 分屏 | PIP/PBP (whole menu ★) | pip (+ size, ratio, position, X/Y), pbp (read-only) |
 | OLED Care / OLED 护理 | MSI OLED Care | Panel, with Panel Protect only: time since cleaning (large figure) with Clean screen, last cleaning date, protect_notice, MonControl's Panel Protect reminders; pixel_shift; static_screen_detection (+ start, required, level); the five element detections (+ each level); auto_dim (+ speeds, level); the OSD's notice footers |
 | General / 通用 | General | power_led, audio (volume, mute), rgb_led (+ brightness), OSD menu (transparency, time out, X/Y), ultra_low_power, hdmi_cec, info_on_screen |
-| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language; Startup and background (keep running, open at login); Updates (macOS and Windows: version and last check with Check Now, check automatically, update channel); Confirmations (confirm before switching picture mode); Quick controls (the tray arranger, title + hint); command-line tool |
+| Preferences / 偏好设置 (gear in the sidebar's bottom bar) | — | Language; Startup and background (keep running, open at login); Updates (macOS and Windows: version and last check with Check Now, check automatically, update channel); Confirmations (confirm before switching picture mode); Quick controls (the tray arranger, title + hint); Command-line tool (moncontrol); Experimental (dev builds, eligible short-command models); Diagnostics (Diagnostic report) |
 
-- **Short-command models** (`osd::menus_known` is false, #114 and #115): their menus are unknown, so each setting has a place
+- **Short-command models** (`osd::menus_known` is false, #114–#116): their menus are unknown, so each setting has a place
   beside its nearest relative above, nothing is hidden by mode or parent value, and none of the notes, reasons or
   option names seen on the MPG 322UR QD-OLED X24 is used. A value whose meaning is unknown is shown as its number,
   a setting the monitor didn't answer for as "—". Readings (`osd::READINGS`: refresh rate, HDR state, panel
@@ -200,8 +201,8 @@ Values in `tokens::switch_metrics()` (track, thumb, inset; travel = track − th
 └────────────────┴───────────────────────────────────────────────┘
 ```
 
-- **Sidebar:** the destination list has a fixed height and never scrolls (it fits the 520pt
-  minimum); Preferences is the gear in the bottom bar pinned under it (selected fill while
+- **Sidebar:** the destination list fits the 520pt minimum at default text size and scrolls when
+  larger text makes it taller; Preferences is the gear in the bottom bar pinned under it (selected fill while
   shown, named "Preferences", `nav-preferences`), with the debug gallery's grid beside it.
 - **Title band actions:** a page's commands sit at the trailing end of the band
   (`material::title_actions`, `window_drag(false)`); on Windows the band's own insets keep them
