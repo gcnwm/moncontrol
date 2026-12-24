@@ -296,11 +296,12 @@ mod release {
     fn shell_scripts_are_executable_in_git() {
         let out = Command::new("git")
             .current_dir(root())
-            .args(["ls-files", "-s", "--", "scripts/*.sh"])
+            .args(["ls-files", "-s", "--", "scripts/*.sh", ".githooks/*"])
             .output()
             .unwrap();
         let listing = String::from_utf8(out.stdout).unwrap();
         assert!(listing.contains("scripts/release-version.sh"), "{listing}");
+        assert!(listing.contains(".githooks/pre-commit"), "{listing}");
         for line in listing.lines() {
             assert!(
                 line.starts_with("100755 "),

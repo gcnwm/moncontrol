@@ -93,6 +93,7 @@ impl ModelInfo {
     }
 }
 
+#[rustfmt::skip] // a table laid out by hand
 pub static MODELS: &[ModelInfo] = &[
     ModelInfo {
         id: ModelId::Mpg322urQdOledX24,

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Refuses a commit with Rust changes while the workspace isn't formatted.
+# Turn it on once per clone: git config core.hooksPath .githooks
+if git diff --cached --quiet --diff-filter=ACMR -- '*.rs'; then
+  exit 0
+fi
+if ! cargo fmt --all -- --check; then
+  echo "Rust code isn't formatted. Run: cargo fmt --all, then stage the changes." >&2
+  exit 1
+fi

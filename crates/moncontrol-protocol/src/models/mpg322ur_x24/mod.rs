@@ -7,6 +7,7 @@
 
 pub mod behavior;
 pub mod codec;
+#[rustfmt::skip] // generated
 pub mod fields;
 pub mod mode;
 pub mod plan;

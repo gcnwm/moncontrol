@@ -222,6 +222,7 @@ struct Catalog {
     settings: Vec<SettingInfo>,
 }
 
+#[rustfmt::skip] // a table laid out by hand
 mod data;
 pub mod write;
 
