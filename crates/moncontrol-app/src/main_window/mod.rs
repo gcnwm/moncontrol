@@ -14,7 +14,7 @@ mod shortlist;
 
 pub use modes::ProfileCommand;
 
-use crate::i18n::{t, Key};
+use crate::i18n::{Key, t};
 use crate::osd::Category;
 use crate::store::store;
 use crate::ui::{self, IconName, NavEntry};
@@ -117,7 +117,8 @@ pub fn request_profile_command(command: ProfileCommand) {
 }
 
 fn sidebar_entries() -> Vec<NavEntry<Page>> {
-    let item = |p: Page| NavEntry::Item { page: p, id: p.key(), icon: p.icon(), label: ui::txt(move || t(p.label()).into()) };
+    let item =
+        |p: Page| NavEntry::Item { page: p, id: p.key(), icon: p.icon(), label: ui::txt(move || t(p.label()).into()) };
     let mut v = vec![item(Page::Overview), NavEntry::Section(ui::txt(|| t(Key::NavMonitor).into()))];
     v.extend(Category::ALL.map(|c| item(Page::Monitor(c))));
     v
@@ -126,11 +127,21 @@ fn sidebar_entries() -> Vec<NavEntry<Page>> {
 /// The sidebar's bottom bar: Preferences' gear (and, in debug builds, the component gallery's
 /// grid), pinned under the list and selected while their page is shown.
 fn sidebar_bar(page: Memo<Page>) -> View {
-    let button = move |p: Page| ui::nav_button(p.key(), p.icon(), move || t(p.label()).into(), move || page.get() == p, move || go(p));
-    let bar = view().flex_row().items_center().gap(px(ui::tokens::S1)).pt(px(ui::tokens::S2)).child(button(Page::Preferences));
+    let button = move |p: Page| {
+        ui::nav_button(p.key(), p.icon(), move || t(p.label()).into(), move || page.get() == p, move || go(p))
+    };
+    let bar = view()
+        .flex_row()
+        .items_center()
+        .gap(px(ui::tokens::S1))
+        .pt(px(ui::tokens::S2))
+        .child(button(Page::Preferences));
     // The README's pictures show the window as released, without the gallery.
     #[cfg(debug_assertions)]
-    let bar = bar.child((nsh_core::storage::Storage::get_item("__moncontrol_hide_gallery").as_deref() != Some("1")).then(|| button(Page::Gallery)));
+    let bar = bar.child(
+        (nsh_core::storage::Storage::get_item("__moncontrol_hide_gallery").as_deref() != Some("1"))
+            .then(|| button(Page::Gallery)),
+    );
     bar
 }
 
@@ -165,28 +176,25 @@ pub fn shell() -> impl IntoElement {
                 .border_color(move || theme().border)
                 .child(ui::material::title_band(view()))
                 .child(
-                    view()
-                        .px(px(ui::tokens::S2))
-                        .min_h(px(ui::tokens::H_MD))
-                        .justify_center()
-                        .window_drag(true)
-                        .child(
-                            text(move || SharedString::from(s.info().map_or_else(|| t(Key::NotConnected), |i| i.short_name)))
-                                .text_size(ui::tokens::body_size())
-                                .font_weight(FontWeight::MEDIUM)
-                                .number_of_lines(1),
-                        ),
+                    view().px(px(ui::tokens::S2)).min_h(px(ui::tokens::H_MD)).justify_center().window_drag(true).child(
+                        text(move || {
+                            SharedString::from(s.info().map_or_else(|| t(Key::NotConnected), |i| i.short_name))
+                        })
+                        .text_size(ui::tokens::body_size())
+                        .font_weight(FontWeight::MEDIUM)
+                        .number_of_lines(1),
+                    ),
                 )
                 // The list fits the window's minimum height at the default text size and scrolls
                 // only when larger text makes it taller; the bar stays at the bottom. The scroll
                 // reaches the sidebar's edges, so it does not clip the items' focus rings.
-                .child(
-                    scroll()
-                        .flex_1()
-                        .mx(px(-ui::tokens::S2))
-                        .my(px(-ui::tokens::S1))
-                        .child(view().px(px(ui::tokens::S2)).py(px(ui::tokens::S1)).child(ui::nav(sidebar_entries(), move || page.get(), go))),
-                )
+                .child(scroll().flex_1().mx(px(-ui::tokens::S2)).my(px(-ui::tokens::S1)).child(
+                    view().px(px(ui::tokens::S2)).py(px(ui::tokens::S1)).child(ui::nav(
+                        sidebar_entries(),
+                        move || page.get(),
+                        go,
+                    )),
+                ))
                 .child(sidebar_bar(page)),
         )
         .child(

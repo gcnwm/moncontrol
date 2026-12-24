@@ -14,8 +14,8 @@
 
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::codec::{
-    Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, parse_status_shared,
-    sync, undef, undef_min, undef_sec,
+    Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, parse_status_shared, sync, undef, undef_min,
+    undef_sec,
 };
 use crate::models::mpg322ur_x24::fields::{Cmd, cmd::*, num::*};
 use crate::models::mpg322ur_x24::{ModeList, Profile};
@@ -45,9 +45,7 @@ pub fn check_status_report(p: &Payload) -> Result<(), CodecError> {
         return Err(CodecError::BadHeader { expected: "5b00<1" });
     }
     if !p[STATUS_LAST_READ + 1..].contains(&b'\r') {
-        return Err(CodecError::MissingTerminator {
-            offset: STATUS_LAST_READ + 1,
-        });
+        return Err(CodecError::MissingTerminator { offset: STATUS_LAST_READ + 1 });
     }
     Ok(())
 }

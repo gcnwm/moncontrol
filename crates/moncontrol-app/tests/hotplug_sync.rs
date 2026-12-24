@@ -1,11 +1,10 @@
 //! Full app -> embedded daemon -> fake transport regressions. No HID or installed app storage.
 #[path = "../../moncontrol-daemon/tests/support/mod.rs"]
 mod support;
-use support::*;
 use moncontrol_app::{
-    device::{set_backend, DaemonBackend, DeviceBackend, DeviceError},
-    store::{self, ModeSync},
     App,
+    device::{DaemonBackend, DeviceBackend, DeviceError, set_backend},
+    store::{self, ModeSync},
 };
 use moncontrol_daemon::WatchMode;
 use nsh_core::{
@@ -17,7 +16,11 @@ use nsh_core::{
 };
 use nsh_engine::EngineConfig;
 use nsh_testing::{DialogAnswer, Headless, MemoryStorage};
-use std::{sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant, SystemTime}};
+use std::{
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant, SystemTime},
+};
+use support::*;
 
 #[derive(Clone, Default, Debug)]
 struct Seen {
@@ -31,7 +34,14 @@ struct Seen {
     usage: Option<(u64, u64)>,
 }
 static SEEN: Mutex<Seen> = Mutex::new(Seen {
-    loaded: false, value: None, hdr: false, mode: None, block: None, error: None, sync: None, usage: None,
+    loaded: false,
+    value: None,
+    hdr: false,
+    mode: None,
+    block: None,
+    error: None,
+    sync: None,
+    usage: None,
 });
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -41,8 +51,13 @@ fn Harness() -> impl IntoElement {
     let s = store::store();
     effect(move || {
         *SEEN.lock().unwrap() = Seen {
-            loaded: s.loaded(), value: s.value("brightness"), hdr: s.hdr(), mode: s.mode(),
-            block: s.write_block(), error: s.error(), sync: Some(s.mode_sync("user")),
+            loaded: s.loaded(),
+            value: s.value("brightness"),
+            hdr: s.hdr(),
+            mode: s.mode(),
+            block: s.write_block(),
+            error: s.error(),
+            sync: Some(s.mode_sync("user")),
             usage: s.usage().map(|usage| (usage.total_seconds, usage.since_clean_seconds)),
         };
     });
@@ -57,7 +72,9 @@ struct Session {
     _guard: MutexGuard<'static, ()>,
 }
 impl Drop for Session {
-    fn drop(&mut self) { self.backend.shutdown(); }
+    fn drop(&mut self) {
+        self.backend.shutdown();
+    }
 }
 
 fn start(fake: Fake, os: Os) -> Session {
@@ -71,9 +88,7 @@ fn start_with_clock(fake: Fake, os: Os, clock: Clock) -> Session {
     let backend = Arc::new(DaemonBackend::with_config_and_transport(config(), move || transport.clone()));
     set_backend(backend.clone());
     let storage = MemoryStorage::new([("prefs_v1".into(), r#"{"language":"en","keep_running":true}"#.into())]);
-    let mut config = EngineConfig {
-        storage: Some(storage.clone()), clock, ..EngineConfig::new(Root::of::<Harness>())
-    };
+    let mut config = EngineConfig { storage: Some(storage.clone()), clock, ..EngineConfig::new(Root::of::<Harness>()) };
     config.environment.os = os;
     let mut app = Headless::start(config).unwrap();
     app.first_render().unwrap();
@@ -81,13 +96,17 @@ fn start_with_clock(fake: Fake, os: Os, clock: Clock) -> Session {
     Session { app, backend, fake, storage, _guard: guard }
 }
 
-fn seen() -> Seen { SEEN.lock().unwrap().clone() }
+fn seen() -> Seen {
+    SEEN.lock().unwrap().clone()
+}
 fn until(app: &mut Headless, name: &str, predicate: impl Fn(&Seen) -> bool) -> Result<(), String> {
     // The probe is not rendered UI: inspect after draining the engine, not only on mount batches.
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
         app.idle(Duration::from_millis(10))?;
-        if predicate(&seen()) { return Ok(()); }
+        if predicate(&seen()) {
+            return Ok(());
+        }
         if Instant::now() >= deadline {
             return Err(format!("{name} timed out; observed {:?}", seen()));
         }
@@ -208,7 +227,9 @@ fn disconnect_during_post_write_recovery_keeps_reconnecting_until_attach() -> Re
     session.fake.edit(|state| state.disconnect_after_write = true);
     session.app.press("id:nav-general")?;
     session.app.press("id:power_led >> role:switch")?;
-    until(&mut session.app, "reconnecting after unverified write", |s| s.block.as_deref().is_some_and(|text| text.contains("Reconnecting")))?;
+    until(&mut session.app, "reconnecting after unverified write", |s| {
+        s.block.as_deref().is_some_and(|text| text.contains("Reconnecting"))
+    })?;
     // The watch's empty topology event must neither clear the last values nor end recovery.
     session.app.idle(Duration::from_millis(250))?;
     assert_eq!(seen().value, initial);
@@ -220,7 +241,9 @@ fn disconnect_during_post_write_recovery_keeps_reconnecting_until_attach() -> Re
     until(&mut session.app, "attach completes recovery", |s| s.value == initial && s.block.is_none())?;
     // A later unplug within RECENT_WRITE_MS must go through refresh's same protection.
     session.fake.edit(|state| state.devices.clear());
-    until(&mut session.app, "recent successful write reconnects", |s| s.block.as_deref().is_some_and(|text| text.contains("Reconnecting")))?;
+    until(&mut session.app, "recent successful write reconnects", |s| {
+        s.block.as_deref().is_some_and(|text| text.contains("Reconnecting"))
+    })?;
     assert_eq!(seen().value, initial);
     assert_eq!(session.fake.edit(|state| state.writes), 1, "recovery only reads");
     Ok(())

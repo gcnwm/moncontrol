@@ -4,7 +4,7 @@
 //! app's three properties (`value`, `enabled`, `visible`) so the write builder can emit
 //! `0xFF` for disabled fields exactly like `ConvertProfileCMDToByte`.
 
-use super::fields::{Cmd, Num, CMD_FIELDS, NUM_FIELDS};
+use super::fields::{CMD_FIELDS, Cmd, NUM_FIELDS, Num};
 use super::mode::Mode;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

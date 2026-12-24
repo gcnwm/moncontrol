@@ -28,10 +28,7 @@ pub trait CliMonitor {
     fn apply(&self, plan: &Plan) -> Result<Applied, HidError>;
 
     /// Run `f` atomically under one cross-process HID transaction lock on this opened handle.
-    fn transaction<R>(
-        &self,
-        f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>,
-    ) -> Result<R, HidError>;
+    fn transaction<R>(&self, f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>) -> Result<R, HidError>;
 }
 
 pub struct HidBackend;
@@ -96,10 +93,7 @@ impl CliMonitor for HidMonitor {
         self.0.apply(plan)
     }
 
-    fn transaction<R>(
-        &self,
-        f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>,
-    ) -> Result<R, HidError> {
+    fn transaction<R>(&self, f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>) -> Result<R, HidError> {
         self.0.transaction(|tx| f(&HidMonitorTx(tx)))
     }
 }

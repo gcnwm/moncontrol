@@ -100,8 +100,19 @@ impl Mode {
     }
 
     /// Stable model-independent key (also used in stored profiles), in [`Mode::ALL`] order.
-    pub const KEYS: [&'static str; Mode::COUNT] =
-        ["eco", "user", "premium_color", "fps", "racing", "rts", "rpg", "black_white", "srgb", "adobe_rgb", "display_p3"];
+    pub const KEYS: [&'static str; Mode::COUNT] = [
+        "eco",
+        "user",
+        "premium_color",
+        "fps",
+        "racing",
+        "rts",
+        "rpg",
+        "black_white",
+        "srgb",
+        "adobe_rgb",
+        "display_p3",
+    ];
 
     /// Legacy input/load keys, never emitted by snapshots or stored profiles.
     pub const KEY_ALIASES: &[(&'static str, &'static str)] = &[("hdr", "srgb")];
@@ -116,8 +127,13 @@ impl Mode {
 
     /// Case-insensitive CLI input, including backwards-compatible aliases.
     pub fn resolve_key(input: &str) -> Option<Mode> {
-        Mode::KEYS.iter().copied().find(|k| k.eq_ignore_ascii_case(input))
-            .or_else(|| Mode::KEY_ALIASES.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(input)).map(|(_, key)| *key))
+        Mode::KEYS
+            .iter()
+            .copied()
+            .find(|k| k.eq_ignore_ascii_case(input))
+            .or_else(|| {
+                Mode::KEY_ALIASES.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(input)).map(|(_, key)| *key)
+            })
             .and_then(Mode::from_key)
     }
 

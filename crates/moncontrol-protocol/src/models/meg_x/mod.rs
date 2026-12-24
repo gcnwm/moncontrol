@@ -49,9 +49,8 @@ const MODE_DOMAIN: Domain = Domain::Enum {
 };
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
-const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
-    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")],
-};
+const SCREEN_SIZE_DOMAIN: Domain =
+    Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")] };
 
 static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
     settings::SETTINGS
@@ -97,12 +96,7 @@ pub fn resolve_mode_key(input: &str) -> Option<&'static str> {
     MODE_KEYS
         .into_iter()
         .find(|key| key.eq_ignore_ascii_case(input))
-        .or_else(|| {
-            Mode::KEY_ALIASES
-                .iter()
-                .find(|(alias, _)| alias.eq_ignore_ascii_case(input))
-                .map(|(_, key)| *key)
-        })
+        .or_else(|| Mode::KEY_ALIASES.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(input)).map(|(_, key)| *key))
 }
 
 /// GI: status, values, `UpdateAllBehavior` (not ported), status, values.

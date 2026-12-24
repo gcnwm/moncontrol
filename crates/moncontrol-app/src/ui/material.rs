@@ -3,7 +3,9 @@
 use super::tokens;
 use nsh_core::desktop::{Backdrop, TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::prelude::*;
-use nsh_core::{GlassEffect, MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState, platform::Os};
+use nsh_core::{
+    GlassEffect, MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState, platform::Os,
+};
 
 /// Initial look for the main window, also used by the standalone Rust runner.
 pub fn main_window_attributes() -> WindowAttributes {
@@ -60,22 +62,18 @@ pub fn sidebar() -> View {
     backdrop.material = MacOsBackdropMaterial::Sidebar;
     backdrop.blending = MacOsBackdropBlending::BehindWindow;
     backdrop.state = MacOsBackdropState::FollowsWindowActiveState;
-    view()
-        .bg(tokens::sidebar_fill)
-        .macos_backdrop(if os() == Os::MacOs { Some(backdrop) } else { None })
+    view().bg(tokens::sidebar_fill).macos_backdrop(if os() == Os::MacOs { Some(backdrop) } else { None })
 }
 
 /// The main window's content pane: the window surface on macOS, Fluent's layer over Mica on
 /// Windows (rounded where it meets the navigation pane, with its hairline), opaque on Linux.
 pub fn content_pane() -> View {
-    view()
-        .bg(tokens::content_fill)
-        .when(os() == Os::Windows, |v| {
-            v.rounded_tl(tokens::radius_lg())
-                .border_t(tokens::separator_width())
-                .border_l(tokens::separator_width())
-                .border_color(tokens::card_stroke)
-        })
+    view().bg(tokens::content_fill).when(os() == Os::Windows, |v| {
+        v.rounded_tl(tokens::radius_lg())
+            .border_t(tokens::separator_width())
+            .border_l(tokens::separator_width())
+            .border_color(tokens::card_stroke)
+    })
 }
 
 /// Floating controls use Liquid Glass on macOS 26+, with a tinted blur fallback. Linux
@@ -93,7 +91,9 @@ pub fn floating() -> View {
         .rounded(tokens::radius_lg)
         .bg(tokens::material_fill)
         .macos_backdrop(backdrop)
-        .when(matches!(os(), Os::MacOs | Os::Windows), |v| v.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR)))
+        .when(matches!(os(), Os::MacOs | Os::Windows), |v| {
+            v.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR))
+        })
 }
 
 /// The app's own title bar band (macOS, Windows): as tall as the window's title bar area, it

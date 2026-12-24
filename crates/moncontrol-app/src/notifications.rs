@@ -39,27 +39,21 @@ fn custom_notifier() -> Option<Arc<dyn NotifierBackend>> {
 
 pub async fn permission() -> NotificationPermission {
     if let Some(n) = custom_notifier() {
-        return blocking(move || n.permission())
-            .await
-            .unwrap_or(NotificationPermission::Unavailable);
+        return blocking(move || n.permission()).await.unwrap_or(NotificationPermission::Unavailable);
     }
     notification_permission().await
 }
 
 pub async fn request_permission() -> NotificationPermission {
     if let Some(n) = custom_notifier() {
-        return blocking(move || n.request_permission())
-            .await
-            .unwrap_or(NotificationPermission::Unavailable);
+        return blocking(move || n.request_permission()).await.unwrap_or(NotificationPermission::Unavailable);
     }
     request_notification_permission().await
 }
 
 pub async fn show(notification: Notification) -> bool {
     if let Some(n) = custom_notifier() {
-        return blocking(move || n.show(notification))
-            .await
-            .unwrap_or(false);
+        return blocking(move || n.show(notification)).await.unwrap_or(false);
     }
     show_notification(notification).await
 }

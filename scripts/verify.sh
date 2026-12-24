@@ -17,6 +17,7 @@ logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
 
+cargo fmt --all -- --check
 cargo test --workspace --no-run
 
 # Every integration test except app.rs, by target name, so a new file is picked up by itself.

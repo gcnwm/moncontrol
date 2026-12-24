@@ -4,7 +4,7 @@
 //! entry").
 
 use super::busy::fade;
-use super::button::{pressable, Variant};
+use super::button::{Variant, pressable};
 use super::layout::spinner_when;
 use super::motion::PRESS;
 use super::tokens::{self, H_XS, S1, VALUE_W};
@@ -35,7 +35,11 @@ pub fn entry_value(text: &str, min: i32, max: i32, initial: i32) -> Option<i32> 
 
 /// `text` as far as a number goes: digits, and a leading minus where the range has negatives.
 fn filtered(text: &str, signed: bool) -> String {
-    text.chars().enumerate().filter(|&(i, c)| c.is_ascii_digit() || (signed && i == 0 && c == '-')).map(|(_, c)| c).collect()
+    text.chars()
+        .enumerate()
+        .filter(|&(i, c)| c.is_ascii_digit() || (signed && i == 0 && c == '-'))
+        .map(|(_, c)| c)
+        .collect()
 }
 
 /// A plain value readout of fixed width, for a slider that is not [`editable`]: the number, and
@@ -93,7 +97,20 @@ pub fn value_readout<C: FnOnce(i32) + 'static>(
     busy_label: impl Fn() -> SharedString + Copy + 'static,
     on_open: impl Fn() -> C + 'static,
 ) -> View {
-    value_readout_with(value, min, max, name, edit_label, disabled, busy, busy_label, on_open, VALUE_W, H_XS, Variant::Ghost)
+    value_readout_with(
+        value,
+        min,
+        max,
+        name,
+        edit_label,
+        disabled,
+        busy,
+        busy_label,
+        on_open,
+        VALUE_W,
+        H_XS,
+        Variant::Ghost,
+    )
 }
 
 /// The same edit lifecycle in a caller-sized box (outlined for precision coordinates).
@@ -159,41 +176,43 @@ pub fn value_readout_with<C: FnOnce(i32) + 'static>(
             return;
         }
         let end = end_on_escape.clone();
-        on_key_with("escape", KeyOptions { when: When::Always, for_focus: true, ..Default::default() }, move |_| end(false, true));
+        on_key_with("escape", KeyOptions { when: When::Always, for_focus: true, ..Default::default() }, move |_| {
+            end(false, true)
+        });
     });
 
     let readout_button = button()
-            .element_ref(&readout)
-            .disabled(Prop::bind(disabled))
-            .on_press(move |_: &()| open())
-            .accessibility_label(Prop::bind(move || Some(edit_label())))
-            .w_full()
-            .flex_1()
-            .px(px(S1))
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .rounded(tokens::radius)
-            .child(
-                text(move || value().to_string())
-                    .text_size(tokens::caption_size())
-                    .tabular_nums()
-                    .text_right()
-                    .text_color(move || theme().muted_foreground)
-                    .bind_opacity(&number),
-            )
-            .child(
-                view()
-                    .absolute()
-                    .inset_0()
-                    .flex_row()
-                    .items_center()
-                    .justify_end()
-                    .pr(px(S1))
-                    .pointer_events(PointerEvents::None)
-                    .bind_opacity(&spin)
-                    .child(spinner_when(busy, busy_label)),
-            );
+        .element_ref(&readout)
+        .disabled(Prop::bind(disabled))
+        .on_press(move |_: &()| open())
+        .accessibility_label(Prop::bind(move || Some(edit_label())))
+        .w_full()
+        .flex_1()
+        .px(px(S1))
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .rounded(tokens::radius)
+        .child(
+            text(move || value().to_string())
+                .text_size(tokens::caption_size())
+                .tabular_nums()
+                .text_right()
+                .text_color(move || theme().muted_foreground)
+                .bind_opacity(&number),
+        )
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .pr(px(S1))
+                .pointer_events(PointerEvents::None)
+                .bind_opacity(&spin)
+                .child(spinner_when(busy, busy_label)),
+        );
     let readout_button = if variant == Variant::Outline {
         readout_button.border(tokens::separator_width()).border_color(tokens::control_border).shadow_2xs()
     } else {
@@ -209,50 +228,53 @@ pub fn value_readout_with<C: FnOnce(i32) + 'static>(
         .child(readout_button);
 
     let name = Rc::new(name);
-    view().w(tokens::with_text(width)).min_h(px(height)).child(shown_readout).child(when(move || editing.get(), move || {
-        let name = name.clone();
-        let typed = move |typed: &str| {
-            if filtered(typed, signed) == typed {
+    view().w(tokens::with_text(width)).min_h(px(height)).child(shown_readout).child(when(
+        move || editing.get(),
+        move || {
+            let name = name.clone();
+            let typed = move |typed: &str| {
+                if filtered(typed, signed) == typed {
+                    entry.set(typed.to_owned());
+                    return;
+                }
+                // Anything but a plain integer (a pasted "65.0", a letter) is refused whole: its digits
+                // are never joined into another number. The field goes back to what it held.
+                let before = entry.get_untracked();
                 entry.set(typed.to_owned());
-                return;
-            }
-            // Anything but a plain integer (a pasted "65.0", a letter) is refused whole: its digits
-            // are never joined into another number. The field goes back to what it held.
-            let before = entry.get_untracked();
-            entry.set(typed.to_owned());
-            let field = entry;
-            correction.replace(Some(spawn(async move { field.set(before) })));
-        };
-        tokens::text_field(
-            input()
-                .absolute()
-                .inset_0()
-                .px(px(S1))
-                .rounded(tokens::radius)
-                .text_size(tokens::caption_size())
-                .tabular_nums()
-                .text_right()
-                .text_color(move || theme().foreground),
-        )
-        .value(move || entry.get())
-        .auto_focus(true)
-        .select_text_on_focus(true)
-        .keyboard_type(KeyboardType::Number)
-        .auto_correct(false)
-        .max_length(MAX_CHARS)
-        .role(AccessibilityRole::Textbox)
-        .label(move || name())
-        .submit_behavior(SubmitBehavior::Submit)
-        .on_change(move |t: &str| typed(t))
-        .on_submit({
-            let end = end.clone();
-            move |_: &str| end(true, true)
-        })
-        .on_blur({
-            let end = end.clone();
-            move || end(true, false)
-        })
-    }))
+                let field = entry;
+                correction.replace(Some(spawn(async move { field.set(before) })));
+            };
+            tokens::text_field(
+                input()
+                    .absolute()
+                    .inset_0()
+                    .px(px(S1))
+                    .rounded(tokens::radius)
+                    .text_size(tokens::caption_size())
+                    .tabular_nums()
+                    .text_right()
+                    .text_color(move || theme().foreground),
+            )
+            .value(move || entry.get())
+            .auto_focus(true)
+            .select_text_on_focus(true)
+            .keyboard_type(KeyboardType::Number)
+            .auto_correct(false)
+            .max_length(MAX_CHARS)
+            .role(AccessibilityRole::Textbox)
+            .label(move || name())
+            .submit_behavior(SubmitBehavior::Submit)
+            .on_change(move |t: &str| typed(t))
+            .on_submit({
+                let end = end.clone();
+                move |_: &str| end(true, true)
+            })
+            .on_blur({
+                let end = end.clone();
+                move || end(true, false)
+            })
+        },
+    ))
 }
 
 #[cfg(test)]

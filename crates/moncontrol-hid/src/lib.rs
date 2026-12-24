@@ -26,15 +26,11 @@ use moncontrol_protocol::Plan;
 use moncontrol_protocol::models::mpg322ur_x24::codec::{
     PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
 };
-use moncontrol_protocol::reminder::{
-    ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError,
-};
+use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use std::time::{Duration, Instant};
 
 mod probe;
-pub use probe::{
-    PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply, probe, probe_candidates,
-};
+pub use probe::{PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply, probe, probe_candidates};
 mod experimental;
 pub use experimental::{ExperimentalError, ExperimentalWrite};
 mod probe_report;
@@ -99,16 +95,9 @@ impl std::fmt::Display for HidError {
             HidError::Hid(e) => write!(f, "HID error: {e}"),
             HidError::Timeout { what } => write!(f, "timed out waiting for {what}"),
             HidError::BadResponse { what, raw } => {
-                write!(
-                    f,
-                    "unexpected {what} response: {:02X?}",
-                    &raw[..raw.len().min(16)]
-                )
+                write!(f, "unexpected {what} response: {:02X?}", &raw[..raw.len().min(16)])
             }
-            HidError::Busy => write!(
-                f,
-                "device is in use by another program (close MSI Gaming Intelligence)"
-            ),
+            HidError::Busy => write!(f, "device is in use by another program (close MSI Gaming Intelligence)"),
             HidError::ModelMismatch => write!(f, "plan was made for another monitor model"),
             HidError::Unsupported => write!(f, "this monitor model does not support the operation"),
             HidError::UnknownModel { index } => {
@@ -164,16 +153,11 @@ struct LearnedModel {
 #[derive(Default)]
 struct ModelCache(std::collections::BTreeMap<String, LearnedModel>);
 
-static MODELS: std::sync::Mutex<ModelCache> =
-    std::sync::Mutex::new(ModelCache(std::collections::BTreeMap::new()));
+static MODELS: std::sync::Mutex<ModelCache> = std::sync::Mutex::new(ModelCache(std::collections::BTreeMap::new()));
 
 impl ModelCache {
     fn remember(&mut self, usb: (u16, u16), info: &DeviceInfo) {
-        self.0.insert(info.path.clone(), LearnedModel {
-            usb,
-            serial: info.serial.clone(),
-            model: info.model,
-        });
+        self.0.insert(info.path.clone(), LearnedModel { usb, serial: info.serial.clone(), model: info.model });
     }
 
     fn listed(&mut self, devices: impl Iterator<Item = ((u16, u16), DeviceInfo)>) -> Vec<DeviceInfo> {
@@ -242,10 +226,7 @@ enum WriteAck {
 /// between prefix and `\r`, and requires every byte after `\r` to be `0x00`.
 pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
     let body = raw.strip_prefix(&[0x01]).unwrap_or(raw);
-    let bad = || HidError::BadResponse {
-        what: "HDR",
-        raw: raw.to_vec(),
-    };
+    let bad = || HidError::BadResponse { what: "HDR", raw: raw.to_vec() };
     let Some(rest) = body.strip_prefix(HDR_ANSWER_PREFIX) else {
         return Err(bad());
     };
@@ -254,10 +235,7 @@ pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
     };
     let digits = &rest[..cr_pos];
     let trailing = &rest[cr_pos + 1..];
-    if digits.is_empty()
-        || !digits.iter().all(u8::is_ascii_digit)
-        || !trailing.iter().all(|&b| b == 0)
-    {
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) || !trailing.iter().all(|&b| b == 0) {
         return Err(bad());
     }
     match digits {
@@ -274,17 +252,10 @@ pub(crate) fn parse_hdr_response(raw: &[u8]) -> Result<bool, HidError> {
 /// `b'\r'` terminator and only `0x00` after it. Returns the value byte minus `0x30`.
 pub(crate) fn parse_model_response(raw: &[u8]) -> Result<u8, HidError> {
     let body = raw.strip_prefix(&[0x01]).unwrap_or(raw);
-    let bad = || HidError::BadResponse {
-        what: "model",
-        raw: raw.to_vec(),
-    };
+    let bad = || HidError::BadResponse { what: "model", raw: raw.to_vec() };
     let rest = body.strip_prefix(MODEL_ANSWER_PREFIX).ok_or_else(bad)?;
     match rest {
-        [b'0', b'0', value @ 0x30..=0xFF, b'\r', trailing @ ..]
-            if trailing.iter().all(|&b| b == 0) =>
-        {
-            Ok(value - 0x30)
-        }
+        [b'0', b'0', value @ 0x30..=0xFF, b'\r', trailing @ ..] if trailing.iter().all(|&b| b == 0) => Ok(value - 0x30),
         _ => Err(bad()),
     }
 }
@@ -301,11 +272,7 @@ const POST_WRITE_SETTLE: Duration = Duration::from_millis(500);
 /// Waits before each post-write read retry. With the settle and each failed read's 2 s timeout
 /// the last read starts about 13 s after the write (the blank lasts 6-10 s), and the whole apply
 /// stays under the IPC client's 20 s reply timeout.
-const POST_WRITE_RETRIES: &[Duration] = &[
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-];
+const POST_WRITE_RETRIES: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
 /// Core apply-and-verify state machine shared by [`Monitor::apply_locked`] and unit tests.
 ///
@@ -330,17 +297,15 @@ where
     R: FnMut() -> Result<(Report, Report), HidError>,
     S: FnMut(Duration),
 {
-    if matches!(model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
+    if matches!(model, ModelId::Short(_)) {
+        return Err(HidError::Unsupported);
+    }
     if plan.model != model {
         return Err(HidError::ModelMismatch);
     }
     if plan.wire_changes.is_empty() {
         let (values, status) = read_stable()?;
-        return Ok(Applied {
-            values: values.to_vec(),
-            status: status.to_vec(),
-            mismatched: Vec::new(),
-        });
+        return Ok(Applied { values: values.to_vec(), status: status.to_vec(), mismatched: Vec::new() });
     }
     // Any Err here happened BEFORE or DURING `send_feature_report`; nothing was applied.
     // Both `WriteAck::Acked` and `WriteAck::TimedOut` mean `send_feature_report` succeeded
@@ -349,10 +314,7 @@ where
     wait_settle(POST_WRITE_SETTLE);
     let mut read = read_stable();
     for &wait in POST_WRITE_RETRIES {
-        if !matches!(
-            read,
-            Err(HidError::Timeout { .. } | HidError::BadResponse { .. })
-        ) {
+        if !matches!(read, Err(HidError::Timeout { .. } | HidError::BadResponse { .. })) {
             break;
         }
         wait_settle(wait);
@@ -360,11 +322,7 @@ where
     }
     let (values, status) = read.map_err(|e| HidError::PostWriteRead(Box::new(e)))?;
     let mismatched = model.verify(plan, &values);
-    Ok(Applied {
-        values: values.to_vec(),
-        status: status.to_vec(),
-        mismatched,
-    })
+    Ok(Applied { values: values.to_vec(), status: status.to_vec(), mismatched })
 }
 
 /// Read raw short reports until `deadline` looking for a structurally valid reminder reply
@@ -373,29 +331,19 @@ where
 /// Skips empty reads and unrelated short reports queued ahead of the reminder response,
 /// falling back to the last non-empty report if no matching reminder frame arrives before
 /// `deadline`, or `HidError::Timeout` if only empty reads occurred.
-fn poll_reminder_with<F>(
-    model: ModelId,
-    deadline: Duration,
-    mut read_raw: F,
-) -> Result<Vec<u8>, HidError>
+fn poll_reminder_with<F>(model: ModelId, deadline: Duration, mut read_raw: F) -> Result<Vec<u8>, HidError>
 where
     F: FnMut(i32) -> Result<Vec<u8>, HidError>,
 {
     let start = Instant::now();
     let mut last_non_empty: Option<Vec<u8>> = None;
     while start.elapsed() < deadline {
-        let remaining_ms = deadline
-            .saturating_sub(start.elapsed())
-            .as_millis()
-            .min(200) as i32;
+        let remaining_ms = deadline.saturating_sub(start.elapsed()).as_millis().min(200) as i32;
         let raw = read_raw(remaining_ms.max(1))?;
         if raw.is_empty() {
             continue;
         }
-        if !matches!(
-            model.decode_reminder(&raw),
-            None | Some(ReminderPoll::Malformed)
-        ) {
+        if !matches!(model.decode_reminder(&raw), None | Some(ReminderPoll::Malformed)) {
             return Ok(raw);
         }
         last_non_empty = Some(raw);
@@ -403,9 +351,7 @@ where
     if let Some(raw) = last_non_empty {
         return Ok(raw);
     }
-    Err(HidError::Timeout {
-        what: "panel reminder",
-    })
+    Err(HidError::Timeout { what: "panel reminder" })
 }
 
 /// Scoped handle to a [`Monitor`] while the cross-process HID lock is held.
@@ -483,17 +429,11 @@ impl Monitor {
     /// monitor whose index is not registered for its USB identity.
     pub fn open(path: Option<&str>) -> Result<Monitor, HidError> {
         let api = hidapi::HidApi::new()?;
-        let (d, info) = supported(&api)
-            .find(|(_, info)| path.is_none_or(|p| info.path == p))
-            .ok_or(HidError::NotFound)?;
+        let (d, info) =
+            supported(&api).find(|(_, info)| path.is_none_or(|p| info.path == p)).ok_or(HidError::NotFound)?;
         let dev = d.open_device(&api)?;
         let model = info.model;
-        let mut monitor = Monitor {
-            dev,
-            lock: lock::NamedLock::new()?,
-            info,
-            model,
-        };
+        let mut monitor = Monitor { dev, lock: lock::NamedLock::new()?, info, model };
         let index = {
             let _guard = monitor.lock.acquire(LOCK_TIMEOUT)?;
             monitor.read_model_index_locked()?
@@ -501,8 +441,7 @@ impl Monitor {
         let model = model_for(d.vendor_id(), d.product_id(), d.interface_number(), index)?;
         monitor.model = model;
         monitor.info.model = model;
-        MODELS.lock().unwrap_or_else(|e| e.into_inner())
-            .remember((d.vendor_id(), d.product_id()), &monitor.info);
+        MODELS.lock().unwrap_or_else(|e| e.into_inner()).remember((d.vendor_id(), d.product_id()), &monitor.info);
         Ok(monitor)
     }
 
@@ -510,15 +449,9 @@ impl Monitor {
     ///
     /// Callers must never hold a transaction across user prompts. Acquire it only for an
     /// atomic `read_stable -> read_hdr -> plan -> apply -> verify` sequence.
-    pub fn transaction<R>(
-        &self,
-        f: impl FnOnce(&MonitorTx<'_>) -> Result<R, HidError>,
-    ) -> Result<R, HidError> {
+    pub fn transaction<R>(&self, f: impl FnOnce(&MonitorTx<'_>) -> Result<R, HidError>) -> Result<R, HidError> {
         let guard = self.lock.acquire(LOCK_TIMEOUT)?;
-        let tx = MonitorTx {
-            monitor: self,
-            _guard: guard,
-        };
+        let tx = MonitorTx { monitor: self, _guard: guard };
         f(&tx)
     }
 
@@ -532,7 +465,9 @@ impl Monitor {
         deadline: Duration,
         what: &'static str,
     ) -> Result<Report, HidError> {
-        if matches!(self.model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
+        if matches!(self.model, ModelId::Short(_)) {
+            return Err(HidError::Unsupported);
+        }
         let mut tx = [0u8; FEATURE_LEN];
         tx[0] = REPORT_ID;
         tx[1..].copy_from_slice(request);
@@ -569,12 +504,7 @@ impl Monitor {
             Duration::from_secs(2),
             "values report",
         )?;
-        self.model
-            .check_values_report(&p)
-            .map_err(|_| HidError::BadResponse {
-                what: "values",
-                raw: p.to_vec(),
-            })?;
+        self.model.check_values_report(&p).map_err(|_| HidError::BadResponse { what: "values", raw: p.to_vec() })?;
         Ok(p)
     }
 
@@ -585,12 +515,7 @@ impl Monitor {
             Duration::from_secs(2),
             "status report",
         )?;
-        self.model
-            .check_status_report(&p)
-            .map_err(|_| HidError::BadResponse {
-                what: "status",
-                raw: p.to_vec(),
-            })?;
+        self.model.check_status_report(&p).map_err(|_| HidError::BadResponse { what: "status", raw: p.to_vec() })?;
         Ok(p)
     }
 
@@ -603,9 +528,7 @@ impl Monitor {
             }
             std::thread::sleep(Duration::from_millis(300));
         }
-        Err(HidError::Timeout {
-            what: "a stable snapshot",
-        })
+        Err(HidError::Timeout { what: "a stable snapshot" })
     }
 
     /// Send one 64-byte output report (ID 0x01) carrying an ASCII command.
@@ -633,31 +556,25 @@ impl Monitor {
         let start = Instant::now();
         let deadline = Duration::from_millis(1500);
         while start.elapsed() < deadline {
-            let remaining_ms = deadline
-                .saturating_sub(start.elapsed())
-                .as_millis()
-                .min(200) as i32;
+            let remaining_ms = deadline.saturating_sub(start.elapsed()).as_millis().min(200) as i32;
             let raw = self.read_short_raw(remaining_ms.max(1))?;
             let body = raw.strip_prefix(&[0x01]).unwrap_or(&raw);
             if body.starts_with(MODEL_ANSWER_PREFIX) {
                 return parse_model_response(&raw);
             }
         }
-        Err(HidError::Timeout {
-            what: "model index",
-        })
+        Err(HidError::Timeout { what: "model index" })
     }
 
     fn read_hdr_locked(&self) -> Result<bool, HidError> {
-        if matches!(self.model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
+        if matches!(self.model, ModelId::Short(_)) {
+            return Err(HidError::Unsupported);
+        }
         self.send_short(HDR_QUERY)?;
         let start = Instant::now();
         let deadline = Duration::from_millis(1500);
         while start.elapsed() < deadline {
-            let remaining_ms = deadline
-                .saturating_sub(start.elapsed())
-                .as_millis()
-                .min(200) as i32;
+            let remaining_ms = deadline.saturating_sub(start.elapsed()).as_millis().min(200) as i32;
             let raw = self.read_short_raw(remaining_ms.max(1))?;
             if raw.is_empty() {
                 continue;
@@ -672,12 +589,11 @@ impl Monitor {
 
     fn write_values_inner_locked(&self, payload: &[u8]) -> Result<WriteAck, HidError> {
         if self.model.check_write_payload(payload).is_err() {
-            return Err(HidError::BadResponse {
-                what: "outgoing payload",
-                raw: payload.to_vec(),
-            });
+            return Err(HidError::BadResponse { what: "outgoing payload", raw: payload.to_vec() });
         }
-        if matches!(self.model, ModelId::Short(_)) { return Err(HidError::Unsupported); }
+        if matches!(self.model, ModelId::Short(_)) {
+            return Err(HidError::Unsupported);
+        }
         let mut tx = [0u8; FEATURE_LEN];
         tx[0] = REPORT_ID;
         tx[1..].copy_from_slice(payload);
@@ -704,9 +620,7 @@ impl Monitor {
     fn write_values_locked(&self, payload: &[u8]) -> Result<(), HidError> {
         match self.write_values_inner_locked(payload)? {
             WriteAck::Acked => Ok(()),
-            WriteAck::TimedOut => Err(HidError::Timeout {
-                what: "write acknowledgement",
-            }),
+            WriteAck::TimedOut => Err(HidError::Timeout { what: "write acknowledgement" }),
         }
     }
 
@@ -728,10 +642,7 @@ impl Monitor {
         let start = Instant::now();
         let deadline = Duration::from_millis(1500);
         while start.elapsed() < deadline {
-            let remaining_ms = deadline
-                .saturating_sub(start.elapsed())
-                .as_millis()
-                .min(200) as i32;
+            let remaining_ms = deadline.saturating_sub(start.elapsed()).as_millis().min(200) as i32;
             let raw = self.read_short_raw(remaining_ms.max(1))?;
             if !raw.is_empty() {
                 return Ok(Some(raw));
@@ -741,14 +652,9 @@ impl Monitor {
     }
 
     fn poll_reminder_locked(&self) -> Result<Vec<u8>, HidError> {
-        let cmd = self
-            .model
-            .reminder_poll_command()
-            .ok_or(HidError::Unsupported)?;
+        let cmd = self.model.reminder_poll_command().ok_or(HidError::Unsupported)?;
         self.send_short(cmd)?;
-        poll_reminder_with(self.model, Duration::from_millis(1500), |ms| {
-            self.read_short_raw(ms)
-        })
+        poll_reminder_with(self.model, Duration::from_millis(1500), |ms| self.read_short_raw(ms))
     }
 
     fn send_reminder_reply_locked(
@@ -756,40 +662,26 @@ impl Monitor {
         event: ReminderEvent,
         reply: ReminderReply,
     ) -> Result<ReminderReplyOutcome, HidError> {
-        let cmd = self
-            .model
-            .encode_reminder_reply(event, reply)
-            .map_err(|e| match e {
-                ReminderReplyError::UnsupportedModel { .. } => HidError::Unsupported,
-                other @ ReminderReplyError::DisallowedReply { .. } => {
-                    HidError::InvalidReminderReply(other)
-                }
-            })?;
+        let cmd = self.model.encode_reminder_reply(event, reply).map_err(|e| match e {
+            ReminderReplyError::UnsupportedModel { .. } => HidError::Unsupported,
+            other @ ReminderReplyError::DisallowedReply { .. } => HidError::InvalidReminderReply(other),
+        })?;
         self.send_short(cmd)?;
         let start = Instant::now();
         let deadline = Duration::from_millis(1500);
         let mut last_non_empty: Option<Vec<u8>> = None;
         while start.elapsed() < deadline {
-            let remaining_ms = deadline
-                .saturating_sub(start.elapsed())
-                .as_millis()
-                .min(200) as i32;
+            let remaining_ms = deadline.saturating_sub(start.elapsed()).as_millis().min(200) as i32;
             let raw = self.read_short_raw(remaining_ms.max(1))?;
             if raw.is_empty() {
                 continue;
             }
             if self.model.is_reminder_ack(&raw) {
-                return Ok(ReminderReplyOutcome {
-                    accepted: true,
-                    raw: Some(raw),
-                });
+                return Ok(ReminderReplyOutcome { accepted: true, raw: Some(raw) });
             }
             last_non_empty = Some(raw);
         }
-        Ok(ReminderReplyOutcome {
-            accepted: false,
-            raw: last_non_empty,
-        })
+        Ok(ReminderReplyOutcome { accepted: false, raw: last_non_empty })
     }
 
     /// `5800<00`: current values. Validated (header + CR).
@@ -824,10 +716,7 @@ impl Monitor {
     /// GI combined-report channel; verified on the MPG322UR X24.
     pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
         if self.model.check_write_payload(payload).is_err() {
-            return Err(HidError::BadResponse {
-                what: "outgoing payload",
-                raw: payload.to_vec(),
-            });
+            return Err(HidError::BadResponse { what: "outgoing payload", raw: payload.to_vec() });
         }
         self.transaction(|tx| tx.write_values(payload))
     }
@@ -873,15 +762,10 @@ impl Monitor {
         event: ReminderEvent,
         reply: ReminderReply,
     ) -> Result<ReminderReplyOutcome, HidError> {
-        let _ = self
-            .model
-            .encode_reminder_reply(event, reply)
-            .map_err(|e| match e {
-                ReminderReplyError::UnsupportedModel { .. } => HidError::Unsupported,
-                other @ ReminderReplyError::DisallowedReply { .. } => {
-                    HidError::InvalidReminderReply(other)
-                }
-            })?;
+        let _ = self.model.encode_reminder_reply(event, reply).map_err(|e| match e {
+            ReminderReplyError::UnsupportedModel { .. } => HidError::Unsupported,
+            other @ ReminderReplyError::DisallowedReply { .. } => HidError::InvalidReminderReply(other),
+        })?;
         self.transaction(|tx| tx.send_reminder_reply(event, reply))
     }
 }
@@ -947,10 +831,7 @@ mod lock {
                 return Err(HidError::Busy);
             }
 
-            let rem_ms = deadline
-                .saturating_duration_since(Instant::now())
-                .as_millis()
-                .min(u32::MAX as u128) as u32;
+            let rem_ms = deadline.saturating_duration_since(Instant::now()).as_millis().min(u32::MAX as u128) as u32;
             // SAFETY: `self.vendor` is a valid mutex handle owned by self.
             let r2 = unsafe { WaitForSingleObject(self.vendor, rem_ms) };
             if r2 != WAIT_OBJECT_0 && r2 != WAIT_ABANDONED {
@@ -997,9 +878,7 @@ mod lock {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
         use std::path::{Path, PathBuf};
-        use std::sync::{
-            Arc, LazyLock, Mutex, MutexGuard, TryLockError as MutexTryLockError, Weak,
-        };
+        use std::sync::{Arc, LazyLock, Mutex, MutexGuard, TryLockError as MutexTryLockError, Weak};
         use std::time::{Duration, Instant};
 
         /// Keep `<runtime_dir>/daemon.sock` comfortably inside macOS `sun_path` (104 bytes).
@@ -1026,24 +905,20 @@ mod lock {
 
         fn is_valid_owned_dir(path: &Path, uid: u32) -> bool {
             path.is_absolute()
-                && std::fs::symlink_metadata(path).is_ok_and(|meta| {
-                    !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid
-                })
+                && std::fs::symlink_metadata(path)
+                    .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid)
         }
 
         fn is_absent_or_valid_owned_dir(path: &Path, uid: u32) -> bool {
             match std::fs::symlink_metadata(path) {
-                Ok(meta) => {
-                    !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid
-                }
+                Ok(meta) => !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => true,
                 Err(_) => false,
             }
         }
 
         fn fits_unix_socket_limit(runtime_dir: &Path) -> bool {
-            runtime_dir.join("daemon.sock").as_os_str().as_bytes().len()
-                < MAX_UNIX_SOCKET_PATH_BYTES
+            runtime_dir.join("daemon.sock").as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES
         }
 
         pub(crate) fn home_dir_from_passwd(uid: u32) -> Option<PathBuf> {
@@ -1097,10 +972,7 @@ mod lock {
         }
 
         fn resolve_home_dir(uid: u32) -> Option<PathBuf> {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| home_dir_from_passwd(uid))
+            std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| home_dir_from_passwd(uid))
         }
 
         /// Resolve the stable per-user runtime directory shared by `moncontrol-hid` (`hid.lock`)
@@ -1158,9 +1030,7 @@ mod lock {
                     {
                         let cache = home_dir.join(".cache");
                         let preferred = cache.join("moncontrol");
-                        if is_absent_or_valid_owned_dir(&cache, uid)
-                            && fits_unix_socket_limit(&preferred)
-                        {
+                        if is_absent_or_valid_owned_dir(&cache, uid) && fits_unix_socket_limit(&preferred) {
                             return preferred;
                         }
                     }
@@ -1286,12 +1156,9 @@ mod lock {
         }
 
         fn open_verified_lock_file(path: &Path, uid: u32) -> io::Result<File> {
-            let parent = path.parent().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "HID lock path has no parent directory",
-                )
-            })?;
+            let parent = path
+                .parent()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "HID lock path has no parent directory"))?;
             ensure_private_dir(parent, uid)?;
             let file = OpenOptions::new()
                 .read(true)
@@ -1375,10 +1242,7 @@ mod lock {
                 loop {
                     match file.try_lock() {
                         Ok(()) => {
-                            return Ok(Guard {
-                                file,
-                                _proc_guard: proc_guard,
-                            });
+                            return Ok(Guard { file, _proc_guard: proc_guard });
                         }
                         Err(TryLockError::WouldBlock) => {
                             let Some(rem) = timeout.checked_sub(start.elapsed()) else {
@@ -1425,12 +1289,8 @@ mod tests {
         let usb = (0x1462, 0x3fa4);
         let candidate = ModelId::Mpg322urQdOledX24;
         let learned = ModelId::Mpg271qrQdOledX50;
-        let info = super::DeviceInfo {
-            path: "one".into(),
-            serial: Some("serial".into()),
-            product: None,
-            model: candidate,
-        };
+        let info =
+            super::DeviceInfo { path: "one".into(), serial: Some("serial".into()), product: None, model: candidate };
         let mut cache = super::ModelCache::default();
         let opened = super::DeviceInfo { model: learned, ..info.clone() };
         for replacement in [
@@ -1450,14 +1310,12 @@ mod tests {
     }
 
     use super::{
-        HidError, Report, WriteAck, apply_plan_with, model_for, parse_hdr_response,
-        parse_model_response, poll_reminder_with,
+        HidError, Report, WriteAck, apply_plan_with, model_for, parse_hdr_response, parse_model_response,
+        poll_reminder_with,
     };
     use moncontrol_protocol::models::mpg322ur_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
     use moncontrol_protocol::plan::ByteChange;
-    use moncontrol_protocol::{
-        ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError,
-    };
+    use moncontrol_protocol::{ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
     use std::collections::VecDeque;
     use std::time::Duration;
 
@@ -1498,19 +1356,13 @@ mod tests {
             expected_values: expected_values.to_vec(),
             verify_mirrored: Vec::new(),
             effects: Vec::new(),
-            wire_changes: vec![ByteChange {
-                offset: 72,
-                from: from_byte,
-                to: to_byte,
-            }],
+            wire_changes: vec![ByteChange { offset: 72, from: from_byte, to: to_byte }],
         }
     }
 
     #[test]
     fn post_write_read_display_includes_inner_error() {
-        let err = HidError::PostWriteRead(Box::new(HidError::Timeout {
-            what: "a stable snapshot",
-        }));
+        let err = HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" }));
         assert_eq!(
             err.to_string(),
             "write was sent, but post-write read-back failed: timed out waiting for a stable snapshot"
@@ -1528,9 +1380,8 @@ mod tests {
         assert!(msg.contains("Later"));
         assert!(msg.contains("ShortTime"));
 
-        let unsupported = HidError::InvalidReminderReply(ReminderReplyError::UnsupportedModel {
-            model: ModelId::Mpg322urQdOledX24,
-        });
+        let unsupported =
+            HidError::InvalidReminderReply(ReminderReplyError::UnsupportedModel { model: ModelId::Mpg322urQdOledX24 });
         assert!(unsupported.to_string().contains("mpg322ur_qd_oled_x24"));
     }
 
@@ -1560,10 +1411,7 @@ mod tests {
         ));
 
         // Reject missing CR (truncated zero must NEVER be treated as HDR=false).
-        assert!(matches!(
-            parse_hdr_response(b"5b00190000"),
-            Err(HidError::BadResponse { what: "HDR", .. })
-        ));
+        assert!(matches!(parse_hdr_response(b"5b00190000"), Err(HidError::BadResponse { what: "HDR", .. })));
         assert!(matches!(
             parse_hdr_response(&pad64(b"\x015b00190000")),
             Err(HidError::BadResponse { what: "HDR", .. })
@@ -1586,10 +1434,7 @@ mod tests {
             b"5b00190100\r",
         ] {
             assert!(
-                matches!(
-                    parse_hdr_response(bad),
-                    Err(HidError::BadResponse { what: "HDR", .. })
-                ),
+                matches!(parse_hdr_response(bad), Err(HidError::BadResponse { what: "HDR", .. })),
                 "expected BadResponse for {bad:?}"
             );
         }
@@ -1597,10 +1442,7 @@ mod tests {
         // Reject non-zero trailing byte later in 64-byte padding.
         let mut dirty = pad64(b"\x015b00190000\r");
         dirty[30] = 0x01;
-        assert!(matches!(
-            parse_hdr_response(&dirty),
-            Err(HidError::BadResponse { what: "HDR", .. })
-        ));
+        assert!(matches!(parse_hdr_response(&dirty), Err(HidError::BadResponse { what: "HDR", .. })));
     }
 
     #[test]
@@ -1655,11 +1497,7 @@ mod tests {
                 sends += 1;
                 Ok(WriteAck::TimedOut)
             },
-            || {
-                Err(HidError::Timeout {
-                    what: "a stable snapshot",
-                })
-            },
+            || Err(HidError::Timeout { what: "a stable snapshot" }),
             |_| {},
         )
         .expect_err("failed read-back after ACK timeout must return PostWriteRead");
@@ -1680,9 +1518,7 @@ mod tests {
             || {
                 reads += 1;
                 if reads < 4 {
-                    Err(HidError::Timeout {
-                        what: "values report",
-                    })
+                    Err(HidError::Timeout { what: "values report" })
                 } else {
                     Ok((make_valid_report(0x30 + 69), status))
                 }
@@ -1694,12 +1530,7 @@ mod tests {
         assert_eq!((sends, reads), (1, 4));
         assert_eq!(
             waits,
-            [
-                Duration::from_millis(500),
-                Duration::from_secs(1),
-                Duration::from_secs(2),
-                Duration::from_secs(4)
-            ]
+            [Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)]
         );
 
         // 3c. A monitor that never answers again uses every retry, then reports PostWriteRead.
@@ -1711,9 +1542,7 @@ mod tests {
             |_| Ok(WriteAck::Acked),
             || {
                 reads += 1;
-                Err(HidError::Timeout {
-                    what: "values report",
-                })
+                Err(HidError::Timeout { what: "values report" })
             },
             |d| waits.push(d),
         )
@@ -1772,14 +1601,9 @@ mod tests {
             pad64(b"\x01\x016b00;30001\r"),
             pad64(b"\x016b00;30001\r"),
         ]);
-        let got = poll_reminder_with(model, Duration::from_millis(200), |_| {
-            Ok(frames.pop_front().unwrap_or_default())
-        })
-        .expect("should read past unrelated reports and capture real reminder");
-        assert_eq!(
-            model.decode_reminder(&got),
-            Some(ReminderPoll::Event(ReminderEvent::ShortTime))
-        );
+        let got = poll_reminder_with(model, Duration::from_millis(200), |_| Ok(frames.pop_front().unwrap_or_default()))
+            .expect("should read past unrelated reports and capture real reminder");
+        assert_eq!(model.decode_reminder(&got), Some(ReminderPoll::Event(ReminderEvent::ShortTime)));
 
         // Double-ID reminder alone is NOT matched early; returned only at deadline so caller classifies Malformed.
         let mut bad_only = VecDeque::from(vec![pad64(b"\x01\x016b00;30001\r")]);
@@ -1788,10 +1612,7 @@ mod tests {
             Ok(bad_only.pop_front().unwrap_or_default())
         })
         .expect("returns last non-empty malformed frame at deadline");
-        assert_eq!(
-            model.decode_reminder(&raw_bad),
-            Some(ReminderPoll::Malformed)
-        );
+        assert_eq!(model.decode_reminder(&raw_bad), Some(ReminderPoll::Malformed));
 
         // Double-ID ACK is strictly rejected by single-normalization model check.
         assert!(!model.is_reminder_ack(&pad64(b"\x01\x015600+\r")));
@@ -1816,11 +1637,7 @@ mod tests {
         impl TempLockDir {
             fn new(tag: &str) -> Self {
                 let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                let dir = std::env::temp_dir().join(format!(
-                    "moncontrol-hid-test-{}-{}-{id}",
-                    tag,
-                    std::process::id()
-                ));
+                let dir = std::env::temp_dir().join(format!("moncontrol-hid-test-{}-{}-{id}", tag, std::process::id()));
                 let _ = std::fs::remove_dir_all(&dir);
                 Self(dir)
             }
@@ -1841,9 +1658,7 @@ mod tests {
             let tmp = TempLockDir::new("perms");
             let lock_path = tmp.lock_path();
             let lock = NamedLock::at_path(lock_path.clone()).expect("create lock");
-            let _guard = lock
-                .acquire(Duration::from_millis(200))
-                .expect("acquire lock");
+            let _guard = lock.acquire(Duration::from_millis(200)).expect("acquire lock");
 
             let dir_meta = std::fs::symlink_metadata(&tmp.0).expect("dir metadata");
             assert_eq!(dir_meta.mode() & 0o777, 0o700);
@@ -1862,9 +1677,7 @@ mod tests {
             let (release_tx, release_rx) = mpsc::channel();
 
             let holder = std::thread::spawn(move || {
-                let guard = lock_a
-                    .acquire(Duration::from_secs(1))
-                    .expect("lock A acquire");
+                let guard = lock_a.acquire(Duration::from_secs(1)).expect("lock A acquire");
                 held_tx.send(()).unwrap();
                 release_rx.recv().unwrap();
                 drop(guard);
@@ -1882,9 +1695,7 @@ mod tests {
             // Once released, acquisition succeeds immediately.
             release_tx.send(()).unwrap();
             holder.join().unwrap();
-            let _guard = lock_b
-                .acquire(Duration::from_secs(1))
-                .expect("lock B acquire after drop");
+            let _guard = lock_b.acquire(Duration::from_secs(1)).expect("lock B acquire after drop");
         }
 
         #[test]
@@ -1896,11 +1707,8 @@ mod tests {
             // 1. While NamedLock holds the guard, an independent File FD sees WouldBlock.
             {
                 let _guard = lock.acquire(Duration::from_secs(1)).expect("acquire lock");
-                let external_fd = OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&lock_path)
-                    .expect("open independent fd");
+                let external_fd =
+                    OpenOptions::new().read(true).write(true).open(&lock_path).expect("open independent fd");
                 assert!(
                     matches!(external_fd.try_lock(), Err(TryLockError::WouldBlock)),
                     "independent FD should be blocked by NamedLock's OS file lock"
@@ -1909,14 +1717,8 @@ mod tests {
 
             // 2. After guard drop, independent FD can acquire the OS lock, and NamedLock then
             //    times out with HidError::Busy until the external FD drops it.
-            let external_fd = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&lock_path)
-                .expect("open independent fd");
-            external_fd
-                .try_lock()
-                .expect("independent FD acquires OS lock after drop");
+            let external_fd = OpenOptions::new().read(true).write(true).open(&lock_path).expect("open independent fd");
+            external_fd.try_lock().expect("independent FD acquires OS lock after drop");
 
             let err = match lock.acquire(Duration::from_millis(60)) {
                 Ok(_) => panic!("NamedLock should fail while external FD holds OS lock"),
@@ -1927,9 +1729,7 @@ mod tests {
             drop(external_fd);
 
             // 3. Once the external FD drops its OS lock, NamedLock acquires cleanly.
-            let _guard = lock
-                .acquire(Duration::from_secs(1))
-                .expect("NamedLock acquires after external FD release");
+            let _guard = lock.acquire(Duration::from_secs(1)).expect("NamedLock acquires after external FD release");
         }
 
         #[test]
@@ -1942,27 +1742,19 @@ mod tests {
             std::fs::write(&real_target, b"").expect("write target");
             let symlink_lock = tmp.0.join("hid.lock");
             symlink(&real_target, &symlink_lock).expect("create lock symlink");
-            assert!(
-                NamedLock::at_path(symlink_lock).is_err(),
-                "symlink lock file must be rejected"
-            );
+            assert!(NamedLock::at_path(symlink_lock).is_err(), "symlink lock file must be rejected");
 
             // Symlink at parent directory must also be rejected.
             let real_dir = tmp.0.join("real_dir");
             std::fs::create_dir(&real_dir).expect("create real dir");
             let sym_dir = tmp.0.join("sym_dir");
             symlink(&real_dir, &sym_dir).expect("create dir symlink");
-            assert!(
-                NamedLock::at_path(sym_dir.join("hid.lock")).is_err(),
-                "symlink lock directory must be rejected"
-            );
+            assert!(NamedLock::at_path(sym_dir.join("hid.lock")).is_err(), "symlink lock directory must be rejected");
         }
 
         #[test]
         fn unix_lock_path_resolution_prefers_xdg_then_home_cache_then_short_home_ignoring_tmpdir() {
-            use super::super::lock::{
-                home_dir_from_passwd, resolve_lock_path, resolve_runtime_dir,
-            };
+            use super::super::lock::{home_dir_from_passwd, resolve_lock_path, resolve_runtime_dir};
             let base = PathBuf::from(format!("/tmp/mc-hid-res-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&base);
             let xdg = base.join("xdg");
@@ -1986,10 +1778,7 @@ mod tests {
             let expected_home_cache = home.join("Library").join("Caches").join("moncontrol");
             #[cfg(not(target_os = "macos"))]
             let expected_home_cache = home.join(".cache").join("moncontrol");
-            assert_eq!(
-                resolve_lock_path(None, Some(home.as_os_str()), uid),
-                expected_home_cache.join("hid.lock")
-            );
+            assert_eq!(resolve_lock_path(None, Some(home.as_os_str()), uid), expected_home_cache.join("hid.lock"));
 
             // 3. Symlinked $HOME/.cache (or $HOME/Library on macOS) -> rejected, falls back to
             //    $HOME/.moncontrol.
@@ -1998,10 +1787,7 @@ mod tests {
             #[cfg(not(target_os = "macos"))]
             let sym_cache_parent = home.join(".cache");
             symlink(&cache, &sym_cache_parent).expect("create cache symlink");
-            assert_eq!(
-                resolve_lock_path(None, Some(home.as_os_str()), uid),
-                home.join(".moncontrol").join("hid.lock")
-            );
+            assert_eq!(resolve_lock_path(None, Some(home.as_os_str()), uid), home.join(".moncontrol").join("hid.lock"));
             let _ = std::fs::remove_file(&sym_cache_parent);
 
             // 4. Symlink XDG_RUNTIME_DIR -> rejected, falls back to user-owned home cache.
@@ -2045,10 +1831,7 @@ mod tests {
             let pad_len = 72usize.saturating_sub(prefix_len);
             let long_home = base.join("h".repeat(pad_len));
             std::fs::create_dir_all(&long_home).expect("create long home");
-            assert_eq!(
-                resolve_runtime_dir(None, Some(long_home.as_os_str()), uid),
-                long_home.join(".moncontrol")
-            );
+            assert_eq!(resolve_runtime_dir(None, Some(long_home.as_os_str()), uid), long_home.join(".moncontrol"));
 
             // 9. Extremely long HOME where even $HOME/.moncontrol/daemon.sock >= 100 -> /tmp fallback.
             let very_long_home = base.join("z".repeat(85));
@@ -2071,31 +1854,22 @@ mod tests {
             use super::super::lock::resolve_runtime_dir;
             // A short `/tmp` home, not `std::env::temp_dir()`: macOS's `$TMPDIR` is long enough
             // that the socket path would overflow `sun_path` and resolve to `/tmp` instead.
-            let tmp = TempLockDir(PathBuf::from(format!(
-                "/tmp/mc-hid-nest-{}",
-                std::process::id()
-            )));
+            let tmp = TempLockDir(PathBuf::from(format!("/tmp/mc-hid-nest-{}", std::process::id())));
             let _ = std::fs::remove_dir_all(&tmp.0);
             std::fs::create_dir_all(&tmp.0).expect("create temp home");
             let uid = std::fs::symlink_metadata(&tmp.0).unwrap().uid();
 
             // Intermediate `.cache` (Linux) or `Library/Caches` (macOS) does not exist yet.
             let runtime_dir = resolve_runtime_dir(None, Some(tmp.0.as_os_str()), uid);
-            assert!(
-                runtime_dir.starts_with(&tmp.0),
-                "expected fallback under temp home, got {runtime_dir:?}"
-            );
+            assert!(runtime_dir.starts_with(&tmp.0), "expected fallback under temp home, got {runtime_dir:?}");
             let lock_path = runtime_dir.join("hid.lock");
             let lock = NamedLock::at_path(lock_path.clone()).expect("create lock with nested dirs");
-            let _guard = lock
-                .acquire(Duration::from_millis(200))
-                .expect("acquire lock");
+            let _guard = lock.acquire(Duration::from_millis(200)).expect("acquire lock");
 
             let dir_meta = std::fs::symlink_metadata(&runtime_dir).expect("runtime dir meta");
             assert_eq!(dir_meta.mode() & 0o777, 0o700);
             assert_eq!(dir_meta.uid(), uid);
-            let parent_meta =
-                std::fs::symlink_metadata(runtime_dir.parent().unwrap()).expect("cache dir meta");
+            let parent_meta = std::fs::symlink_metadata(runtime_dir.parent().unwrap()).expect("cache dir meta");
             assert_eq!(parent_meta.mode() & 0o777, 0o700);
             assert_eq!(parent_meta.uid(), uid);
             let file_meta = std::fs::symlink_metadata(&lock_path).expect("lock file meta");
@@ -2105,9 +1879,7 @@ mod tests {
 
     /// The X24's live reply to `5800140\r` (research/data/read-probes-all.csv), padded to 64 bytes.
     fn x24_model_reply() -> Vec<u8> {
-        let mut raw = vec![
-            0x01, b'5', b'b', b'0', b'0', b'1', b'4', b'0', b'0', b'0', 0xBE, b'\r',
-        ];
+        let mut raw = vec![0x01, b'5', b'b', b'0', b'0', b'1', b'4', b'0', b'0', b'0', 0xBE, b'\r'];
         raw.resize(64, 0);
         raw
     }
@@ -2124,10 +1896,7 @@ mod tests {
         let bad = |mutate: &dyn Fn(&mut Vec<u8>)| {
             let mut raw = x24_model_reply();
             mutate(&mut raw);
-            matches!(
-                parse_model_response(&raw),
-                Err(HidError::BadResponse { what: "model", .. })
-            )
+            matches!(parse_model_response(&raw), Err(HidError::BadResponse { what: "model", .. }))
         };
         assert!(bad(&|r| r[7] = b'1'), "non-zero high digit");
         assert!(bad(&|r| r[2] = b'8'), "query echo, not an answer");
@@ -2141,65 +1910,26 @@ mod tests {
 
     #[test]
     fn model_index_must_match_a_registered_model_with_the_same_usb_identity() {
-        assert_eq!(
-            model_for(0x1462, 0x3FA4, 0, 142).unwrap(),
-            ModelId::Mpg322urQdOledX24
-        );
+        assert_eq!(model_for(0x1462, 0x3FA4, 0, 142).unwrap(), ModelId::Mpg322urQdOledX24);
         // The read-only MPG 271QR QD-OLED X50 shares the MPG 322UR QD-OLED X24's USB identity; its index selects it.
-        assert_eq!(
-            model_for(0x1462, 0x3FA4, 0, 135).unwrap(),
-            ModelId::Mpg271qrQdOledX50
-        );
+        assert_eq!(model_for(0x1462, 0x3FA4, 0, 135).unwrap(), ModelId::Mpg271qrQdOledX50);
         for pid in [0x3FA3, 0x3FA4] {
-            assert_eq!(
-                model_for(0x1462, pid, 0, 137).unwrap(),
-                ModelId::Mpg341cqrQdOledX36
-            );
-            assert!(matches!(
-                model_for(0x1462, pid, 1, 137),
-                Err(HidError::UnknownModel { index: 137 })
-            ));
-            assert_eq!(
-                model_for(0x1462, pid, 0, 144).unwrap(),
-                ModelId::Mag271kpd7
-            );
-            assert!(matches!(
-                model_for(0x1462, pid, 1, 144),
-                Err(HidError::UnknownModel { index: 144 })
-            ));
-            assert_eq!(
-                model_for(0x1462, pid, 0, 147).unwrap(),
-                ModelId::Mag322urd16
-            );
-            assert!(matches!(
-                model_for(0x1462, pid, 1, 147),
-                Err(HidError::UnknownModel { index: 147 })
-            ));
+            assert_eq!(model_for(0x1462, pid, 0, 137).unwrap(), ModelId::Mpg341cqrQdOledX36);
+            assert!(matches!(model_for(0x1462, pid, 1, 137), Err(HidError::UnknownModel { index: 137 })));
+            assert_eq!(model_for(0x1462, pid, 0, 144).unwrap(), ModelId::Mag271kpd7);
+            assert!(matches!(model_for(0x1462, pid, 1, 144), Err(HidError::UnknownModel { index: 144 })));
+            assert_eq!(model_for(0x1462, pid, 0, 147).unwrap(), ModelId::Mag322urd16);
+            assert!(matches!(model_for(0x1462, pid, 1, 147), Err(HidError::UnknownModel { index: 147 })));
             assert_eq!(model_for(0x1462, pid, 0, 145).unwrap(), ModelId::MegX);
-            assert!(matches!(
-                model_for(0x1462, pid, 1, 145),
-                Err(HidError::UnknownModel { index: 145 })
-            ));
+            assert!(matches!(model_for(0x1462, pid, 1, 145), Err(HidError::UnknownModel { index: 145 })));
             assert_eq!(model_for(0x1462, pid, 0, 149).unwrap(), ModelId::Mpgoled322urdy24);
-            assert!(matches!(
-                model_for(0x1462, pid, 1, 149),
-                Err(HidError::UnknownModel { index: 149 })
-            ));
+            assert!(matches!(model_for(0x1462, pid, 1, 149), Err(HidError::UnknownModel { index: 149 })));
             assert_eq!(model_for(0x1462, pid, 0, 153).unwrap(), ModelId::Mag401qr20);
-            assert!(matches!(
-                model_for(0x1462, pid, 1, 153),
-                Err(HidError::UnknownModel { index: 153 })
-            ));
-            assert!(matches!(
-                model_for(0x1462, pid, 0, 7),
-                Err(HidError::UnknownModel { index: 7 })
-            ));
+            assert!(matches!(model_for(0x1462, pid, 1, 153), Err(HidError::UnknownModel { index: 153 })));
+            assert!(matches!(model_for(0x1462, pid, 0, 7), Err(HidError::UnknownModel { index: 7 })));
         }
         for (vid, pid) in [(0x0416, 0x5020), (0x1038, 0x1126)] {
-            assert!(matches!(
-                model_for(vid, pid, 1, 137),
-                Err(HidError::UnknownModel { index: 137 })
-            ));
+            assert!(matches!(model_for(vid, pid, 1, 137), Err(HidError::UnknownModel { index: 137 })));
             for index in [137, 142, 135, 144, 145, 147, 149, 153, 0] {
                 assert!(
                     matches!(model_for(vid, pid, 0, index), Err(HidError::UnknownModel { index: got }) if got == index)
@@ -2207,14 +1937,8 @@ mod tests {
             }
         }
         for (pid, interface) in [(0x3FA3, 0), (0x3FA4, 1)] {
-            assert!(matches!(
-                model_for(0x1462, pid, interface, 142),
-                Err(HidError::UnknownModel { index: 142 })
-            ));
-            assert!(matches!(
-                model_for(0x1462, pid, interface, 135),
-                Err(HidError::UnknownModel { index: 135 })
-            ));
+            assert!(matches!(model_for(0x1462, pid, interface, 142), Err(HidError::UnknownModel { index: 142 })));
+            assert!(matches!(model_for(0x1462, pid, interface, 135), Err(HidError::UnknownModel { index: 135 })));
         }
     }
 }

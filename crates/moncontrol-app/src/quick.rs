@@ -46,11 +46,7 @@ pub fn parse(token: &str) -> QuickItem<'_> {
         return QuickItem::Unknown;
     };
     // Only the canonical number (no sign, no leading zero) names an entry, so keys stay unique.
-    if n.parse::<u32>()
-        .ok()
-        .filter(|v| *v > 0 && v.to_string() == n)
-        .is_none()
-    {
+    if n.parse::<u32>().ok().filter(|v| *v > 0 && v.to_string() == n).is_none() {
         return QuickItem::Unknown;
     }
     match kind {
@@ -63,10 +59,7 @@ pub fn parse(token: &str) -> QuickItem<'_> {
 
 /// A new token of `kind`: the smallest positive number `list` doesn't use for it.
 pub fn new_token(kind: Structure, list: &[String]) -> String {
-    (1..)
-        .map(|n| format!("@{}:{n}", kind.name()))
-        .find(|t| !list.contains(t))
-        .expect("a free number")
+    (1..).map(|n| format!("@{}:{n}", kind.name())).find(|t| !list.contains(t)).expect("a free number")
 }
 
 /// Whether an entry is shown: a setting the connected model has, or a known structural token.
@@ -80,11 +73,7 @@ fn shown(token: &str, has: &impl Fn(&str) -> bool) -> bool {
 
 /// The stored index of the shown entry `display`, if there is one.
 pub fn storage_index(list: &[String], display: usize, has: impl Fn(&str) -> bool) -> Option<usize> {
-    list.iter()
-        .enumerate()
-        .filter(|(_, t)| shown(t, &has))
-        .nth(display)
-        .map(|(i, _)| i)
+    list.iter().enumerate().filter(|(_, t)| shown(t, &has)).nth(display).map(|(i, _)| i)
 }
 
 /// Puts `token` before the shown entry `display` (after any hidden entries before it), or at the
@@ -117,11 +106,7 @@ pub fn move_to(list: &mut Vec<String>, from: usize, to: usize, has: impl Fn(&str
 
 /// Removes the shown entry `display`; returns its token when it was a group (its collapse state
 /// is the caller's to forget).
-pub fn remove(
-    list: &mut Vec<String>,
-    display: usize,
-    has: impl Fn(&str) -> bool,
-) -> Option<String> {
+pub fn remove(list: &mut Vec<String>, display: usize, has: impl Fn(&str) -> bool) -> Option<String> {
     let at = storage_index(list, display, &has)?;
     let token = list.remove(at);
     matches!(parse(&token), QuickItem::Group(_)).then_some(token)
@@ -159,11 +144,7 @@ pub enum TrayItem {
 /// The tray's entries: hidden ones left out; a group with no setting the model has left out with
 /// everything under it; separators and spaces at the start or end of the list or of a group left
 /// out, and a run of separators drawn as one.
-pub fn tray_layout(
-    list: &[String],
-    has: impl Fn(&str) -> bool,
-    open: impl Fn(&str) -> bool,
-) -> Vec<TrayItem> {
+pub fn tray_layout(list: &[String], has: impl Fn(&str) -> bool, open: impl Fn(&str) -> bool) -> Vec<TrayItem> {
     let mut top = Vec::new();
     let mut groups: Vec<(String, usize, Vec<TrayItem>)> = Vec::new();
     for (i, token) in list.iter().enumerate() {
@@ -191,12 +172,7 @@ pub fn tray_layout(
         }
         let title = group_title(list, at, &has);
         let open = open(&token);
-        out.push(TrayItem::Group {
-            token,
-            title,
-            open,
-            items: tidy(items),
-        });
+        out.push(TrayItem::Group { token, title, open, items: tidy(items) });
     }
     tidy(out)
 }
@@ -206,9 +182,7 @@ fn tidy(items: Vec<TrayItem>) -> Vec<TrayItem> {
     let structural = |i: &TrayItem| matches!(i, TrayItem::Separator(_) | TrayItem::Spacer(_));
     let mut out: Vec<TrayItem> = Vec::new();
     for item in items {
-        if matches!(item, TrayItem::Separator(_))
-            && matches!(out.last(), Some(TrayItem::Separator(_)))
-        {
+        if matches!(item, TrayItem::Separator(_)) && matches!(out.last(), Some(TrayItem::Separator(_))) {
             continue;
         }
         if structural(&item) && out.is_empty() {
@@ -274,19 +248,9 @@ mod tests {
     fn tokens_parse_and_settings_pass_through() {
         assert_eq!(parse("brightness"), QuickItem::Setting("brightness"));
         assert_eq!(parse("@group:1"), QuickItem::Group("@group:1"));
-        assert_eq!(
-            parse("@separator:12"),
-            QuickItem::Separator("@separator:12")
-        );
+        assert_eq!(parse("@separator:12"), QuickItem::Separator("@separator:12"));
         assert_eq!(parse("@spacer:3"), QuickItem::Spacer("@spacer:3"));
-        for unknown in [
-            "@foo:1",
-            "@group",
-            "@group:0",
-            "@group:01",
-            "@group:x",
-            "@group:-1",
-        ] {
+        for unknown in ["@foo:1", "@group", "@group:0", "@group:01", "@group:x", "@group:-1"] {
             assert_eq!(parse(unknown), QuickItem::Unknown, "{unknown}");
         }
     }
@@ -332,11 +296,7 @@ mod tests {
         );
         let mut l = base.clone();
         insert(&mut l, "gamma".into(), 9, has);
-        assert_eq!(
-            l.last().map(String::as_str),
-            Some("gamma"),
-            "past the end appends"
-        );
+        assert_eq!(l.last().map(String::as_str), Some("gamma"), "past the end appends");
 
         let mut l = base.clone();
         move_to(&mut l, 0, 2, has);
@@ -368,33 +328,13 @@ mod tests {
         );
 
         let mut l = base.clone();
-        assert_eq!(
-            remove(&mut l, 1, has),
-            Some("@group:1".into()),
-            "a removed group returns its token"
-        );
+        assert_eq!(remove(&mut l, 1, has), Some("@group:1".into()), "a removed group returns its token");
         assert_eq!(
             l,
-            list(&[
-                "other_model_id",
-                "brightness",
-                "@later:1",
-                "contrast",
-                "other_model_id",
-                "@separator:1"
-            ])
+            list(&["other_model_id", "brightness", "@later:1", "contrast", "other_model_id", "@separator:1"])
         );
         assert_eq!(remove(&mut l, 0, has), None);
-        assert_eq!(
-            l,
-            list(&[
-                "other_model_id",
-                "@later:1",
-                "contrast",
-                "other_model_id",
-                "@separator:1"
-            ])
-        );
+        assert_eq!(l, list(&["other_model_id", "@later:1", "contrast", "other_model_id", "@separator:1"]));
     }
 
     #[test]
@@ -429,11 +369,7 @@ mod tests {
             "@group:3",
             "@separator:2",
         ]);
-        assert_eq!(
-            group_title(&l, 0, has),
-            Some(Category::Modes),
-            "first setting, skipping structure and missing ids"
-        );
+        assert_eq!(group_title(&l, 0, has), Some(Category::Modes), "first setting, skipping structure and missing ids");
         assert_eq!(group_title(&l, 6, has), Some(Category::OledCare));
         assert_eq!(group_title(&l, 8, has), None, "no setting below");
         assert_eq!(
@@ -512,11 +448,7 @@ mod tests {
     fn panel_height_counts_each_kind_and_clamps() {
         let s = |id: &str| TrayItem::Setting(id.into());
         assert_eq!(panel_height(&[]), 200.0);
-        assert_eq!(
-            panel_height(&[s("a"), s("b"), s("c"), s("d"), s("e")]),
-            344.0,
-            "the default five controls"
-        );
+        assert_eq!(panel_height(&[s("a"), s("b"), s("c"), s("d"), s("e")]), 344.0, "the default five controls");
         let group = |open| TrayItem::Group {
             token: "@group:1".into(),
             title: None,
@@ -524,11 +456,7 @@ mod tests {
             items: vec![s("b"), TrayItem::Spacer("@spacer:1".into())],
         };
         assert_eq!(
-            panel_height(&[
-                s("a"),
-                TrayItem::Separator("@separator:1".into()),
-                group(true)
-            ]),
+            panel_height(&[s("a"), TrayItem::Separator("@separator:1".into()), group(true)]),
             124.0 + 44.0 + 17.0 + 32.0 + 44.0 + 24.0
         );
         assert_eq!(
@@ -536,9 +464,6 @@ mod tests {
             124.0 + 88.0 + 32.0,
             "a collapsed group counts its header only"
         );
-        assert_eq!(
-            panel_height(&(0..20).map(|_| s("a")).collect::<Vec<_>>()),
-            560.0
-        );
+        assert_eq!(panel_height(&(0..20).map(|_| s("a")).collect::<Vec<_>>()), 560.0);
     }
 }

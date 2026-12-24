@@ -2,16 +2,32 @@
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodecError {
-    BadHeader { expected: &'static str },
-    MissingTerminator { offset: usize },
+    BadHeader {
+        expected: &'static str,
+    },
+    MissingTerminator {
+        offset: usize,
+    },
     /// `Convert.ToByte(value + 0x30)` would throw in the app.
-    ByteOverflow { field: &'static str, value: i32 },
+    ByteOverflow {
+        field: &'static str,
+        value: i32,
+    },
     /// Multi-digit decimal field outside what its digit count can hold.
-    DigitsOverflow { field: &'static str, value: i32, max: i32 },
+    DigitsOverflow {
+        field: &'static str,
+        value: i32,
+        max: i32,
+    },
     /// A report handed to a model has the wrong size.
-    BadLength { expected: usize, got: usize },
+    BadLength {
+        expected: usize,
+        got: usize,
+    },
     /// The model does not support this operation (e.g. a read-only model has no stored profiles).
-    Unsupported { what: &'static str },
+    Unsupported {
+        what: &'static str,
+    },
 }
 
 impl std::fmt::Display for CodecError {

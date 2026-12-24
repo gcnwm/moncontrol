@@ -5,11 +5,11 @@
 //! channel of `nsh.json`'s `updater`, every other build the stable releases. Linux packages never
 //! update themselves.
 
-use crate::i18n::{fmt, Key, Lang};
+use crate::i18n::{Key, Lang, fmt};
 use crate::prefs::{UpdateChannel, UpdateFrequency};
 use crate::store::store;
 use nsh_core::prelude::*;
-use nsh_core::runtime::{prompt_for_update, UpdatePromptOptions};
+use nsh_core::runtime::{UpdatePromptOptions, prompt_for_update};
 use std::time::Duration;
 
 /// The `nsh.json` update channel this build follows; `None` is the stable releases.

@@ -4,12 +4,12 @@
 //! Needs no research data: fixtures are built from the documented layout.
 
 use moncontrol_protocol::error::CodecError;
-use moncontrol_protocol::model::{by_gi_index, by_usb, ModelId, UsbId};
+use moncontrol_protocol::model::{ModelId, UsbId, by_gi_index, by_usb};
 use moncontrol_protocol::models::mpg271qr_qd_oled_x50::codec;
-use moncontrol_protocol::models::mpg322ur_x24::settings::{wire_span, SETTINGS, TARGETS};
+use moncontrol_protocol::models::mpg322ur_x24::settings::{SETTINGS, TARGETS, wire_span};
 use moncontrol_protocol::models::mpg322ur_x24::{self as mpg322ur, Mode, ModeList, Profile};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
-use moncontrol_protocol::profiles::{import_gi_export, ImportError, ModeProfile};
+use moncontrol_protocol::profiles::{ImportError, ModeProfile, import_gi_export};
 
 const MPG271QR_QD_OLED_X50: ModelId = ModelId::Mpg271qrQdOledX50;
 
@@ -132,11 +132,8 @@ const FOUR: &[(&str, usize)] = &[
     ("Global.OSDPositionY", 138),
 ];
 // Three-digit decimal fields starting at n.
-const THREE: &[(&str, usize)] = &[
-    ("Gaming.AICrosshairColorR", 152),
-    ("Gaming.AICrosshairColorG", 155),
-    ("Gaming.AICrosshairColorB", 158),
-];
+const THREE: &[(&str, usize)] =
+    &[("Gaming.AICrosshairColorR", 152), ("Gaming.AICrosshairColorG", 155), ("Gaming.AICrosshairColorB", 158)];
 // Action buttons the parser always resets.
 const ZERO: &[&str] = &["PIPPBP.AudioSwitch", "PIPPBP.DisplaySwitch", "PIPPBP.PBPCustomizeAdjustment"];
 
@@ -278,7 +275,9 @@ fn catalog_is_the_mpg322ur_catalog_on_fields_the_mpg271qr_reads_and_all_blocked(
     for s in MPG271QR_QD_OLED_X50.catalog() {
         assert_eq!(s.risk, moncontrol_protocol::catalog::Risk::Blocked, "{}", s.id);
     }
-    for missing in ["sdr_brightness_mode", "hdr_brightness", "corner_uniformity", "audio_volume", "multi_icon_detection"] {
+    for missing in
+        ["sdr_brightness_mode", "hdr_brightness", "corner_uniformity", "audio_volume", "multi_icon_detection"]
+    {
         assert!(!catalog.contains(&missing), "{missing}");
     }
 }
@@ -330,8 +329,14 @@ fn reports_are_checked_per_model() {
     let mut mpg322ur_values = [0u8; 256];
     mpg322ur_values[..6].copy_from_slice(b"5b001q");
     mpg322ur_values[mpg322ur::codec::VALUES_CR] = b'\r';
-    assert_eq!(MPG271QR_QD_OLED_X50.check_values_report(&mpg322ur_values), Err(CodecError::MissingTerminator { offset: 161 }));
-    assert_eq!(ModelId::Mpg322urQdOledX24.check_values_report(&values()), Err(CodecError::MissingTerminator { offset: 197 }));
+    assert_eq!(
+        MPG271QR_QD_OLED_X50.check_values_report(&mpg322ur_values),
+        Err(CodecError::MissingTerminator { offset: 161 })
+    );
+    assert_eq!(
+        ModelId::Mpg322urQdOledX24.check_values_report(&values()),
+        Err(CodecError::MissingTerminator { offset: 197 })
+    );
     let mut s = status();
     s[138] = b'1';
     assert_eq!(MPG271QR_QD_OLED_X50.check_status_report(&s), Err(CodecError::MissingTerminator { offset: 99 }));
@@ -357,7 +362,10 @@ fn every_write_path_refuses() {
     }
     let profile = ModeProfile { model: MPG271QR_QD_OLED_X50, mode: "user", data: serde_json::json!({}) };
     assert_eq!(MPG271QR_QD_OLED_X50.plan_switch_mode(&v, &s, ctx, &profile, true).err(), read_only);
-    assert_eq!(MPG271QR_QD_OLED_X50.plan_switch_mode_with(&v, &s, ctx, &profile, Confirmation::Reviewed(reviewed)).err(), read_only);
+    assert_eq!(
+        MPG271QR_QD_OLED_X50.plan_switch_mode_with(&v, &s, ctx, &profile, Confirmation::Reviewed(reviewed)).err(),
+        read_only
+    );
     // A profile of another model is refused as read-only first, not as a mismatch.
     let mpg322ur_profile = ModeProfile { model: ModelId::Mpg322urQdOledX24, ..profile.clone() };
     assert_eq!(MPG271QR_QD_OLED_X50.plan_switch_mode(&v, &s, ctx, &mpg322ur_profile, true).err(), read_only);
@@ -389,5 +397,7 @@ fn moncontrol_plan_stub() -> moncontrol_protocol::Plan {
     s[138] = b'\r';
     s[115] = b'0';
     s[26] = b'0';
-    mpg322ur.plan_set(&v, &s, Context { hdr_active: Some(false) }, "sharpness", 2, true).expect("the MPG 322UR QD-OLED X24 plans")
+    mpg322ur
+        .plan_set(&v, &s, Context { hdr_active: Some(false) }, "sharpness", 2, true)
+        .expect("the MPG 322UR QD-OLED X24 plans")
 }

@@ -64,18 +64,10 @@ impl fmt::Display for CliInstallError {
         match self {
             CliInstallError::SourceMissing => write!(f, "bundled moncontrol CLI binary not found"),
             CliInstallError::Conflict { target } => {
-                write!(
-                    f,
-                    "another file already exists at {} and was left untouched",
-                    target.display()
-                )
+                write!(f, "another file already exists at {} and was left untouched", target.display())
             }
             CliInstallError::NotManaged { target } => {
-                write!(
-                    f,
-                    "{} is not managed by MonControl and was left untouched",
-                    target.display()
-                )
+                write!(f, "{} is not managed by MonControl and was left untouched", target.display())
             }
             CliInstallError::NoHomeDir => write!(f, "could not locate user home directory"),
             CliInstallError::Io(msg) => f.write_str(msg),
@@ -109,10 +101,7 @@ fn is_same_executable(candidate: &Path, current_exe: Option<&Path>) -> bool {
 
     #[cfg(any(target_os = "macos", windows))]
     {
-        if c_cand
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&c_cur.to_string_lossy())
-        {
+        if c_cand.to_string_lossy().eq_ignore_ascii_case(&c_cur.to_string_lossy()) {
             return true;
         }
     }
@@ -127,10 +116,7 @@ pub fn find_cli_binary() -> Option<PathBuf> {
     find_cli_binary_with(env_override.as_deref(), current_exe.as_deref())
 }
 
-pub fn find_cli_binary_with(
-    env_override: Option<&OsStr>,
-    current_exe: Option<&Path>,
-) -> Option<PathBuf> {
+pub fn find_cli_binary_with(env_override: Option<&OsStr>, current_exe: Option<&Path>) -> Option<PathBuf> {
     if let Some(raw) = env_override
         && !raw.is_empty()
     {
@@ -231,9 +217,7 @@ pub fn can_silent_update(status: &CliInstallStatus) -> bool {
     #[cfg(unix)]
     {
         // Allow managed copies and test fakes with virtual targets, never symlinks.
-        std::fs::symlink_metadata(target)
-            .map(|metadata| !metadata.file_type().is_symlink())
-            .unwrap_or(true)
+        std::fs::symlink_metadata(target).map(|metadata| !metadata.file_type().is_symlink()).unwrap_or(true)
     }
 }
 
@@ -259,16 +243,10 @@ fn real_status() -> CliInstallStatus {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let path_env = std::env::var_os("PATH");
         match home {
-            Some(h) if !h.as_os_str().is_empty() => status_unix_with(
-                source,
-                &h,
-                path_env.as_deref(),
-                std::env::var_os("APPDIR").as_deref(),
-            ),
-            _ => CliInstallStatus::NotInstalled {
-                source,
-                target: PathBuf::from(".local/bin/moncontrol"),
-            },
+            Some(h) if !h.as_os_str().is_empty() => {
+                status_unix_with(source, &h, path_env.as_deref(), std::env::var_os("APPDIR").as_deref())
+            }
+            _ => CliInstallStatus::NotInstalled { source, target: PathBuf::from(".local/bin/moncontrol") },
         }
     }
     #[cfg(windows)]
@@ -281,13 +259,8 @@ fn real_status() -> CliInstallStatus {
             .and_then(|(s, t)| validate_path_reg_type(t).ok().map(|_| s))
             .or_else(|| std::env::var("PATH").ok());
         match local_app_data {
-            Some(dir) if !dir.as_os_str().is_empty() => {
-                status_windows(source, &dir, path_env.as_deref())
-            }
-            _ => CliInstallStatus::NotInstalled {
-                source,
-                target: PathBuf::from(r"MonControl\bin\moncontrol.exe"),
-            },
+            Some(dir) if !dir.as_os_str().is_empty() => status_windows(source, &dir, path_env.as_deref()),
+            _ => CliInstallStatus::NotInstalled { source, target: PathBuf::from(r"MonControl\bin\moncontrol.exe") },
         }
     }
 }
@@ -296,17 +269,10 @@ fn real_install() -> Result<CliInstallStatus, CliInstallError> {
     let source = find_cli_binary();
     #[cfg(unix)]
     {
-        let home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from)
-            .ok_or(CliInstallError::NoHomeDir)?;
+        let home =
+            std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from).ok_or(CliInstallError::NoHomeDir)?;
         let path_env = std::env::var_os("PATH");
-        install_unix_with(
-            source,
-            &home,
-            path_env.as_deref(),
-            std::env::var_os("APPDIR").as_deref(),
-        )
+        install_unix_with(source, &home, path_env.as_deref(), std::env::var_os("APPDIR").as_deref())
     }
     #[cfg(windows)]
     {
@@ -321,10 +287,8 @@ fn real_install() -> Result<CliInstallStatus, CliInstallError> {
 fn real_uninstall() -> Result<(), CliInstallError> {
     #[cfg(unix)]
     {
-        let home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from)
-            .ok_or(CliInstallError::NoHomeDir)?;
+        let home =
+            std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from).ok_or(CliInstallError::NoHomeDir)?;
         let source = find_cli_binary();
         uninstall_unix(&home, source.as_deref())
     }
@@ -340,10 +304,7 @@ fn real_uninstall() -> Result<(), CliInstallError> {
 
 /// Human-readable hint showing the bin directory to add to `PATH` when not yet present.
 pub fn path_hint_dir(target: &Path) -> String {
-    target
-        .parent()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| target.display().to_string())
+    target.parent().map(|p| p.display().to_string()).unwrap_or_else(|| target.display().to_string())
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), CliInstallError> {
@@ -353,10 +314,7 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), CliInst
     }
     let data = serde_json::to_vec_pretty(value).map_err(|e| CliInstallError::Io(e.to_string()))?;
     let seq = META_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_file_name(format!(
-        ".cli-install.json.tmp.{}.{seq}",
-        std::process::id()
-    ));
+    let tmp = path.with_file_name(format!(".cli-install.json.tmp.{}.{seq}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     std::fs::write(&tmp, &data).map_err(|e| CliInstallError::Io(e.to_string()))?;
     #[cfg(windows)]
@@ -388,10 +346,7 @@ struct UnixInstallMeta {
 
 #[cfg(unix)]
 fn unix_meta_path(home: &Path) -> PathBuf {
-    home.join(".local")
-        .join("share")
-        .join("moncontrol")
-        .join("cli-install.json")
+    home.join(".local").join("share").join("moncontrol").join("cli-install.json")
 }
 
 #[cfg(unix)]
@@ -458,12 +413,7 @@ fn paths_match_unix(a: &Path, b: &Path) -> bool {
 /// recorded managed source in `$HOME/.local/share/moncontrol/cli-install.json`, or—when no
 /// metadata file exists yet—matches the exact currently discovered bundled CLI source.
 #[cfg(unix)]
-fn is_managed_unix_symlink(
-    target: &Path,
-    raw_dest: &Path,
-    home: &Path,
-    discovered_source: Option<&Path>,
-) -> bool {
+fn is_managed_unix_symlink(target: &Path, raw_dest: &Path, home: &Path, discovered_source: Option<&Path>) -> bool {
     let resolved = resolve_link_target(target, raw_dest);
     if let Some(meta) = read_unix_meta(home) {
         return meta.exe_len.is_none()
@@ -503,11 +453,7 @@ fn is_managed_unix_copy(target: &Path, home: &Path) -> bool {
 }
 
 #[cfg(unix)]
-pub fn status_unix(
-    source: Option<PathBuf>,
-    home: &Path,
-    path_env: Option<&OsStr>,
-) -> CliInstallStatus {
+pub fn status_unix(source: Option<PathBuf>, home: &Path, path_env: Option<&OsStr>) -> CliInstallStatus {
     status_unix_with(source, home, path_env, None)
 }
 
@@ -521,9 +467,7 @@ pub fn status_unix_with(
     let bin_dir = home.join(".local").join("bin");
     let target = bin_dir.join("moncontrol");
     match std::fs::symlink_metadata(&target) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            CliInstallStatus::NotInstalled { source, target }
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => CliInstallStatus::NotInstalled { source, target },
         Err(_) => CliInstallStatus::Conflict { target },
         Ok(meta) if meta.file_type().is_file() => {
             if !is_managed_unix_copy(&target, home) {
@@ -535,9 +479,7 @@ pub fn status_unix_with(
                     CliInstallStatus::UpdateAvailable { source, target, on_path }
                 }
                 source => CliInstallStatus::Installed {
-                    source: source
-                        .or_else(|| read_unix_meta(home).map(|m| m.source))
-                        .unwrap_or_else(|| target.clone()),
+                    source: source.or_else(|| read_unix_meta(home).map(|m| m.source)).unwrap_or_else(|| target.clone()),
                     target,
                     on_path,
                 },
@@ -562,8 +504,7 @@ pub fn status_unix_with(
             match source.filter(|s| s.is_file()) {
                 Some(source)
                     if should_copy_unix(&resolved, appdir)
-                        || (!paths_match_unix(&resolved, &source)
-                            && differs_from_bundled(&resolved, &source)) =>
+                        || (!paths_match_unix(&resolved, &source) && differs_from_bundled(&resolved, &source)) =>
                 {
                     CliInstallStatus::UpdateAvailable { source, target, on_path }
                 }
@@ -585,11 +526,7 @@ pub fn install_unix(
 /// Create a new entry without clobbering anything. Remove only a copy we actually created
 /// if copying, permissions, or hashing fails.
 #[cfg(unix)]
-fn create_unix_entry(
-    source: &Path,
-    target: &Path,
-    copy: bool,
-) -> Result<Option<(u64, String)>, CliInstallError> {
+fn create_unix_entry(source: &Path, target: &Path, copy: bool) -> Result<Option<(u64, String)>, CliInstallError> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 
     let conflict_or_io = |e: std::io::Error| {
@@ -603,12 +540,8 @@ fn create_unix_entry(
         symlink(source, target).map_err(conflict_or_io)?;
         return Ok(None);
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o755)
-        .open(target)
-        .map_err(conflict_or_io)?;
+    let mut file =
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o755).open(target).map_err(conflict_or_io)?;
     let result = (|| {
         let mut input = std::fs::File::open(source)?;
         std::io::copy(&mut input, &mut file)?;
@@ -660,9 +593,9 @@ fn install_unix_using(
         Ok(meta) => {
             let managed = is_managed_unix_copy(&target, home)
                 || (meta.file_type().is_symlink()
-                && std::fs::read_link(&target)
-                    .ok()
-                    .is_some_and(|dest| is_managed_unix_symlink(&target, &dest, home, Some(&source))));
+                    && std::fs::read_link(&target)
+                        .ok()
+                        .is_some_and(|dest| is_managed_unix_symlink(&target, &dest, home, Some(&source))));
             if !managed {
                 return Err(CliInstallError::Conflict { target });
             }
@@ -671,12 +604,7 @@ fn install_unix_using(
     };
 
     let copy = should_copy_unix(&source, appdir);
-    let mut meta = UnixInstallMeta {
-        target: target.clone(),
-        source: source.clone(),
-        exe_len: None,
-        exe_hash: None,
-    };
+    let mut meta = UnixInstallMeta { target: target.clone(), source: source.clone(), exe_len: None, exe_hash: None };
 
     if is_fresh {
         // Atomic no-clobber creation on fresh install so a concurrent foreign file is never overwritten.
@@ -723,11 +651,7 @@ fn install_unix_using(
         let _ = std::fs::remove_file(&backup);
     }
 
-    Ok(CliInstallStatus::Installed {
-        source,
-        target,
-        on_path: is_dir_on_path_unix(&bin_dir, path_env),
-    })
+    Ok(CliInstallStatus::Installed { source, target, on_path: is_dir_on_path_unix(&bin_dir, path_env) })
 }
 
 #[cfg(unix)]
@@ -742,9 +666,9 @@ pub fn uninstall_unix(home: &Path, discovered_source: Option<&Path>) -> Result<(
         Ok(meta) => {
             let managed = is_managed_unix_copy(&target, home)
                 || (meta.file_type().is_symlink()
-                && std::fs::read_link(&target).ok().is_some_and(|dest| {
-                    is_managed_unix_symlink(&target, &dest, home, discovered_source)
-                }));
+                    && std::fs::read_link(&target)
+                        .ok()
+                        .is_some_and(|dest| is_managed_unix_symlink(&target, &dest, home, discovered_source)));
             if !managed {
                 return Err(CliInstallError::NotManaged { target });
             }
@@ -815,9 +739,7 @@ fn fnv1a_128_file(path: &Path) -> Result<(u64, String), CliInstallError> {
     let mut total_len: u64 = 0;
     let mut buf = [0u8; 16 * 1024];
     loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| CliInstallError::Io(e.to_string()))?;
+        let n = file.read(&mut buf).map_err(|e| CliInstallError::Io(e.to_string()))?;
         if n == 0 {
             break;
         }
@@ -842,10 +764,7 @@ fn read_windows_meta(local_app_data: &Path) -> Option<WindowsInstallMeta> {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn write_windows_meta(
-    local_app_data: &Path,
-    meta: &WindowsInstallMeta,
-) -> Result<(), CliInstallError> {
+fn write_windows_meta(local_app_data: &Path, meta: &WindowsInstallMeta) -> Result<(), CliInstallError> {
     write_json_atomic(&windows_meta_path(local_app_data), meta)
 }
 
@@ -856,10 +775,7 @@ fn remove_windows_meta(local_app_data: &Path) {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn normalize_windows_dir(s: &str) -> String {
-    s.trim()
-        .trim_matches('"')
-        .trim_end_matches(['\\', '/'])
-        .to_ascii_lowercase()
+    s.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_ascii_lowercase()
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -871,9 +787,7 @@ fn is_dir_on_windows_path(dir: &str, path_env: Option<&str>) -> bool {
     if needle.is_empty() {
         return false;
     }
-    path_env
-        .split(';')
-        .any(|part| !part.trim().is_empty() && normalize_windows_dir(part) == needle)
+    path_env.split(';').any(|part| !part.trim().is_empty() && normalize_windows_dir(part) == needle)
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -882,11 +796,7 @@ fn add_windows_path_entry(current: &str, dir: &str) -> (String, bool) {
         return (current.to_owned(), false);
     }
     let trimmed = current.trim_end_matches(';');
-    let updated = if trimmed.is_empty() {
-        dir.to_owned()
-    } else {
-        format!("{trimmed};{dir}")
-    };
+    let updated = if trimmed.is_empty() { dir.to_owned() } else { format!("{trimmed};{dir}") };
     (updated, true)
 }
 
@@ -916,9 +826,7 @@ fn is_managed_windows_exe(target: &Path, meta: &WindowsInstallMeta) -> bool {
     if !fs_meta.file_type().is_file() {
         return false;
     }
-    if normalize_windows_dir(&meta.target.to_string_lossy())
-        != normalize_windows_dir(&target.to_string_lossy())
-    {
+    if normalize_windows_dir(&meta.target.to_string_lossy()) != normalize_windows_dir(&target.to_string_lossy()) {
         return false;
     }
     matches!(
@@ -928,17 +836,11 @@ fn is_managed_windows_exe(target: &Path, meta: &WindowsInstallMeta) -> bool {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn status_windows(
-    source: Option<PathBuf>,
-    local_app_data: &Path,
-    path_env: Option<&str>,
-) -> CliInstallStatus {
+pub fn status_windows(source: Option<PathBuf>, local_app_data: &Path, path_env: Option<&str>) -> CliInstallStatus {
     let bin_dir = local_app_data.join("MonControl").join("bin");
     let target = bin_dir.join("moncontrol.exe");
     match std::fs::symlink_metadata(&target) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            CliInstallStatus::NotInstalled { source, target }
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => CliInstallStatus::NotInstalled { source, target },
         Err(_) => CliInstallStatus::Conflict { target },
         Ok(fs_meta) => {
             if !fs_meta.file_type().is_file() {
@@ -968,9 +870,7 @@ fn copy_exe_no_clobber(source: &Path, target: &Path) -> Result<(), CliInstallErr
     let mut dst = match OpenOptions::new().write(true).create_new(true).open(target) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(CliInstallError::Conflict {
-                target: target.to_path_buf(),
-            });
+            return Err(CliInstallError::Conflict { target: target.to_path_buf() });
         }
         Err(e) => return Err(CliInstallError::Io(e.to_string())),
     };
@@ -1000,10 +900,8 @@ fn install_windows_with_store<S: WindowsPathStore>(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(e) => return Err(CliInstallError::Io(e.to_string())),
         Ok(fs_meta) => {
-            let managed = fs_meta.file_type().is_file()
-                && prev_meta
-                    .as_ref()
-                    .is_some_and(|m| is_managed_windows_exe(&target, m));
+            let managed =
+                fs_meta.file_type().is_file() && prev_meta.as_ref().is_some_and(|m| is_managed_windows_exe(&target, m));
             if !managed {
                 return Err(CliInstallError::Conflict { target });
             }
@@ -1018,8 +916,7 @@ fn install_windows_with_store<S: WindowsPathStore>(
     };
     let dir_str = bin_dir.to_string_lossy();
     let (updated_path, need_path_write) = add_windows_path_entry(&current_path, &dir_str);
-    let added_to_path =
-        need_path_write || prev_meta.as_ref().is_some_and(|m| m.added_to_path);
+    let added_to_path = need_path_write || prev_meta.as_ref().is_some_and(|m| m.added_to_path);
 
     std::fs::create_dir_all(&bin_dir).map_err(|e| CliInstallError::Io(e.to_string()))?;
 
@@ -1048,20 +945,12 @@ fn install_windows_with_store<S: WindowsPathStore>(
         }
     };
 
-    if need_path_write
-        && let Err(err) = path_store.write_user_path(&updated_path, reg_type)
-    {
+    if need_path_write && let Err(err) = path_store.write_user_path(&updated_path, reg_type) {
         rollback_exe(backup_bytes.as_deref());
         return Err(err);
     }
 
-    let meta = WindowsInstallMeta {
-        target: target.clone(),
-        source: source.clone(),
-        exe_len,
-        exe_hash,
-        added_to_path,
-    };
+    let meta = WindowsInstallMeta { target: target.clone(), source: source.clone(), exe_len, exe_hash, added_to_path };
     if let Err(err) = write_windows_meta(local_app_data, &meta) {
         if need_path_write {
             let _ = path_store.write_user_path(&current_path, reg_type);
@@ -1070,11 +959,7 @@ fn install_windows_with_store<S: WindowsPathStore>(
         return Err(err);
     }
 
-    Ok(CliInstallStatus::Installed {
-        source,
-        target,
-        on_path: true,
-    })
+    Ok(CliInstallStatus::Installed { source, target, on_path: true })
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -1090,10 +975,8 @@ fn uninstall_windows_with_store<S: WindowsPathStore>(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => return Err(CliInstallError::Io(e.to_string())),
         Ok(fs_meta) => {
-            let managed = fs_meta.file_type().is_file()
-                && meta
-                    .as_ref()
-                    .is_some_and(|m| is_managed_windows_exe(&target, m));
+            let managed =
+                fs_meta.file_type().is_file() && meta.as_ref().is_some_and(|m| is_managed_windows_exe(&target, m));
             if !managed {
                 return Err(CliInstallError::NotManaged { target });
             }
@@ -1107,8 +990,7 @@ fn uninstall_windows_with_store<S: WindowsPathStore>(
         && let Some((current_path, raw_type)) = path_store.read_user_path()?
     {
         let reg_type = validate_path_reg_type(raw_type)?;
-        let (updated, changed) =
-            remove_windows_path_entry(&current_path, &bin_dir.to_string_lossy());
+        let (updated, changed) = remove_windows_path_entry(&current_path, &bin_dir.to_string_lossy());
         if changed {
             path_store.write_user_path(&updated, reg_type)?;
         }
@@ -1128,11 +1010,11 @@ mod windows_impl {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-        KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
+        RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
     };
 
     pub(super) struct RegUserPathStore;
@@ -1157,9 +1039,7 @@ mod windows_impl {
         // SAFETY: valid HKEY_CURRENT_USER and nul-terminated UTF-16 subkey.
         let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, access, &mut hkey) };
         if rc != ERROR_SUCCESS {
-            return Err(CliInstallError::Io(format!(
-                "RegOpenKeyExW(HKCU\\Environment) failed with error {rc}"
-            )));
+            return Err(CliInstallError::Io(format!("RegOpenKeyExW(HKCU\\Environment) failed with error {rc}")));
         }
         Ok(RegKeyGuard(hkey))
     }
@@ -1202,9 +1082,7 @@ mod windows_impl {
                 return Ok(None);
             }
             if rc != ERROR_SUCCESS {
-                return Err(CliInstallError::Io(format!(
-                    "RegQueryValueExW(Path) failed with error {rc}"
-                )));
+                return Err(CliInstallError::Io(format!("RegQueryValueExW(Path) failed with error {rc}")));
             }
             let mapped_type = match reg_type {
                 REG_SZ => RegPathType::Sz,
@@ -1224,9 +1102,7 @@ mod windows_impl {
                 )
             };
             if rc != ERROR_SUCCESS {
-                return Err(CliInstallError::Io(format!(
-                    "RegQueryValueExW(Path) data read failed with error {rc}"
-                )));
+                return Err(CliInstallError::Io(format!("RegQueryValueExW(Path) data read failed with error {rc}")));
             }
             let (pairs, _) = buf[..byte_len as usize].as_chunks::<2>();
             let words: Vec<u16> = pairs.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
@@ -1248,20 +1124,9 @@ mod windows_impl {
             let wide = to_wide_nul(value);
             let byte_len = (wide.len() * std::mem::size_of::<u16>()) as u32;
             // SAFETY: valid nul-terminated UTF-16 buffer and matching byte length.
-            let rc = unsafe {
-                RegSetValueExW(
-                    key.0,
-                    name.as_ptr(),
-                    0,
-                    win_type,
-                    wide.as_ptr().cast::<u8>(),
-                    byte_len,
-                )
-            };
+            let rc = unsafe { RegSetValueExW(key.0, name.as_ptr(), 0, win_type, wide.as_ptr().cast::<u8>(), byte_len) };
             if rc != ERROR_SUCCESS {
-                return Err(CliInstallError::Io(format!(
-                    "RegSetValueExW(Path) failed with error {rc}"
-                )));
+                return Err(CliInstallError::Io(format!("RegSetValueExW(Path) failed with error {rc}")));
             }
             broadcast_env_change();
             Ok(())
@@ -1280,10 +1145,7 @@ mod tests {
         fn new(tag: &str) -> Self {
             static SEQ: AtomicU64 = AtomicU64::new(0);
             let id = SEQ.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!(
-                "moncontrol-cli-install-{tag}-{}-{id}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir().join(format!("moncontrol-cli-install-{tag}-{}-{id}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -1321,11 +1183,7 @@ mod tests {
         let appdir_bin = dir.0.join("MonControl.AppDir/usr/bin");
         std::fs::create_dir_all(&appdir_bin).unwrap();
         // Use a non-colliding test name on case-insensitive macOS/Windows test volumes.
-        let gui = appdir_bin.join(if cfg!(target_os = "linux") {
-            "MonControl"
-        } else {
-            "moncontrol-app"
-        });
+        let gui = appdir_bin.join(if cfg!(target_os = "linux") { "MonControl" } else { "moncontrol-app" });
         let cli = appdir_bin.join(CLI_BIN_NAME);
         std::fs::write(&gui, b"gui").unwrap();
         std::fs::write(&cli, b"cli").unwrap();
@@ -1366,10 +1224,7 @@ mod tests {
         assert!(is_managed_unix_copy(&target, &home));
         std::fs::remove_dir_all(&mount).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"v1");
-        assert!(matches!(
-            status_unix_with(None, &home, path_env, None),
-            CliInstallStatus::Installed { .. }
-        ));
+        assert!(matches!(status_unix_with(None, &home, path_env, None), CliInstallStatus::Installed { .. }));
 
         // A different mount and same-length replacement exercise hashing, not just size.
         let mount2 = dir.0.join("mount2");
@@ -1406,10 +1261,7 @@ mod tests {
             install_unix_with(Some(source2.clone()), &home, path_env, appdir2),
             Err(CliInstallError::Conflict { target: target.clone() })
         );
-        assert_eq!(
-            uninstall_unix(&home, Some(&source2)),
-            Err(CliInstallError::NotManaged { target: target.clone() })
-        );
+        assert_eq!(uninstall_unix(&home, Some(&source2)), Err(CliInstallError::NotManaged { target: target.clone() }));
         assert_eq!(std::fs::read(&target).unwrap(), b"xx");
 
         std::fs::remove_file(&target).unwrap();
@@ -1432,9 +1284,7 @@ mod tests {
         let broken_home = dir.0.join("broken-home");
         std::fs::create_dir_all(broken_home.join(".local/share")).unwrap();
         std::fs::write(broken_home.join(".local/share/moncontrol"), b"not a directory").unwrap();
-        assert!(install_unix_with(
-            Some(outside.clone()), &broken_home, None, Some(dir.0.as_os_str())
-        ).is_err());
+        assert!(install_unix_with(Some(outside.clone()), &broken_home, None, Some(dir.0.as_os_str())).is_err());
         assert!(!broken_home.join(".local/bin/moncontrol").exists());
     }
 
@@ -1450,25 +1300,19 @@ mod tests {
             let new = mount.join("v2");
             std::fs::write(&old, b"original").unwrap();
             std::fs::write(&new, b"replacement").unwrap();
-            install_unix_with(
-                Some(old.clone()), &home, None, old_copy.then_some(mount.as_os_str()),
-            ).unwrap();
+            install_unix_with(Some(old.clone()), &home, None, old_copy.then_some(mount.as_os_str())).unwrap();
             let target = home.join(".local/bin/moncontrol");
             let before = std::fs::read(unix_meta_path(&home)).unwrap();
             let expected = CliInstallError::Io("injected metadata failure".into());
             assert_eq!(
-                install_unix_using(
-                    Some(new), &home, None, new_copy.then_some(mount.as_os_str()),
-                    |_, _| Err(expected.clone()),
-                ),
+                install_unix_using(Some(new), &home, None, new_copy.then_some(mount.as_os_str()), |_, _| Err(
+                    expected.clone()
+                ),),
                 Err(expected)
             );
             assert_eq!(std::fs::read(&target).unwrap(), b"original");
             assert_eq!(std::fs::read(unix_meta_path(&home)).unwrap(), before);
-            assert_eq!(
-                std::fs::symlink_metadata(&target).unwrap().file_type().is_file(),
-                old_copy
-            );
+            assert_eq!(std::fs::symlink_metadata(&target).unwrap().file_type().is_file(), old_copy);
             if old_copy {
                 assert!(is_managed_unix_copy(&target, &home));
             } else {
@@ -1493,21 +1337,12 @@ mod tests {
         let sibling_bin = sibling_dir.join(CLI_BIN_NAME);
         std::fs::write(&sibling_bin, b"sibling").unwrap();
 
-        assert_eq!(
-            find_cli_binary_with(Some(env_bin.as_os_str()), Some(&fake_exe)),
-            Some(env_bin.clone())
-        );
-        assert_eq!(
-            find_cli_binary_with(None, Some(&fake_exe)),
-            Some(sibling_bin.clone())
-        );
+        assert_eq!(find_cli_binary_with(Some(env_bin.as_os_str()), Some(&fake_exe)), Some(env_bin.clone()));
+        assert_eq!(find_cli_binary_with(None, Some(&fake_exe)), Some(sibling_bin.clone()));
 
         // 2. Excludes current_exe itself (both direct match and via env override).
         assert_eq!(find_cli_binary_with(None, Some(&sibling_bin)), None);
-        assert_eq!(
-            find_cli_binary_with(Some(sibling_bin.as_os_str()), Some(&sibling_bin)),
-            None
-        );
+        assert_eq!(find_cli_binary_with(Some(sibling_bin.as_os_str()), Some(&sibling_bin)), None);
 
         // 3. On case-insensitive macOS/Windows, a differently-cased current_exe (e.g. MonControl)
         //    must NOT match itself as sibling `moncontrol`, and falls through to Helpers.
@@ -1520,18 +1355,12 @@ mod tests {
         std::fs::write(&bundle_exe, b"gui-app-binary").unwrap();
         let res_bin = bundle_resources.join(CLI_BIN_NAME);
         std::fs::write(&res_bin, b"res").unwrap();
-        assert_eq!(
-            find_cli_binary_with(None, Some(&bundle_exe)),
-            Some(res_bin)
-        );
+        assert_eq!(find_cli_binary_with(None, Some(&bundle_exe)), Some(res_bin));
 
         std::fs::create_dir_all(&bundle_helpers).unwrap();
         let helper_bin = bundle_helpers.join(CLI_BIN_NAME);
         std::fs::write(&helper_bin, b"helper").unwrap();
-        assert_eq!(
-            find_cli_binary_with(None, Some(&bundle_exe)),
-            Some(helper_bin)
-        );
+        assert_eq!(find_cli_binary_with(None, Some(&bundle_exe)), Some(helper_bin));
     }
 
     #[cfg(unix)]
@@ -1557,31 +1386,20 @@ mod tests {
         std::fs::write(&foreign_cli, b"foreign-moncontrol").unwrap();
 
         // Missing source is cleanly refused.
-        assert_eq!(
-            install_unix(None, &home, None),
-            Err(CliInstallError::SourceMissing)
-        );
+        assert_eq!(install_unix(None, &home, None), Err(CliInstallError::SourceMissing));
 
         // Initial status: NotInstalled.
         assert_eq!(
             status_unix(Some(src_v1.clone()), &home, None),
-            CliInstallStatus::NotInstalled {
-                source: Some(src_v1.clone()),
-                target: target.clone(),
-            }
+            CliInstallStatus::NotInstalled { source: Some(src_v1.clone()), target: target.clone() }
         );
 
         // Fresh no-clobber install writes symlink + cli-install.json metadata.
-        let installed = install_unix(Some(src_v1.clone()), &home, Some(OsStr::new("/usr/bin")))
-            .expect("install v1");
+        let installed = install_unix(Some(src_v1.clone()), &home, Some(OsStr::new("/usr/bin"))).expect("install v1");
         let canon_v1 = std::fs::canonicalize(&src_v1).unwrap();
         assert_eq!(
             installed,
-            CliInstallStatus::Installed {
-                source: canon_v1.clone(),
-                target: target.clone(),
-                on_path: false,
-            }
+            CliInstallStatus::Installed { source: canon_v1.clone(), target: target.clone(), on_path: false }
         );
         assert!(unix_meta_path(&home).is_file());
 
@@ -1589,25 +1407,16 @@ mod tests {
         let path_with_bin = OsString::from(format!("/usr/bin:{}", bin_dir.display()));
         assert_eq!(
             status_unix(Some(src_v1.clone()), &home, Some(path_with_bin.as_os_str())),
-            CliInstallStatus::Installed {
-                source: canon_v1.clone(),
-                target: target.clone(),
-                on_path: true,
-            }
+            CliInstallStatus::Installed { source: canon_v1.clone(), target: target.clone(), on_path: true }
         );
 
         // Managed reinstall pointing to v2 atomically replaces verified managed symlink and updates metadata.
         let reinstalled =
-            install_unix(Some(src_v2.clone()), &home, Some(path_with_bin.as_os_str()))
-                .expect("reinstall v2");
+            install_unix(Some(src_v2.clone()), &home, Some(path_with_bin.as_os_str())).expect("reinstall v2");
         let canon_v2 = std::fs::canonicalize(&src_v2).unwrap();
         assert_eq!(
             reinstalled,
-            CliInstallStatus::Installed {
-                source: canon_v2.clone(),
-                target: target.clone(),
-                on_path: true,
-            }
+            CliInstallStatus::Installed { source: canon_v2.clone(), target: target.clone(), on_path: true }
         );
         assert_eq!(std::fs::read_link(&target).unwrap(), canon_v2);
         assert_eq!(read_unix_meta(&home).unwrap().source, canon_v2);
@@ -1616,10 +1425,7 @@ mod tests {
         std::fs::remove_file(&src_v2).unwrap();
         assert_eq!(
             status_unix(Some(src_v1.clone()), &home, Some(path_with_bin.as_os_str())),
-            CliInstallStatus::NotInstalled {
-                source: Some(src_v1.clone()),
-                target: target.clone(),
-            }
+            CliInstallStatus::NotInstalled { source: Some(src_v1.clone()), target: target.clone() }
         );
         install_unix(Some(src_v1.clone()), &home, Some(path_with_bin.as_os_str()))
             .expect("repair dangling managed symlink");
@@ -1636,22 +1442,13 @@ mod tests {
         symlink(&foreign_cli, &target).unwrap();
         assert_eq!(
             status_unix(Some(src_v1.clone()), &home, Some(path_with_bin.as_os_str())),
-            CliInstallStatus::Conflict {
-                target: target.clone(),
-            }
+            CliInstallStatus::Conflict { target: target.clone() }
         );
         assert_eq!(
             install_unix(Some(src_v1.clone()), &home, Some(path_with_bin.as_os_str())),
-            Err(CliInstallError::Conflict {
-                target: target.clone(),
-            })
+            Err(CliInstallError::Conflict { target: target.clone() })
         );
-        assert_eq!(
-            uninstall_unix(&home, Some(&src_v1)),
-            Err(CliInstallError::NotManaged {
-                target: target.clone(),
-            })
-        );
+        assert_eq!(uninstall_unix(&home, Some(&src_v1)), Err(CliInstallError::NotManaged { target: target.clone() }));
         assert_eq!(std::fs::read_link(&target).unwrap(), foreign_cli);
 
         // Foreign regular file -> Conflict; install & uninstall MUST leave it untouched!
@@ -1659,22 +1456,13 @@ mod tests {
         std::fs::write(&target, b"foreign-binary").unwrap();
         assert_eq!(
             status_unix(Some(src_v1.clone()), &home, Some(path_with_bin.as_os_str())),
-            CliInstallStatus::Conflict {
-                target: target.clone(),
-            }
+            CliInstallStatus::Conflict { target: target.clone() }
         );
         assert_eq!(
             install_unix(Some(src_v1.clone()), &home, Some(path_with_bin.as_os_str())),
-            Err(CliInstallError::Conflict {
-                target: target.clone(),
-            })
+            Err(CliInstallError::Conflict { target: target.clone() })
         );
-        assert_eq!(
-            uninstall_unix(&home, Some(&src_v1)),
-            Err(CliInstallError::NotManaged {
-                target: target.clone(),
-            })
-        );
+        assert_eq!(uninstall_unix(&home, Some(&src_v1)), Err(CliInstallError::NotManaged { target: target.clone() }));
         assert_eq!(std::fs::read(&target).unwrap(), b"foreign-binary");
     }
 
@@ -1736,10 +1524,7 @@ mod tests {
                 CliInstallStatus::UpdateAvailable { source: src.clone(), target: target.clone(), on_path: true }
             );
         }
-        assert!(matches!(
-            status_windows(None, &local_app_data, Some(&path)),
-            CliInstallStatus::Installed { .. }
-        ));
+        assert!(matches!(status_windows(None, &local_app_data, Some(&path)), CliInstallStatus::Installed { .. }));
 
         install_windows_with_store(Some(src_v2.clone()), &local_app_data, &store).expect("update");
         assert_eq!(std::fs::read(&target).unwrap(), b"MZ-moncontrol-cli-v2-updated");
@@ -1749,10 +1534,7 @@ mod tests {
         ));
 
         std::fs::write(&target, b"USER-CUSTOM-BINARY").unwrap();
-        assert_eq!(
-            status_windows(Some(src_v1), &local_app_data, Some(&path)),
-            CliInstallStatus::Conflict { target }
-        );
+        assert_eq!(status_windows(Some(src_v1), &local_app_data, Some(&path)), CliInstallStatus::Conflict { target });
     }
 
     #[test]
@@ -1801,17 +1583,11 @@ mod tests {
         let old_bundle = write("old", b"cli-v1");
         let new_bundle = write("new", b"cli-v2-updated");
         install_unix(Some(old_bundle), &home, None).expect("install old");
-        assert!(matches!(
-            status_unix(Some(new_bundle.clone()), &home, None),
-            CliInstallStatus::UpdateAvailable { .. }
-        ));
+        assert!(matches!(status_unix(Some(new_bundle.clone()), &home, None), CliInstallStatus::UpdateAvailable { .. }));
 
         uninstall_unix(&home, Some(&new_bundle)).expect("uninstall stale link");
         assert!(std::fs::symlink_metadata(&target).is_err());
-        assert!(matches!(
-            status_unix(Some(new_bundle), &home, None),
-            CliInstallStatus::NotInstalled { .. }
-        ));
+        assert!(matches!(status_unix(Some(new_bundle), &home, None), CliInstallStatus::NotInstalled { .. }));
     }
 
     #[cfg(unix)]
@@ -1835,24 +1611,12 @@ mod tests {
             status_unix(Some(new_bundle.clone()), &home, None),
             CliInstallStatus::UpdateAvailable { source: new_bundle.clone(), target: target.clone(), on_path: false }
         );
-        assert!(matches!(
-            status_unix(Some(copy_of_old), &home, None),
-            CliInstallStatus::Installed { .. }
-        ));
-        assert!(matches!(
-            status_unix(Some(old_bundle), &home, None),
-            CliInstallStatus::Installed { .. }
-        ));
+        assert!(matches!(status_unix(Some(copy_of_old), &home, None), CliInstallStatus::Installed { .. }));
+        assert!(matches!(status_unix(Some(old_bundle), &home, None), CliInstallStatus::Installed { .. }));
 
         install_unix(Some(new_bundle.clone()), &home, None).expect("repoint");
-        assert_eq!(
-            std::fs::canonicalize(&target).unwrap(),
-            std::fs::canonicalize(&new_bundle).unwrap()
-        );
-        assert!(matches!(
-            status_unix(Some(new_bundle), &home, None),
-            CliInstallStatus::Installed { .. }
-        ));
+        assert_eq!(std::fs::canonicalize(&target).unwrap(), std::fs::canonicalize(&new_bundle).unwrap());
+        assert!(matches!(status_unix(Some(new_bundle), &home, None), CliInstallStatus::Installed { .. }));
     }
 
     #[test]
@@ -1881,26 +1645,18 @@ mod tests {
         // 2. Registry write failure rolls back the newly copied exe so retry never hits Conflict!
         let failing_reg = MockWindowsPathStore::new(Some((r"C:\Windows\System32", RegPathType::Sz)));
         *failing_reg.fail_writes.borrow_mut() = true;
-        assert!(
-            install_windows_with_store(Some(src_v1.clone()), &local_app_data, &failing_reg)
-                .is_err()
-        );
+        assert!(install_windows_with_store(Some(src_v1.clone()), &local_app_data, &failing_reg).is_err());
         assert!(!target.exists(), "copied exe must be rolled back on registry write failure");
         assert!(!windows_meta_path(&local_app_data).exists());
 
         // Retry succeeds cleanly once registry writes succeed, preserving REG_SZ!
         *failing_reg.fail_writes.borrow_mut() = false;
         let installed =
-            install_windows_with_store(Some(src_v1.clone()), &local_app_data, &failing_reg)
-                .expect("retry install");
+            install_windows_with_store(Some(src_v1.clone()), &local_app_data, &failing_reg).expect("retry install");
         let canon_v1 = std::fs::canonicalize(&src_v1).unwrap();
         assert_eq!(
             installed,
-            CliInstallStatus::Installed {
-                source: canon_v1.clone(),
-                target: target.clone(),
-                on_path: true,
-            }
+            CliInstallStatus::Installed { source: canon_v1.clone(), target: target.clone(), on_path: true }
         );
         assert_eq!(std::fs::read(&target).unwrap(), b"MZ-moncontrol-cli-v1");
         let (path_val, path_type) = failing_reg.entry.borrow().clone().unwrap();
@@ -1912,17 +1668,12 @@ mod tests {
         // Status recognizes managed exe by hash.
         assert_eq!(
             status_windows(Some(src_v1.clone()), &local_app_data, Some(&path_val)),
-            CliInstallStatus::Installed {
-                source: canon_v1,
-                target: target.clone(),
-                on_path: true,
-            }
+            CliInstallStatus::Installed { source: canon_v1, target: target.clone(), on_path: true }
         );
 
         // Managed upgrade to v2 preserves added_to_path == true and updates hash.
         let upgraded =
-            install_windows_with_store(Some(src_v2.clone()), &local_app_data, &failing_reg)
-                .expect("upgrade to v2");
+            install_windows_with_store(Some(src_v2.clone()), &local_app_data, &failing_reg).expect("upgrade to v2");
         assert!(matches!(upgraded, CliInstallStatus::Installed { on_path: true, .. }));
         assert_eq!(std::fs::read(&target).unwrap(), b"MZ-moncontrol-cli-v2-updated");
         assert!(read_windows_meta(&local_app_data).unwrap().added_to_path);
@@ -1931,10 +1682,7 @@ mod tests {
         uninstall_windows_with_store(&local_app_data, &failing_reg).expect("uninstall");
         assert!(!target.exists());
         assert!(!windows_meta_path(&local_app_data).exists());
-        assert_eq!(
-            failing_reg.entry.borrow().as_ref().unwrap().0,
-            r"C:\Windows\System32"
-        );
+        assert_eq!(failing_reg.entry.borrow().as_ref().unwrap().0, r"C:\Windows\System32");
 
         // 3. When bin_dir was ALREADY on PATH before install, added_to_path is false and
         //    uninstall MUST preserve the pre-existing PATH entry!
@@ -1945,8 +1693,7 @@ mod tests {
         assert!(pre_store.writes.borrow().is_empty());
         assert!(!read_windows_meta(&local_app_data).unwrap().added_to_path);
 
-        uninstall_windows_with_store(&local_app_data, &pre_store)
-            .expect("uninstall preserves preexisting PATH");
+        uninstall_windows_with_store(&local_app_data, &pre_store).expect("uninstall preserves preexisting PATH");
         assert!(!target.exists());
         assert!(pre_store.writes.borrow().is_empty());
         assert_eq!(pre_store.entry.borrow().as_ref().unwrap().0, preexisting_path);
@@ -1957,21 +1704,15 @@ mod tests {
         std::fs::write(&target, b"USER-CUSTOM-BINARY").unwrap();
         assert_eq!(
             status_windows(Some(src_v1.clone()), &local_app_data, Some(&preexisting_path)),
-            CliInstallStatus::Conflict {
-                target: target.clone(),
-            }
+            CliInstallStatus::Conflict { target: target.clone() }
         );
         assert_eq!(
             install_windows_with_store(Some(src_v1), &local_app_data, &pre_store),
-            Err(CliInstallError::Conflict {
-                target: target.clone(),
-            })
+            Err(CliInstallError::Conflict { target: target.clone() })
         );
         assert_eq!(
             uninstall_windows_with_store(&local_app_data, &pre_store),
-            Err(CliInstallError::NotManaged {
-                target: target.clone(),
-            })
+            Err(CliInstallError::NotManaged { target: target.clone() })
         );
         assert_eq!(std::fs::read(&target).unwrap(), b"USER-CUSTOM-BINARY");
     }

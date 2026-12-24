@@ -4,7 +4,7 @@
 //! model-specific JSON `data`. Only that model's code interprets `data`.
 
 use crate::model::{self, ModelId};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,7 +46,9 @@ impl std::fmt::Display for ImportError {
             ImportError::UnknownModel(i) => write!(f, "unsupported monitor model (ModelIndex {i})"),
             ImportError::MixedModels => write!(f, "the export mixes profiles of several monitor models"),
             ImportError::UnknownType(t) => write!(f, "unknown picture mode type {t}"),
-            ImportError::ModeMismatch { app_type, cur_mode } => write!(f, "profile type {app_type} does not match its CurMode {cur_mode}"),
+            ImportError::ModeMismatch { app_type, cur_mode } => {
+                write!(f, "profile type {app_type} does not match its CurMode {cur_mode}")
+            }
             ImportError::BadField(p) => write!(f, "field {p} has an unexpected type"),
             ImportError::DuplicateMode(m) => write!(f, "the export contains duplicate profiles for mode {m}"),
         }
@@ -77,9 +79,7 @@ pub fn import_gi_export(json: &str) -> Result<Vec<ImportedProfile>, ImportError>
         | ModelId::Mag271kpd7
         | ModelId::Mag322urd16
         | ModelId::MegX
-        | ModelId::Mpgoled322urdy24 => {
-            Err(ImportError::UnknownModel(idx))
-        }
+        | ModelId::Mpgoled322urdy24 => Err(ImportError::UnknownModel(idx)),
     }
 }
 
@@ -93,7 +93,12 @@ impl ModeProfile {
         let key = v.get("model").and_then(Value::as_str).ok_or_else(|| ImportError::BadField("model".into()))?;
         let info = model::by_key(key).ok_or_else(|| ImportError::BadField("model".into()))?;
         let mode = v.get("mode").and_then(Value::as_str).ok_or_else(|| ImportError::BadField("mode".into()))?;
-        let mode = info.id.picture_modes().iter().copied().find(|m| *m == mode)
+        let mode = info
+            .id
+            .picture_modes()
+            .iter()
+            .copied()
+            .find(|m| *m == mode)
             .or_else(|| info.id.mode_aliases().iter().find(|(alias, _)| *alias == mode).map(|(_, key)| *key))
             .ok_or_else(|| ImportError::BadField("mode".into()))?;
         let data = v.get("data").filter(|d| d.is_object()).ok_or_else(|| ImportError::BadField("data".into()))?;
@@ -122,7 +127,9 @@ impl std::fmt::Display for BackupError {
             BackupError::NotABackup => write!(f, "not a MonControl profile backup"),
             BackupError::UnsupportedVersion(v) => write!(f, "unsupported backup version {v}"),
             BackupError::Empty => write!(f, "the backup contains no profiles"),
-            BackupError::DuplicateProfile { mode, .. } => write!(f, "the backup contains duplicate profiles for mode {mode}"),
+            BackupError::DuplicateProfile { mode, .. } => {
+                write!(f, "the backup contains duplicate profiles for mode {mode}")
+            }
             BackupError::MixedModels => write!(f, "the backup mixes profiles of several monitor models"),
             BackupError::WrongModel { expected, got } => {
                 write!(f, "backup is for {}, not {}", got.info().name, expected.info().name)

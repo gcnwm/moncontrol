@@ -21,7 +21,9 @@ pub fn hint_if(label: impl Fn() -> SharedString + 'static, shown: impl Fn() -> b
         .py(px(S1))
         .rounded(tokens::radius)
         .bg(tokens::material_fill)
-        .when(matches!(os(), Os::MacOs | Os::Windows), |t| t.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR)))
+        .when(matches!(os(), Os::MacOs | Os::Windows), |t| {
+            t.glass_effect(GlassEffect::Regular).backdrop_blur(px(tokens::BLUR))
+        })
         .shadow_sm()
         .transition_opacity()
         .transition_transform()

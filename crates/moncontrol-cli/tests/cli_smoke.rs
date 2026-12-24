@@ -25,10 +25,8 @@ fn offline_settings_json() {
 
 #[test]
 fn offline_settings_human_is_plain_language_without_debug_tokens() {
-    let out = Command::new(bin())
-        .args(["settings", "--model", "mpg322ur_qd_oled_x24"])
-        .output()
-        .expect("spawn moncontrol");
+    let out =
+        Command::new(bin()).args(["settings", "--model", "mpg322ur_qd_oled_x24"]).output().expect("spawn moncontrol");
     assert_eq!(out.status.code(), Some(0));
     assert!(out.stderr.is_empty());
     let stdout = String::from_utf8(out.stdout).expect("valid utf-8");
@@ -45,10 +43,8 @@ fn offline_settings_human_is_plain_language_without_debug_tokens() {
 
 #[test]
 fn typo_flag_exits_2_with_single_json_object() {
-    let out = Command::new(bin())
-        .args(["set", "brightness", "69", "--aply", "--json"])
-        .output()
-        .expect("spawn moncontrol");
+    let out =
+        Command::new(bin()).args(["set", "brightness", "69", "--aply", "--json"]).output().expect("spawn moncontrol");
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stderr.is_empty());
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -101,12 +97,7 @@ fn non_utf8_setting_operand_exits_2_with_usage_json() {
 
     let non_utf8 = OsString::from_vec(vec![0xff]);
     let out = Command::new(bin())
-        .args([
-            OsString::from("--json"),
-            OsString::from("set"),
-            non_utf8,
-            OsString::from("1"),
-        ])
+        .args([OsString::from("--json"), OsString::from("set"), non_utf8, OsString::from("1")])
         .output()
         .expect("spawn moncontrol");
     assert_eq!(out.status.code(), Some(2));

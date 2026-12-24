@@ -98,10 +98,7 @@ pub fn export() -> String {
         }
     };
     for (path, c) in profile.cmd_fields() {
-        put(
-            path,
-            json!({"CmdValue":c.value,"Enabled":c.enabled,"Visible":c.visible}),
-        );
+        put(path, json!({"CmdValue":c.value,"Enabled":c.enabled,"Visible":c.visible}));
     }
     for (path, flag, n) in profile.num_fields() {
         put(path, if flag { json!(n != 0) } else { json!(n) });

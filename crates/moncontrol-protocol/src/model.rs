@@ -5,15 +5,15 @@
 //! (CLI, app) only use this module and never need to change.
 
 use crate::catalog::{SettingInfo, SettingView};
-use crate::short_models::{self, ShortModel};
 use crate::error::CodecError;
 use crate::models::{
-    mag271kpd7, mag322urd16, meg_x, mpg271qr_qd_oled_x50, mpg322ur_x24, mpg341cqr_qd_oled_x36,
-    mag401qr20, mpgoled322urdy24,
+    mag271kpd7, mag322urd16, mag401qr20, meg_x, mpg271qr_qd_oled_x50, mpg322ur_x24, mpg341cqr_qd_oled_x36,
+    mpgoled322urdy24,
 };
 use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
 use crate::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
+use crate::short_models::{self, ShortModel};
 use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -40,27 +40,13 @@ pub struct UsbId {
 }
 
 /// 1462:3FA4 HID interface 0: MPG 322UR QD-OLED X24 (device evidence), MPG 271QR QD-OLED X50 (owner report).
-const USB_1462_3FA4: &[UsbId] = &[UsbId {
-    vid: 0x1462,
-    pid: 0x3FA4,
-    interface: 0,
-}];
+const USB_1462_3FA4: &[UsbId] = &[UsbId { vid: 0x1462, pid: 0x3FA4, interface: 0 }];
 
 /// MSI's own USB IDs from GI 0.1.4.9's `MonitorHelper.supportDevList`, interface 0 per
 /// `MonitorHelper.FindDevice` (`MI_00` or no `MI_`). GI's non-MSI IDs (`0416:5020`, `1038:1126`)
 /// await an owner report: discovery counts candidates before reading the model index.
-const MSI_GI_USB_IDS: &[UsbId] = &[
-    UsbId {
-        vid: 0x1462,
-        pid: 0x3FA3,
-        interface: 0,
-    },
-    UsbId {
-        vid: 0x1462,
-        pid: 0x3FA4,
-        interface: 0,
-    },
-];
+const MSI_GI_USB_IDS: &[UsbId] =
+    &[UsbId { vid: 0x1462, pid: 0x3FA3, interface: 0 }, UsbId { vid: 0x1462, pid: 0x3FA4, interface: 0 }];
 
 #[derive(Debug)]
 pub struct ModelInfo {
@@ -85,14 +71,11 @@ pub struct ModelInfo {
 
 impl ModelInfo {
     pub fn matches_usb(&self, vid: u16, pid: u16, interface: i32) -> bool {
-        self.usb_ids.contains(&UsbId {
-            vid,
-            pid,
-            interface,
-        })
+        self.usb_ids.contains(&UsbId { vid, pid, interface })
     }
 }
 
+#[rustfmt::skip] // a table laid out by hand
 pub static MODELS: &[ModelInfo] = &[
     ModelInfo {
         id: ModelId::Mpg322urQdOledX24,
@@ -727,18 +710,13 @@ pub struct Snapshot {
 
 /// The models share the MPG 322UR QD-OLED X24's 256-byte report type.
 fn mpg322ur_x24_report(b: &[u8]) -> Result<&mpg322ur_x24::Payload, CodecError> {
-    <&mpg322ur_x24::Payload>::try_from(b).map_err(|_| CodecError::BadLength {
-        expected: mpg322ur_x24::PAYLOAD_LEN,
-        got: b.len(),
-    })
+    <&mpg322ur_x24::Payload>::try_from(b)
+        .map_err(|_| CodecError::BadLength { expected: mpg322ur_x24::PAYLOAD_LEN, got: b.len() })
 }
 
 impl ModelId {
     pub fn info(self) -> &'static ModelInfo {
-        MODELS
-            .iter()
-            .find(|m| m.id == self)
-            .expect("every ModelId is registered")
+        MODELS.iter().find(|m| m.id == self).expect("every ModelId is registered")
     }
 
     pub fn catalog(self) -> &'static [SettingInfo] {
@@ -776,19 +754,17 @@ impl ModelId {
             ModelId::Mpg322urQdOledX24
             | ModelId::Mpg271qrQdOledX50
             | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mpgoled322urdy24 => {
-                mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key())
+            | ModelId::Mpgoled322urdy24 => mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key()),
+            ModelId::Mag271kpd7 => {
+                mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key()).filter(|k| mag271kpd7::MODE_KEYS.contains(k))
             }
-            ModelId::Mag271kpd7 => mpg322ur_x24::Mode::resolve_key(input)
-                .map(|m| m.key())
-                .filter(|k| mag271kpd7::MODE_KEYS.contains(k)),
             ModelId::Short(m) => m.picture_modes().iter().copied().find(|k| k.eq_ignore_ascii_case(input)),
-            ModelId::Mag401qr20 => mpg322ur_x24::Mode::resolve_key(input)
-                .map(|m| m.key())
-                .filter(|k| mag401qr20::MODE_KEYS.contains(k)),
-            ModelId::Mag322urd16 => mpg322ur_x24::Mode::resolve_key(input)
-                .map(|m| m.key())
-                .filter(|k| mag322urd16::MODE_KEYS.contains(k)),
+            ModelId::Mag401qr20 => {
+                mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key()).filter(|k| mag401qr20::MODE_KEYS.contains(k))
+            }
+            ModelId::Mag322urd16 => {
+                mpg322ur_x24::Mode::resolve_key(input).map(|m| m.key()).filter(|k| mag322urd16::MODE_KEYS.contains(k))
+            }
             ModelId::MegX => meg_x::resolve_mode_key(input),
         }
     }
@@ -851,9 +827,7 @@ impl ModelId {
             | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
-            | ModelId::Mpgoled322urdy24 => {
-                mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr())
-            }
+            | ModelId::Mpgoled322urdy24 => mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr()),
         }
     }
 
@@ -915,8 +889,8 @@ impl ModelId {
         }
         match self {
             ModelId::Mpg322urQdOledX24 => {
-                let mode = mpg322ur_x24::Mode::from_key(profile.mode)
-                    .ok_or_else(|| ImportError::BadField("mode".into()))?;
+                let mode =
+                    mpg322ur_x24::Mode::from_key(profile.mode).ok_or_else(|| ImportError::BadField("mode".into()))?;
                 mpg322ur_x24::profiles::from_data(mode, &profile.data)?;
             }
             ModelId::Mpg271qrQdOledX50
@@ -935,7 +909,9 @@ impl ModelId {
 
     /// Validate a values report (`5800<00` reply) for this model: length, header, CR.
     pub fn check_values_report(self, values: &[u8]) -> Result<(), CodecError> {
-        if let ModelId::Short(m) = self { return m.validate(values); }
+        if let ModelId::Short(m) = self {
+            return m.validate(values);
+        }
         let v = mpg322ur_x24_report(values)?;
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_values_report(v),
@@ -952,7 +928,9 @@ impl ModelId {
 
     /// Validate a status report (`5800<10` reply) for this model.
     pub fn check_status_report(self, status: &[u8]) -> Result<(), CodecError> {
-        if let ModelId::Short(_) = self { return short_models::check_status(status); }
+        if let ModelId::Short(_) = self {
+            return short_models::check_status(status);
+        }
         let s = mpg322ur_x24_report(status)?;
         match self {
             ModelId::Mpg322urQdOledX24 => mpg322ur_x24::codec::check_status_report(s),
@@ -982,18 +960,16 @@ impl ModelId {
             | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
-            | ModelId::Mpgoled322urdy24 => {
-                Err(CodecError::Unsupported { what: "writing" })
-            }
+            | ModelId::Mpgoled322urdy24 => Err(CodecError::Unsupported { what: "writing" }),
         }
     }
 
     pub fn hdr_from_status(self, status: &[u8]) -> Result<Option<bool>, CodecError> {
-        if let ModelId::Short(_) = self { return Ok(None); }
+        if let ModelId::Short(_) = self {
+            return Ok(None);
+        }
         match self {
-            ModelId::Mpg322urQdOledX24 => Ok(mpg322ur_x24::plan::hdr_from_status(
-                mpg322ur_x24_report(status)?,
-            )),
+            ModelId::Mpg322urQdOledX24 => Ok(mpg322ur_x24::plan::hdr_from_status(mpg322ur_x24_report(status)?)),
             // None of the other read-only models reads 115, and no MAG model reads 26.
             // MEG X and MPGOLED322URDY24 read 26 and 115 like the X24, but their HDR encodings are
             // evidenced only on the X24.
@@ -1018,11 +994,7 @@ impl ModelId {
                 let (p, modes) = mpg322ur_x24::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
-                    available_modes: modes
-                        .iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(m, _)| m.key())
-                        .collect(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
                     settings: mpg322ur_x24::plan::snapshot(v, s)?,
                 })
             }
@@ -1031,11 +1003,7 @@ impl ModelId {
                 let (p, modes) = mpg271qr_qd_oled_x50::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
-                    available_modes: modes
-                        .iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(m, _)| m.key())
-                        .collect(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
                     settings: mpg271qr_qd_oled_x50::snapshot(v, s)?,
                 })
             }
@@ -1044,11 +1012,7 @@ impl ModelId {
                 let (p, modes) = mpg341cqr_qd_oled_x36::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
-                    available_modes: modes
-                        .iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(m, _)| m.key())
-                        .collect(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
                     settings: mpg341cqr_qd_oled_x36::snapshot(v, s)?,
                 })
             }
@@ -1057,11 +1021,7 @@ impl ModelId {
                 let (p, modes) = mpgoled322urdy24::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
-                    available_modes: modes
-                        .iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(m, _)| m.key())
-                        .collect(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
                     settings: mpgoled322urdy24::snapshot(v, s)?,
                 })
             }
@@ -1070,11 +1030,7 @@ impl ModelId {
                 let (p, modes) = mag271kpd7::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
-                    available_modes: modes
-                        .iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(m, _)| m.key())
-                        .collect(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
                     settings: mag271kpd7::snapshot(v, s)?,
                 })
             }
@@ -1084,11 +1040,7 @@ impl ModelId {
                 let (p, modes) = mag401qr20::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
-                    available_modes: modes
-                        .iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(m, _)| m.key())
-                        .collect(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
                     settings: mag401qr20::snapshot(v, s)?,
                 })
             }
@@ -1097,11 +1049,7 @@ impl ModelId {
                 let (p, modes) = mag322urd16::load_state(v, s)?;
                 Ok(Snapshot {
                     mode: p.mode.key(),
-                    available_modes: modes
-                        .iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(m, _)| m.key())
-                        .collect(),
+                    available_modes: modes.iter().filter(|(_, on)| *on).map(|(m, _)| m.key()).collect(),
                     settings: mag322urd16::snapshot(v, s)?,
                 })
             }
@@ -1142,9 +1090,7 @@ impl ModelId {
             | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
-            | ModelId::Mpgoled322urdy24 => {
-                Err(Refusal::ReadOnlyModel { model: self })
-            }
+            | ModelId::Mpgoled322urdy24 => Err(Refusal::ReadOnlyModel { model: self }),
         }
     }
 
@@ -1159,22 +1105,14 @@ impl ModelId {
     ) -> Result<Plan, Refusal> {
         self.check_writable()?;
         if target.model != self {
-            return Err(Refusal::WrongModel {
-                expected: self,
-                got: target.model,
-            });
+            return Err(Refusal::WrongModel { expected: self, got: target.model });
         }
         match self {
             ModelId::Mpg322urQdOledX24 => {
-                let mode =
-                    mpg322ur_x24::Mode::from_key(target.mode).ok_or_else(|| Refusal::Codec {
-                        message: format!("unknown picture mode {:?}", target.mode),
-                    })?;
-                let p = mpg322ur_x24::profiles::from_data(mode, &target.data).map_err(|e| {
-                    Refusal::Codec {
-                        message: e.to_string(),
-                    }
-                })?;
+                let mode = mpg322ur_x24::Mode::from_key(target.mode)
+                    .ok_or_else(|| Refusal::Codec { message: format!("unknown picture mode {:?}", target.mode) })?;
+                let p = mpg322ur_x24::profiles::from_data(mode, &target.data)
+                    .map_err(|e| Refusal::Codec { message: e.to_string() })?;
                 mpg322ur_x24::plan::plan_switch_mode(
                     mpg322ur_x24_report(values)?,
                     mpg322ur_x24_report(status)?,
@@ -1190,19 +1128,13 @@ impl ModelId {
             | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
-            | ModelId::Mpgoled322urdy24 => {
-                Err(Refusal::ReadOnlyModel { model: self })
-            }
+            | ModelId::Mpgoled322urdy24 => Err(Refusal::ReadOnlyModel { model: self }),
         }
     }
 
     /// [`Refusal::ReadOnlyModel`] for a model without evidenced writes, before anything else.
     fn check_writable(self) -> Result<(), Refusal> {
-        if self.info().writable {
-            Ok(())
-        } else {
-            Err(Refusal::ReadOnlyModel { model: self })
-        }
+        if self.info().writable { Ok(()) } else { Err(Refusal::ReadOnlyModel { model: self }) }
     }
 
     /// Set `id` to `value` under `c`: a confirmed send carries exactly the reviewed plan or nothing.
@@ -1215,9 +1147,7 @@ impl ModelId {
         value: i32,
         c: Confirmation,
     ) -> Result<Plan, Refusal> {
-        self.plan_with(values, c, false, |confirm| {
-            self.plan_set(values, status, ctx, id, value, confirm)
-        })
+        self.plan_with(values, c, false, |confirm| self.plan_set(values, status, ctx, id, value, confirm))
     }
 
     /// Like [`ModelId::plan_switch_mode`] under `c`.
@@ -1229,9 +1159,7 @@ impl ModelId {
         target: &ModeProfile,
         c: Confirmation,
     ) -> Result<Plan, Refusal> {
-        self.plan_with(values, c, true, |confirm| {
-            self.plan_switch_mode(values, status, ctx, target, confirm)
-        })
+        self.plan_with(values, c, true, |confirm| self.plan_switch_mode(values, status, ctx, target, confirm))
     }
 
     fn plan_with(
@@ -1244,15 +1172,12 @@ impl ModelId {
         self.check_writable()?;
         match c {
             Confirmation::Preview => {
-                self.recognized_mode(values)
-                    .ok_or(Refusal::StartingModeUnknown)?;
+                self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
                 plan(true)
             }
             Confirmation::None => match plan(false) {
                 Err(Refusal::NeedsConfirmation { .. }) => {
-                    let from_mode = self
-                        .recognized_mode(values)
-                        .ok_or(Refusal::StartingModeUnknown)?;
+                    let from_mode = self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
                     let p = plan(true)?;
                     let fingerprint = Some(self.plan_fingerprint(values, &p));
                     Err(Refusal::NeedsConfirmation {
@@ -1274,9 +1199,7 @@ impl ModelId {
                 } else if is_switch {
                     return Err(Refusal::StartingModeUnknown);
                 }
-                let from_mode = self
-                    .recognized_mode(values)
-                    .ok_or(Refusal::StartingModeUnknown)?;
+                let from_mode = self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
                 let p = plan(true)?;
                 if p.wire_changes.is_empty() {
                     return Ok(p);
@@ -1352,9 +1275,7 @@ impl ModelId {
             | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
-            | ModelId::Mpgoled322urdy24 => {
-                (0..after_values.len()).collect()
-            }
+            | ModelId::Mpgoled322urdy24 => (0..after_values.len()).collect(),
         }
     }
 
@@ -1364,26 +1285,17 @@ impl ModelId {
     pub fn recognized_mode(self, values: &[u8]) -> Option<&'static str> {
         match self {
             // GI's ConvertUARTToMode sends 137 and 149 to the same mapping as 142.
-            ModelId::Mpg322urQdOledX24
-            | ModelId::Mpg341cqrQdOledX36
-            | ModelId::Mpgoled322urdy24 => {
+            ModelId::Mpg322urQdOledX24 | ModelId::Mpg341cqrQdOledX36 | ModelId::Mpgoled322urdy24 => {
                 mpg322ur_x24::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
             }
             ModelId::Mpg271qrQdOledX50 => {
-                mpg271qr_qd_oled_x50::recognized_mode(mpg322ur_x24_report(values).ok()?)
-                    .map(|m| m.key())
+                mpg271qr_qd_oled_x50::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
             }
             // 144, 147 and 153 decode byte 71 like 142, but their list has no Premium Color or Adobe RGB.
-            ModelId::Mag271kpd7 => {
-                mag271kpd7::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
-            }
+            ModelId::Mag271kpd7 => mag271kpd7::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
             ModelId::Short(m) => m.mode(values),
-            ModelId::Mag401qr20 => {
-                mag401qr20::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
-            }
-            ModelId::Mag322urd16 => {
-                mag322urd16::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key())
-            }
+            ModelId::Mag401qr20 => mag401qr20::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
+            ModelId::Mag322urd16 => mag322urd16::recognized_mode(mpg322ur_x24_report(values).ok()?).map(|m| m.key()),
             ModelId::MegX => meg_x::recognized_mode(mpg322ur_x24_report(values).ok()?),
         }
     }
@@ -1425,15 +1337,8 @@ impl ModelId {
     pub fn capture_profile(self, values: &[u8], status: &[u8]) -> Result<ModeProfile, CodecError> {
         match self {
             ModelId::Mpg322urQdOledX24 => {
-                let (p, _) = mpg322ur_x24::load_state(
-                    mpg322ur_x24_report(values)?,
-                    mpg322ur_x24_report(status)?,
-                )?;
-                Ok(ModeProfile {
-                    model: self,
-                    mode: p.mode.key(),
-                    data: mpg322ur_x24::profiles::to_data(&p),
-                })
+                let (p, _) = mpg322ur_x24::load_state(mpg322ur_x24_report(values)?, mpg322ur_x24_report(status)?)?;
+                Ok(ModeProfile { model: self, mode: p.mode.key(), data: mpg322ur_x24::profiles::to_data(&p) })
             }
             // A stored profile only feeds a mode switch, which a read-only model refuses.
             ModelId::Mpg271qrQdOledX50
@@ -1443,11 +1348,7 @@ impl ModelId {
             | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
-            | ModelId::Mpgoled322urdy24 => {
-                Err(CodecError::Unsupported {
-                    what: "profile capture",
-                })
-            }
+            | ModelId::Mpgoled322urdy24 => Err(CodecError::Unsupported { what: "profile capture" }),
         }
     }
 
@@ -1496,9 +1397,7 @@ impl ModelId {
             | ModelId::Mag401qr20
             | ModelId::Mag322urd16
             | ModelId::MegX
-            | ModelId::Mpgoled322urdy24 => {
-                Err(ReminderReplyError::UnsupportedModel { model: self })
-            }
+            | ModelId::Mpgoled322urdy24 => Err(ReminderReplyError::UnsupportedModel { model: self }),
         }
     }
 

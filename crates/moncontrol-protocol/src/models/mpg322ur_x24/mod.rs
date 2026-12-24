@@ -7,6 +7,7 @@
 
 pub mod behavior;
 pub mod codec;
+#[rustfmt::skip] // generated
 pub mod fields;
 pub mod mode;
 pub mod plan;
@@ -15,7 +16,7 @@ pub mod profiles;
 pub mod reminder;
 pub mod settings;
 
-pub use codec::{Payload, PAYLOAD_LEN};
+pub use codec::{PAYLOAD_LEN, Payload};
 pub use mode::Mode;
 pub use profile::{CmdState, ModeList, Profile};
 

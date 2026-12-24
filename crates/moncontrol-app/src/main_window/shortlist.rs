@@ -2,12 +2,14 @@
 //! panel's (`prefs.quick_controls`) and Overview's (`prefs.overview_controls`). Both are edited with
 //! the same two-pane arranger; `quick` decides which entries are shown.
 
-use crate::i18n::{self, setting_label, t, tf, Key};
+use crate::i18n::{self, Key, setting_label, t, tf};
 use crate::osd::{self, Category};
 use crate::prefs::Prefs;
 use crate::quick::{self, QuickItem, Structure};
 use crate::store::store;
-use crate::ui::{self, ArrangeActions, ArrangeItem, ArrangeKind, ArrangeLabels, ArrangeSection, ArrangeSource, IconName};
+use crate::ui::{
+    self, ArrangeActions, ArrangeItem, ArrangeKind, ArrangeLabels, ArrangeSection, ArrangeSource, IconName,
+};
 use moncontrol_protocol::catalog::Risk;
 use moncontrol_protocol::model::ModelId;
 use nsh_core::prelude::*;
@@ -66,13 +68,18 @@ fn chosen_items(of: Shortlist) -> Vec<ArrangeItem> {
     let s = store();
     let prefs = s.prefs();
     let has = of.shown();
-    let fixed = |key: &str, kind, text: Key| ArrangeItem { key: key.to_string(), kind, label: Rc::new(move || t(text).into()) };
+    let fixed =
+        |key: &str, kind, text: Key| ArrangeItem { key: key.to_string(), kind, label: Rc::new(move || t(text).into()) };
     of.get(&prefs)
         .iter()
         .filter_map(|token| match quick::parse(token) {
             QuickItem::Setting(id) if has(id) => {
                 let id = id.to_string();
-                Some(ArrangeItem { key: id.clone(), kind: ArrangeKind::Row(Some(entry_icon(&id))), label: Rc::new(move || entry_label(&id)) })
+                Some(ArrangeItem {
+                    key: id.clone(),
+                    kind: ArrangeKind::Row(Some(entry_icon(&id))),
+                    label: Rc::new(move || entry_label(&id)),
+                })
             }
             QuickItem::Group(token) => {
                 let key = token.to_string();
@@ -81,7 +88,8 @@ fn chosen_items(of: Shortlist) -> Vec<ArrangeItem> {
                     Rc::new(move || {
                         let prefs = s.prefs();
                         let list = of.get(&prefs);
-                        let title = list.iter().position(|t| *t == key).and_then(|at| quick::group_title(list, at, of.shown()));
+                        let title =
+                            list.iter().position(|t| *t == key).and_then(|at| quick::group_title(list, at, of.shown()));
                         t(title.map_or(Key::QuickGroup, |c| c.label())).into()
                     })
                 };
@@ -112,7 +120,14 @@ fn available_sections(of: Shortlist) -> Vec<ArrangeSection> {
     let layout = (of == Shortlist::Tray).then(|| ArrangeSection {
         key: "layout".into(),
         title: Rc::new(|| t(Key::QuickLayout).into()),
-        items: LAYOUT.iter().map(|&(key, _, kind, text)| ArrangeSource { key: key.into(), kind, label: Rc::new(move || t(text).into()) }).collect(),
+        items: LAYOUT
+            .iter()
+            .map(|&(key, _, kind, text)| ArrangeSource {
+                key: key.into(),
+                kind,
+                label: Rc::new(move || t(text).into()),
+            })
+            .collect(),
     });
     let pages = Category::ALL.into_iter().map(move |c| ArrangeSection {
         key: format!("{c:?}"),
@@ -120,11 +135,16 @@ fn available_sections(of: Shortlist) -> Vec<ArrangeSection> {
         items: osd::groups(c)
             .flat_map(|g| g.ids.iter().copied())
             .filter(|id| {
-                let offered = !osd::drawn_elsewhere(id) && model.catalog().iter().any(|x| x.id == *id && x.risk != Risk::Blocked);
+                let offered =
+                    !osd::drawn_elsewhere(id) && model.catalog().iter().any(|x| x.id == *id && x.risk != Risk::Blocked);
                 offered || (*id == "mode" && of.has(model, id))
             })
             .filter(|id| !chosen.iter().any(|v| v == id))
-            .map(|id| ArrangeSource { key: id.to_string(), kind: ArrangeKind::Row(Some(entry_icon(id))), label: Rc::new(move || entry_label(id)) })
+            .map(|id| ArrangeSource {
+                key: id.to_string(),
+                kind: ArrangeKind::Row(Some(entry_icon(id))),
+                label: Rc::new(move || entry_label(id)),
+            })
             .collect(),
     });
     layout.into_iter().chain(pages).collect()
@@ -158,7 +178,8 @@ pub fn arranger(of: Shortlist) -> View {
             }
         });
     };
-    let named = |key: Key| -> Box<dyn Fn(&str) -> SharedString> { Box::new(move |name| tf(key, &[("name", name)]).into()) };
+    let named =
+        |key: Key| -> Box<dyn Fn(&str) -> SharedString> { Box::new(move |name| tf(key, &[("name", name)]).into()) };
     let (id, chosen_title) = match of {
         Shortlist::Tray => ("quick", Key::QuickChosen),
         Shortlist::Overview => ("overview", Key::OverviewChosen),
@@ -175,7 +196,9 @@ pub fn arranger(of: Shortlist) -> View {
             remove: named(Key::RemoveItem),
             move_handle: named(Key::MoveItem),
             move_hint: ui::txt(|| t(Key::MoveHint).into()),
-            moved_to: Box::new(|n, total| tf(Key::MovedTo, &[("n", &n.to_string()), ("total", &total.to_string())]).into()),
+            moved_to: Box::new(|n, total| {
+                tf(Key::MovedTo, &[("n", &n.to_string()), ("total", &total.to_string())]).into()
+            }),
         },
         ArrangeActions { insert: Box::new(insert), move_to: Box::new(move_to), remove: Box::new(remove) },
     )

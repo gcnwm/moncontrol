@@ -600,11 +600,7 @@ const MODES: &[(&str, &str, &str)] = &[
 ];
 
 fn english_label(id: &str) -> Option<&'static str> {
-    moncontrol_protocol::MODELS
-        .iter()
-        .flat_map(|m| m.id.catalog())
-        .find(|s| s.id == id)
-        .map(|s| s.label)
+    moncontrol_protocol::MODELS.iter().flat_map(|m| m.id.catalog()).find(|s| s.id == id).map(|s| s.label)
 }
 
 /// The OSD's own names where the catalog's (Gaming Intelligence's) differ: (id, zh, en).
@@ -642,9 +638,21 @@ pub fn setting_label(id: &str, lang: Lang) -> String {
 /// What a user needs to know before changing a setting: its side effects or limits, written for
 /// people (the catalog's notes are evidence notes for developers). (id, zh, en).
 const NOTES: &[(&str, &str, &str)] = &[
-    ("screen_size", "16:10 不能与 DSC 或画中画/分屏同时开启。24.5 英寸和 27 英寸会黑屏数秒，刷新率可能降到 60 Hz，需要在电脑上调回。HDR 开启时不可用。", "16:10 can't be on together with DSC or PIP/PBP. 24.5\" and 27\" black out the screen for several seconds and may drop the refresh rate to 60 Hz; set it back on the computer. They're unavailable while HDR is on."),
-    ("adaptive_sync", "不能与 SLMB、画中画/分屏、画面比例或 Optix Scope 同时开启。OLED Anti-Flicker PRO 需要开启它。", "Can't be on together with SLMB, PIP/PBP, Screen Size or Optix Scope. OLED Anti-Flicker PRO needs it on."),
-    ("mprt", "开启后会关闭 Adaptive-Sync；关闭 SLMB 后不会自动恢复。", "Turning on switches Adaptive-Sync off; it isn't restored when SLMB is turned off."),
+    (
+        "screen_size",
+        "16:10 不能与 DSC 或画中画/分屏同时开启。24.5 英寸和 27 英寸会黑屏数秒，刷新率可能降到 60 Hz，需要在电脑上调回。HDR 开启时不可用。",
+        "16:10 can't be on together with DSC or PIP/PBP. 24.5\" and 27\" black out the screen for several seconds and may drop the refresh rate to 60 Hz; set it back on the computer. They're unavailable while HDR is on.",
+    ),
+    (
+        "adaptive_sync",
+        "不能与 SLMB、画中画/分屏、画面比例或 Optix Scope 同时开启。OLED Anti-Flicker PRO 需要开启它。",
+        "Can't be on together with SLMB, PIP/PBP, Screen Size or Optix Scope. OLED Anti-Flicker PRO needs it on.",
+    ),
+    (
+        "mprt",
+        "开启后会关闭 Adaptive-Sync；关闭 SLMB 后不会自动恢复。",
+        "Turning on switches Adaptive-Sync off; it isn't restored when SLMB is turned off.",
+    ),
     ("dsc", "不能与画中画/分屏或画面比例同时开启。", "Can't be on together with PIP/PBP or Screen Size."),
     ("optix_scope", "开启后会关闭 Adaptive-Sync 和画中画。", "Turning on switches Adaptive-Sync and PIP off."),
     (
@@ -652,27 +660,67 @@ const NOTES: &[(&str, &str, &str)] = &[
         "开启后会关闭 Adaptive-Sync、Optix Scope、HDMI CEC 和 DSC，并禁用 DisplayHDR；关闭画中画后 Adaptive-Sync 不会自动恢复。",
         "Turning on switches Adaptive-Sync, Optix Scope, HDMI CEC and DSC off and disables DisplayHDR. Adaptive-Sync isn't restored when PIP closes.",
     ),
-    ("protect_notice", "显示器何时提醒运行面板保护；不会自动开始。", "When the monitor reminds you to run Panel Protect. It never starts it."),
+    (
+        "protect_notice",
+        "显示器何时提醒运行面板保护；不会自动开始。",
+        "When the monitor reminds you to run Panel Protect. It never starts it.",
+    ),
     ("static_screen_detection", "关闭会降低防烧屏保护。", "Off reduces burn-in protection."),
     ("multi_icon_detection", "关闭会降低防烧屏保护。", "Off reduces burn-in protection."),
-    ("ai_brightness", "“自动”和“自定义”会接管亮度，并关闭自适应调暗。", "Auto and Custom take over brightness and turn Adaptive Dim off."),
-    ("ai_light_sensor", "开启后会在所有模式中禁用对比度、色温和低蓝光，并禁用 sRGB、Adobe RGB 和 Display-P3 模式。", "Turning on disables Contrast, Color Temperature and Low Blue Light in every mode, and the sRGB, Adobe RGB and Display-P3 modes."),
-    ("rgb_led", "显示器基础灯效开关（不含 Glow Sync）；RGB 光效由灯效控制程序单独管理。", "Basic monitor LED switch (Glow Sync excluded); RGB effects are managed separately."),
+    (
+        "ai_brightness",
+        "“自动”和“自定义”会接管亮度，并关闭自适应调暗。",
+        "Auto and Custom take over brightness and turn Adaptive Dim off.",
+    ),
+    (
+        "ai_light_sensor",
+        "开启后会在所有模式中禁用对比度、色温和低蓝光，并禁用 sRGB、Adobe RGB 和 Display-P3 模式。",
+        "Turning on disables Contrast, Color Temperature and Low Blue Light in every mode, and the sRGB, Adobe RGB and Display-P3 modes.",
+    ),
+    (
+        "rgb_led",
+        "显示器基础灯效开关（不含 Glow Sync）；RGB 光效由灯效控制程序单独管理。",
+        "Basic monitor LED switch (Glow Sync excluded); RGB effects are managed separately.",
+    ),
     ("ultra_low_power", "改变显示器的待机行为。", "Changes how the monitor behaves in standby."),
-    ("audio_mute", "取消静音后可能立即以当前音量播放声音。", "Unmuting may play audio at the current volume right away."),
-    ("type_c_pd_charge", "关闭会切断对所连笔记本电脑的 USB-C 供电。", "Turning it off cuts USB-C power to a connected laptop."),
+    (
+        "audio_mute",
+        "取消静音后可能立即以当前音量播放声音。",
+        "Unmuting may play audio at the current volume right away.",
+    ),
+    (
+        "type_c_pd_charge",
+        "关闭会切断对所连笔记本电脑的 USB-C 供电。",
+        "Turning it off cuts USB-C power to a connected laptop.",
+    ),
     ("pbp", "在测试设备上开启 PBP 导致画面错乱。", "Turning on PBP garbled the picture on the test unit."),
-    ("presence_sensing", "离开时可能会关闭屏幕或锁定电脑。", "It can blank the screen or lock your computer when you leave."),
-    ("adaptive_dim", "将 AI 亮度设为“自动”或“自定义”时会关闭此项。", "Turning AI Brightness to Auto or Custom switches this off."),
+    (
+        "presence_sensing",
+        "离开时可能会关闭屏幕或锁定电脑。",
+        "It can blank the screen or lock your computer when you leave.",
+    ),
+    (
+        "adaptive_dim",
+        "将 AI 亮度设为“自动”或“自定义”时会关闭此项。",
+        "Turning AI Brightness to Auto or Custom switches this off.",
+    ),
     ("kvm_upstream", "共享 USB Type B 上行接口的输入源。", "The inputs that share the USB Type B upstream port."),
 ];
 
 /// Why a setting the monitor itself turned off is unavailable, when known (shown only then).
 const UNAVAILABLE: &[(&str, &str, &str)] = &[
     ("brightness", "AI 亮度为“自动”或“自定义”时不可用。", "Unavailable while AI Brightness is Auto or Custom."),
-    ("contrast", "AI 光线感应开启时及部分图像模式下不可用。", "Unavailable while AI Light Sensor is on and in some picture modes."),
+    (
+        "contrast",
+        "AI 光线感应开启时及部分图像模式下不可用。",
+        "Unavailable while AI Light Sensor is on and in some picture modes.",
+    ),
     ("saturation", "当前图像模式下不可用。", "Unavailable in the current picture mode."),
-    ("mprt", "画中画、PBP 或 16:10 画面比例开启时不可用。", "Unavailable while PIP, PBP or the 16:10 screen size is on."),
+    (
+        "mprt",
+        "画中画、PBP 或 16:10 画面比例开启时不可用。",
+        "Unavailable while PIP, PBP or the 16:10 screen size is on.",
+    ),
     ("display_hdr", "仅在 HDR 开启时可选。", "Only available while HDR is on."),
     ("hdr_brightness", "仅在 HDR 开启时生效。", "Only applies while HDR is on."),
 ];

@@ -4,16 +4,13 @@
 //! preserving macOS `IOHIDManager` run-loop thread affinity and preventing HID contention
 //! between IPC clients, app controls, and opt-in reminder polling.
 
-use crate::transport::{
-    AppliedDeviceRead, HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead,
-};
+use crate::transport::{AppliedDeviceRead, HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead};
 use crate::wire::{
-    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, PlanExecResult, Request,
-    Response, WireReviewed,
+    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, PlanExecResult, Request, Response, WireReviewed,
 };
-use crate::{DaemonConfig, DEFAULT_WATCH_ERROR_MAX_BACKOFF};
+use crate::{DEFAULT_WATCH_ERROR_MAX_BACKOFF, DaemonConfig};
 use crate::{ExperimentalFailure, ExperimentalOutcome};
-use moncontrol_hid::{DeviceInfo, ExperimentalError, HidError, ReminderReplyOutcome, PROBE_BATCH};
+use moncontrol_hid::{DeviceInfo, ExperimentalError, HidError, PROBE_BATCH, ReminderReplyOutcome};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Confirmation, Context, Plan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply};
@@ -21,9 +18,9 @@ use moncontrol_protocol::short;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -74,10 +71,7 @@ enum RequestOrigin {
 pub enum DaemonEvent {
     Activate,
     ReminderDue(PendingReminder),
-    ReminderCleared {
-        id: u64,
-        reason: ReminderClearReason,
-    },
+    ReminderCleared { id: u64, reason: ReminderClearReason },
     DeviceUpdated(DaemonDeviceRead),
     DevicesChanged(Vec<DaemonDeviceInfo>),
 }
@@ -149,9 +143,7 @@ impl ServiceSender {
     }
 
     fn stopped_err() -> DaemonError {
-        DaemonError::Hid {
-            message: "daemon HID worker thread is stopped".into(),
-        }
+        DaemonError::Hid { message: "daemon HID worker thread is stopped".into() }
     }
 
     pub(crate) fn send_request(&self, req: Request) -> Result<Response, DaemonError> {
@@ -166,40 +158,24 @@ impl ServiceSender {
         self.request(req, deadline, RequestOrigin::Ipc)
     }
 
-    fn request(
-        &self,
-        req: Request,
-        deadline: Option<Instant>,
-        origin: RequestOrigin,
-    ) -> Result<Response, DaemonError> {
+    fn request(&self, req: Request, deadline: Option<Instant>, origin: RequestOrigin) -> Result<Response, DaemonError> {
         if !matches!(req, Request::Ping | Request::Activate) && deadline.is_some_and(|d| Instant::now() >= d) {
-            return Err(DaemonError::Timeout {
-                message: "request deadline expired before dispatch".into(),
-            });
+            return Err(DaemonError::Timeout { message: "request deadline expired before dispatch".into() });
         }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.tx
-            .send(WorkerCmd::Request {
-                req,
-                deadline,
-                origin,
-                reply: reply_tx,
-            })
-            .map_err(|_| Self::stopped_err())?;
+        self.tx.send(WorkerCmd::Request { req, deadline, origin, reply: reply_tx }).map_err(|_| Self::stopped_err())?;
         reply_rx.recv().map_err(|_| Self::stopped_err())?
     }
 
     pub(crate) fn set_watch_mode(&self, mode: WatchMode) -> Result<(), DaemonError> {
         let (reply, rx) = mpsc::sync_channel(1);
-        self.tx.send(WorkerCmd::SetWatchMode { mode, reply })
-            .map_err(|_| Self::stopped_err())?;
+        self.tx.send(WorkerCmd::SetWatchMode { mode, reply }).map_err(|_| Self::stopped_err())?;
         rx.recv().map_err(|_| Self::stopped_err())
     }
 
     pub(crate) fn probe_devices(&self) -> Result<(), DaemonError> {
         let (reply, rx) = mpsc::sync_channel(1);
-        self.tx.send(WorkerCmd::ProbeDevices { reply })
-            .map_err(|_| Self::stopped_err())?;
+        self.tx.send(WorkerCmd::ProbeDevices { reply }).map_err(|_| Self::stopped_err())?;
         rx.recv().map_err(|_| Self::stopped_err())
     }
 
@@ -210,11 +186,7 @@ impl ServiceSender {
     ) -> Result<Option<Vec<u8>>, DaemonError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.tx
-            .send(WorkerCmd::PanelProtectManual {
-                path,
-                expected_serial,
-                reply: reply_tx,
-            })
+            .send(WorkerCmd::PanelProtectManual { path, expected_serial, reply: reply_tx })
             .map_err(|_| Self::stopped_err())?;
         reply_rx.recv().map_err(|_| Self::stopped_err())?
     }
@@ -242,21 +214,14 @@ impl ServiceSender {
             self.poll_active.store(false, Ordering::Release);
         }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.tx
-            .send(WorkerCmd::SetRemindersEnabled {
-                enabled,
-                reply: reply_tx,
-            })
-            .map_err(|_| Self::stopped_err())?;
+        self.tx.send(WorkerCmd::SetRemindersEnabled { enabled, reply: reply_tx }).map_err(|_| Self::stopped_err())?;
         reply_rx.recv().map_err(|_| Self::stopped_err())?
     }
 
     pub(crate) fn pause_reminder_polling(&self) -> Result<(), DaemonError> {
         self.poll_active.store(false, Ordering::Release);
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.tx
-            .send(WorkerCmd::PauseReminderPolling { reply: reply_tx })
-            .map_err(|_| Self::stopped_err())?;
+        self.tx.send(WorkerCmd::PauseReminderPolling { reply: reply_tx }).map_err(|_| Self::stopped_err())?;
         reply_rx.recv().map_err(|_| Self::stopped_err())
     }
 
@@ -269,36 +234,21 @@ impl ServiceSender {
     ) -> Result<ReminderReplyOutcome, DaemonError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.tx
-            .send(WorkerCmd::ReplyReminder {
-                id,
-                device_path,
-                event,
-                reply_choice,
-                reply: reply_tx,
-            })
+            .send(WorkerCmd::ReplyReminder { id, device_path, event, reply_choice, reply: reply_tx })
             .map_err(|_| Self::stopped_err())?;
         reply_rx.recv().map_err(|_| Self::stopped_err())?
     }
 
     pub(crate) fn dismiss_reminder(&self, id: u64) -> Result<bool, DaemonError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        self.tx
-            .send(WorkerCmd::DismissReminder {
-                id,
-                reply: reply_tx,
-            })
-            .map_err(|_| Self::stopped_err())?;
+        self.tx.send(WorkerCmd::DismissReminder { id, reply: reply_tx }).map_err(|_| Self::stopped_err())?;
         reply_rx.recv().map_err(|_| Self::stopped_err())
     }
 
     pub(crate) fn shutdown(&self) {
         self.poll_active.store(false, Ordering::Release);
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if self
-            .tx
-            .send(WorkerCmd::Shutdown { reply: reply_tx })
-            .is_ok()
-        {
+        if self.tx.send(WorkerCmd::Shutdown { reply: reply_tx }).is_ok() {
             let _ = reply_rx.recv();
         }
     }
@@ -311,11 +261,7 @@ pub(crate) struct ServiceWorker {
 }
 
 impl ServiceWorker {
-    pub(crate) fn spawn<T, F>(
-        transport: T,
-        config: &DaemonConfig,
-        on_event: F,
-    ) -> io::Result<(Self, ServiceSender)>
+    pub(crate) fn spawn<T, F>(transport: T, config: &DaemonConfig, on_event: F) -> io::Result<(Self, ServiceSender)>
     where
         T: HardwareTransport,
         F: Fn(DaemonEvent) + Send + Sync + 'static,
@@ -326,42 +272,37 @@ impl ServiceWorker {
         let on_event: Arc<dyn Fn(DaemonEvent) + Send + Sync> = Arc::new(on_event);
         let worker_on_event = Arc::clone(&on_event);
         let config = config.clone();
-        let handle = thread::Builder::new()
-            .name("moncontrol-hid-worker".into())
-            .spawn(move || {
-                let mut state = WorkerState {
-                    transport,
-                    on_event: worker_on_event,
-                    poll_interval: config.poll_interval.max(Duration::from_millis(1)),
-                    reminder_ttl: config.reminder_ttl.max(Duration::from_millis(1)),
-                    allow_reminders: config.allow_reminders,
-                    state_sync_interval: config.state_sync_interval.max(Duration::from_millis(1)),
-                    hotplug_interval: config.hotplug_interval.max(Duration::from_millis(1)),
-                    hotplug_max_interval: config.hotplug_max_interval.max(config.hotplug_interval).max(Duration::from_millis(1)),
-                    hotplug_backoff: config.hotplug_interval.max(Duration::from_millis(1)),
-                    read_error_backoff: None,
-                    watch_mode: WatchMode::Off,
-                    next_watch: None,
-                    probe_schedule: VecDeque::new(),
-                    known_devices: None,
-                    last_observed: HashMap::new(),
-                    short_sync_after: None,
-                    poll_active: worker_poll_active,
-                    reminder_enabled: false,
-                    next_poll: Instant::now(),
-                    pending: HashMap::new(),
-                    next_reminder_id: 1,
-                };
-                state.run(rx);
-            })?;
+        let handle = thread::Builder::new().name("moncontrol-hid-worker".into()).spawn(move || {
+            let mut state = WorkerState {
+                transport,
+                on_event: worker_on_event,
+                poll_interval: config.poll_interval.max(Duration::from_millis(1)),
+                reminder_ttl: config.reminder_ttl.max(Duration::from_millis(1)),
+                allow_reminders: config.allow_reminders,
+                state_sync_interval: config.state_sync_interval.max(Duration::from_millis(1)),
+                hotplug_interval: config.hotplug_interval.max(Duration::from_millis(1)),
+                hotplug_max_interval: config
+                    .hotplug_max_interval
+                    .max(config.hotplug_interval)
+                    .max(Duration::from_millis(1)),
+                hotplug_backoff: config.hotplug_interval.max(Duration::from_millis(1)),
+                read_error_backoff: None,
+                watch_mode: WatchMode::Off,
+                next_watch: None,
+                probe_schedule: VecDeque::new(),
+                known_devices: None,
+                last_observed: HashMap::new(),
+                short_sync_after: None,
+                poll_active: worker_poll_active,
+                reminder_enabled: false,
+                next_poll: Instant::now(),
+                pending: HashMap::new(),
+                next_reminder_id: 1,
+            };
+            state.run(rx);
+        })?;
         let sender = ServiceSender { tx, poll_active, on_event };
-        Ok((
-            Self {
-                sender: sender.clone(),
-                handle: Some(handle),
-            },
-            sender,
-        ))
+        Ok((Self { sender: sender.clone(), handle: Some(handle) }, sender))
     }
 
     pub(crate) fn shutdown(&mut self) {
@@ -492,18 +433,16 @@ impl<T: HardwareTransport> WorkerState<T> {
             self.reminder_enabled.then_some(self.next_poll),
             self.probe_schedule.front().copied(),
             self.next_watch,
-        ].into_iter().flatten().min()
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Returns `true` when the worker should terminate.
     fn handle_cmd(&mut self, cmd: WorkerCmd) -> bool {
         match cmd {
-            WorkerCmd::Request {
-                req,
-                deadline,
-                origin,
-                reply,
-            } => {
+            WorkerCmd::Request { req, deadline, origin, reply } => {
                 let res = self.handle_request(req, deadline, origin);
                 let _ = reply.send(res);
                 false
@@ -537,20 +476,20 @@ impl<T: HardwareTransport> WorkerState<T> {
                 let _ = reply.send(());
                 false
             }
-            WorkerCmd::PanelProtectManual {
-                path,
-                expected_serial,
-                reply,
-            } => {
-                let res = self.handle_panel_protect_manual(
-                    path.as_deref(),
-                    expected_serial.as_deref(),
-                );
+            WorkerCmd::PanelProtectManual { path, expected_serial, reply } => {
+                let res = self.handle_panel_protect_manual(path.as_deref(), expected_serial.as_deref());
                 let _ = reply.send(res);
                 false
             }
             WorkerCmd::ExperimentalWrite { path, expected_serial, model, id, value, from_mode, reply } => {
-                let _ = reply.send(self.handle_experimental_write(&path, expected_serial.as_deref(), model, &id, value, &from_mode));
+                let _ = reply.send(self.handle_experimental_write(
+                    &path,
+                    expected_serial.as_deref(),
+                    model,
+                    &id,
+                    value,
+                    &from_mode,
+                ));
                 false
             }
             WorkerCmd::SetRemindersEnabled { enabled, reply } => {
@@ -565,7 +504,11 @@ impl<T: HardwareTransport> WorkerState<T> {
                             self.next_poll = Instant::now();
                         }
                         self.poll_active.store(true, Ordering::Release);
-                        log::info!("panel protect reminder polling enabled (interval={:?}, ttl={:?})", self.poll_interval, self.reminder_ttl);
+                        log::info!(
+                            "panel protect reminder polling enabled (interval={:?}, ttl={:?})",
+                            self.poll_interval,
+                            self.reminder_ttl
+                        );
                         Ok(())
                     }
                 } else {
@@ -588,13 +531,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                 let _ = reply.send(());
                 false
             }
-            WorkerCmd::ReplyReminder {
-                id,
-                device_path,
-                event,
-                reply_choice,
-                reply,
-            } => {
+            WorkerCmd::ReplyReminder { id, device_path, event, reply_choice, reply } => {
                 let res = self.handle_reply_reminder(id, &device_path, event, reply_choice);
                 let _ = reply.send(res);
                 false
@@ -625,11 +562,7 @@ impl<T: HardwareTransport> WorkerState<T> {
         if self.pending.is_empty() {
             return;
         }
-        let mut cleared: Vec<u64> = self
-            .pending
-            .drain()
-            .map(|(_, active)| active.reminder.id)
-            .collect();
+        let mut cleared: Vec<u64> = self.pending.drain().map(|(_, active)| active.reminder.id).collect();
         cleared.sort_unstable();
         for id in cleared {
             self.emit(DaemonEvent::ReminderCleared { id, reason });
@@ -640,12 +573,8 @@ impl<T: HardwareTransport> WorkerState<T> {
         if self.pending.is_empty() {
             return;
         }
-        let expired_keys: Vec<String> = self
-            .pending
-            .iter()
-            .filter(|(_, active)| now >= active.expires_at)
-            .map(|(k, _)| k.clone())
-            .collect();
+        let expired_keys: Vec<String> =
+            self.pending.iter().filter(|(_, active)| now >= active.expires_at).map(|(k, _)| k.clone()).collect();
         if expired_keys.is_empty() {
             return;
         }
@@ -658,10 +587,7 @@ impl<T: HardwareTransport> WorkerState<T> {
         }
         expired_ids.sort_unstable();
         for id in expired_ids {
-            self.emit(DaemonEvent::ReminderCleared {
-                id,
-                reason: ReminderClearReason::Expired,
-            });
+            self.emit(DaemonEvent::ReminderCleared { id, reason: ReminderClearReason::Expired });
         }
     }
 
@@ -674,17 +600,12 @@ impl<T: HardwareTransport> WorkerState<T> {
         let devices = self.transport.list().map_err(DaemonError::from_hid)?;
         self.reconcile_topology(&devices, emit_changes);
         let selected = match requested_path {
-            Some(path) => devices
-                .into_iter()
-                .find(|d| d.path == path)
-                .ok_or_else(|| DaemonError::NotFound {
-                    message: format!("no supported MSI monitor found at device path {path:?}"),
-                })?,
+            Some(path) => devices.into_iter().find(|d| d.path == path).ok_or_else(|| DaemonError::NotFound {
+                message: format!("no supported MSI monitor found at device path {path:?}"),
+            })?,
             None => match devices.len() {
                 0 => {
-                    return Err(DaemonError::NotFound {
-                        message: "no supported MSI monitor found".into(),
-                    });
+                    return Err(DaemonError::NotFound { message: "no supported MSI monitor found".into() });
                 }
                 1 => devices.into_iter().next().expect("single device"),
                 _ => {
@@ -715,15 +636,10 @@ impl<T: HardwareTransport> WorkerState<T> {
         let selected = self.select_device(path, expected_serial, false)?;
         if !selected.model.info().panel_protect {
             return Err(DaemonError::Unsupported {
-                message: format!(
-                    "model {} does not support Panel Protect",
-                    selected.model.info().key
-                ),
+                message: format!("model {} does not support Panel Protect", selected.model.info().key),
             });
         }
-        self.transport
-            .panel_protect_short(&selected.path, expected_serial)
-            .map_err(DaemonError::from_hid)
+        self.transport.panel_protect_short(&selected.path, expected_serial).map_err(DaemonError::from_hid)
     }
 
     fn handle_experimental_write(
@@ -740,13 +656,17 @@ impl<T: HardwareTransport> WorkerState<T> {
             return Err(ExperimentalFailure::NotSent(DaemonError::from_hid(HidError::ModelMismatch)));
         }
         if !moncontrol_protocol::short_models::write::supports(selected.model, id) {
-            return Err(ExperimentalFailure::NotSent(DaemonError::Refused(Refusal::ReadOnlyModel { model: selected.model })));
+            return Err(ExperimentalFailure::NotSent(DaemonError::Refused(Refusal::ReadOnlyModel {
+                model: selected.model,
+            })));
         }
-        let write = self.transport.experimental_write(path, expected_serial, model, id, value, from_mode).map_err(|e| match e {
-            ExperimentalError::Refused(r) => ExperimentalFailure::NotSent(DaemonError::Refused(r)),
-            ExperimentalError::Hid(e) => ExperimentalFailure::NotSent(DaemonError::from_hid(e)),
-            ExperimentalError::Unverified(e) => ExperimentalFailure::Unverified(e.to_string()),
-        })?;
+        let write = self.transport.experimental_write(path, expected_serial, model, id, value, from_mode).map_err(
+            |e| match e {
+                ExperimentalError::Refused(r) => ExperimentalFailure::NotSent(DaemonError::Refused(r)),
+                ExperimentalError::Hid(e) => ExperimentalFailure::NotSent(DaemonError::from_hid(e)),
+                ExperimentalError::Unverified(e) => ExperimentalFailure::Unverified(e.to_string()),
+            },
+        )?;
         // The whole state for display: the write itself read only what it checks.
         let read = match self.transport.read_device(path) {
             Ok(raw) => {
@@ -778,9 +698,7 @@ impl<T: HardwareTransport> WorkerState<T> {
             return Ok(Response::Activated);
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
-            return Err(DaemonError::Timeout {
-                message: "request deadline expired while queued in daemon".into(),
-            });
+            return Err(DaemonError::Timeout { message: "request deadline expired while queued in daemon".into() });
         }
         let emit_changes = origin == RequestOrigin::Ipc && self.watch_mode != WatchMode::Off;
         match req {
@@ -788,39 +706,24 @@ impl<T: HardwareTransport> WorkerState<T> {
             Request::ListDevices => {
                 let devices = self.transport.list().map_err(DaemonError::from_hid)?;
                 self.reconcile_topology(&devices, emit_changes);
-                let devices = devices
-                    .into_iter()
-                    .map(DaemonDeviceInfo::from)
-                    .collect();
+                let devices = devices.into_iter().map(DaemonDeviceInfo::from).collect();
                 Ok(Response::Devices { devices })
             }
             Request::ReadDevice { path } => {
                 let selected = self.select_device(path.as_deref(), None, emit_changes)?;
-                let raw = self
-                    .transport
-                    .read_device(&selected.path)
-                    .map_err(DaemonError::from_hid)?;
+                let raw = self.transport.read_device(&selected.path).map_err(DaemonError::from_hid)?;
                 let read = device_read_from_raw(raw);
                 self.observe(&read, emit_changes);
                 Ok(Response::DeviceRead { read })
             }
             Request::ReadReports { path } => {
                 let selected = self.select_device(path.as_deref(), None, emit_changes)?;
-                let raw = self
-                    .transport
-                    .read_reports(&selected.path)
-                    .map_err(DaemonError::from_hid)?;
-                Ok(Response::Reports {
-                    model: raw.info.model,
-                    values: raw.values,
-                    status: raw.status,
-                })
+                let raw = self.transport.read_reports(&selected.path).map_err(DaemonError::from_hid)?;
+                Ok(Response::Reports { model: raw.info.model, values: raw.values, status: raw.status })
             }
             Request::ProbeCandidates => {
                 let candidates = self.transport.probe_candidates().map_err(DaemonError::from_hid)?;
-                Ok(Response::ProbeCandidates {
-                    candidates: candidates.into_iter().map(Into::into).collect(),
-                })
+                Ok(Response::ProbeCandidates { candidates: candidates.into_iter().map(Into::into).collect() })
             }
             Request::Probe { path, ids, pause } => {
                 if ids.is_empty() || ids.len() > PROBE_BATCH || ids.iter().any(|&id| short::by_id(id).is_none()) {
@@ -831,15 +734,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                 let batch = self.transport.probe(&path, &ids, pause).map_err(DaemonError::from_hid)?;
                 Ok(Response::Probed { batch: batch.into() })
             }
-            Request::PlanSet {
-                path,
-                expected_serial,
-                id,
-                value,
-                confirm,
-                reviewed,
-                apply,
-            } => {
+            Request::PlanSet { path, expected_serial, id, value, confirm, reviewed, apply } => {
                 let confirmation = confirmation_for(confirm, reviewed.as_ref(), apply)?;
                 self.handle_plan_tx(
                     path.as_deref(),
@@ -848,25 +743,11 @@ impl<T: HardwareTransport> WorkerState<T> {
                     deadline,
                     emit_changes,
                     move |model, values, status, hdr| {
-                        model.plan_set_with(
-                            values,
-                            status,
-                            Context { hdr_active: hdr },
-                            &id,
-                            value,
-                            confirmation,
-                        )
+                        model.plan_set_with(values, status, Context { hdr_active: hdr }, &id, value, confirmation)
                     },
                 )
             }
-            Request::PlanSwitchMode {
-                path,
-                expected_serial,
-                profile,
-                confirm,
-                reviewed,
-                apply,
-            } => {
+            Request::PlanSwitchMode { path, expected_serial, profile, confirm, reviewed, apply } => {
                 let confirmation = confirmation_for(confirm, reviewed.as_ref(), apply)?;
                 self.handle_plan_tx(
                     path.as_deref(),
@@ -875,13 +756,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                     deadline,
                     emit_changes,
                     move |model, values, status, hdr| {
-                        model.plan_switch_mode_with(
-                            values,
-                            status,
-                            Context { hdr_active: hdr },
-                            &profile,
-                            confirmation,
-                        )
+                        model.plan_switch_mode_with(values, status, Context { hdr_active: hdr }, &profile, confirmation)
                     },
                 )
             }
@@ -901,13 +776,7 @@ impl<T: HardwareTransport> WorkerState<T> {
         F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
     {
         let selected = self.select_device(path, expected_serial, emit_changes)?;
-        match self.transport.execute_plan_tx(
-            &selected.path,
-            expected_serial,
-            apply,
-            deadline,
-            plan_fn,
-        ) {
+        match self.transport.execute_plan_tx(&selected.path, expected_serial, apply, deadline, plan_fn) {
             Ok(PlanTxOutcome::NoChange { plan, read }) => {
                 let model = read.info.model;
                 let pre_read = device_read_from_raw(read);
@@ -950,33 +819,19 @@ impl<T: HardwareTransport> WorkerState<T> {
                 let post_read = device_read_from_applied(read);
                 self.observe(&post_read, false);
                 self.defer_watch_after_write();
-                let result = if mismatched.is_empty() {
-                    PlanExecResult::Verified
-                } else {
-                    PlanExecResult::Mismatch
-                };
+                let result = if mismatched.is_empty() { PlanExecResult::Verified } else { PlanExecResult::Mismatch };
                 self.emit(DaemonEvent::DeviceUpdated(post_read.clone()));
                 Ok(Response::PlanOutcome {
-                    outcome: Box::new(DaemonPlanOutcome {
-                        model,
-                        plan,
-                        result,
-                        read: Some(post_read),
-                        mismatched,
-                    }),
+                    outcome: Box::new(DaemonPlanOutcome { model, plan, result, read: Some(post_read), mismatched }),
                 })
             }
             Err(PlanTxError::Refused(refusal)) => Err(DaemonError::Refused(refusal)),
             Err(PlanTxError::PostWriteRead { model, plan, error }) => {
-                Err(DaemonError::PostWriteRead {
-                    model,
-                    plan,
-                    message: error.to_string(),
-                })
+                Err(DaemonError::PostWriteRead { model, plan, message: error.to_string() })
             }
-            Err(PlanTxError::DeadlineExceeded) => Err(DaemonError::Timeout {
-                message: "request deadline expired before sending write".into(),
-            }),
+            Err(PlanTxError::DeadlineExceeded) => {
+                Err(DaemonError::Timeout { message: "request deadline expired before sending write".into() })
+            }
             Err(PlanTxError::Hid(err)) => Err(DaemonError::from_hid(err)),
         }
     }
@@ -1005,9 +860,8 @@ impl<T: HardwareTransport> WorkerState<T> {
         let mut disconnected_keys = Vec::new();
         for (key, active) in &self.pending {
             let p = &active.reminder;
-            let still_present = devices
-                .iter()
-                .any(|d| d.path == p.device_path && d.serial == p.serial && d.model == p.model);
+            let still_present =
+                devices.iter().any(|d| d.path == p.device_path && d.serial == p.serial && d.model == p.model);
             if !still_present {
                 disconnected_keys.push(key.clone());
             }
@@ -1020,21 +874,21 @@ impl<T: HardwareTransport> WorkerState<T> {
         }
         disconnected_ids.sort_unstable();
         for id in disconnected_ids {
-            self.emit(DaemonEvent::ReminderCleared {
-                id,
-                reason: ReminderClearReason::Disconnected,
-            });
+            self.emit(DaemonEvent::ReminderCleared { id, reason: ReminderClearReason::Disconnected });
         }
     }
 
     fn reconcile_topology(&mut self, devices: &[DeviceInfo], emit_changes: bool) -> bool {
         self.clear_disconnected_pending(devices);
         let mut canonical: Vec<_> = devices.iter().cloned().map(DaemonDeviceInfo::from).collect();
-        canonical.sort_by(|a, b| (&a.path, &a.serial, a.model.info().key).cmp(&(&b.path, &b.serial, b.model.info().key)));
+        canonical
+            .sort_by(|a, b| (&a.path, &a.serial, a.model.info().key).cmp(&(&b.path, &b.serial, b.model.info().key)));
         let had_baseline = self.known_devices.is_some();
         let changed = self.known_devices.as_ref() != Some(&canonical);
         if changed {
-            self.last_observed.retain(|path, old| devices.iter().any(|d| d.path == *path && d.serial == old.serial && d.model == old.model));
+            self.last_observed.retain(|path, old| {
+                devices.iter().any(|d| d.path == *path && d.serial == old.serial && d.model == old.model)
+            });
             if self.last_observed.is_empty() {
                 self.short_sync_after = None;
             }
@@ -1055,16 +909,16 @@ impl<T: HardwareTransport> WorkerState<T> {
     fn watch_error(&mut self, err: &HidError) {
         log::debug!("device watch read/enumeration failed: {err}");
         self.read_error_backoff = Some(
-            self.read_error_backoff.unwrap_or(self.state_sync_interval)
-                .saturating_mul(2).min(DEFAULT_WATCH_ERROR_MAX_BACKOFF),
+            self.read_error_backoff
+                .unwrap_or(self.state_sync_interval)
+                .saturating_mul(2)
+                .min(DEFAULT_WATCH_ERROR_MAX_BACKOFF),
         );
     }
 
     fn sync_device_state(&mut self, dev: &DeviceInfo) {
         // Keep enumerating for hotplug at the usual cadence. Only throttle the costly sweep.
-        if matches!(dev.model, ModelId::Short(_))
-            && self.short_sync_after.is_some_and(|t| Instant::now() < t)
-        {
+        if matches!(dev.model, ModelId::Short(_)) && self.short_sync_after.is_some_and(|t| Instant::now() < t) {
             return;
         }
         match self.transport.read_device(&dev.path) {
@@ -1075,7 +929,9 @@ impl<T: HardwareTransport> WorkerState<T> {
             Err(err @ (HidError::NotFound | HidError::Hid(_))) => {
                 self.watch_error(&err);
                 match self.transport.list() {
-                    Ok(devices) => { self.reconcile_topology(&devices, true); }
+                    Ok(devices) => {
+                        self.reconcile_topology(&devices, true);
+                    }
                     Err(err) => self.watch_error(&err),
                 }
             }
@@ -1113,11 +969,10 @@ impl<T: HardwareTransport> WorkerState<T> {
             Ok(devices) => {
                 let changed = self.reconcile_topology(&devices, self.watch_mode != WatchMode::Off);
                 if changed && self.watch_mode == WatchMode::Active {
-                    self.next_watch = Some(Instant::now() + if devices.is_empty() {
-                        self.hotplug_interval
-                    } else {
-                        self.state_sync_interval
-                    });
+                    self.next_watch = Some(
+                        Instant::now()
+                            + if devices.is_empty() { self.hotplug_interval } else { self.state_sync_interval },
+                    );
                 }
             }
             Err(err) => log::debug!("hotplug probe enumeration failed: {err}"),
@@ -1246,45 +1101,29 @@ impl<T: HardwareTransport> WorkerState<T> {
         let matched = self
             .pending
             .get(device_path)
-            .filter(|a| {
-                a.reminder.id == id
-                    && a.reminder.device_path == device_path
-                    && a.reminder.event == event
-            })
+            .filter(|a| a.reminder.id == id && a.reminder.device_path == device_path && a.reminder.event == event)
             .map(|a| a.reminder.clone());
         let Some(pending) = matched else {
             return Err(DaemonError::StaleReminder {
-                message: format!(
-                    "no pending reminder matches id={id}, device={device_path:?}, event={event:?}"
-                ),
+                message: format!("no pending reminder matches id={id}, device={device_path:?}, event={event:?}"),
             });
         };
 
         let devices = self.transport.list().map_err(DaemonError::from_hid)?;
-        let still_connected = devices.iter().any(|d| {
-            d.path == pending.device_path
-                && d.serial == pending.serial
-                && d.model == pending.model
-        });
+        let still_connected = devices
+            .iter()
+            .any(|d| d.path == pending.device_path && d.serial == pending.serial && d.model == pending.model);
         if !still_connected {
             self.pending.remove(device_path);
-            self.emit(DaemonEvent::ReminderCleared {
-                id: pending.id,
-                reason: ReminderClearReason::Disconnected,
-            });
+            self.emit(DaemonEvent::ReminderCleared { id: pending.id, reason: ReminderClearReason::Disconnected });
             return Err(DaemonError::StaleReminder {
-                message: format!(
-                    "monitor {:?} disconnected or changed before reminder reply",
-                    pending.device_path
-                ),
+                message: format!("monitor {:?} disconnected or changed before reminder reply", pending.device_path),
             });
         }
 
         // Validate against protocol reply matrix before mutating pending state or sending anything.
         if let Err(err) = pending.model.encode_reminder_reply(event, reply_choice) {
-            return Err(DaemonError::InvalidReply {
-                message: err.to_string(),
-            });
+            return Err(DaemonError::InvalidReply { message: err.to_string() });
         }
 
         // Remove pending atomically BEFORE transmitting: single-use, impossible to double-send.
@@ -1295,10 +1134,7 @@ impl<T: HardwareTransport> WorkerState<T> {
             });
         };
 
-        match self
-            .transport
-            .send_reminder_reply_on(active.handle, event, reply_choice)
-        {
+        match self.transport.send_reminder_reply_on(active.handle, event, reply_choice) {
             Ok(outcome) => {
                 log::info!(
                     "panel protect reminder reply sent: id={}, event={event:?}, reply={reply_choice:?}, accepted={}, raw={:02X?}",
@@ -1318,44 +1154,28 @@ impl<T: HardwareTransport> WorkerState<T> {
                 } else {
                     ReminderClearReason::Dismissed
                 };
-                self.emit(DaemonEvent::ReminderCleared {
-                    id: active.reminder.id,
-                    reason,
-                });
+                self.emit(DaemonEvent::ReminderCleared { id: active.reminder.id, reason });
                 Err(DaemonError::from_hid(err))
             }
         }
     }
 
     fn handle_dismiss_reminder(&mut self, id: u64) -> bool {
-        let key = self
-            .pending
-            .iter()
-            .find(|(_, a)| a.reminder.id == id)
-            .map(|(k, _)| k.clone());
+        let key = self.pending.iter().find(|(_, a)| a.reminder.id == id).map(|(k, _)| k.clone());
         let Some(key) = key else {
             return false;
         };
         if let Some(active) = self.pending.remove(&key) {
-            self.emit(DaemonEvent::ReminderCleared {
-                id: active.reminder.id,
-                reason: ReminderClearReason::Dismissed,
-            });
+            self.emit(DaemonEvent::ReminderCleared { id: active.reminder.id, reason: ReminderClearReason::Dismissed });
             return true;
         }
         false
     }
 }
 
-fn confirmation_for(
-    confirm: bool,
-    reviewed: Option<&WireReviewed>,
-    apply: bool,
-) -> Result<Confirmation, DaemonError> {
-    let reviewed = reviewed
-        .map(WireReviewed::decode)
-        .transpose()
-        .map_err(|message| DaemonError::InvalidRequest { message })?;
+fn confirmation_for(confirm: bool, reviewed: Option<&WireReviewed>, apply: bool) -> Result<Confirmation, DaemonError> {
+    let reviewed =
+        reviewed.map(WireReviewed::decode).transpose().map_err(|message| DaemonError::InvalidRequest { message })?;
     Ok(Confirmation::for_request(confirm, reviewed, apply)?)
 }
 
@@ -1384,10 +1204,7 @@ fn device_read_from_applied(applied: AppliedDeviceRead) -> DaemonDeviceRead {
 }
 
 fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis().min(u64::MAX as u128) as u64)
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis().min(u64::MAX as u128) as u64).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -1407,11 +1224,7 @@ mod tests {
 
         fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
             let _ = self.started_tx.send(());
-            let _ = self
-                .release_rx
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(2));
+            let _ = self.release_rx.lock().unwrap().recv_timeout(Duration::from_secs(2));
             Ok(vec![DeviceInfo {
                 path: "/fake/x24-0".into(),
                 serial: Some("SN001".into()),
@@ -1485,9 +1298,7 @@ mod tests {
         // Block the worker thread on an in-flight ListDevices call.
         let s1 = sender.clone();
         let blocker = thread::spawn(move || s1.send_request(Request::ListDevices));
-        started_rx
-            .recv_timeout(Duration::from_secs(1))
-            .expect("worker entered list()");
+        started_rx.recv_timeout(Duration::from_secs(1)).expect("worker entered list()");
 
         // Queue a PlanSet(apply=true) with a short deadline that will expire while queued.
         let s2 = sender.clone();
@@ -1516,11 +1327,7 @@ mod tests {
             matches!(res, Err(DaemonError::Timeout { .. })),
             "expired queued write must fail with Timeout, got {res:?}"
         );
-        assert_eq!(
-            plan_calls.load(Ordering::SeqCst),
-            0,
-            "expired queued write must send ZERO bytes"
-        );
+        assert_eq!(plan_calls.load(Ordering::SeqCst), 0, "expired queued write must send ZERO bytes");
         worker.shutdown();
     }
 }

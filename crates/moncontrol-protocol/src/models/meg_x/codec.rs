@@ -4,8 +4,8 @@
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::Profile;
 use crate::models::mpg322ur_x24::codec::{
-    Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, pip_action_buttons,
-    status_item_enabled, sync, undef, undef_min, undef_sec,
+    Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, pip_action_buttons, status_item_enabled,
+    sync, undef, undef_min, undef_sec,
 };
 use crate::models::mpg322ur_x24::fields::{Cmd, cmd::*, num::*};
 
@@ -46,9 +46,7 @@ pub fn check_status_report(p: &Payload) -> Result<(), CodecError> {
         return Err(CodecError::BadHeader { expected: "5b00<1" });
     }
     if !p[STATUS_LAST_READ + 1..].contains(&b'\r') {
-        return Err(CodecError::MissingTerminator {
-            offset: STATUS_LAST_READ + 1,
-        });
+        return Err(CodecError::MissingTerminator { offset: STATUS_LAST_READ + 1 });
     }
     Ok(())
 }
@@ -302,10 +300,7 @@ pub fn parse_status(p: &mut Profile, st: &Payload) -> Result<(), CodecError> {
     apply_status(p, GAMING_AIGAUGE, st[145]);
     apply_status(p, GAMING_AISRSIZE, st[152]);
     apply_status(p, GAMING_AISRLOC, st[153]);
-    p.set_flag(
-        IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE,
-        status_item_enabled(st[98]),
-    );
+    p.set_flag(IMAGE_COLOR_TEMPERATURE_CUSTOM_ENABLE, status_item_enabled(st[98]));
     for c in [
         PERFESSIONAL_SOUND_EQ_0,
         PERFESSIONAL_SOUND_EQ_1,
@@ -317,22 +312,13 @@ pub fn parse_status(p: &mut Profile, st: &Payload) -> Result<(), CodecError> {
     }
     apply_status(p, GAMING_SDRBRIGHTNESS, st[99]);
     apply_status(p, IMAGE_HDRBRIGHTNESS, st[115]);
-    p.set_flag(
-        GLOBAL_SPECTRUM_BAR_ECHO_VISION_ENABLE,
-        status_item_enabled(st[155]),
-    );
-    p.set_flag(
-        GLOBAL_SPECTRUM_BAR_MYSTIC_LIGHT_ENABLE,
-        status_item_enabled(st[156]),
-    );
+    p.set_flag(GLOBAL_SPECTRUM_BAR_ECHO_VISION_ENABLE, status_item_enabled(st[155]));
+    p.set_flag(GLOBAL_SPECTRUM_BAR_MYSTIC_LIGHT_ENABLE, status_item_enabled(st[156]));
     p.set_flag(IMAGE_GAMMA_NATIVE, true);
     apply_status(p, GAMING_AISCENE_HUD, st[158]);
     Ok(())
 }
 
 pub fn available_modes(st: &Payload) -> Vec<&'static str> {
-    MODE_STATUS_OFFSETS
-        .into_iter()
-        .filter_map(|(key, at)| status_item_enabled(st[at]).then_some(key))
-        .collect()
+    MODE_STATUS_OFFSETS.into_iter().filter_map(|(key, at)| status_item_enabled(st[at]).then_some(key)).collect()
 }

@@ -1,9 +1,9 @@
 //! Screen Size 24.5" / 27" (values 7 / 8) on states captured from the OSD (2026-11-29).
 
 use moncontrol_protocol::catalog::Domain;
-use moncontrol_protocol::model::{ModelId, MODELS};
-use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, verify};
+use moncontrol_protocol::model::{MODELS, ModelId};
 use moncontrol_protocol::models::mpg322ur_x24::Payload;
+use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, verify};
 use moncontrol_protocol::plan::{Context, Plan, Refusal};
 use std::path::PathBuf;
 
@@ -16,8 +16,12 @@ fn research() -> PathBuf {
 }
 
 fn unhex(hex: &str) -> Payload {
-    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>().try_into().expect("256-byte captured report")
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("256-byte captured report")
 }
 
 fn screensize_capture(name: &str) -> (Payload, Payload) {
@@ -40,7 +44,12 @@ fn pair(base: &str) -> (Payload, Payload) {
 
 fn fps_profile() -> moncontrol_protocol::profiles::ModeProfile {
     let text = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
-    moncontrol_protocol::profiles::import_gi_export(&text).unwrap().into_iter().map(|i| i.profile).find(|p| p.mode == "fps").unwrap()
+    moncontrol_protocol::profiles::import_gi_export(&text)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.profile)
+        .find(|p| p.mode == "fps")
+        .unwrap()
 }
 
 fn changes(plan: &Plan) -> Vec<(usize, u8, u8)> {
@@ -96,7 +105,11 @@ fn pip_on_state_refuses_7_and_8() {
     let (v, s) = pair("x24-pip-on");
     for value in [7, 8] {
         // PIP clears the 24.5" / 27" option flags (status 39 / 40), so the option gate refuses.
-        assert_eq!(plan_set(&v, &s, SDR, "screen_size", value, true).unwrap_err(), Refusal::NotAvailable { id: "screen_size" }, "{value}");
+        assert_eq!(
+            plan_set(&v, &s, SDR, "screen_size", value, true).unwrap_err(),
+            Refusal::NotAvailable { id: "screen_size" },
+            "{value}"
+        );
     }
 }
 
@@ -152,9 +165,29 @@ fn every_model_lists_its_own_screen_sizes() {
             1 | 6 | 9..=11 | 13 | 30 | 34 | 62 | 67 | 80 => &[0, 1, 2, 3],
             14 | 17 | 50 | 55 | 58 => &[0, 1, 2, 3, 4],
             76 => &[0, 1, 2, 3, 5],
-            18..=24 | 26..=29 | 31..=33 | 36..=38 | 41 | 42 | 48 | 52..=54 | 56 |
-            60 | 61 | 63 | 64 | 66 | 68 | 69 | 72 | 75 | 77..=79 | 81 |
-            43 | 45 | 82 => &[0, 1, 2],
+            18..=24
+            | 26..=29
+            | 31..=33
+            | 36..=38
+            | 41
+            | 42
+            | 48
+            | 52..=54
+            | 56
+            | 60
+            | 61
+            | 63
+            | 64
+            | 66
+            | 68
+            | 69
+            | 72
+            | 75
+            | 77..=79
+            | 81
+            | 43
+            | 45
+            | 82 => &[0, 1, 2],
             49 | 106 | 118 => &[0, 1, 2, 3],
             94 | 98 | 99 => &[0, 1, 2, 5],
             44 | 70 | 71 | 83 | 95 | 97 | 100 | 101 | 104 | 109 | 114 | 115 | 119 | 123 | 134 => &[0, 1, 2, 3, 5],
@@ -181,9 +214,9 @@ fn every_model_lists_its_own_screen_sizes() {
                 _ => name,
             };
             let name = match m.gi_model_index {
-                0 | 2..=5 | 12 | 16 => ["4:3","16:9"][v as usize],
-                1 | 6 | 9..=11 | 30 => ["19\"","24\"","4:3","16:9"][v as usize],
-                14 | 17 | 50 | 55 | 58 | 34 | 62 | 67 => ["Auto","4:3","16:9","21:9","1:1"][v as usize],
+                0 | 2..=5 | 12 | 16 => ["4:3", "16:9"][v as usize],
+                1 | 6 | 9..=11 | 30 => ["19\"", "24\"", "4:3", "16:9"][v as usize],
+                14 | 17 | 50 | 55 | 58 | 34 | 62 | 67 => ["Auto", "4:3", "16:9", "21:9", "1:1"][v as usize],
                 _ => name,
             };
             assert_eq!(label, name, "{}", m.key);

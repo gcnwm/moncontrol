@@ -1,22 +1,26 @@
 mod support;
-use support::*;
 use moncontrol_daemon::{
-    DaemonEvent, DaemonHost, HidError, IpcClient, IpcEndpoint, ReminderClearReason,
-    Request, WatchMode,
+    DaemonEvent, DaemonHost, HidError, IpcClient, IpcEndpoint, ReminderClearReason, Request, WatchMode,
 };
 use moncontrol_protocol::reminder::ReminderReply;
 use std::{sync::mpsc, time::Duration};
+use support::*;
 
 fn start(fake: &Fake) -> (DaemonHost, mpsc::Receiver<DaemonEvent>) {
     let (tx, rx) = mpsc::channel();
-    let host = DaemonHost::start(config(), fake.clone(), move |event| { let _ = tx.send(event); }).unwrap();
+    let host = DaemonHost::start(config(), fake.clone(), move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
     (host, rx)
 }
 
 fn event(rx: &mpsc::Receiver<DaemonEvent>, predicate: impl Fn(&DaemonEvent) -> bool) -> DaemonEvent {
     loop {
         let event = rx.recv_timeout(Duration::from_secs(3)).expect("daemon event");
-        if predicate(&event) { return event; }
+        if predicate(&event) {
+            return event;
+        }
     }
 }
 
@@ -75,7 +79,10 @@ fn attach_detach_and_same_path_serial_swap_are_topology_changes() {
     fake.edit(|state| state.devices.push(device("one")));
     event(&rx, |event| matches!(event, DaemonEvent::DevicesChanged(devices) if devices.len() == 1));
     fake.edit(|state| state.devices[0].info.serial = Some("two".into()));
-    event(&rx, |event| matches!(event, DaemonEvent::DevicesChanged(devices) if devices[0].serial.as_deref() == Some("two")));
+    event(
+        &rx,
+        |event| matches!(event, DaemonEvent::DevicesChanged(devices) if devices[0].serial.as_deref() == Some("two")),
+    );
     fake.edit(|state| state.detach_on_read = true);
     event(&rx, |event| matches!(event, DaemonEvent::DevicesChanged(devices) if devices.is_empty()));
 }
@@ -107,8 +114,11 @@ fn transient_attach_busy_backoff_and_bad_hdr_never_publish_a_fabricated_read() {
     host.handle().set_watch_mode(WatchMode::Active).unwrap();
     fake.edit(|state| {
         state.devices.push(device("one"));
-        state.read_errors.extend([HidError::NotFound, HidError::Busy,
-            HidError::BadResponse { what: "HDR", raw: vec![b'?'] }]);
+        state.read_errors.extend([
+            HidError::NotFound,
+            HidError::Busy,
+            HidError::BadResponse { what: "HDR", raw: vec![b'?'] },
+        ]);
         state.devices[0].values[72] = 62;
     });
     let observed = event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(_)));
@@ -143,16 +153,24 @@ fn ipc_read_and_dry_run_do_not_swallow_an_osd_change() {
     // Owner-private socket is inside this worktree; RAII removes it even on failure.
     struct Endpoint(std::path::PathBuf);
     impl Drop for Endpoint {
-        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
-    let dir = Endpoint(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../.ipc9-{}", std::process::id())));
+    let dir = Endpoint(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../.ipc9-{}", std::process::id())),
+    );
     let endpoint = IpcEndpoint::from_env_value(dir.0.join("s").to_str().unwrap());
     let fake = Fake::single();
     let (tx, rx) = mpsc::channel();
-    let host = DaemonHost::start(moncontrol_daemon::DaemonConfig {
-        enable_ipc: true, endpoint: Some(endpoint.clone()), ..config()
-    }, fake.clone(), move |event| { let _ = tx.send(event); }).unwrap();
+    let host = DaemonHost::start(
+        moncontrol_daemon::DaemonConfig { enable_ipc: true, endpoint: Some(endpoint.clone()), ..config() },
+        fake.clone(),
+        move |event| {
+            let _ = tx.send(event);
+        },
+    )
+    .unwrap();
     host.handle().read(None).unwrap();
     host.handle().set_watch_mode(WatchMode::Background).unwrap();
     let mut client = IpcClient::connect(&endpoint).unwrap();
@@ -160,16 +178,30 @@ fn ipc_read_and_dry_run_do_not_swallow_an_osd_change() {
     client.request(Request::ReadDevice { path: None }).unwrap();
     event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(read) if read.values[72] == 63));
     fake.edit(|state| state.devices[0].values[72] = 64);
-    client.request(Request::PlanSet {
-        path: None, expected_serial: None, id: "brightness".into(), value: 65,
-        confirm: false, reviewed: None, apply: false,
-    }).unwrap();
+    client
+        .request(Request::PlanSet {
+            path: None,
+            expected_serial: None,
+            id: "brightness".into(),
+            value: 65,
+            confirm: false,
+            reviewed: None,
+            apply: false,
+        })
+        .unwrap();
     event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(read) if read.values[72] == 64));
     fake.edit(|state| state.devices[0].values[72] = 0x30 + 20);
-    client.request(Request::PlanSet {
-        path: None, expected_serial: None, id: "brightness".into(), value: 20,
-        confirm: false, reviewed: None, apply: false,
-    }).unwrap();
+    client
+        .request(Request::PlanSet {
+            path: None,
+            expected_serial: None,
+            id: "brightness".into(),
+            value: 20,
+            confirm: false,
+            reviewed: None,
+            apply: false,
+        })
+        .unwrap();
     event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(read) if read.values[72] == 0x30 + 20));
     fake.edit(|state| state.devices[0].values[72] = 0x30 + 21);
     host.handle().read(None).unwrap();
@@ -189,7 +221,9 @@ fn writes_and_panel_protect_reminders_coexist_with_state_watching() {
     handle.set_watch_mode(WatchMode::Active).unwrap();
     fake.edit(|state| state.reminder = true);
     handle.set_reminders_enabled(true).unwrap();
-    let DaemonEvent::ReminderDue(pending) = event(&rx, |event| matches!(event, DaemonEvent::ReminderDue(_))) else { unreachable!() };
+    let DaemonEvent::ReminderDue(pending) = event(&rx, |event| matches!(event, DaemonEvent::ReminderDue(_))) else {
+        unreachable!()
+    };
     handle.plan_set(None, None, "brightness", 69, false, None, true).unwrap();
     event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(read) if read.values[72] == 0x30 + 69));
     handle.reply_reminder(pending.id, &pending.device_path, pending.event, ReminderReply::Cancel).unwrap();
@@ -198,9 +232,14 @@ fn writes_and_panel_protect_reminders_coexist_with_state_watching() {
     fake.edit(|state| state.devices[0].values[72] = 70);
     event(&rx, |event| matches!(event, DaemonEvent::DeviceUpdated(read) if read.values[72] == 70));
     fake.edit(|state| state.reminder = true);
-    let DaemonEvent::ReminderDue(pending) = event(&rx, |event| matches!(event, DaemonEvent::ReminderDue(_))) else { unreachable!() };
+    let DaemonEvent::ReminderDue(pending) = event(&rx, |event| matches!(event, DaemonEvent::ReminderDue(_))) else {
+        unreachable!()
+    };
     fake.edit(|state| state.devices.clear());
-    event(&rx, |event| matches!(event, DaemonEvent::ReminderCleared { id, reason: ReminderClearReason::Disconnected } if *id == pending.id));
+    event(
+        &rx,
+        |event| matches!(event, DaemonEvent::ReminderCleared { id, reason: ReminderClearReason::Disconnected } if *id == pending.id),
+    );
     assert_eq!(fake.edit(|state| state.replies), 1, "disconnect clearing never sends a reply");
 }
 

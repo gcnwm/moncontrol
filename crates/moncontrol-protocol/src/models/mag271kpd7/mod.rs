@@ -14,17 +14,7 @@ use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
 /// GI's `PageFactory.GetModeList(144)`, in protocol index order.
-pub const MODE_KEYS: [&str; 9] = [
-    "eco",
-    "user",
-    "fps",
-    "racing",
-    "rts",
-    "rpg",
-    "black_white",
-    "srgb",
-    "display_p3",
-];
+pub const MODE_KEYS: [&str; 9] = ["eco", "user", "fps", "racing", "rts", "rpg", "black_white", "srgb", "display_p3"];
 
 const MODE_DOMAIN: Domain = Domain::Enum {
     options: &[
@@ -77,9 +67,8 @@ const NOT_ON_THIS_MODEL: &[&str] = &[
 ];
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
-const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
-    options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (7, "24.5\"")],
-};
+const SCREEN_SIZE_DOMAIN: Domain =
+    Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (7, "24.5\"")] };
 
 static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
     settings::SETTINGS

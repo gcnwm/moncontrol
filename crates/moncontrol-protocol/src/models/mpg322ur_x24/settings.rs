@@ -12,7 +12,7 @@
 use std::ops::Range;
 
 use super::codec::{self, Payload};
-use super::fields::{cmd::*, num::*, Cmd, Num};
+use super::fields::{Cmd, Num, cmd::*, num::*};
 use super::profile::Profile;
 use crate::catalog::{Domain, Evidence, Risk, SettingInfo};
 
@@ -30,7 +30,8 @@ const SIX_AXIS_SLIDER: Domain = Domain::Range { min: 0, max: 90 };
 const POS_SCREEN: Domain = Domain::Position { max: 3840 };
 const POS_OSD: Domain = Domain::Position { max: 100 };
 
-const CORNER4: &[(i32, &str)] = &[(0, "Top left"), (1, "Top right"), (2, "Bottom left"), (3, "Bottom right"), (4, "Custom")];
+const CORNER4: &[(i32, &str)] =
+    &[(0, "Top left"), (1, "Top right"), (2, "Bottom left"), (3, "Bottom right"), (4, "Custom")];
 const LEVEL4: &[(i32, &str)] = &[(0, "Level 1"), (1, "Level 2"), (2, "Level 3"), (3, "Level 4")];
 
 /// Expands a list of `s!(id, label, group, target, domain, risk, evidence, ui_offset, notes)`
@@ -290,9 +291,7 @@ pub const MODE_SCOPED: &[&str] = &[
 pub fn parent_gates(id: &str) -> &'static [(&'static str, i32)] {
     match id {
         "multi_icon_level" => &[("multi_icon_detection", 1)],
-        "static_screen_start" | "static_screen_required" | "static_screen_level" => {
-            &[("static_screen_detection", 1)]
-        }
+        "static_screen_start" | "static_screen_required" | "static_screen_level" => &[("static_screen_detection", 1)],
         "multi_logo_level" => &[("multi_logo_detection", 1)],
         "taskbar_level" => &[("taskbar_detection", 1)],
         "boundary_level" => &[("boundary_detection", 1)],
@@ -301,9 +300,7 @@ pub fn parent_gates(id: &str) -> &'static [(&'static str, i32)] {
         "pip_size" | "pip_ratio" | "pip_position" => &[("pip", 1)],
         "pip_x" | "pip_y" => &[("pip", 1), ("pip_position", 4)],
         "alarm_clock_x" | "alarm_clock_y" => &[("alarm_clock", 1), ("alarm_clock_position", 4)],
-        "refresh_rate_x" | "refresh_rate_y" => {
-            &[("refresh_rate_overlay", 1), ("refresh_rate_position", 4)]
-        }
+        "refresh_rate_x" | "refresh_rate_y" => &[("refresh_rate_overlay", 1), ("refresh_rate_position", 4)],
         "ai_brightness_custom" => &[("ai_brightness", 2)],
         "rgb_brightness" => &[("rgb_led", 1)],
         _ => &[],

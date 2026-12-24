@@ -25,11 +25,24 @@ pub fn title_actions() -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(ui::tokens::S2))
-        .child(ui::btn(label("Back up profiles…"), Variant::Secondary, Size::Sm, || ui::toast(ui::Tone::Info, "Title-bar action")))
-        .child(ui::more_menu(label("More profile actions"), vec![
-            ui::MenuEntry::Action { label: ui::txt(label("Import Gaming Intelligence profiles…")), destructive: false, on_select: Box::new(|| {}) },
-            ui::MenuEntry::Action { label: ui::txt(label("Restore profiles…")), destructive: false, on_select: Box::new(|| {}) },
-        ]))
+        .child(ui::btn(label("Back up profiles…"), Variant::Secondary, Size::Sm, || {
+            ui::toast(ui::Tone::Info, "Title-bar action")
+        }))
+        .child(ui::more_menu(
+            label("More profile actions"),
+            vec![
+                ui::MenuEntry::Action {
+                    label: ui::txt(label("Import Gaming Intelligence profiles…")),
+                    destructive: false,
+                    on_select: Box::new(|| {}),
+                },
+                ui::MenuEntry::Action {
+                    label: ui::txt(label("Restore profiles…")),
+                    destructive: false,
+                    on_select: Box::new(|| {}),
+                },
+            ],
+        ))
         .into_element()
 }
 
@@ -52,10 +65,19 @@ fn editable_slider(name: &'static str, disabled: bool) -> impl IntoElement {
         .items_center()
         .gap(px(ui::tokens::S2))
         .w(px(ui::tokens::SLIDER_W))
-        .child(ui::value_slider(committed, draft, 0, 100, label(name), disabled, || {}, move |v| {
-            value.set(v);
-            draft.set(None);
-        }))
+        .child(ui::value_slider(
+            committed,
+            draft,
+            0,
+            100,
+            label(name),
+            disabled,
+            || {},
+            move |v| {
+                value.set(v);
+                draft.set(None);
+            },
+        ))
         .child(ui::value_readout(
             move || draft.get().unwrap_or_else(|| value.get()),
             0,
@@ -78,17 +100,34 @@ fn disclosures_colors_tabs() -> impl IntoElement {
     // The current mode (the device's, here local) and how many presses the strip reported.
     let mode = signal(3usize);
     let presses = signal(0u32);
-    let switch_row = ui::row(0, None, label("Static Screen Detection"), Some(Box::new(label("Its settings show only while it is on."))), ui::toggle_switch(Prop::bind(move || detect.get()), label("Static Screen Detection"), false, move |v| detect.set(v)));
-    let child = |name: &'static str| ui::row(0, None, label(name), None, ui::segmented(
-        vec![
-            SegOption { value: 0, label: Box::new(label("Low")) },
-            SegOption { value: 1, label: Box::new(label("Middle")) },
-            SegOption { value: 2, label: Box::new(label("High")) },
-        ],
-        move || level.get(),
-        || false,
-        move |v| level.set(v),
-    )).into_element();
+    let switch_row = ui::row(
+        0,
+        None,
+        label("Static Screen Detection"),
+        Some(Box::new(label("Its settings show only while it is on."))),
+        ui::toggle_switch(Prop::bind(move || detect.get()), label("Static Screen Detection"), false, move |v| {
+            detect.set(v)
+        }),
+    );
+    let child = |name: &'static str| {
+        ui::row(
+            0,
+            None,
+            label(name),
+            None,
+            ui::segmented(
+                vec![
+                    SegOption { value: 0, label: Box::new(label("Low")) },
+                    SegOption { value: 1, label: Box::new(label("Middle")) },
+                    SegOption { value: 2, label: Box::new(label("High")) },
+                ],
+                move || level.get(),
+                || false,
+                move |v| level.set(v),
+            ),
+        )
+        .into_element()
+    };
     let tabs = modes()
         .iter()
         .enumerate()
@@ -96,7 +135,9 @@ fn disclosures_colors_tabs() -> impl IntoElement {
             let tab = ui::TabItem::new(i, key, move || mode_name(key));
             // Modes 8… stand for "Not saved": disabled, a dot, and the reason as their hint.
             if i >= 8 {
-                tab.disabled(|| true).dot(|| true).hint(|| Some("Not saved yet. Select this mode once on the monitor.".into()))
+                tab.disabled(|| true)
+                    .dot(|| true)
+                    .hint(|| Some("Not saved yet. Select this mode once on the monitor.".into()))
             } else {
                 tab
             }
@@ -104,13 +145,23 @@ fn disclosures_colors_tabs() -> impl IntoElement {
         .collect();
     view()
         .gap(px(ui::tokens::S4))
-        .child(group("PositionPicker", view().gap(px(ui::tokens::S3))
-            .test_id("gallery-position-picker")
-            .child(position_example(false))
-            .child(position_example(true))))
+        .child(group(
+            "PositionPicker",
+            view()
+                .gap(px(ui::tokens::S3))
+                .test_id("gallery-position-picker")
+                .child(position_example(false))
+                .child(position_example(true)),
+        ))
         .child(ui::form_group(
             Some(ui::txt(label("SwitchDisclosure"))),
-            [ui::switch_disclosure(switch_row, move || detect.get(), [child("Static Screen: Level"), child("Static Screen: Area")]).test_id("gallery-switch-disclosure").into_element()],
+            [ui::switch_disclosure(
+                switch_row,
+                move || detect.get(),
+                [child("Static Screen: Level"), child("Static Screen: Area")],
+            )
+            .test_id("gallery-switch-disclosure")
+            .into_element()],
             Some(ui::txt(label("Turn the switch off: its two rows leave with a clipped height."))),
         ))
         .child(ui::disclosure(
@@ -118,33 +169,48 @@ fn disclosures_colors_tabs() -> impl IntoElement {
             move || six_axis.get(),
             move |v| six_axis.set(v),
             ui::form_card([
-                ui::row(0, None, label("Red hue"), None, ui::badge(label("0"), BadgeVariant::Neutral)).test_id("gallery-disclosed-row").into_element(),
-                ui::row(0, None, label("Red saturation"), None, ui::badge(label("0"), BadgeVariant::Neutral)).into_element(),
+                ui::row(0, None, label("Red hue"), None, ui::badge(label("0"), BadgeVariant::Neutral))
+                    .test_id("gallery-disclosed-row")
+                    .into_element(),
+                ui::row(0, None, label("Red saturation"), None, ui::badge(label("0"), BadgeVariant::Neutral))
+                    .into_element(),
             ]),
         ))
         .child(group(
             "ColorField",
-            wrap().child(ui::color_field(
-                move || Some(rgb.get()),
-                ui::ColorLabels {
-                    swatch: ui::txt(label("Crosshair color")),
-                    area: ui::txt(label("Saturation and brightness")),
-                    hue: ui::txt(label("Hue")),
-                    channels: [ui::txt(label("Red")), ui::txt(label("Green")), ui::txt(label("Blue"))],
-                    done: ui::txt(label("Done")),
-                },
-                || false,
-                move |_, c| rgb.set(c),
-            ))
-            .child(ui::color_field(|| Some([0, 160, 255]), ui::ColorLabels {
-                swatch: ui::txt(label("Disabled color")),
-                area: ui::txt(label("Saturation and brightness")),
-                hue: ui::txt(label("Hue")),
-                channels: [ui::txt(label("Red")), ui::txt(label("Green")), ui::txt(label("Blue"))],
-                done: ui::txt(label("Done")),
-            }, || true, |_, _| {})),
+            wrap()
+                .child(ui::color_field(
+                    move || Some(rgb.get()),
+                    ui::ColorLabels {
+                        swatch: ui::txt(label("Crosshair color")),
+                        area: ui::txt(label("Saturation and brightness")),
+                        hue: ui::txt(label("Hue")),
+                        channels: [ui::txt(label("Red")), ui::txt(label("Green")), ui::txt(label("Blue"))],
+                        done: ui::txt(label("Done")),
+                    },
+                    || false,
+                    move |_, c| rgb.set(c),
+                ))
+                .child(ui::color_field(
+                    || Some([0, 160, 255]),
+                    ui::ColorLabels {
+                        swatch: ui::txt(label("Disabled color")),
+                        area: ui::txt(label("Saturation and brightness")),
+                        hue: ui::txt(label("Hue")),
+                        channels: [ui::txt(label("Red")), ui::txt(label("Green")), ui::txt(label("Blue"))],
+                        done: ui::txt(label("Done")),
+                    },
+                    || true,
+                    |_, _| {},
+                )),
         ))
-        .child(group("TextBox", view().h(px(ui::tokens::H_MD * 2.0)).child(ui::text_box(|| "USB:          1462:3FA4 interface 0\nModel index:  142\n".repeat(4), || "Sample report".into()))))
+        .child(group(
+            "TextBox",
+            view().h(px(ui::tokens::H_MD * 2.0)).child(ui::text_box(
+                || "USB:          1462:3FA4 interface 0\nModel index:  142\n".repeat(4),
+                || "Sample report".into(),
+            )),
+        ))
         .child(group(
             "TabStrip",
             view()
@@ -160,13 +226,17 @@ fn disclosures_colors_tabs() -> impl IntoElement {
                         mode.set(i);
                     },
                 ))
-                .child(text(move || format!("Selected: {} · presses: {}", mode_name(modes()[mode.get()]), presses.get())).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)),
+                .child(
+                    text(move || format!("Selected: {} · presses: {}", mode_name(modes()[mode.get()]), presses.get()))
+                        .text_size(ui::tokens::caption_size())
+                        .text_color(move || theme().muted_foreground),
+                ),
         ))
 }
 
 /// Independent local drafts: gallery gestures never reach the store or a device.
 fn position_example(disabled: bool) -> View {
-    use ui::position_picker::{position_picker, PositionBounds, PositionLabels, ReticleAppearance};
+    use ui::position_picker::{PositionBounds, PositionLabels, ReticleAppearance, position_picker};
     let position = signal([1944, 1080]);
     let picker = position_picker(
         PositionBounds { min_x: 0, max_x: 3840, min_y: 0, max_y: 2160 },
@@ -179,7 +249,9 @@ fn position_example(disabled: bool) -> View {
         PositionLabels {
             preview: ui::txt(label(if disabled { "Disabled position preview" } else { "Position preview" })),
             value_text: Box::new(|[x, y]| format!("X {x}, Y {y}").into()),
-            hint: ui::txt(label("Drag to position; release to apply. Arrows: 1 px; Shift+Arrow / PageUp / PageDown: 100 px. Escape cancels.")),
+            hint: ui::txt(label(
+                "Drag to position; release to apply. Arrows: 1 px; Shift+Arrow / PageUp / PageDown: 100 px. Escape cancels.",
+            )),
             x_name: ui::txt(label("Position X")),
             y_name: ui::txt(label("Position Y")),
             x_edit: Box::new(|v| format!("Position X, {v}, edit").into()),
@@ -190,11 +262,19 @@ fn position_example(disabled: bool) -> View {
         label("Communicating"),
         move || move |_, to| position.set(to),
     );
-    view().test_id(if disabled { "gallery-position-disabled" } else { "gallery-position-enabled" })
-        .flex_row().items_center().gap(px(ui::tokens::S3))
-        .child(view().flex_1().min_w(px(0.0)).gap(px(ui::tokens::S2))
-            .child(text(if disabled { "Disabled" } else { "Position" }).text_size(ui::tokens::body_size()))
-            .child(picker.coordinates))
+    view()
+        .test_id(if disabled { "gallery-position-disabled" } else { "gallery-position-enabled" })
+        .flex_row()
+        .items_center()
+        .gap(px(ui::tokens::S3))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(ui::tokens::S2))
+                .child(text(if disabled { "Disabled" } else { "Position" }).text_size(ui::tokens::body_size()))
+                .child(picker.coordinates),
+        )
         .child(picker.preview)
 }
 

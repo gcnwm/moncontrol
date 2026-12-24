@@ -63,16 +63,15 @@ pub fn form_card<T: Into<FormItem>>(rows: impl IntoIterator<Item = T>) -> View {
 }
 
 /// A whole group: title (optional), card, footer (optional).
-pub fn form_group<T: Into<FormItem>>(title: Option<TextFn>, rows: impl IntoIterator<Item = T>, footer: Option<TextFn>) -> View {
+pub fn form_group<T: Into<FormItem>>(
+    title: Option<TextFn>,
+    rows: impl IntoIterator<Item = T>,
+    footer: Option<TextFn>,
+) -> View {
     view()
         .gap(px(S2))
         .child(title.map(group_title))
-        .child(
-            view()
-                .gap(px(S1))
-                .child(form_card(rows))
-                .child(footer.map(group_footer)),
-        )
+        .child(view().gap(px(S1)).child(form_card(rows)).child(footer.map(group_footer)))
 }
 
 /// A page of groups, spaced as separate sections.
@@ -83,17 +82,18 @@ pub fn form_page(groups: impl IntoIterator<Item = AnyElement>) -> View {
 /// A row of short facts, evenly spaced on the card's content spine; those that don't fit (larger
 /// text) take the next line.
 pub fn facts(items: impl IntoIterator<Item = AnyElement>) -> View {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .gap(px(S3))
-        .py(px(S2))
-        .children(items.into_iter().map(|item| view().flex_1().min_w(tokens::with_text(FACT_MIN_W)).child(item).into_element()))
+    view().flex_row().flex_wrap().gap(px(S3)).py(px(S2)).children(
+        items.into_iter().map(|item| view().flex_1().min_w(tokens::with_text(FACT_MIN_W)).child(item).into_element()),
+    )
 }
 
 /// One fact: its name in a caption over its value. With `on_press` it is a button named
 /// `label, value` that opens where the value comes from.
-pub fn fact(label: impl Fn() -> SharedString + 'static, value: impl Fn() -> SharedString + 'static, on_press: Option<Box<dyn Fn()>>) -> AnyElement {
+pub fn fact(
+    label: impl Fn() -> SharedString + 'static,
+    value: impl Fn() -> SharedString + 'static,
+    on_press: Option<Box<dyn Fn()>>,
+) -> AnyElement {
     let (label, value) = (std::rc::Rc::new(label), std::rc::Rc::new(value));
     let name = {
         let (label, value) = (label.clone(), value.clone());
@@ -101,7 +101,12 @@ pub fn fact(label: impl Fn() -> SharedString + 'static, value: impl Fn() -> Shar
     };
     let lines = view()
         .gap(px(S0))
-        .child(text(move || label()).text_size(tokens::caption_size()).text_color(move || theme().muted_foreground).number_of_lines(2))
+        .child(
+            text(move || label())
+                .text_size(tokens::caption_size())
+                .text_color(move || theme().muted_foreground)
+                .number_of_lines(2),
+        )
         .child(text(move || value()).text_size(tokens::body_size()).tabular_nums().number_of_lines(2));
     let Some(on_press) = on_press else {
         return lines.py(px(S1)).into_element();

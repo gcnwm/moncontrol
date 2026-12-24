@@ -4,7 +4,8 @@
 //! transport so the entire daemon service and IPC stack run offline without a monitor.
 
 use moncontrol_hid::{
-    DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, Monitor, ProbeBatch, ProbeCandidate, ReminderReplyOutcome,
+    DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, Monitor, ProbeBatch, ProbeCandidate,
+    ReminderReplyOutcome,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Plan, Refusal};
@@ -59,11 +60,7 @@ pub enum PlanTxOutcome {
 pub enum PlanTxError {
     Hid(HidError),
     Refused(Refusal),
-    PostWriteRead {
-        model: ModelId,
-        plan: Box<Plan>,
-        error: HidError,
-    },
+    PostWriteRead { model: ModelId, plan: Box<Plan>, error: HidError },
     DeadlineExceeded,
 }
 
@@ -116,11 +113,7 @@ pub trait HardwareTransport: Send + 'static {
     where
         F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>;
 
-    fn panel_protect_short(
-        &self,
-        path: &str,
-        expected_serial: Option<&str>,
-    ) -> Result<Option<Vec<u8>>, HidError>;
+    fn panel_protect_short(&self, path: &str, expected_serial: Option<&str>) -> Result<Option<Vec<u8>>, HidError>;
 
     /// Poll a monitor for a Panel Protect reminder, returning the raw input report bytes and
     /// the opened handle that produced them.
@@ -190,10 +183,7 @@ impl<M> Default for HeldMonitorPool<M> {
 
 impl<M> HeldMonitorPool<M> {
     fn new() -> Self {
-        Self {
-            entries: Arc::new(Mutex::new(HashMap::new())),
-            next_token: AtomicU64::new(1),
-        }
+        Self { entries: Arc::new(Mutex::new(HashMap::new())), next_token: AtomicU64::new(1) }
     }
 
     /// Run `op` against an already-held monitor for `path` (reusing the exclusive handle),
@@ -259,11 +249,7 @@ impl<M> HeldMonitorPool<M> {
                     let token = entry.token;
                     return Ok((
                         raw,
-                        HeldMonitorHandle {
-                            path: path.to_owned(),
-                            token,
-                            entries: Arc::clone(&self.entries),
-                        },
+                        HeldMonitorHandle { path: path.to_owned(), token, entries: Arc::clone(&self.entries) },
                     ));
                 }
                 Err(err) => {
@@ -278,22 +264,8 @@ impl<M> HeldMonitorPool<M> {
         let monitor = open(path)?;
         let raw = poll(&monitor)?;
         let token = self.next_token.fetch_add(1, Ordering::Relaxed);
-        map.insert(
-            path.to_owned(),
-            HeldEntry {
-                token,
-                refcount: 1,
-                monitor,
-            },
-        );
-        Ok((
-            raw,
-            HeldMonitorHandle {
-                path: path.to_owned(),
-                token,
-                entries: Arc::clone(&self.entries),
-            },
-        ))
+        map.insert(path.to_owned(), HeldEntry { token, refcount: 1, monitor });
+        Ok((raw, HeldMonitorHandle { path: path.to_owned(), token, entries: Arc::clone(&self.entries) }))
     }
 
     /// Execute `op` directly on the exact open handle bound to `handle`, requiring an exact
@@ -390,12 +362,7 @@ impl HardwareTransport for HidTransport {
                     let h = tx.read_hdr()?;
                     Ok((v.to_vec(), s.to_vec(), Some(h)))
                 })?;
-                Ok(RawDeviceRead {
-                    info: m.info.clone(),
-                    values,
-                    status,
-                    hdr,
-                })
+                Ok(RawDeviceRead { info: m.info.clone(), values, status, hdr })
             },
             is_fatal_hid_error,
         )
@@ -407,11 +374,7 @@ impl HardwareTransport for HidTransport {
             |p| Monitor::open(Some(p)),
             |m| {
                 let (values, status) = m.read_reports()?;
-                Ok(RawReportsRead {
-                    info: m.info.clone(),
-                    values,
-                    status,
-                })
+                Ok(RawReportsRead { info: m.info.clone(), values, status })
             },
             is_fatal_hid_error,
         )
@@ -490,25 +453,15 @@ impl HardwareTransport for HidTransport {
                             Err(refusal) => return Ok(Err(PlanTxError::Refused(refusal))),
                         };
 
-                        let pre_read = RawDeviceRead {
-                            info: tx.info().clone(),
-                            values: values_vec,
-                            status: status_vec,
-                            hdr,
-                        };
+                        let pre_read =
+                            RawDeviceRead { info: tx.info().clone(), values: values_vec, status: status_vec, hdr };
 
                         if plan.wire_changes.is_empty() {
-                            return Ok(Ok(PlanTxOutcome::NoChange {
-                                plan,
-                                read: pre_read,
-                            }));
+                            return Ok(Ok(PlanTxOutcome::NoChange { plan, read: pre_read }));
                         }
 
                         if !apply {
-                            return Ok(Ok(PlanTxOutcome::DryRun {
-                                plan,
-                                read: pre_read,
-                            }));
+                            return Ok(Ok(PlanTxOutcome::DryRun { plan, read: pre_read }));
                         }
 
                         // Re-check deadline right before transmitting so expired queued/slow requests
@@ -569,11 +522,7 @@ impl HardwareTransport for HidTransport {
             })
     }
 
-    fn panel_protect_short(
-        &self,
-        path: &str,
-        expected_serial: Option<&str>,
-    ) -> Result<Option<Vec<u8>>, HidError> {
+    fn panel_protect_short(&self, path: &str, expected_serial: Option<&str>) -> Result<Option<Vec<u8>>, HidError> {
         self.pool
             .with_monitor(
                 path,
@@ -593,12 +542,8 @@ impl HardwareTransport for HidTransport {
     }
 
     fn poll_reminder(&self, path: &str) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
-        let (raw, handle) = self.pool.poll_with(
-            path,
-            |p| Monitor::open(Some(p)),
-            Monitor::poll_reminder,
-            is_fatal_hid_error,
-        )?;
+        let (raw, handle) =
+            self.pool.poll_with(path, |p| Monitor::open(Some(p)), Monitor::poll_reminder, is_fatal_hid_error)?;
         Ok((raw, HidReminderHandle(handle)))
     }
 
@@ -608,12 +553,7 @@ impl HardwareTransport for HidTransport {
         event: ReminderEvent,
         reply: ReminderReply,
     ) -> Result<ReminderReplyOutcome, HidError> {
-        self.pool.reply_on(
-            handle.0,
-            || HidError::NotFound,
-            |m| m.send_reminder_reply(event, reply),
-            is_fatal_hid_error,
-        )
+        self.pool.reply_on(handle.0, || HidError::NotFound, |m| m.send_reminder_reply(event, reply), is_fatal_hid_error)
     }
 }
 
@@ -657,11 +597,7 @@ mod tests {
 
     impl MockFactory {
         fn new() -> Self {
-            Self {
-                next_id: AtomicUsize::new(1),
-                opens: AtomicUsize::new(0),
-                drops: Arc::new(AtomicUsize::new(0)),
-            }
+            Self { next_id: AtomicUsize::new(1), opens: AtomicUsize::new(0), drops: Arc::new(AtomicUsize::new(0)) }
         }
 
         fn open(&self, serial: &'static str) -> MockMonitor {
@@ -801,11 +737,7 @@ mod tests {
             "/dev/x24-0",
             |_| panic!("must reuse held handle"),
             |m| {
-                if m.serial != "WRONG" {
-                    Err(MockErr::SerialMismatch)
-                } else {
-                    Ok(())
-                }
+                if m.serial != "WRONG" { Err(MockErr::SerialMismatch) } else { Ok(()) }
             },
             is_fatal,
         );
@@ -838,12 +770,7 @@ mod tests {
 
         // 1. Monitor A opens with token 1 and holds an active pending reminder.
         let (id_a, stale_handle) = pool
-            .poll_with(
-                "/dev/x24-0",
-                |_| Ok::<_, MockErr>(factory.open("SN-A")),
-                |m| Ok(m.instance_id),
-                is_fatal,
-            )
+            .poll_with("/dev/x24-0", |_| Ok::<_, MockErr>(factory.open("SN-A")), |m| Ok(m.instance_id), is_fatal)
             .unwrap();
         assert_eq!(id_a, 1);
         assert_eq!(factory.drop_count(), 0);
@@ -916,20 +843,10 @@ mod tests {
         let factory = MockFactory::new();
 
         let (_, old_handle) = pool
-            .poll_with(
-                "/dev/x24-0",
-                |_| Ok::<_, MockErr>(factory.open("SN001")),
-                |m| Ok(m.instance_id),
-                is_fatal,
-            )
+            .poll_with("/dev/x24-0", |_| Ok::<_, MockErr>(factory.open("SN001")), |m| Ok(m.instance_id), is_fatal)
             .unwrap();
         let (_, new_handle) = pool
-            .poll_with(
-                "/dev/x24-0",
-                |_| panic!("must reuse held handle"),
-                |m| Ok(m.instance_id),
-                is_fatal,
-            )
+            .poll_with("/dev/x24-0", |_| panic!("must reuse held handle"), |m| Ok(m.instance_id), is_fatal)
             .unwrap();
         assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 2);
 
@@ -938,14 +855,7 @@ mod tests {
         assert_eq!(factory.drop_count(), 0);
         assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 1);
 
-        let replied_id = pool
-            .reply_on(
-                new_handle,
-                || MockErr::NotFound,
-                |m| Ok(m.instance_id),
-                is_fatal,
-            )
-            .unwrap();
+        let replied_id = pool.reply_on(new_handle, || MockErr::NotFound, |m| Ok(m.instance_id), is_fatal).unwrap();
         assert_eq!(replied_id, 1);
         assert_eq!(factory.drop_count(), 1);
         assert!(pool.entries.lock().unwrap().is_empty());

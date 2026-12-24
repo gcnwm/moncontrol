@@ -2,7 +2,7 @@
 //! wash `INSTANT`, press scale 0.97 on the soft settle, focus ring), no hover or press when
 //! disabled.
 
-use super::icon::{icon, IconName, IconSize};
+use super::icon::{IconName, IconSize, icon};
 use super::motion::{self, FAST, INSTANT, PRESS};
 use super::tokens::{self, H_MD, H_SM, S1, S2, S3};
 use nsh_base::{button, theme};
@@ -53,7 +53,11 @@ pub(crate) fn wash(variant: Variant, pressed: bool) -> AdaptiveColor {
         Variant::Primary => tokens::accent().opacity(if pressed { 0.8 } else { 0.9 }),
         Variant::Danger => tokens::danger().opacity(if pressed { 0.8 } else { 0.9 }),
         Variant::Secondary | Variant::Ghost | Variant::Outline => {
-            if pressed { t.foreground.opacity(0.12) } else { t.accent }
+            if pressed {
+                t.foreground.opacity(0.12)
+            } else {
+                t.accent
+            }
         }
     }
 }
@@ -67,7 +71,11 @@ pub(crate) fn pressable<E: ComponentBuilder>(el: E, variant: Variant, scale: f32
         .hover(move |s| s.bg(move || wash(variant, false)))
         .active(move |s| {
             let s = s.bg(move || wash(variant, true));
-            if motion::reduced() { s } else { s.scale(scale).transition_transform().duration(FAST).ease_bezier(0.22, 1.0, 0.36, 1.0) }
+            if motion::reduced() {
+                s
+            } else {
+                s.scale(scale).transition_transform().duration(FAST).ease_bezier(0.22, 1.0, 0.36, 1.0)
+            }
         })
         .focus_visible(tokens::focus_ring)
         .disabled_style(move |s| s.opacity(0.5).bg(move || fill(variant)).scale(1.0))

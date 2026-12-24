@@ -5,12 +5,12 @@
 //! Every item is labelled by `i18n`, also the standard ones: MonControl picks its own language,
 //! while NSH labels a role by the system's.
 
-use crate::i18n::{t, Key};
+use crate::i18n::{Key, t};
 use crate::main_window::{self, Page, ProfileCommand};
 use crate::store::store;
 use crate::{show_main_window, updates};
 use nsh_core::desktop::MenuRole;
-use nsh_core::element::desktop::{set_application_menu, MenuItem};
+use nsh_core::element::desktop::{MenuItem, set_application_menu};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 

@@ -9,11 +9,7 @@ enum Policy {
 }
 
 fn policy(open: bool) -> Policy {
-    if open {
-        Policy::Regular
-    } else {
-        Policy::Accessory
-    }
+    if open { Policy::Regular } else { Policy::Accessory }
 }
 
 #[cfg(target_os = "macos")]
@@ -52,9 +48,7 @@ mod native {
                     Policy::Regular => Native::Regular,
                     Policy::Accessory => Native::Accessory,
                 };
-                current != Native::Prohibited
-                    && current != desired
-                    && app.setActivationPolicy(desired)
+                current != Native::Prohibited && current != desired && app.setActivationPolicy(desired)
             });
             if is_open {
                 // Round-trip through the engine so AppKit refreshes the menu

@@ -5,9 +5,9 @@
 use super::motion::{self, BASE, CONTROL_FASTER, FAST, INSTANT};
 use super::tokens;
 use nsh_base::switch;
+use nsh_core::BoxShadow;
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
-use nsh_core::BoxShadow;
 
 /// The group `nsh_base::Switch` names itself, for its parts' hover and press styles.
 const GROUP: &str = "nsh-switch";
@@ -33,7 +33,15 @@ pub fn toggle_switch_with(
     let fluent = tokens::fluent_controls();
     let travel = m.travel();
     let slide = move || motion::ms(if slow() { BASE } else { FAST });
-    let recolor = move || motion::ms(if slow() { BASE } else if fluent { CONTROL_FASTER } else { FAST });
+    let recolor = move || {
+        motion::ms(if slow() {
+            BASE
+        } else if fluent {
+            CONTROL_FASTER
+        } else {
+            FAST
+        })
+    };
     let shadow = nsh_core::Color::from(tokens::switch_thumb_shadow().light);
     let base = switch()
         .checked(checked.into())
@@ -52,7 +60,14 @@ pub fn toggle_switch_with(
     base.track_style(move |s| {
         // Fluent's off track is an outline; AppKit's and GTK's are a filled rail.
         let s = if fluent { s.border_1().border_color(tokens::switch_stroke) } else { s };
-        let s = s.w(px(m.track_w)).h(px(m.track_h)).rounded_full().justify_center().bg(tokens::switch_off_track).transition_colors().duration(recolor);
+        let s = s
+            .w(px(m.track_w))
+            .h(px(m.track_h))
+            .rounded_full()
+            .justify_center()
+            .bg(tokens::switch_off_track)
+            .transition_colors()
+            .duration(recolor);
         let s = if fluent { s.ease_bezier(0.0, 0.0, 0.0, 1.0) } else { s.ease_in_out() };
         s.checked(|s| s.bg(tokens::accent).border_color(tokens::accent))
     })
@@ -78,7 +93,8 @@ pub fn toggle_switch_with(
             .ease_in_out();
         // Fluent's knob grows under the pointer (14) and while held (17 × 14), from its resting edge.
         let s = if fluent {
-            s.group_hover_named(GROUP, |s| s.w(px(14.0)).h(px(14.0))).group_active_named(GROUP, |s| s.w(px(17.0)).h(px(14.0)))
+            s.group_hover_named(GROUP, |s| s.w(px(14.0)).h(px(14.0)))
+                .group_active_named(GROUP, |s| s.w(px(17.0)).h(px(14.0)))
         } else {
             s
         };

@@ -43,7 +43,13 @@ pub enum ExperimentalError {
 impl Monitor {
     /// Set `id` to `value` once. `expected` is the model the owner turned this on for, `from_mode` the
     /// picture mode they saw.
-    pub fn experimental_write(&self, expected: ModelId, id: &str, value: i32, from_mode: &str) -> Result<ExperimentalWrite, ExperimentalError> {
+    pub fn experimental_write(
+        &self,
+        expected: ModelId,
+        id: &str,
+        value: i32,
+        from_mode: &str,
+    ) -> Result<ExperimentalWrite, ExperimentalError> {
         if self.model != expected {
             return Err(ExperimentalError::Hid(HidError::ModelMismatch));
         }
@@ -66,7 +72,7 @@ fn write_with(
     let before = read_guards(io, model, answer).map_err(ExperimentalError::Hid)?;
     let again = read_guards(io, model, answer).map_err(ExperimentalError::Hid)?;
     if before != again {
-        return Err(ExperimentalError::Hid(HidError::Timeout { what: "a stable snapshot", }));
+        return Err(ExperimentalError::Hid(HidError::Timeout { what: "a stable snapshot" }));
     }
     let write = model.plan_experimental(&before, id, value, from_mode).map_err(ExperimentalError::Refused)?;
     let (from, to) = (write.from(), write.to());
@@ -74,13 +80,13 @@ fn write_with(
         return Ok(ExperimentalWrite { from, to, read_back: Some(from), acknowledged: false, unexpected: Vec::new() });
     }
     drain(io).map_err(ExperimentalError::Hid)?;
-    let acknowledged = send_and_wait(io, &write.frame(), ack, |raw| {
-        raw.strip_prefix(&[1]).unwrap_or(raw).starts_with(b"5600+\r")
-    })
-    .map_err(ExperimentalError::Unverified)?
-    .is_some();
+    let acknowledged =
+        send_and_wait(io, &write.frame(), ack, |raw| raw.strip_prefix(&[1]).unwrap_or(raw).starts_with(b"5600+\r"))
+            .map_err(ExperimentalError::Unverified)?
+            .is_some();
 
-    let as_expected = |read: &Result<Vec<u8>, HidError>| read.as_ref().is_ok_and(|after| write.unexpected(&before, after).is_empty());
+    let as_expected =
+        |read: &Result<Vec<u8>, HidError>| read.as_ref().is_ok_and(|after| write.unexpected(&before, after).is_empty());
     let mut last = Err(HidError::Timeout { what: "read-back" });
     for wait in SETTLE {
         sleep(wait);
@@ -95,7 +101,13 @@ fn write_with(
         }
     }
     let after = last.map_err(ExperimentalError::Unverified)?;
-    Ok(ExperimentalWrite { from, to, read_back: write.read_back(&after), acknowledged, unexpected: write.unexpected(&before, &after) })
+    Ok(ExperimentalWrite {
+        from,
+        to,
+        read_back: write.read_back(&after),
+        acknowledged,
+        unexpected: write.unexpected(&before, &after),
+    })
 }
 
 /// The UART version and [`GUARDS`] in the layout of a full short snapshot; the rest stays silent.
@@ -142,7 +154,8 @@ mod tests {
 
     impl Fake {
         fn new() -> Self {
-            let state = [(b"00150", b"V21"), (b"00120", b"000"), (b"00190", b"000"), (b"00400", b"070"), (b"00410", b"070")];
+            let state =
+                [(b"00150", b"V21"), (b"00120", b"000"), (b"00190", b"000"), (b"00400", b"070"), (b"00410", b"070")];
             Self {
                 state: RefCell::new(state.iter().map(|(k, v)| (k.to_vec(), **v)).collect()),
                 queue: RefCell::default(),
@@ -223,7 +236,10 @@ mod tests {
     fn a_write_is_sent_once_and_read_back() {
         let io = Fake::new();
         let done = io.run(60).unwrap();
-        assert_eq!(done, ExperimentalWrite { from: 70, to: 60, read_back: Some(60), acknowledged: true, unexpected: vec![] });
+        assert_eq!(
+            done,
+            ExperimentalWrite { from: 70, to: 60, read_back: Some(60), acknowledged: true, unexpected: vec![] }
+        );
         assert_eq!(*io.writes.borrow(), [b"5b00400060\r".to_vec()]);
         assert_eq!(io.reads.get(), 4 * (1 + GUARDS.len()), "read twice before, twice after");
     }
@@ -272,7 +288,9 @@ mod tests {
         let io = Fake { drifts_at: Some(8), ..Fake::new() };
         assert!(matches!(io.run(60), Err(ExperimentalError::Hid(HidError::Timeout { .. }))));
         assert!(io.writes.borrow().is_empty());
-        for (io, value) in [(Fake::new().with(b"00190", b"001"), 60), (Fake::new().with(b"00120", b"001"), 60), (Fake::new(), 101)] {
+        for (io, value) in
+            [(Fake::new().with(b"00190", b"001"), 60), (Fake::new().with(b"00120", b"001"), 60), (Fake::new(), 101)]
+        {
             assert!(matches!(io.run(value), Err(ExperimentalError::Refused(_))));
             assert!(io.writes.borrow().is_empty());
         }

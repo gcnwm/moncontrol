@@ -6,8 +6,7 @@
 
 use crate::service::ServiceSender;
 use crate::wire::{
-    DaemonError, Request, RequestEnvelope, Response, ResponseEnvelope, VersionHeader,
-    MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    DaemonError, MAX_FRAME_BYTES, PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope, VersionHeader,
 };
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -114,10 +113,7 @@ impl fmt::Display for IpcStartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IpcStartError::AlreadyRunning => {
-                write!(
-                    f,
-                    "another MonControl daemon is already listening on this IPC endpoint"
-                )
+                write!(f, "another MonControl daemon is already listening on this IPC endpoint")
             }
             IpcStartError::Io(e) => write!(f, "IPC server I/O error: {e}"),
         }
@@ -187,11 +183,7 @@ struct LineReader<R> {
 
 impl<R: Read> LineReader<R> {
     fn new(inner: R) -> Self {
-        Self {
-            inner,
-            pending: Vec::new(),
-            eof: false,
-        }
+        Self { inner, pending: Vec::new(), eof: false }
     }
 
     fn read_frame(
@@ -218,10 +210,7 @@ impl<R: Read> LineReader<R> {
                 return Ok(ReadFrame::Eof);
             }
             self.pending.clear();
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unterminated IPC frame at EOF",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "unterminated IPC frame at EOF"));
         }
 
         let wait_start = Instant::now();
@@ -236,17 +225,11 @@ impl<R: Read> LineReader<R> {
                 // A client's timeout covers the whole response, not a fresh timeout
                 // starting when a slow peer finally sends its first byte.
                 if wait_start.elapsed() >= read_deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "IPC response read timed out",
-                    ));
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "IPC response read timed out"));
                 }
             } else if let Some(started) = active_start {
                 if started.elapsed() >= read_deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "IPC request read timed out",
-                    ));
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "IPC request read timed out"));
                 }
             } else if let Some(idle) = idle_deadline
                 && wait_start.elapsed() >= idle
@@ -257,17 +240,12 @@ impl<R: Read> LineReader<R> {
             match self.inner.read(&mut chunk) {
                 Ok(0) => {
                     self.eof = true;
-                    if shutdown.is_some_and(|flag| flag.load(Ordering::Relaxed))
-                        || self.pending.is_empty()
-                    {
+                    if shutdown.is_some_and(|flag| flag.load(Ordering::Relaxed)) || self.pending.is_empty() {
                         self.pending.clear();
                         return Ok(ReadFrame::Eof);
                     }
                     self.pending.clear();
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "unterminated IPC frame at EOF",
-                    ));
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "unterminated IPC frame at EOF"));
                 }
                 Ok(n) => {
                     if active_start.is_none() {
@@ -293,12 +271,7 @@ impl<R: Read> LineReader<R> {
                     self.pending.extend_from_slice(slice);
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) =>
-                {
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -308,8 +281,7 @@ impl<R: Read> LineReader<R> {
 }
 
 fn write_envelope<W: Write>(writer: &mut W, env: &ResponseEnvelope) -> io::Result<()> {
-    let mut line = serde_json::to_vec(env)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut line = serde_json::to_vec(env).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     line.push(b'\n');
     writer.write_all(&line)?;
     writer.flush()
@@ -321,9 +293,7 @@ fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope
         Err(err) => {
             return ResponseEnvelope::Err {
                 protocol_version: PROTOCOL_VERSION,
-                error: DaemonError::InvalidRequest {
-                    message: format!("invalid IPC request frame: {err}"),
-                },
+                error: DaemonError::InvalidRequest { message: format!("invalid IPC request frame: {err}") },
             };
         }
     };
@@ -331,10 +301,7 @@ fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope
     if header.protocol_version != PROTOCOL_VERSION {
         return ResponseEnvelope::Err {
             protocol_version: PROTOCOL_VERSION,
-            error: DaemonError::VersionMismatch {
-                daemon: PROTOCOL_VERSION,
-                client: header.protocol_version,
-            },
+            error: DaemonError::VersionMismatch { daemon: PROTOCOL_VERSION, client: header.protocol_version },
         };
     }
 
@@ -343,9 +310,7 @@ fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope
         Err(err) => {
             return ResponseEnvelope::Err {
                 protocol_version: PROTOCOL_VERSION,
-                error: DaemonError::InvalidRequest {
-                    message: format!("invalid IPC request payload: {err}"),
-                },
+                error: DaemonError::InvalidRequest { message: format!("invalid IPC request payload: {err}") },
             };
         }
     };
@@ -359,22 +324,13 @@ fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope
         } else {
             Response::Pong
         };
-        return ResponseEnvelope::Ok {
-            protocol_version: PROTOCOL_VERSION,
-            response,
-        };
+        return ResponseEnvelope::Ok { protocol_version: PROTOCOL_VERSION, response };
     }
 
     let deadline = Instant::now() + REQUEST_EXEC_DEADLINE;
     match sender.send_request_with_deadline(envelope.request, Some(deadline)) {
-        Ok(response) => ResponseEnvelope::Ok {
-            protocol_version: PROTOCOL_VERSION,
-            response,
-        },
-        Err(error) => ResponseEnvelope::Err {
-            protocol_version: PROTOCOL_VERSION,
-            error,
-        },
+        Ok(response) => ResponseEnvelope::Ok { protocol_version: PROTOCOL_VERSION, response },
+        Err(error) => ResponseEnvelope::Err { protocol_version: PROTOCOL_VERSION, error },
     }
 }
 
@@ -386,20 +342,13 @@ fn handle_connection<R: Read, W: Write>(
 ) {
     let mut reader = LineReader::new(reader_stream);
     loop {
-        match reader.read_frame(
-            MAX_FRAME_BYTES,
-            Some(shutdown),
-            REQUEST_READ_DEADLINE,
-            Some(IDLE_CONN_DEADLINE),
-        ) {
+        match reader.read_frame(MAX_FRAME_BYTES, Some(shutdown), REQUEST_READ_DEADLINE, Some(IDLE_CONN_DEADLINE)) {
             Ok(ReadFrame::Eof) => break,
             Ok(ReadFrame::TooLarge) => {
                 let err_env = ResponseEnvelope::Err {
                     protocol_version: PROTOCOL_VERSION,
                     error: DaemonError::InvalidRequest {
-                        message: format!(
-                            "IPC request exceeds maximum frame size of {MAX_FRAME_BYTES} bytes"
-                        ),
+                        message: format!("IPC request exceeds maximum frame size of {MAX_FRAME_BYTES} bytes"),
                     },
                 };
                 let _ = write_envelope(&mut writer_stream, &err_env);
@@ -414,9 +363,7 @@ fn handle_connection<R: Read, W: Write>(
             Err(err) if err.kind() == io::ErrorKind::InvalidData => {
                 let err_env = ResponseEnvelope::Err {
                     protocol_version: PROTOCOL_VERSION,
-                    error: DaemonError::InvalidRequest {
-                        message: err.to_string(),
-                    },
+                    error: DaemonError::InvalidRequest { message: err.to_string() },
                 };
                 let _ = write_envelope(&mut writer_stream, &err_env);
                 break;
@@ -435,9 +382,7 @@ struct ActiveConnTracker {
 
 impl ActiveConnTracker {
     fn new() -> Self {
-        Self {
-            state: Arc::new((Mutex::new(0), Condvar::new())),
-        }
+        Self { state: Arc::new((Mutex::new(0), Condvar::new())) }
     }
 
     fn try_acquire(&self) -> Option<ActiveConnGuard> {
@@ -446,9 +391,7 @@ impl ActiveConnTracker {
             return None;
         }
         *count += 1;
-        Some(ActiveConnGuard {
-            state: Arc::clone(&self.state),
-        })
+        Some(ActiveConnGuard { state: Arc::clone(&self.state) })
     }
 
     fn wait_all(&self, timeout: Duration) {
@@ -458,11 +401,7 @@ impl ActiveConnTracker {
             let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
                 break;
             };
-            let (guard, res) = self
-                .state
-                .1
-                .wait_timeout(count, rem)
-                .unwrap_or_else(|p| p.into_inner());
+            let (guard, res) = self.state.1.wait_timeout(count, rem).unwrap_or_else(|p| p.into_inner());
             count = guard;
             if res.timed_out() {
                 break;
@@ -522,10 +461,7 @@ pub(crate) struct IpcServer {
 }
 
 impl IpcServer {
-    pub(crate) fn start(
-        endpoint: IpcEndpoint,
-        sender: ServiceSender,
-    ) -> Result<Self, IpcStartError> {
+    pub(crate) fn start(endpoint: IpcEndpoint, sender: ServiceSender) -> Result<Self, IpcStartError> {
         let shutdown_flag = Arc::new(AtomicBool::new(false));
         let tracker = Arc::new(ActiveConnTracker::new());
 
@@ -535,10 +471,7 @@ impl IpcServer {
         #[cfg(windows)]
         let platform = windows_impl::start_server(&endpoint, sender, shutdown_flag, tracker)?;
 
-        Ok(Self {
-            endpoint,
-            platform: Some(platform),
-        })
+        Ok(Self { endpoint, platform: Some(platform) })
     }
 
     pub(crate) fn endpoint(&self) -> &IpcEndpoint {
@@ -578,10 +511,7 @@ impl IpcClient {
     }
 
     /// Connect with bounded transport reads/writes and response-frame waits.
-    pub fn connect_with_timeout(
-        endpoint: &IpcEndpoint,
-        timeout: Duration,
-    ) -> Result<Self, IpcConnectError> {
+    pub fn connect_with_timeout(endpoint: &IpcEndpoint, timeout: Duration) -> Result<Self, IpcConnectError> {
         if timeout.is_zero() {
             return Err(IpcConnectError::Io(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -611,22 +541,14 @@ impl IpcClient {
         protocol_version: u32,
         request: Request,
     ) -> Result<Response, IpcClientError> {
-        let env = RequestEnvelope {
-            protocol_version,
-            request,
-        };
+        let env = RequestEnvelope { protocol_version, request };
         let mut line = serde_json::to_vec(&env)
             .map_err(|e| IpcClientError::Protocol(format!("failed to encode IPC request: {e}")))?;
         line.push(b'\n');
-        self.writer
-            .write_all(&line)
-            .map_err(IpcClientError::Io)?;
+        self.writer.write_all(&line).map_err(IpcClientError::Io)?;
         self.writer.flush().map_err(IpcClientError::Io)?;
 
-        let frame = self
-            .reader
-            .read_frame(MAX_FRAME_BYTES, None, self.timeout, None)
-            .map_err(IpcClientError::Io)?;
+        let frame = self.reader.read_frame(MAX_FRAME_BYTES, None, self.timeout, None).map_err(IpcClientError::Io)?;
 
         let raw = match frame {
             ReadFrame::Eof => {
@@ -636,9 +558,7 @@ impl IpcClient {
                 )));
             }
             ReadFrame::TooLarge => {
-                return Err(IpcClientError::Protocol(format!(
-                    "daemon response exceeded {MAX_FRAME_BYTES} bytes"
-                )));
+                return Err(IpcClientError::Protocol(format!("daemon response exceeded {MAX_FRAME_BYTES} bytes")));
             }
             ReadFrame::Line(buf) => buf,
         };
@@ -672,16 +592,13 @@ mod unix_impl {
     use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{
-        DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt,
-    };
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::Path;
     use std::sync::LazyLock;
     use std::thread;
 
-    static ACTIVE_INSTANCE_LOCKS: LazyLock<Mutex<HashSet<(u64, u64)>>> =
-        LazyLock::new(|| Mutex::new(HashSet::new()));
+    static ACTIVE_INSTANCE_LOCKS: LazyLock<Mutex<HashSet<(u64, u64)>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
     pub(super) fn current_uid() -> u32 {
         // SAFETY: `geteuid` has no preconditions and is always safe to call.
@@ -689,11 +606,7 @@ mod unix_impl {
     }
 
     #[cfg(test)]
-    pub(super) fn resolve_unix_socket_path(
-        xdg_runtime_dir: Option<&OsStr>,
-        home: Option<&OsStr>,
-        uid: u32,
-    ) -> PathBuf {
+    pub(super) fn resolve_unix_socket_path(xdg_runtime_dir: Option<&OsStr>, home: Option<&OsStr>, uid: u32) -> PathBuf {
         moncontrol_hid::resolve_runtime_dir(xdg_runtime_dir, home, uid).join("daemon.sock")
     }
 
@@ -717,11 +630,7 @@ mod unix_impl {
         }
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
-            let mut cred = libc::ucred {
-                pid: 0,
-                uid: 0,
-                gid: 0,
-            };
+            let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
             let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
             // SAFETY: `stream.as_raw_fd()` is a live Unix domain socket fd; buffer holds `ucred`.
             let rc = unsafe {
@@ -737,10 +646,7 @@ mod unix_impl {
                 return Err(io::Error::last_os_error());
             }
             if (len as usize) < std::mem::size_of::<libc::ucred>() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "truncated SO_PEERCRED response",
-                ));
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "truncated SO_PEERCRED response"));
             }
             Ok(cred.uid)
         }
@@ -872,10 +778,7 @@ mod unix_impl {
         } else if mode & 0o022 != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!(
-                    "IPC socket parent directory {:?} has unsafe mode {:04o} (group/world writable)",
-                    parent, mode
-                ),
+                format!("IPC socket parent directory {:?} has unsafe mode {:04o} (group/world writable)", parent, mode),
             ));
         }
         Ok(())
@@ -889,15 +792,10 @@ mod unix_impl {
     impl UnixInstanceLock {
         fn acquire(socket_path: &Path, uid: u32) -> Result<Self, IpcStartError> {
             let parent = socket_path.parent().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "IPC socket path has no parent directory",
-                )
+                io::Error::new(io::ErrorKind::InvalidInput, "IPC socket path has no parent directory")
             })?;
-            let stem = socket_path
-                .file_stem()
-                .or_else(|| socket_path.file_name())
-                .unwrap_or_else(|| OsStr::new("daemon"));
+            let stem =
+                socket_path.file_stem().or_else(|| socket_path.file_name()).unwrap_or_else(|| OsStr::new("daemon"));
             let mut lock_name = stem.to_os_string();
             lock_name.push(".lock");
             let lock_path = parent.join(lock_name);
@@ -923,9 +821,7 @@ mod unix_impl {
 
             // In-process guard prevents two threads inside the same process from racing.
             {
-                let mut active = ACTIVE_INSTANCE_LOCKS
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
+                let mut active = ACTIVE_INSTANCE_LOCKS.lock().unwrap_or_else(|p| p.into_inner());
                 if !active.insert(key) {
                     return Err(IpcStartError::AlreadyRunning);
                 }
@@ -936,17 +832,11 @@ mod unix_impl {
             match file.try_lock() {
                 Ok(()) => Ok(Self { file, key }),
                 Err(TryLockError::WouldBlock) => {
-                    ACTIVE_INSTANCE_LOCKS
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .remove(&key);
+                    ACTIVE_INSTANCE_LOCKS.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
                     Err(IpcStartError::AlreadyRunning)
                 }
                 Err(TryLockError::Error(e)) => {
-                    ACTIVE_INSTANCE_LOCKS
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .remove(&key);
+                    ACTIVE_INSTANCE_LOCKS.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
                     Err(IpcStartError::Io(e))
                 }
             }
@@ -956,10 +846,7 @@ mod unix_impl {
     impl Drop for UnixInstanceLock {
         fn drop(&mut self) {
             let _ = self.file.unlock();
-            ACTIVE_INSTANCE_LOCKS
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .remove(&self.key);
+            ACTIVE_INSTANCE_LOCKS.lock().unwrap_or_else(|p| p.into_inner()).remove(&self.key);
         }
     }
 
@@ -969,33 +856,18 @@ mod unix_impl {
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
                 if let Ok(mut writer) = stream.try_clone() {
-                    let env = RequestEnvelope {
-                        protocol_version: PROTOCOL_VERSION,
-                        request: Request::Ping,
-                    };
+                    let env = RequestEnvelope { protocol_version: PROTOCOL_VERSION, request: Request::Ping };
                     if let Ok(mut bytes) = serde_json::to_vec(&env) {
                         bytes.push(b'\n');
                         let _ = writer.write_all(&bytes);
                         let _ = writer.flush();
                         let mut reader = LineReader::new(stream);
-                        let _ = reader.read_frame(
-                            MAX_FRAME_BYTES,
-                            None,
-                            Duration::from_millis(500),
-                            None,
-                        );
+                        let _ = reader.read_frame(MAX_FRAME_BYTES, None, Duration::from_millis(500), None);
                     }
                 }
                 Ok(true)
             }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
-                ) =>
-            {
-                Ok(false)
-            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -1018,13 +890,7 @@ mod unix_impl {
             // Wake `poll(2)` via the self-pipe — never connects to the socket pathname.
             let byte = *b"x";
             // SAFETY: `wake_write` is a valid non-blocking pipe write fd; 1-byte buffer is valid.
-            let _ = unsafe {
-                libc::write(
-                    self.wake_write.as_raw_fd(),
-                    byte.as_ptr().cast::<libc::c_void>(),
-                    1,
-                )
-            };
+            let _ = unsafe { libc::write(self.wake_write.as_raw_fd(), byte.as_ptr().cast::<libc::c_void>(), 1) };
             if let Some(handle) = self.accept_thread.take() {
                 let _ = handle.join();
             }
@@ -1057,12 +923,9 @@ mod unix_impl {
             )));
         }
         let uid = current_uid();
-        let parent = path.parent().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "IPC socket path has no parent directory",
-            )
-        })?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "IPC socket path has no parent directory"))?;
         prepare_socket_parent(parent, uid)?;
 
         // Acquire the instance lock BEFORE probing or unlinking any existing socket.
@@ -1127,120 +990,103 @@ mod unix_impl {
         let accept_shutdown = Arc::clone(&shutdown_flag);
         let accept_tracker = Arc::clone(&tracker);
 
-        let accept_thread = thread::Builder::new()
-            .name("moncontrol-ipc-accept".into())
-            .spawn(move || {
-                let mut fds = [
-                    libc::pollfd {
-                        fd: listener.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
-                    libc::pollfd {
-                        fd: wake_read.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
-                ];
+        let accept_thread = thread::Builder::new().name("moncontrol-ipc-accept".into()).spawn(move || {
+            let mut fds = [
+                libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: wake_read.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            ];
+            loop {
+                if accept_shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                fds[0].revents = 0;
+                fds[1].revents = 0;
+                // SAFETY: `fds` contains two valid open fds owned by this thread.
+                let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+                if rc < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    log::warn!("IPC poll error: {err}");
+                    break;
+                }
+                if accept_shutdown.load(Ordering::SeqCst)
+                    || (fds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
+                {
+                    break;
+                }
+                if (fds[0].revents & libc::POLLIN) == 0 {
+                    continue;
+                }
                 loop {
                     if accept_shutdown.load(Ordering::SeqCst) {
                         break;
                     }
-                    fds[0].revents = 0;
-                    fds[1].revents = 0;
-                    // SAFETY: `fds` contains two valid open fds owned by this thread.
-                    let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
-                    if rc < 0 {
-                        let err = io::Error::last_os_error();
-                        if err.kind() == io::ErrorKind::Interrupted {
-                            continue;
-                        }
-                        log::warn!("IPC poll error: {err}");
-                        break;
-                    }
-                    if accept_shutdown.load(Ordering::SeqCst)
-                        || (fds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
-                    {
-                        break;
-                    }
-                    if (fds[0].revents & libc::POLLIN) == 0 {
-                        continue;
-                    }
-                    loop {
-                        if accept_shutdown.load(Ordering::SeqCst) {
+                    let stream = match listener.accept() {
+                        Ok((s, _)) => s,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => {
+                            log::warn!("IPC accept error: {e}");
                             break;
                         }
-                        let stream = match listener.accept() {
-                            Ok((s, _)) => s,
-                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                            Err(e) => {
-                                log::warn!("IPC accept error: {e}");
-                                break;
-                            }
-                        };
-                        // Accepted sockets may inherit O_NONBLOCK from listener on BSD/macOS.
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(READ_SLICE_TIMEOUT));
-                        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+                    };
+                    // Accepted sockets may inherit O_NONBLOCK from listener on BSD/macOS.
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(READ_SLICE_TIMEOUT));
+                    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
 
-                        // Server-side peer credential check (defense in depth).
-                        match peer_uid(&stream) {
-                            Ok(puid) if puid == uid => {}
-                            Ok(puid) => {
-                                log::warn!("rejecting IPC client with mismatched UID {puid}");
-                                continue;
-                            }
-                            Err(err) => {
-                                log::warn!("rejecting IPC client after peer UID check failed: {err}");
-                                continue;
-                            }
-                        }
-
-                        reap_finished_handles(&accept_conn_handles);
-
-                        let Some(conn_guard) = accept_tracker.try_acquire() else {
-                            let mut writer = stream;
-                            let busy = ResponseEnvelope::Err {
-                                protocol_version: PROTOCOL_VERSION,
-                                error: DaemonError::Busy {
-                                    message: "too many concurrent IPC clients".into(),
-                                },
-                            };
-                            let _ = write_envelope(&mut writer, &busy);
+                    // Server-side peer credential check (defense in depth).
+                    match peer_uid(&stream) {
+                        Ok(puid) if puid == uid => {}
+                        Ok(puid) => {
+                            log::warn!("rejecting IPC client with mismatched UID {puid}");
                             continue;
-                        };
+                        }
+                        Err(err) => {
+                            log::warn!("rejecting IPC client after peer UID check failed: {err}");
+                            continue;
+                        }
+                    }
 
-                        let writer = match stream.try_clone() {
-                            Ok(w) => w,
-                            Err(e) => {
-                                log::warn!("IPC stream clone failed: {e}");
-                                drop(conn_guard);
-                                continue;
-                            }
-                        };
+                    reap_finished_handles(&accept_conn_handles);
 
-                        let sender_clone = sender.clone();
-                        let shutdown_clone = Arc::clone(&accept_shutdown);
-                        match thread::Builder::new()
-                            .name("moncontrol-ipc-conn".into())
-                            .spawn(move || {
-                                let _guard = conn_guard;
-                                handle_connection(stream, writer, &sender_clone, &shutdown_clone);
-                            }) {
-                            Ok(h) => {
-                                accept_conn_handles
-                                    .lock()
-                                    .unwrap_or_else(|p| p.into_inner())
-                                    .push(h);
-                            }
-                            Err(e) => {
-                                log::warn!("failed to spawn IPC handler thread: {e}");
-                            }
+                    let Some(conn_guard) = accept_tracker.try_acquire() else {
+                        let mut writer = stream;
+                        let busy = ResponseEnvelope::Err {
+                            protocol_version: PROTOCOL_VERSION,
+                            error: DaemonError::Busy { message: "too many concurrent IPC clients".into() },
+                        };
+                        let _ = write_envelope(&mut writer, &busy);
+                        continue;
+                    };
+
+                    let writer = match stream.try_clone() {
+                        Ok(w) => w,
+                        Err(e) => {
+                            log::warn!("IPC stream clone failed: {e}");
+                            drop(conn_guard);
+                            continue;
+                        }
+                    };
+
+                    let sender_clone = sender.clone();
+                    let shutdown_clone = Arc::clone(&accept_shutdown);
+                    match thread::Builder::new().name("moncontrol-ipc-conn".into()).spawn(move || {
+                        let _guard = conn_guard;
+                        handle_connection(stream, writer, &sender_clone, &shutdown_clone);
+                    }) {
+                        Ok(h) => {
+                            accept_conn_handles.lock().unwrap_or_else(|p| p.into_inner()).push(h);
+                        }
+                        Err(e) => {
+                            log::warn!("failed to spawn IPC handler thread: {e}");
                         }
                     }
                 }
-            })?;
+            }
+        })?;
 
         Ok(UnixServerState {
             path: path.clone(),
@@ -1278,9 +1124,7 @@ mod unix_impl {
         }
 
         let stream = UnixStream::connect(path).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-                IpcConnectError::NotRunning
-            }
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => IpcConnectError::NotRunning,
             _ => IpcConnectError::Io(e),
         })?;
 
@@ -1293,18 +1137,10 @@ mod unix_impl {
             )));
         }
 
-        stream
-            .set_read_timeout(Some(READ_SLICE_TIMEOUT.min(timeout)))
-            .map_err(IpcConnectError::Io)?;
-        stream
-            .set_write_timeout(Some(timeout))
-            .map_err(IpcConnectError::Io)?;
+        stream.set_read_timeout(Some(READ_SLICE_TIMEOUT.min(timeout))).map_err(IpcConnectError::Io)?;
+        stream.set_write_timeout(Some(timeout)).map_err(IpcConnectError::Io)?;
         let writer = stream.try_clone().map_err(IpcConnectError::Io)?;
-        Ok(IpcClient {
-            timeout,
-            reader: LineReader::new(stream),
-            writer,
-        })
+        Ok(IpcClient { timeout, reader: LineReader::new(stream), writer })
     }
 }
 
@@ -1315,33 +1151,29 @@ mod windows_impl {
     use std::ptr;
     use std::thread;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE,
-        ERROR_INSUFFICIENT_BUFFER, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED,
-        ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
-        INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_INSUFFICIENT_BUFFER, ERROR_IO_PENDING,
+        ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE,
+        GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+        SE_KERNEL_OBJECT,
     };
     use windows_sys::Win32::Security::{
-        EqualSid, GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileType, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE,
-        FILE_FLAG_OVERLAPPED, FILE_TYPE_PIPE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
-        SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_TYPE_PIPE, GetFileType, OPEN_EXISTING,
+        PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, WaitNamedPipeW,
-        PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
-        PIPE_WAIT,
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, GetCurrentProcess, OpenProcessToken, SetEvent, WaitForMultipleObjects,
-        INFINITE,
+        CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent, WaitForMultipleObjects,
     };
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -1356,10 +1188,7 @@ mod windows_impl {
             ));
         };
         if rest.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Windows IPC named pipe name must not be empty",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Windows IPC named pipe name must not be empty"));
         }
         Ok(())
     }
@@ -1380,15 +1209,7 @@ mod windows_impl {
         }
         let mut buf = vec![0u8; needed as usize];
         // SAFETY: `buf` has length `needed`, validly sized for TOKEN_USER.
-        let ok = unsafe {
-            GetTokenInformation(
-                token,
-                TokenUser,
-                buf.as_mut_ptr() as *mut c_void,
-                needed,
-                &mut needed,
-            )
-        };
+        let ok = unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr() as *mut c_void, needed, &mut needed) };
         // SAFETY: `token` was opened by OpenProcessToken.
         unsafe { CloseHandle(token) };
         if ok == 0 {
@@ -1403,8 +1224,7 @@ mod windows_impl {
         let user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
         let mut str_sid: *mut u16 = ptr::null_mut();
         // SAFETY: `user.User.Sid` is valid for the lifetime of `buf`.
-        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut str_sid) } == 0 || str_sid.is_null()
-        {
+        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut str_sid) } == 0 || str_sid.is_null() {
             return None;
         }
         // SAFETY: `str_sid` is a NUL-terminated UTF-16 string allocated by Windows.
@@ -1428,13 +1248,7 @@ mod windows_impl {
         let user: String = std::env::var("USERNAME")
             .unwrap_or_else(|_| "user".into())
             .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
             .collect();
         format!(r"\\.\pipe\moncontrol-{user}")
     }
@@ -1577,16 +1391,10 @@ mod windows_impl {
         }
         let err = io::Error::last_os_error();
         if wait_rc == WAIT_TIMEOUT {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "IPC pipe operation timed out",
-            ));
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "IPC pipe operation timed out"));
         }
         if shutdown_event.is_some() && wait_rc == WAIT_OBJECT_0 + 1 {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "IPC server shutting down",
-            ));
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "IPC server shutting down"));
         }
         Err(err)
     }
@@ -1603,22 +1411,11 @@ mod windows_impl {
                 return Ok(0);
             }
             let io_event = OwnedEvent::new_manual_reset()?;
-            let mut ov = OVERLAPPED {
-                hEvent: io_event.raw(),
-                ..OVERLAPPED::default()
-            };
+            let mut ov = OVERLAPPED { hEvent: io_event.raw(), ..OVERLAPPED::default() };
             let to_read = buf.len().min(u32::MAX as usize) as u32;
             let mut read_bytes: u32 = 0;
             // SAFETY: `buf` and `ov` stay valid until either immediate completion or `wait_overlapped` completes/cancels.
-            let ok = unsafe {
-                ReadFile(
-                    self.pipe.handle,
-                    buf.as_mut_ptr(),
-                    to_read,
-                    &mut read_bytes,
-                    &mut ov,
-                )
-            };
+            let ok = unsafe { ReadFile(self.pipe.handle, buf.as_mut_ptr(), to_read, &mut read_bytes, &mut ov) };
             if ok != 0 {
                 return Ok(read_bytes as usize);
             }
@@ -1650,10 +1447,7 @@ mod windows_impl {
                             if self.shutdown.is_some() {
                                 Ok(0)
                             } else {
-                                Err(io::Error::new(
-                                    io::ErrorKind::TimedOut,
-                                    "IPC pipe read cancelled",
-                                ))
+                                Err(io::Error::new(io::ErrorKind::TimedOut, "IPC pipe read cancelled"))
                             }
                         }
                         Err(e) => Err(e),
@@ -1676,22 +1470,11 @@ mod windows_impl {
                 return Ok(0);
             }
             let io_event = OwnedEvent::new_manual_reset()?;
-            let mut ov = OVERLAPPED {
-                hEvent: io_event.raw(),
-                ..OVERLAPPED::default()
-            };
+            let mut ov = OVERLAPPED { hEvent: io_event.raw(), ..OVERLAPPED::default() };
             let to_write = buf.len().min(u32::MAX as usize) as u32;
             let mut written: u32 = 0;
             // SAFETY: `buf` and `ov` stay valid until either immediate completion or `wait_overlapped` completes/cancels.
-            let ok = unsafe {
-                WriteFile(
-                    self.pipe.handle,
-                    buf.as_ptr(),
-                    to_write,
-                    &mut written,
-                    &mut ov,
-                )
-            };
+            let ok = unsafe { WriteFile(self.pipe.handle, buf.as_ptr(), to_write, &mut written, &mut ov) };
             if ok != 0 {
                 return Ok(written as usize);
             }
@@ -1718,10 +1501,7 @@ mod windows_impl {
 
     fn verify_pipe_owner(handle: HANDLE) -> io::Result<()> {
         let token_buf = current_user_token_buf().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "unable to query current user SID for IPC verification",
-            )
+            io::Error::new(io::ErrorKind::PermissionDenied, "unable to query current user SID for IPC verification")
         })?;
         // SAFETY: `token_buf` holds a valid `TOKEN_USER` for the lifetime of this function.
         let expected_sid = unsafe { (*(token_buf.as_ptr() as *const TOKEN_USER)).User.Sid };
@@ -1773,8 +1553,7 @@ mod windows_impl {
         } else {
             PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED
         };
-        let pipe_mode =
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+        let pipe_mode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
         // SAFETY: `wide` is NUL-terminated and `sa` points to a valid security descriptor for the call.
         let handle = unsafe {
             CreateNamedPipeW(
@@ -1800,10 +1579,7 @@ mod windows_impl {
 
     fn connect_pipe_overlapped(handle: HANDLE, shutdown_event: HANDLE) -> io::Result<bool> {
         let io_event = OwnedEvent::new_manual_reset()?;
-        let mut ov = OVERLAPPED {
-            hEvent: io_event.raw(),
-            ..OVERLAPPED::default()
-        };
+        let mut ov = OVERLAPPED { hEvent: io_event.raw(), ..OVERLAPPED::default() };
         // SAFETY: `handle` is an overlapped server-side pipe handle; `ov` stays alive through wait/cancel.
         let ok = unsafe { ConnectNamedPipe(handle, &mut ov) };
         if ok != 0 {
@@ -1813,13 +1589,7 @@ mod windows_impl {
         match code {
             ERROR_PIPE_CONNECTED => Ok(true),
             ERROR_IO_PENDING => {
-                match wait_overlapped(
-                    handle,
-                    &mut ov,
-                    io_event.raw(),
-                    Some(shutdown_event),
-                    INFINITE,
-                ) {
+                match wait_overlapped(handle, &mut ov, io_event.raw(), Some(shutdown_event), INFINITE) {
                     Ok(_) => Ok(true),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(false),
                     Err(e) => Err(e),
@@ -1888,112 +1658,100 @@ mod windows_impl {
         let accept_shutdown_event = Arc::clone(&shutdown_event);
         let accept_tracker = Arc::clone(&tracker);
 
-        let accept_thread = thread::Builder::new()
-            .name("moncontrol-ipc-accept".into())
-            .spawn(move || {
-                let mut current_handle = first_pipe.into_raw();
-                loop {
-                    if accept_shutdown_flag.load(Ordering::SeqCst) {
-                        // SAFETY: `current_handle` is an open server pipe handle.
+        let accept_thread = thread::Builder::new().name("moncontrol-ipc-accept".into()).spawn(move || {
+            let mut current_handle = first_pipe.into_raw();
+            loop {
+                if accept_shutdown_flag.load(Ordering::SeqCst) {
+                    // SAFETY: `current_handle` is an open server pipe handle.
+                    unsafe { CloseHandle(current_handle) };
+                    break;
+                }
+                match connect_pipe_overlapped(current_handle, accept_shutdown_event.raw()) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        // SAFETY: shutdown signaled before connection completed.
                         unsafe { CloseHandle(current_handle) };
                         break;
                     }
-                    match connect_pipe_overlapped(current_handle, accept_shutdown_event.raw()) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            // SAFETY: shutdown signaled before connection completed.
-                            unsafe { CloseHandle(current_handle) };
+                    Err(err) => {
+                        // SAFETY: failed accept; close handle and recreate unless shutting down.
+                        unsafe { CloseHandle(current_handle) };
+                        if accept_shutdown_flag.load(Ordering::SeqCst) {
                             break;
                         }
-                        Err(err) => {
-                            // SAFETY: failed accept; close handle and recreate unless shutting down.
-                            unsafe { CloseHandle(current_handle) };
-                            if accept_shutdown_flag.load(Ordering::SeqCst) {
+                        log::warn!("Windows named pipe connect error: {err}");
+                        match create_pipe_instance(&pipe_name, false) {
+                            Ok(next) => {
+                                current_handle = next;
+                                continue;
+                            }
+                            Err(e) => {
+                                log::warn!("failed to recreate Windows named pipe: {e}");
                                 break;
                             }
-                            log::warn!("Windows named pipe connect error: {err}");
-                            match create_pipe_instance(&pipe_name, false) {
-                                Ok(next) => {
-                                    current_handle = next;
-                                    continue;
-                                }
-                                Err(e) => {
-                                    log::warn!("failed to recreate Windows named pipe: {e}");
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    let pipe = Arc::new(PipeHandle {
-                        handle: current_handle,
-                        is_server: true,
-                    });
-
-                    if accept_shutdown_flag.load(Ordering::SeqCst) {
-                        drop(pipe);
-                        break;
-                    }
-
-                    let next_handle = match create_pipe_instance(&pipe_name, false) {
-                        Ok(h) => h,
-                        Err(e) => {
-                            log::warn!("failed to create next Windows named pipe instance: {e}");
-                            drop(pipe);
-                            break;
-                        }
-                    };
-                    current_handle = next_handle;
-
-                    reap_finished_handles(&accept_conn_handles);
-
-                    let Some(conn_guard) = accept_tracker.try_acquire() else {
-                        let mut writer = OverlappedPipeWriter {
-                            pipe,
-                            shutdown: Some(Arc::clone(&accept_shutdown_event)),
-                            write_timeout: Duration::from_millis(200),
-                        };
-                        let busy = ResponseEnvelope::Err {
-                            protocol_version: PROTOCOL_VERSION,
-                            error: DaemonError::Busy {
-                                message: "too many concurrent IPC clients".into(),
-                            },
-                        };
-                        let _ = write_envelope(&mut writer, &busy);
-                        continue;
-                    };
-
-                    let reader = OverlappedPipeReader {
-                        pipe: Arc::clone(&pipe),
-                        shutdown: Some(Arc::clone(&accept_shutdown_event)),
-                        read_timeout: READ_SLICE_TIMEOUT,
-                    };
-                    let writer = OverlappedPipeWriter {
-                        pipe,
-                        shutdown: Some(Arc::clone(&accept_shutdown_event)),
-                        write_timeout: WRITE_TIMEOUT,
-                    };
-
-                    let sender_clone = sender.clone();
-                    let shutdown_clone = Arc::clone(&accept_shutdown_flag);
-                    match thread::Builder::new()
-                        .name("moncontrol-ipc-conn".into())
-                        .spawn(move || {
-                            let _guard = conn_guard;
-                            handle_connection(reader, writer, &sender_clone, &shutdown_clone);
-                        }) {
-                        Ok(h) => {
-                            accept_conn_handles
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner())
-                                .push(h);
-                        }
-                        Err(e) => {
-                            log::warn!("failed to spawn IPC handler thread: {e}");
                         }
                     }
                 }
-            })?;
+
+                let pipe = Arc::new(PipeHandle { handle: current_handle, is_server: true });
+
+                if accept_shutdown_flag.load(Ordering::SeqCst) {
+                    drop(pipe);
+                    break;
+                }
+
+                let next_handle = match create_pipe_instance(&pipe_name, false) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        log::warn!("failed to create next Windows named pipe instance: {e}");
+                        drop(pipe);
+                        break;
+                    }
+                };
+                current_handle = next_handle;
+
+                reap_finished_handles(&accept_conn_handles);
+
+                let Some(conn_guard) = accept_tracker.try_acquire() else {
+                    let mut writer = OverlappedPipeWriter {
+                        pipe,
+                        shutdown: Some(Arc::clone(&accept_shutdown_event)),
+                        write_timeout: Duration::from_millis(200),
+                    };
+                    let busy = ResponseEnvelope::Err {
+                        protocol_version: PROTOCOL_VERSION,
+                        error: DaemonError::Busy { message: "too many concurrent IPC clients".into() },
+                    };
+                    let _ = write_envelope(&mut writer, &busy);
+                    continue;
+                };
+
+                let reader = OverlappedPipeReader {
+                    pipe: Arc::clone(&pipe),
+                    shutdown: Some(Arc::clone(&accept_shutdown_event)),
+                    read_timeout: READ_SLICE_TIMEOUT,
+                };
+                let writer = OverlappedPipeWriter {
+                    pipe,
+                    shutdown: Some(Arc::clone(&accept_shutdown_event)),
+                    write_timeout: WRITE_TIMEOUT,
+                };
+
+                let sender_clone = sender.clone();
+                let shutdown_clone = Arc::clone(&accept_shutdown_flag);
+                match thread::Builder::new().name("moncontrol-ipc-conn".into()).spawn(move || {
+                    let _guard = conn_guard;
+                    handle_connection(reader, writer, &sender_clone, &shutdown_clone);
+                }) {
+                    Ok(h) => {
+                        accept_conn_handles.lock().unwrap_or_else(|p| p.into_inner()).push(h);
+                    }
+                    Err(e) => {
+                        log::warn!("failed to spawn IPC handler thread: {e}");
+                    }
+                }
+            }
+        })?;
 
         Ok(WindowsServerState {
             shutdown_flag,
@@ -2041,10 +1799,7 @@ mod windows_impl {
             return Err(IpcConnectError::Io(err));
         };
 
-        let pipe = Arc::new(PipeHandle {
-            handle,
-            is_server: false,
-        });
+        let pipe = Arc::new(PipeHandle { handle, is_server: false });
 
         // Verify the opened handle is genuinely a named pipe and owned by the current user
         // BEFORE sending any bytes.
@@ -2062,16 +1817,8 @@ mod windows_impl {
             shutdown: None,
             read_timeout: READ_SLICE_TIMEOUT.min(timeout),
         };
-        let writer = OverlappedPipeWriter {
-            pipe,
-            shutdown: None,
-            write_timeout: timeout,
-        };
-        Ok(IpcClient {
-            timeout,
-            reader: LineReader::new(reader),
-            writer,
-        })
+        let writer = OverlappedPipeWriter { pipe, shutdown: None, write_timeout: timeout };
+        Ok(IpcClient { timeout, reader: LineReader::new(reader), writer })
     }
 }
 
@@ -2097,11 +1844,7 @@ mod tests {
         assert!(p.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES);
 
         #[cfg(target_os = "macos")]
-        let expected_home_cache = home
-            .join("Library")
-            .join("Caches")
-            .join("moncontrol")
-            .join("daemon.sock");
+        let expected_home_cache = home.join("Library").join("Caches").join("moncontrol").join("daemon.sock");
         #[cfg(not(target_os = "macos"))]
         let expected_home_cache = home.join(".cache").join("moncontrol").join("daemon.sock");
 
@@ -2118,10 +1861,7 @@ mod tests {
 
         // Unset XDG_RUNTIME_DIR with no valid HOME falls back to /tmp/moncontrol-<uid>/daemon.sock.
         let p_no_home = resolve_unix_socket_path(None, None, uid);
-        assert_eq!(
-            p_no_home,
-            PathBuf::from(format!("/tmp/moncontrol-{uid}/daemon.sock"))
-        );
+        assert_eq!(p_no_home, PathBuf::from(format!("/tmp/moncontrol-{uid}/daemon.sock")));
         assert!(p_no_home.as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES);
 
         let _ = std::fs::remove_dir_all(&base);
@@ -2129,11 +1869,9 @@ mod tests {
 
     #[test]
     fn unix_ipc_server_starts_and_connects_in_home_cache_fallback_with_0700() {
-        use crate::service::ServiceWorker;
-        use crate::transport::{
-            HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead,
-        };
         use crate::DaemonConfig;
+        use crate::service::ServiceWorker;
+        use crate::transport::{HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead};
         use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
         use moncontrol_protocol::model::ModelId;
         use moncontrol_protocol::plan::{Plan, Refusal};
@@ -2179,10 +1917,7 @@ mod tests {
                 Err(HidError::Unsupported)
             }
 
-            fn poll_reminder(
-                &self,
-                _path: &str,
-            ) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
+            fn poll_reminder(&self, _path: &str) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
                 Err(HidError::Unsupported)
             }
 
@@ -2202,18 +1937,14 @@ mod tests {
         std::fs::create_dir_all(&home).expect("create temp home");
 
         let socket_path = resolve_unix_socket_path(None, Some(home.as_os_str()), uid);
-        assert!(
-            socket_path.starts_with(&home),
-            "fallback socket must reside under HOME, got {socket_path:?}"
-        );
+        assert!(socket_path.starts_with(&home), "fallback socket must reside under HOME, got {socket_path:?}");
         let runtime_dir = socket_path.parent().expect("socket parent").to_path_buf();
         let endpoint = IpcEndpoint::unix_socket(&socket_path);
 
         let (mut worker, sender) =
-            ServiceWorker::spawn(StubTransport, &DaemonConfig::default(), |_| {})
-                .expect("spawn stub worker");
-        let mut server = IpcServer::start(endpoint.clone(), sender)
-            .expect("start IPC server in nested home cache fallback");
+            ServiceWorker::spawn(StubTransport, &DaemonConfig::default(), |_| {}).expect("spawn stub worker");
+        let mut server =
+            IpcServer::start(endpoint.clone(), sender).expect("start IPC server in nested home cache fallback");
 
         let dir_meta = std::fs::symlink_metadata(&runtime_dir).expect("runtime dir metadata");
         assert_eq!(dir_meta.mode() & 0o777, 0o700);
@@ -2234,12 +1965,7 @@ mod tests {
         let partial = br#"{"protocol_version":1,"request":{"op":"ping"}}"#;
         let mut reader = LineReader::new(&partial[..]);
         let err = reader
-            .read_frame(
-                MAX_FRAME_BYTES,
-                None,
-                Duration::from_secs(1),
-                None,
-            )
+            .read_frame(MAX_FRAME_BYTES, None, Duration::from_secs(1), None)
             .err()
             .expect("unterminated frame at EOF must error");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);

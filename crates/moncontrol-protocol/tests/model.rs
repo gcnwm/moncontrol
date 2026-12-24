@@ -1,7 +1,7 @@
 //! The model registry identifies the MPG322UR X24 and its dispatch matches the mpg322ur_x24 module.
 
 use moncontrol_protocol::error::CodecError;
-use moncontrol_protocol::model::{by_gi_index, by_usb, ModelId};
+use moncontrol_protocol::model::{ModelId, by_gi_index, by_usb};
 use moncontrol_protocol::models::mpg322ur_x24;
 use std::path::PathBuf;
 
@@ -50,7 +50,8 @@ fn registry_lookups() {
 fn snapshot_dispatch_matches_mpg322ur_x24() {
     let (v, s) = (report("x24-presence-all-restored-values.txt"), report("x24-presence-all-restored-status.txt"));
     let snap = MPG322UR_X24.snapshot(&v, &s).unwrap();
-    let direct = mpg322ur_x24::plan::snapshot(v.as_slice().try_into().unwrap(), s.as_slice().try_into().unwrap()).unwrap();
+    let direct =
+        mpg322ur_x24::plan::snapshot(v.as_slice().try_into().unwrap(), s.as_slice().try_into().unwrap()).unwrap();
     let key = |x: &moncontrol_protocol::SettingView| (x.id, x.value, x.available, x.writable);
     assert_eq!(snap.settings.iter().map(key).collect::<Vec<_>>(), direct.iter().map(key).collect::<Vec<_>>());
     assert!(snap.available_modes.contains(&snap.mode));
@@ -73,7 +74,8 @@ fn hdr_disabled_and_parent_gate_metadata_dispatch() {
         assert!(!MPG322UR_X24.disabled_in_hdr(id), "{id}");
     }
     // The marked set is exactly these catalogued ids (no stale names, nothing extra).
-    let marked: Vec<&str> = MPG322UR_X24.catalog().iter().map(|s| s.id).filter(|id| MPG322UR_X24.disabled_in_hdr(id)).collect();
+    let marked: Vec<&str> =
+        MPG322UR_X24.catalog().iter().map(|s| s.id).filter(|id| MPG322UR_X24.disabled_in_hdr(id)).collect();
     assert_eq!(marked.len(), 14, "{marked:?}");
     assert_eq!(MPG322UR_X24.parent_gates("multi_icon_level"), &[("multi_icon_detection", 1)]);
     assert_eq!(MPG322UR_X24.parent_gates("pip_x"), &[("pip", 1), ("pip_position", 4)]);
@@ -127,7 +129,7 @@ fn every_catalogued_setting_has_a_profile_value_pointer() {
 mod reviewed_plans {
     use super::*;
     use moncontrol_protocol::plan::{Change, Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
-    use moncontrol_protocol::profiles::{import_gi_export, ModeProfile};
+    use moncontrol_protocol::profiles::{ModeProfile, import_gi_export};
 
     fn gi_profile(mode: &str) -> ModeProfile {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/backup/current_config.txt");
@@ -158,7 +160,15 @@ mod reviewed_plans {
         assert_eq!(fp.to_string(), "00abcdef01234567");
         assert_eq!("00abcdef01234567".parse(), Ok(fp));
         assert_eq!("00ABCDEF01234567".parse(), Ok(fp));
-        for bad in ["", "abc", "00abcdef0123456", "00abcdef012345678", "00abcdef0123456g", "+0abcdef01234567", " 0abcdef01234567"] {
+        for bad in [
+            "",
+            "abc",
+            "00abcdef0123456",
+            "00abcdef012345678",
+            "00abcdef0123456g",
+            "+0abcdef01234567",
+            " 0abcdef01234567",
+        ] {
             assert!(bad.parse::<PlanFingerprint>().is_err(), "{bad:?}");
         }
     }
@@ -295,14 +305,19 @@ mod reviewed_plans {
             Refusal::StartingModeUnknown
         );
         for c in [Confirmation::None, Confirmation::Preview] {
-            assert_eq!(MPG322UR_X24.plan_switch_mode_with(&unknown, &s, SDR, &fps, c).unwrap_err(), Refusal::StartingModeUnknown, "{c:?}");
+            assert_eq!(
+                MPG322UR_X24.plan_switch_mode_with(&unknown, &s, SDR, &fps, c).unwrap_err(),
+                Refusal::StartingModeUnknown,
+                "{c:?}"
+            );
         }
         let any = Reviewed { fingerprint: PlanFingerprint(1), from_mode: None };
         assert_eq!(
             MPG322UR_X24.plan_set_with(&unknown, &s, SDR, "mprt", 1, Confirmation::Reviewed(any)).unwrap_err(),
             Refusal::StartingModeUnknown
         );
-        let plain = MPG322UR_X24.plan_set_with(&unknown, &s, SDR, "brightness", brightness(&v, &s) - 1, Confirmation::None);
+        let plain =
+            MPG322UR_X24.plan_set_with(&unknown, &s, SDR, "brightness", brightness(&v, &s) - 1, Confirmation::None);
         assert!(!matches!(plain, Err(Refusal::StartingModeUnknown)), "{plain:?}");
     }
 
@@ -315,9 +330,15 @@ mod reviewed_plans {
             other => panic!("{other:?}"),
         };
         let nameless = Confirmation::Reviewed(Reviewed { fingerprint: fp, from_mode: None });
-        assert_eq!(MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, nameless).unwrap_err(), Refusal::StartingModeUnknown);
+        assert_eq!(
+            MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, nameless).unwrap_err(),
+            Refusal::StartingModeUnknown
+        );
         let named = Confirmation::Reviewed(Reviewed { fingerprint: fp, from_mode: Some("user") });
-        assert_eq!(MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, named).unwrap().change, Change::Mode { from: "user", to: "fps" });
+        assert_eq!(
+            MPG322UR_X24.plan_switch_mode_with(&v, &s, SDR, &fps, named).unwrap().change,
+            Change::Mode { from: "user", to: "fps" }
+        );
     }
 
     #[test]

@@ -29,8 +29,15 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 7] =
-        [Category::AiNavigator, Category::Gaming, Category::Modes, Category::Input, Category::Pip, Category::OledCare, Category::General];
+    pub const ALL: [Category; 7] = [
+        Category::AiNavigator,
+        Category::Gaming,
+        Category::Modes,
+        Category::Input,
+        Category::Pip,
+        Category::OledCare,
+        Category::General,
+    ];
 
     pub fn label(self) -> Key {
         match self {
@@ -66,7 +73,18 @@ pub const GROUPS: &[Group] = &[
     g(
         AiNavigator,
         Some(Key::GroupCrosshair),
-        &["crosshair", "crosshair_icon", "smart_crosshair_color", "crosshair_color_mode", "crosshair_r", "crosshair_g", "crosshair_b", "crosshair_size", "crosshair_x", "crosshair_y"],
+        &[
+            "crosshair",
+            "crosshair_icon",
+            "smart_crosshair_color",
+            "crosshair_color_mode",
+            "crosshair_r",
+            "crosshair_g",
+            "crosshair_b",
+            "crosshair_size",
+            "crosshair_x",
+            "crosshair_y",
+        ],
         None,
     ),
     g(AiNavigator, None, &["ai_vision", "night_vision", "presence_sensing", "adaptive_dim"], None),
@@ -76,7 +94,23 @@ pub const GROUPS: &[Group] = &[
     // monitor shows only SLMB, second under Gaming Features, and Adaptive-Sync clears both.
     g(Gaming, None, &["kvm_upstream", "mprt", "response_time", "black_equalizer", "game_latency_free"], None),
     g(Gaming, Some(Key::GroupOptixScope), &["optix_scope", "optix_scope_ratio", "optix_scope_size"], None),
-    g(Gaming, None, &["hdr", "sdr_brightness_mode", "corner_uniformity", "display_hdr", "hdr_brightness", "hdcr", "local_dimming", "local_dimming_custom", "halo_dimming", "brightness_uniformity"], None),
+    g(
+        Gaming,
+        None,
+        &[
+            "hdr",
+            "sdr_brightness_mode",
+            "corner_uniformity",
+            "display_hdr",
+            "hdr_brightness",
+            "hdcr",
+            "local_dimming",
+            "local_dimming_custom",
+            "halo_dimming",
+            "brightness_uniformity",
+        ],
+        None,
+    ),
     g(Gaming, None, &["dsc", "adaptive_sync", "free_sync_status", "ai_dual_mode", "dp_overclocking"], None),
     g(
         Gaming,
@@ -98,7 +132,12 @@ pub const GROUPS: &[Group] = &[
         ],
         None,
     ),
-    g(Gaming, Some(Key::GroupRefreshRate), &["refresh_rate_hz", "refresh_rate_overlay", "refresh_rate_position", "refresh_rate_x", "refresh_rate_y"], None),
+    g(
+        Gaming,
+        Some(Key::GroupRefreshRate),
+        &["refresh_rate_hz", "refresh_rate_overlay", "refresh_rate_position", "refresh_rate_x", "refresh_rate_y"],
+        None,
+    ),
     g(Gaming, None, &["screen_size", "aspect_ratio"], None),
     // ---- Modes (the picture mode list and profiles are drawn by the page itself) ----
     g(Modes, None, &["mode", "gaming_mode", "professional_mode"], None),
@@ -120,7 +159,12 @@ pub const GROUPS: &[Group] = &[
         ],
         None,
     ),
-    g(Modes, Some(Key::SixAxis), &["six_axis_r", "six_axis_g", "six_axis_b", "six_axis_c", "six_axis_m", "six_axis_y"], None),
+    g(
+        Modes,
+        Some(Key::SixAxis),
+        &["six_axis_r", "six_axis_g", "six_axis_b", "six_axis_c", "six_axis_m", "six_axis_y"],
+        None,
+    ),
     g(
         Modes,
         Some(Key::GroupSaturationByColor),
@@ -133,8 +177,28 @@ pub const GROUPS: &[Group] = &[
     g(Input, None, &["auto_scan", "hdmi_2_1"], None),
     // ---- PIP/PBP ----
     g(Pip, None, &["pip_pbp_mode"], None),
-    g(Pip, Some(Key::GroupPip), &["pip", "pip_source", "pip_size", "pip_ratio", "pip_position", "pip_x", "pip_y"], None),
-    g(Pip, None, &["pbp", "pbp_mode", "pbp_source", "pbp_source_1", "pbp_source_2", "p1_source", "p2_source", "p3_source", "p4_source"], None),
+    g(
+        Pip,
+        Some(Key::GroupPip),
+        &["pip", "pip_source", "pip_size", "pip_ratio", "pip_position", "pip_x", "pip_y"],
+        None,
+    ),
+    g(
+        Pip,
+        None,
+        &[
+            "pbp",
+            "pbp_mode",
+            "pbp_source",
+            "pbp_source_1",
+            "pbp_source_2",
+            "p1_source",
+            "p2_source",
+            "p3_source",
+            "p4_source",
+        ],
+        None,
+    ),
     // ---- OLED Care (the Panel Protect card is drawn by the page itself) ----
     g(OledCare, None, &["pixel_shift"], None),
     g(OledCare, Some(Key::GroupPanelProtect), &["protect_notice"], None),
@@ -161,14 +225,32 @@ pub const GROUPS: &[Group] = &[
         ],
         Some(Key::FooterReducing),
     ),
-    g(OledCare, Some(Key::GroupAutoDim), &["auto_dim", "auto_dim_start", "auto_dim_reduce", "auto_dim_level"], Some(Key::FooterReducing)),
+    g(
+        OledCare,
+        Some(Key::GroupAutoDim),
+        &["auto_dim", "auto_dim_start", "auto_dim_reduce", "auto_dim_level"],
+        Some(Key::FooterReducing),
+    ),
     // ---- General ----
     g(General, None, &["power_led"], None),
     g(General, Some(Key::GroupAudio), &["audio_volume", "audio_mute", "audio_select", "sound_tune"], None),
     g(General, None, &["rgb_led", "rgb_brightness", "ambient_rgb_light"], None),
     g(General, None, &["auto_brightness_control", "auto_brightness_custom"], None),
     g(General, Some(Key::GroupOsdMenu), &["osd_transparency", "osd_timeout", "osd_x", "osd_y"], None),
-    g(General, None, &["ultra_low_power", "eco_mode", "eco_friendly", "power_button", "hdmi_cec", "info_on_screen", "panel_resolution_type"], None),
+    g(
+        General,
+        None,
+        &[
+            "ultra_low_power",
+            "eco_mode",
+            "eco_friendly",
+            "power_button",
+            "hdmi_cec",
+            "info_on_screen",
+            "panel_resolution_type",
+        ],
+        None,
+    ),
     g(General, Some(Key::GroupNaviKey), &["navi_key_up", "navi_key_down", "navi_key_left", "navi_key_right"], None),
 ];
 
@@ -205,7 +287,15 @@ pub fn hdr_disclosure_parent(id: &str) -> Option<&'static str> {
 /// Rows one level in outside a disclosure: a detection's reducing level under its switch, Optix
 /// Scope's ratio under it (usable while it is off, as on the OSD).
 pub fn indented(id: &str) -> bool {
-    matches!(id, "multi_logo_level" | "multi_icon_level" | "taskbar_level" | "boundary_level" | "v_split_level" | "optix_scope_ratio")
+    matches!(
+        id,
+        "multi_logo_level"
+            | "multi_icon_level"
+            | "taskbar_level"
+            | "boundary_level"
+            | "v_split_level"
+            | "optix_scope_ratio"
+    )
 }
 
 /// Switch disclosures: a Bool setting whose children appear only while it is on (the OSD hides
@@ -213,7 +303,19 @@ pub fn indented(id: &str) -> bool {
 /// card, in this order; the parent's card holds them all.
 pub const DISCLOSURES: &[(&str, &[&str])] = &[
     ("presence_sensing", &["adaptive_dim"]),
-    ("crosshair", &["crosshair_icon", "crosshair_color_mode", "crosshair_r", "crosshair_g", "crosshair_b", "crosshair_size", "crosshair_x", "crosshair_y"]),
+    (
+        "crosshair",
+        &[
+            "crosshair_icon",
+            "crosshair_color_mode",
+            "crosshair_r",
+            "crosshair_g",
+            "crosshair_b",
+            "crosshair_size",
+            "crosshair_x",
+            "crosshair_y",
+        ],
+    ),
     ("static_screen_detection", &["static_screen_start", "static_screen_required", "static_screen_level"]),
     ("multi_logo_detection", &["multi_logo_level"]),
     ("multi_icon_detection", &["multi_icon_level"]),
@@ -273,7 +375,8 @@ const COLOR_SPACE_HIDDEN: [&str; 9] = [
 
 /// What AI Light Sensor takes over in every mode while it is on: contrast, the color temperature
 /// (and its custom R/G/B) and Low Blue Light.
-const LIGHT_SENSOR_HIDDEN: &[&str] = &["contrast", "color_temperature", "color_r", "color_g", "color_b", "low_blue_light"];
+const LIGHT_SENSOR_HIDDEN: &[&str] =
+    &["contrast", "color_temperature", "color_r", "color_g", "color_b", "low_blue_light"];
 
 /// The settings the Modes page leaves out for picture mode `mode` (a protocol mode key), as a
 /// predicate over setting ids: the mode's own exclusions, plus [`LIGHT_SENSOR_HIDDEN`] while AI
@@ -363,7 +466,9 @@ mod tests {
     #[test]
     fn disclosures_hold_catalogued_children_in_their_parents_card() {
         for m in MODELS {
-            if !menus_known(m.id) { continue; }
+            if !menus_known(m.id) {
+                continue;
+            }
             let domain = |id: &str| m.id.catalog().iter().find(|s| s.id == id).map(|s| s.domain);
             for (parent, children) in DISCLOSURES {
                 if domain(parent).is_none() {
@@ -375,8 +480,14 @@ mod tests {
                 for child in *children {
                     // GI 149 reports these switches without their X24 timing or level controls.
                     let switch_only = m.id == moncontrol_protocol::model::ModelId::Mpgoled322urdy24
-                        && matches!(*parent, "static_screen_detection" | "multi_logo_detection"
-                            | "taskbar_detection" | "boundary_detection" | "auto_dim");
+                        && matches!(
+                            *parent,
+                            "static_screen_detection"
+                                | "multi_logo_detection"
+                                | "taskbar_detection"
+                                | "boundary_detection"
+                                | "auto_dim"
+                        );
                     assert_eq!(domain(child).is_some(), !switch_only, "{}: {child}", m.key);
                     assert!(card.ids.contains(child), "{child} shares {parent}'s card");
                     assert_eq!(disclosure_parent(child), Some(*parent));
@@ -451,7 +562,9 @@ mod tests {
             assert!(MODELS[0].id.picture_modes().contains(mode), "{mode}");
         }
         for m in MODELS {
-            if !menus_known(m.id) { continue; }
+            if !menus_known(m.id) {
+                continue;
+            }
             let has = |id: &str| m.id.catalog().iter().any(|s| s.id == id);
             for (mode, ids) in MODE_HIDDEN {
                 if !m.id.picture_modes().contains(mode) {

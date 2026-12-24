@@ -13,10 +13,9 @@
 
 use crate::error::CodecError;
 use crate::models::mpg322ur_x24::codec::{
-    digits3, digits4, parse_status_shared, undef, undef_min, undef_sec, Payload, STATUS_HEADER,
-    VALUES_HEADER,
+    Payload, STATUS_HEADER, VALUES_HEADER, digits3, digits4, parse_status_shared, undef, undef_min, undef_sec,
 };
-use crate::models::mpg322ur_x24::fields::{cmd::*, num::*, Cmd};
+use crate::models::mpg322ur_x24::fields::{Cmd, cmd::*, num::*};
 use crate::models::mpg322ur_x24::{ModeList, Profile};
 
 /// CR of the values report. GI's MPG 271QR QD-OLED X50 `SetLongCommand` writes it at 161 (the MPG
@@ -183,4 +182,3 @@ pub fn parse_values(p: &mut Profile, v: &Payload) -> Result<(), CodecError> {
 pub fn parse_status(p: &mut Profile, modes: &mut ModeList, st: &Payload) -> Result<(), CodecError> {
     parse_status_shared(p, modes, st)
 }
-

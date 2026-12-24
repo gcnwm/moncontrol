@@ -6,7 +6,7 @@ use crate::output::{CliError, CommandOutcome};
 use moncontrol_hid::{DeviceInfo, ProbeAnswer, ProbeBatch, ProbeCandidate, ProbeReport};
 use moncontrol_protocol::model::by_usb;
 use moncontrol_protocol::short::ShortValue;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 
@@ -32,7 +32,10 @@ pub fn select_candidate(
                 let _ = write!(
                     message,
                     "\n  {}  {:04X}:{:04X}  {}",
-                    c.path, c.vendor_id, c.product_id, c.product.as_deref().unwrap_or("?")
+                    c.path,
+                    c.vendor_id,
+                    c.product_id,
+                    c.product.as_deref().unwrap_or("?")
                 );
             }
             Err(CliError::not_found(message))

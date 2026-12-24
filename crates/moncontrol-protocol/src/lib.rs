@@ -21,6 +21,6 @@ pub mod short_models;
 
 pub use catalog::SettingView;
 pub use error::CodecError;
-pub use model::{ModelId, ModelInfo, MODELS};
+pub use model::{MODELS, ModelId, ModelInfo};
 pub use plan::{Context, Plan, Refusal};
 pub use reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};

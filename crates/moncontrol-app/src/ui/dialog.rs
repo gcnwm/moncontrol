@@ -3,7 +3,7 @@
 
 use super::motion::{self as m, D2, SLOW};
 use super::tokens::{self, S2, S4, S6};
-use nsh_base::{alert_dialog, dialog, theme, AlertDialogAnswer};
+use nsh_base::{AlertDialogAnswer, alert_dialog, dialog, theme};
 use nsh_core::element::DialogCloser;
 use nsh_core::prelude::*;
 
@@ -18,15 +18,8 @@ pub struct Confirm {
 
 /// Ask; resolves to the id of the button pressed.
 pub async fn ask(c: Confirm) -> Option<SharedString> {
-    let mut d = alert_dialog()
-        .title(c.title)
-        .description(c.body)
-        .cancel(c.cancel.0, c.cancel.1);
-    d = if c.destructive {
-        d.destructive(c.confirm.0, c.confirm.1)
-    } else {
-        d.action(c.confirm.0, c.confirm.1)
-    };
+    let mut d = alert_dialog().title(c.title).description(c.body).cancel(c.cancel.0, c.cancel.1);
+    d = if c.destructive { d.destructive(c.confirm.0, c.confirm.1) } else { d.action(c.confirm.0, c.confirm.1) };
     d.show().await.ok().and_then(|r| r.action)
 }
 
@@ -50,10 +43,7 @@ pub struct ChoiceDialog {
 /// Putting all explicit hardware choices in `c.actions` and using `c.cancel` for local dismissal
 /// ensures Escape never transmits a physical command.
 pub fn show_choices(c: ChoiceDialog) -> (AlertDialogAnswer, Option<DialogCloser>) {
-    let mut d = alert_dialog()
-        .title(c.title)
-        .description(c.body)
-        .close_on_escape(true);
+    let mut d = alert_dialog().title(c.title).description(c.body).close_on_escape(true);
     for (id, label) in c.actions {
         d = d.action(id, label);
     }
@@ -80,7 +70,10 @@ pub fn form_dialog(
             .values(MotionChannel::TranslateY, [if m::reduced() { 0.0 } else { D2 + 2.0 }, 0.0])
             .values(MotionChannel::Scale, [if m::reduced() { 1.0 } else { 0.97 }, 1.0]),
     );
-    let scrim = motion().entering(MotionSpec::new(KeyframeTiming::new(m::ms(SLOW)).easing(Easing::EaseOut)).values(MotionChannel::Opacity, [0.0, 1.0]));
+    let scrim = motion().entering(
+        MotionSpec::new(KeyframeTiming::new(m::ms(SLOW)).easing(Easing::EaseOut))
+            .values(MotionChannel::Opacity, [0.0, 1.0]),
+    );
     // The dialog has no layout of its own: a scrim over the whole window, the panel centred on it.
     dialog().key(key).on_cancel(on_cancel).label(Prop::bind(title)).child(
         view()
@@ -89,7 +82,9 @@ pub fn form_dialog(
             .items_center()
             .justify_center()
             .p(px(S6))
-            .child(view().absolute().inset_0().bg(tokens::scrim).bind_motion(&scrim).accessibility_elements_hidden(true))
+            .child(
+                view().absolute().inset_0().bg(tokens::scrim).bind_motion(&scrim).accessibility_elements_hidden(true),
+            )
             .child(
                 view()
                     .w(tokens::with_text(width))
@@ -103,7 +98,12 @@ pub fn form_dialog(
                     .bg(move || theme().popover)
                     .shadow_lg()
                     .bind_motion(&enter)
-                    .child(text(title).text_size(tokens::subtitle_size()).font_weight(FontWeight::MEDIUM).role(AccessibilityRole::Header))
+                    .child(
+                        text(title)
+                            .text_size(tokens::subtitle_size())
+                            .font_weight(FontWeight::MEDIUM)
+                            .role(AccessibilityRole::Header),
+                    )
                     .child(body)
                     .child(view().flex_row().justify_end().gap(px(S2)).child(actions)),
             ),

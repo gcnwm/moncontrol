@@ -30,27 +30,31 @@ pub mod tokens;
 pub mod tooltip;
 pub mod value_entry;
 
-pub use arrange::{arranger, ArrangeActions, ArrangeItem, ArrangeKind, ArrangeLabels, ArrangeSection, ArrangeSource};
+pub use arrange::{ArrangeActions, ArrangeItem, ArrangeKind, ArrangeLabels, ArrangeSection, ArrangeSource, arranger};
 pub use busy::{busy_overlay, spinner_slot};
-pub use button::{btn, btn_with, Size, Variant};
-pub use color_field::{color_field, ColorLabels};
-pub use dialog::{ask, show_choices, ChoiceDialog, Confirm};
+pub use button::{Size, Variant, btn, btn_with};
+pub use color_field::{ColorLabels, color_field};
+pub use dialog::{ChoiceDialog, Confirm, ask, show_choices};
 pub use disclosure::{disclosure, switch_disclosure};
 pub use field::field;
-pub use form::{divided, fact, facts, form_card, form_group, form_page, group_footer, group_title, txt, FormItem, TextFn};
-pub use icon::{icon, IconName, IconSize};
+pub use form::{
+    FormItem, TextFn, divided, fact, facts, form_card, form_group, form_page, group_footer, group_title, txt,
+};
+pub use icon::{IconName, IconSize, icon};
 pub use icon_button::{icon_btn, icon_btn_ref};
-pub use icon_choice::{icon_choice, IconOption};
-pub use menu::{more_menu, MenuEntry};
-pub use nav::{nav, nav_button, NavEntry};
+pub use icon_choice::{IconOption, icon_choice};
+pub use layout::{
+    BadgeVariant, BannerVariant, badge, banner, empty, row, row_with_error, separator, skeleton, spinner, surface,
+};
+pub use menu::{MenuEntry, more_menu};
+pub use nav::{NavEntry, nav, nav_button};
 pub use number_field::number_field;
-pub use layout::{badge, banner, empty, row, row_with_error, separator, skeleton, spinner, surface, BadgeVariant, BannerVariant};
-pub use segmented::{segmented, SegOption};
-pub use select::{choice_select, Choice};
+pub use segmented::{SegOption, segmented};
+pub use select::{Choice, choice_select};
 pub use slider::value_slider;
 pub use switch::{toggle_switch, toggle_switch_with};
-pub use tab_strip::{tab_strip, TabItem};
+pub use tab_strip::{TabItem, tab_strip};
 pub mod position_picker;
-pub use value_entry::{entry_value, value_readout, value_readout_with};
 pub use text_box::text_box;
-pub use toast::{show as toast, show_besides_row as toast_besides_row, toast_host, Host as ToastHost, Tone};
+pub use toast::{Host as ToastHost, Tone, show as toast, show_besides_row as toast_besides_row, toast_host};
+pub use value_entry::{entry_value, value_readout, value_readout_with};

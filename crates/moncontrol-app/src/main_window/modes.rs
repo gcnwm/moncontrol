@@ -4,16 +4,16 @@
 //! export, restore a MonControl backup (preview, choose, save; never written to the monitor
 //! without asking).
 
-use super::category::{card_ids, group_view, status_banners, Hide};
-use crate::i18n::{self, mode_label, t, tf, Key};
+use super::category::{Hide, card_ids, group_view, status_banners};
+use crate::i18n::{self, Key, mode_label, t, tf};
 use crate::osd::{self, Category};
-use crate::store::{store, ApplyOffer, ModeSync, SavedCopies, Source, Store, StoredProfile};
+use crate::store::{ApplyOffer, ModeSync, SavedCopies, Source, Store, StoredProfile, store};
 use crate::ui::{self, BadgeVariant, IconName, Size, Variant};
-use moncontrol_protocol::profiles::{
-    export_profile_backup, import_gi_export, import_profile_backup, BackupError, ImportError,
-    ImportedProfile, ModeProfile,
-};
 use moncontrol_protocol::model::ModelId;
+use moncontrol_protocol::profiles::{
+    BackupError, ImportError, ImportedProfile, ModeProfile, export_profile_backup, import_gi_export,
+    import_profile_backup,
+};
 use nsh_base::theme;
 use nsh_core::file_dialog::{FileDialog, FileFilter};
 use nsh_core::prelude::*;
@@ -62,9 +62,7 @@ fn backup_error_text(e: &BackupError, raw_text: &str) -> String {
         }
         BackupError::MixedModels => t(Key::BackupMixed).into(),
         BackupError::WrongModel { got, .. } => tf(Key::BackupWrongModel, &[("name", got.info().short_name)]),
-        BackupError::InvalidProfile { index, .. } => {
-            tf(Key::BackupBadProfile, &[("n", &(index + 1).to_string())])
-        }
+        BackupError::InvalidProfile { index, .. } => tf(Key::BackupBadProfile, &[("n", &(index + 1).to_string())]),
     }
 }
 
@@ -127,7 +125,8 @@ fn summary(p: &ModeProfile) -> String {
     let lang = i18n::current();
     let brightness = cmd("Image.Brightness").map_or("—".into(), |v| v.to_string());
     let gamma = cmd("Image.Gamma").map_or("—".into(), |v| i18n::option_label("gamma", v as i32, lang));
-    let shift = cmd("MSIOLEDCare.PixelShift").map_or("—".into(), |v| i18n::option_label("pixel_shift", v as i32, lang));
+    let shift =
+        cmd("MSIOLEDCare.PixelShift").map_or("—".into(), |v| i18n::option_label("pixel_shift", v as i32, lang));
     format!(
         "{} {brightness} · {} {gamma} · {} {shift}",
         i18n::setting_label("brightness", lang),
@@ -143,11 +142,7 @@ fn next_epoch(request_id: Stored<u64>) -> u64 {
     })
 }
 
-fn is_stale(
-    epoch: u64,
-    request_id: Stored<u64>,
-    pending: Signal<Option<(u64, Pending)>>,
-) -> bool {
+fn is_stale(epoch: u64, request_id: Stored<u64>, pending: Signal<Option<(u64, Pending)>>) -> bool {
     request_id.with(|id| *id) != epoch || pending.with_untracked(|p| p.is_some())
 }
 
@@ -159,7 +154,10 @@ fn import_gi_text(text: &str, epoch: u64, pending: Signal<Option<(u64, Pending)>
             if let (Some(first), Some(model)) = (items.first(), s.model())
                 && first.profile.model != model
             {
-                ui::toast(ui::Tone::Danger, tf(Key::ImportOtherModel, &[("name", first.profile.model.info().short_name)]));
+                ui::toast(
+                    ui::Tone::Danger,
+                    tf(Key::ImportOtherModel, &[("name", first.profile.model.info().short_name)]),
+                );
             }
             pending.set(Some((epoch, Pending::ImportGi(items))));
         }
@@ -172,13 +170,7 @@ fn restore_backup_text(text: &str, epoch: u64, pending: Signal<Option<(u64, Pend
     let s = store();
     match import_profile_backup(text, s.model()) {
         Ok(mut profiles) => {
-            profiles.sort_by_key(|p| {
-                p.model
-                    .picture_modes()
-                    .iter()
-                    .position(|&m| m == p.mode)
-                    .unwrap_or(usize::MAX)
-            });
+            profiles.sort_by_key(|p| p.model.picture_modes().iter().position(|&m| m == p.mode).unwrap_or(usize::MAX));
             pending.set(Some((epoch, Pending::Restore(profiles))));
         }
         Err(e) => ui::toast(ui::Tone::Danger, backup_error_text(&e, text)),
@@ -272,26 +264,25 @@ fn preview_row(
             .min_h(px(ui::tokens::ROW))
             .child(check)
             .child(view().flex_1())
-            .child(text(summary_text).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)),
+            .child(
+                text(summary_text).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground),
+            ),
         RowStatus::Source(key) => preview_row_with_status(
             check,
             summary_text,
-            text(move || t(key)).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground).into_element(),
+            text(move || t(key))
+                .text_size(ui::tokens::caption_size())
+                .text_color(move || theme().muted_foreground)
+                .into_element(),
         ),
-        RowStatus::Badge(key, variant) => preview_row_with_status(
-            check,
-            summary_text,
-            ui::badge(move || t(key).into(), variant).into_element(),
-        ),
+        RowStatus::Badge(key, variant) => {
+            preview_row_with_status(check, summary_text, ui::badge(move || t(key).into(), variant).into_element())
+        }
     };
     row.bind_motion(&wave).into_element()
 }
 
-fn preview_row_with_status(
-    check: nsh_base::CheckboxElement,
-    summary_text: String,
-    status_el: AnyElement,
-) -> View {
+fn preview_row_with_status(check: nsh_base::CheckboxElement, summary_text: String, status_el: AnyElement) -> View {
     view()
         .gap(px(ui::tokens::S0))
         .py(px(ui::tokens::S1))
@@ -346,7 +337,11 @@ fn build_rows(state: &Pending, s: Store, chosen: Signal<Vec<bool>>) -> Vec<AnyEl
     }
 }
 
-fn preview(pending: Signal<Option<(u64, Pending)>>, page_owner: Owner, opener: Stored<Option<ElementRef>>) -> impl IntoElement {
+fn preview(
+    pending: Signal<Option<(u64, Pending)>>,
+    page_owner: Owner,
+    opener: Stored<Option<ElementRef>>,
+) -> impl IntoElement {
     dynamic(move || {
         let (epoch, state) = pending.get()?;
         Some(untracked(|| {
@@ -357,14 +352,21 @@ fn preview(pending: Signal<Option<(u64, Pending)>>, page_owner: Owner, opener: S
             let rows = build_rows(&state, store(), chosen);
             let close = move || {
                 pending.set(None);
-                opener.with(|o| if let Some(r) = o { r.focus() });
+                opener.with(|o| {
+                    if let Some(r) = o {
+                        r.focus()
+                    }
+                });
             };
             let confirm_state = state.clone();
             ui::dialog::form_dialog(
                 format!("preview-{epoch}"),
                 move || t(title_key).into(),
                 ui::tokens::DIALOG_W,
-                scroll().max_h(px(ui::tokens::DIALOG_LIST_MAX_H)).flex_shrink(1.0).child(view().gap(px(ui::tokens::S1)).children(rows)),
+                scroll()
+                    .max_h(px(ui::tokens::DIALOG_LIST_MAX_H))
+                    .flex_shrink(1.0)
+                    .child(view().gap(px(ui::tokens::S1)).children(rows)),
                 view()
                     .flex_row()
                     .gap(px(ui::tokens::S2))
@@ -444,10 +446,7 @@ pub(super) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => std::path::Path::new("."),
     };
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("moncontrol-backup");
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("moncontrol-backup");
     let pid = std::process::id();
 
     let mut created = None;
@@ -463,9 +462,8 @@ pub(super) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::
             Err(e) => return Err(e),
         }
     }
-    let (file, tmp) = created.ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not allocate temporary file")
-    })?;
+    let (file, tmp) = created
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not allocate temporary file"))?;
 
     let result = write_to_temp(file, &tmp, path, contents);
     if result.is_err() {
@@ -474,25 +472,22 @@ pub(super) fn write_atomic(path: &std::path::Path, contents: &[u8]) -> std::io::
     result
 }
 
-fn confirm(
-    pending: Signal<Option<(u64, Pending)>>,
-    state: Pending,
-    chosen: Signal<Vec<bool>>,
-    page_owner: Owner,
-) {
+fn confirm(pending: Signal<Option<(u64, Pending)>>, state: Pending, chosen: Signal<Vec<bool>>, page_owner: Owner) {
     let s = store();
     let flags = chosen.get_untracked();
     pending.set(None);
 
     match state {
         Pending::ImportGi(items) => {
-            let picked: Vec<ImportedProfile> = items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(i, _)| i).collect();
+            let picked: Vec<ImportedProfile> =
+                items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(i, _)| i).collect();
             if let Ok(out) = s.save_imported(picked) {
                 report_saved(s, out, Key::ImportDone, page_owner);
             }
         }
         Pending::Backup(items) => {
-            let picked: Vec<ModeProfile> = items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(sp, _)| sp.profile).collect();
+            let picked: Vec<ModeProfile> =
+                items.into_iter().zip(flags).filter(|(_, on)| *on).map(|(sp, _)| sp.profile).collect();
             page_owner.run(|| {
                 spawn(async move {
                     let answer = file_dialog()
@@ -511,9 +506,15 @@ fn confirm(
                     let count = picked.len();
                     match export_profile_backup(&picked) {
                         Ok(json) => match blocking(move || write_atomic(&path, json.as_bytes())).await {
-                            Ok(Ok(())) => ui::toast(ui::Tone::Success, tf(Key::BackupDone, &[("n", &count.to_string())])),
-                            Ok(Err(e)) => ui::toast(ui::Tone::Danger, tf(Key::BackupWriteFailed, &[("error", &e.to_string())])),
-                            Err(e) => ui::toast(ui::Tone::Danger, tf(Key::BackupWriteFailed, &[("error", &e.to_string())])),
+                            Ok(Ok(())) => {
+                                ui::toast(ui::Tone::Success, tf(Key::BackupDone, &[("n", &count.to_string())]))
+                            }
+                            Ok(Err(e)) => {
+                                ui::toast(ui::Tone::Danger, tf(Key::BackupWriteFailed, &[("error", &e.to_string())]))
+                            }
+                            Err(e) => {
+                                ui::toast(ui::Tone::Danger, tf(Key::BackupWriteFailed, &[("error", &e.to_string())]))
+                            }
                         },
                         Err(e) => ui::toast(ui::Tone::Danger, backup_error_text(&e, "")),
                     }
@@ -624,32 +625,31 @@ pub fn title_actions() -> AnyElement {
 pub fn page() -> impl IntoElement {
     let s = store();
     let model = computed(move || s.model());
-    view()
-        .gap(px(ui::tokens::S6))
-        .child(status_banners(Category::Modes))
-        .child(dynamic(move || {
-            let model = model.get();
-            untracked(|| {
-                let Some(model) = model else {
-                    return ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, None).key("none").into_element();
-                };
-                // What the current mode leaves out (hidden, not greyed: this page only).
-                let hide: Hide = std::rc::Rc::new(move |id: &str| {
-                    if !osd::menus_known(model) {
-                        return false;
-                    }
-                    let sensor = s.value("ai_light_sensor") == Some(1);
-                    s.mode().is_some_and(|m| osd::hidden_in_mode(m, sensor)(id))
-                });
-                ui::form_page(
-                    std::iter::once(mode_strip(model)).chain(osd::groups(Category::Modes).filter_map(move |g| {
-                        if g.title == Some(Key::SixAxis) { six_axis(model, g, hide.clone()) } else { group_view(model, g, Some(hide.clone())) }
-                    })),
-                )
-                .key("modes")
-                .into_element()
-            })
-        }))
+    view().gap(px(ui::tokens::S6)).child(status_banners(Category::Modes)).child(dynamic(move || {
+        let model = model.get();
+        untracked(|| {
+            let Some(model) = model else {
+                return ui::empty(IconName::Monitor, || t(Key::NotFound).into(), None, None).key("none").into_element();
+            };
+            // What the current mode leaves out (hidden, not greyed: this page only).
+            let hide: Hide = std::rc::Rc::new(move |id: &str| {
+                if !osd::menus_known(model) {
+                    return false;
+                }
+                let sensor = s.value("ai_light_sensor") == Some(1);
+                s.mode().is_some_and(|m| osd::hidden_in_mode(m, sensor)(id))
+            });
+            ui::form_page(std::iter::once(mode_strip(model)).chain(osd::groups(Category::Modes).filter_map(move |g| {
+                if g.title == Some(Key::SixAxis) {
+                    six_axis(model, g, hide.clone())
+                } else {
+                    group_view(model, g, Some(hide.clone()))
+                }
+            })))
+            .key("modes")
+            .into_element()
+        })
+    }))
 }
 
 /// The 11 picture modes. A mode MonControl can't switch to now is disabled with the reason as
@@ -675,19 +675,20 @@ fn mode_strip(model: ModelId) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap(px(ui::tokens::S2))
-                .child(
-                    view().flex_1().min_w(px(0.0)).child(ui::tab_strip(
-                        items,
-                        move || s.mode(),
-                        || t(Key::GroupModeList).into(),
-                        move |m| {
-                            if s.mode() != Some(m) {
-                                s.switch_mode(m)
-                            }
-                        },
-                    )),
-                )
-                .child(ui::spinner_slot(move || s.writing() == Some("mode") || s.reconnecting_mode(), crate::controls::communicating)),
+                .child(view().flex_1().min_w(px(0.0)).child(ui::tab_strip(
+                    items,
+                    move || s.mode(),
+                    || t(Key::GroupModeList).into(),
+                    move |m| {
+                        if s.mode() != Some(m) {
+                            s.switch_mode(m)
+                        }
+                    },
+                )))
+                .child(ui::spinner_slot(
+                    move || s.writing() == Some("mode") || s.reconnecting_mode(),
+                    crate::controls::communicating,
+                )),
         )
         .child(ui::group_footer(|| t(Key::FooterProfiles).into()))
         .test_id("mode-strip")
@@ -754,10 +755,8 @@ mod tests {
         write_atomic(&target, b"updated-backup").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"updated-backup");
 
-        let entries: Vec<_> = std::fs::read_dir(&dir.0)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
+        let entries: Vec<_> =
+            std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert_eq!(entries, vec!["backup.json"]);
 
         // Failing rename (target is a directory) cleans up its temp file too.
@@ -765,10 +764,8 @@ mod tests {
         std::fs::create_dir(&subdir).unwrap();
         assert!(write_atomic(&subdir, b"wont-replace-dir").is_err());
 
-        let mut remaining: Vec<_> = std::fs::read_dir(&dir.0)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
+        let mut remaining: Vec<_> =
+            std::fs::read_dir(&dir.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         remaining.sort();
         assert_eq!(remaining, vec!["backup.json", "existing-dir"]);
     }

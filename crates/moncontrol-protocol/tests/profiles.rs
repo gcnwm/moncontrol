@@ -1,12 +1,12 @@
 //! Import of a real Gaming Intelligence export (`research/backup/current_config.txt`).
 
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::models::mpg322ur_x24::{fields::cmd, profiles, Mode, Profile};
+use moncontrol_protocol::models::mpg322ur_x24::{Mode, Profile, fields::cmd, profiles};
 use moncontrol_protocol::profiles::{
-    export_profile_backup, import_gi_export, import_profile_backup, BackupError, ImportError, ModeProfile,
-    PROFILE_BACKUP_VERSION,
+    BackupError, ImportError, ModeProfile, PROFILE_BACKUP_VERSION, export_profile_backup, import_gi_export,
+    import_profile_backup,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -56,8 +56,10 @@ fn legacy_hdr_mode_key_migrates_to_srgb_and_rejects_hdr_plus_srgb_duplicate() {
     let backup = json!({ "version": PROFILE_BACKUP_VERSION, "profiles": [legacy.clone()] });
     assert_eq!(import_profile_backup(&backup.to_string(), None).unwrap(), vec![p.clone()]);
     let duplicate = json!({ "version": PROFILE_BACKUP_VERSION, "profiles": [legacy.clone(), p.to_json()] });
-    assert_eq!(import_profile_backup(&duplicate.to_string(), None).unwrap_err(),
-        BackupError::DuplicateProfile { model: p.model, mode: "srgb" });
+    assert_eq!(
+        import_profile_backup(&duplicate.to_string(), None).unwrap_err(),
+        BackupError::DuplicateProfile { model: p.model, mode: "srgb" }
+    );
     for key in ["HDR", "sRGB", "SRGB", "unknown"] {
         legacy["mode"] = json!(key);
         assert_eq!(ModeProfile::from_json(&legacy), Err(ImportError::BadField("mode".into())), "{key}");
@@ -70,7 +72,10 @@ fn malformed_exports_are_rejected() {
     assert_eq!(import_gi_export("[]").unwrap_err(), ImportError::Empty);
     assert!(matches!(import_gi_export("[").unwrap_err(), ImportError::Json(_)));
     assert_eq!(import_gi_export(r#"[{"ModelIndex": 999}]"#).unwrap_err(), ImportError::UnknownModel(999));
-    assert_eq!(import_gi_export(r#"[{"ModelIndex": 142}, {"ModelIndex": 126}]"#).unwrap_err(), ImportError::MixedModels);
+    assert_eq!(
+        import_gi_export(r#"[{"ModelIndex": 142}, {"ModelIndex": 126}]"#).unwrap_err(),
+        ImportError::MixedModels
+    );
     let wrong_mode = r#"[{"ModelIndex": 142, "Type": 1, "CurMode": {"CmdValue": 1}}]"#;
     assert_eq!(import_gi_export(wrong_mode).unwrap_err(), ImportError::ModeMismatch { app_type: 1, cur_mode: 1 });
 }
@@ -144,7 +149,10 @@ fn backup_rejects_malformed_and_foreign_inputs() {
     assert_eq!(import_profile_backup(r#"{"version":"1","profiles":[]}"#, None).unwrap_err(), BackupError::NotABackup);
     assert_eq!(import_profile_backup(r#"{"version":1,"profiles":{}}"#, None).unwrap_err(), BackupError::NotABackup);
     assert!(matches!(import_profile_backup("{bad", None).unwrap_err(), BackupError::Json(_)));
-    assert_eq!(import_profile_backup(r#"{"version":2,"profiles":[]}"#, None).unwrap_err(), BackupError::UnsupportedVersion(2));
+    assert_eq!(
+        import_profile_backup(r#"{"version":2,"profiles":[]}"#, None).unwrap_err(),
+        BackupError::UnsupportedVersion(2)
+    );
     assert_eq!(import_profile_backup(r#"{"version":1,"profiles":[]}"#, None).unwrap_err(), BackupError::Empty);
 
     let imported = import_gi_export(&gi_text).unwrap();
@@ -225,10 +233,10 @@ fn gi_export_subset_bom_varying_schemas_and_duplicate_mode() {
 
     // Varying schemas across the two entries: remove different fields and add unknown fields.
     user["Image"].as_object_mut().unwrap().remove("Sharpness");
-    user["Image"].as_object_mut().unwrap().insert(
-        "UnknownNewCmd".into(),
-        json!({"CmdValue": 1, "Enabled": true, "Visible": true}),
-    );
+    user["Image"]
+        .as_object_mut()
+        .unwrap()
+        .insert("UnknownNewCmd".into(), json!({"CmdValue": 1, "Enabled": true, "Visible": true}));
     user.as_object_mut().unwrap().insert("FutureGroup".into(), json!({"X": 42}));
 
     rts["Gaming"].as_object_mut().unwrap().remove("AdaptiveSync");

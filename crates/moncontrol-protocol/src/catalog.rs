@@ -38,11 +38,18 @@ pub enum Domain {
     Numeric,
     Bool,
     /// Inclusive integer range in *protocol* units.
-    Range { min: i32, max: i32 },
+    Range {
+        min: i32,
+        max: i32,
+    },
     /// Enumerated protocol values with UI labels.
-    Enum { options: &'static [(i32, &'static str)] },
+    Enum {
+        options: &'static [(i32, &'static str)],
+    },
     /// 4-digit decimal screen position (0..=9999 encodable); `max` is the safety limit.
-    Position { max: i32 },
+    Position {
+        max: i32,
+    },
     /// 0..=255 colour channel (3-digit decimal).
     Color,
 }

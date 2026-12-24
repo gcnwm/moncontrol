@@ -4,10 +4,7 @@
 //! `CommandType` and can't pass bytes. A probe is read in small batches, each under its own
 //! cross-process lock, so another program waits for one batch and not for the whole probe.
 
-use crate::{
-    HidError, LOCK_TIMEOUT, MODEL_ANSWER_PREFIX, MODEL_QUERY, Monitor, SHORT_LEN, lock,
-    parse_model_response,
-};
+use crate::{HidError, LOCK_TIMEOUT, MODEL_ANSWER_PREFIX, MODEL_QUERY, Monitor, SHORT_LEN, lock, parse_model_response};
 use moncontrol_protocol::model::{self, UsbId};
 use moncontrol_protocol::short::{self, ShortRead, UART_VERSION_QUERY};
 use std::time::{Duration, Instant};
@@ -24,10 +21,8 @@ const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The other USB IDs GI accepts (`MonitorHelper.supportDevList`). They aren't MSI's own, so a
 /// device with one is probed only when the user names it.
-const OTHER_GI_USB_IDS: &[UsbId] = &[
-    UsbId { vid: 0x0416, pid: 0x5020, interface: 0 },
-    UsbId { vid: 0x1038, pid: 0x1126, interface: 0 },
-];
+const OTHER_GI_USB_IDS: &[UsbId] =
+    &[UsbId { vid: 0x0416, pid: 0x5020, interface: 0 }, UsbId { vid: 0x1038, pid: 0x1126, interface: 0 }];
 
 /// A device that may be an MSI monitor. Listing never opens it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,9 +130,12 @@ fn short_snapshot<G>(
     // Share one contention budget across all batches. Never hold the lock while yielding.
     let start = io.now();
     let budget = Duration::from_millis(6800);
-    let remaining = || budget.checked_sub(io.now() - start)
-        .filter(|&left| left >= timeout)
-        .ok_or(HidError::Timeout { what: "short snapshot" });
+    let remaining = || {
+        budget
+            .checked_sub(io.now() - start)
+            .filter(|&left| left >= timeout)
+            .ok_or(HidError::Timeout { what: "short snapshot" })
+    };
     let acquire = || lock(remaining()?.min(LOCK_TIMEOUT));
     let mut values = vec![0; 11];
     {
@@ -264,14 +262,11 @@ fn probe_with(
     timeout: Duration,
 ) -> Result<ProbeBatch, HidError> {
     let model_query: &[u8; 8] = MODEL_QUERY.try_into().expect("8-byte query");
-    let model_index = ask(io, model_query, timeout, |raw| {
-        raw.strip_prefix(&[0x01]).unwrap_or(raw).starts_with(MODEL_ANSWER_PREFIX)
-    })?
-    .and_then(|raw| parse_model_response(&raw).ok());
-    let uart_version = ask(io, UART_VERSION_QUERY, timeout, |raw| {
-        short::decode_uart_version(raw).is_some()
-    })?
-    .and_then(|raw| short::decode_uart_version(&raw));
+    let model_index =
+        ask(io, model_query, timeout, |raw| raw.strip_prefix(&[0x01]).unwrap_or(raw).starts_with(MODEL_ANSWER_PREFIX))?
+            .and_then(|raw| parse_model_response(&raw).ok());
+    let uart_version = ask(io, UART_VERSION_QUERY, timeout, |raw| short::decode_uart_version(raw).is_some())?
+        .and_then(|raw| short::decode_uart_version(&raw));
 
     let start = Instant::now();
     let mut replies = Vec::with_capacity(reads.len());
@@ -379,7 +374,10 @@ mod tests {
         assert_eq!(io.sent.borrow().len(), 1);
 
         let silent = FakeMonitor::default();
-        assert!(matches!(short_snapshot(&silent, m, timeout, |_| Ok(())), Err(HidError::Timeout { what: "UART version" })));
+        assert!(matches!(
+            short_snapshot(&silent, m, timeout, |_| Ok(())),
+            Err(HidError::Timeout { what: "UART version" })
+        ));
         assert_eq!(silent.sends_of(UART_VERSION_QUERY), 2);
 
         let io = FakeMonitor::default()
@@ -391,7 +389,8 @@ mod tests {
         let values = short_snapshot(&io, m, timeout, |_| {
             locks.set(locks.get() + 1);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         let ids = m.reads(Some(21));
         // Brightness lost its first reply; everything else stays silent.
         assert_eq!(locks.get(), 1 + 2 * ids.len().div_ceil(2));
@@ -415,7 +414,8 @@ mod tests {
         let values = short_snapshot(&io, m, Duration::from_millis(2), |_| {
             locks.set(locks.get() + 1);
             if locks.get() > first_round { Err(HidError::Busy) } else { Ok(()) }
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(locks.get(), first_round + 1);
         assert!(m.snapshot(&values, &[]).unwrap().settings.iter().any(|s| s.id == "brightness" && s.available));
     }
@@ -442,16 +442,17 @@ mod tests {
 
     #[test]
     fn an_unsupported_model_is_read_and_only_reads_are_sent() {
-        let io = FakeMonitor::supported()
-            .on(b"5800400\r", &[BRIGHTNESS])
-            .on(b"5800434\r", &[b"5b00434\x90\x91\x94\r"]);
+        let io = FakeMonitor::supported().on(b"5800400\r", &[BRIGHTNESS]).on(b"5800434\r", &[b"5b00434\x90\x91\x94\r"]);
         let batch = run(&io, &[16, 40]);
         assert_eq!(batch.model_index, Some(112), "unregistered model");
         assert_eq!(batch.uart_version, Some(21));
-        assert_eq!(batch.replies, [
-            ProbeReply { id: 16, raw: BRIGHTNESS.to_vec() },
-            ProbeReply { id: 40, raw: b"5b00434\x90\x91\x94\r".to_vec() },
-        ]);
+        assert_eq!(
+            batch.replies,
+            [
+                ProbeReply { id: 16, raw: BRIGHTNESS.to_vec() },
+                ProbeReply { id: 40, raw: b"5b00434\x90\x91\x94\r".to_vec() },
+            ]
+        );
         assert!(io.sent.borrow().iter().all(|q| q.starts_with(b"58")), "{:?}", io.sent);
     }
 

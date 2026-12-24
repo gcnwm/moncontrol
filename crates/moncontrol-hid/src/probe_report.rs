@@ -44,12 +44,7 @@ impl ProbeReport {
             interface: c.interface,
             product: c.product.clone(),
             pause,
-            all: ProbeBatch {
-                model_index: None,
-                uart_version: None,
-                replies: Vec::new(),
-                elapsed: Duration::ZERO,
-            },
+            all: ProbeBatch { model_index: None, uart_version: None, replies: Vec::new(), elapsed: Duration::ZERO },
             stopped: false,
         }
     }
@@ -106,11 +101,8 @@ impl ProbeReport {
     pub fn to_text(&self) -> String {
         let shown = |v: Option<u8>| v.map_or("unknown".to_owned(), |v| v.to_string());
         let mut out = String::new();
-        let _ = writeln!(
-            out,
-            "USB:          {:04X}:{:04X} interface {}",
-            self.vendor_id, self.product_id, self.interface
-        );
+        let _ =
+            writeln!(out, "USB:          {:04X}:{:04X} interface {}", self.vendor_id, self.product_id, self.interface);
         let _ = writeln!(out, "Product:      {}", self.product.as_deref().unwrap_or("unknown"));
         let _ = writeln!(out, "Model index:  {}", shown(self.all.model_index));
         let _ = writeln!(out, "Supported:    {}", self.model().map_or("no", |m| m.name));
@@ -131,13 +123,7 @@ impl ProbeReport {
                 ProbeAnswer::Value(ShortValue::Bytes([a, b, c])) => format!("[{a},{b},{c}]"),
                 ProbeAnswer::Value(ShortValue::Mode(m)) => format!("\"{}\"", m.escape_ascii()),
             };
-            let _ = writeln!(
-                out,
-                "{:>3} {:<34} {value:<14} {}",
-                read.id,
-                read.name,
-                raw.escape_ascii()
-            );
+            let _ = writeln!(out, "{:>3} {:<34} {value:<14} {}", read.id, read.name, raw.escape_ascii());
         }
         if self.stopped {
             out.push_str("\nStopped early: the monitor stopped answering.\n");

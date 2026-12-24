@@ -3,10 +3,13 @@
 //! ids the connected model lacks are skipped.
 
 use crate::controls::setting_row;
-use crate::i18n::{t, Key};
+use crate::i18n::{Key, t};
 use crate::quick::{self, TrayItem};
 use crate::store::store;
-use crate::ui::{self, tokens::{S0, S2, S3, S4}};
+use crate::ui::{
+    self,
+    tokens::{S0, S2, S3, S4},
+};
 use moncontrol_protocol::model::ModelId;
 use nsh_core::prelude::*;
 
@@ -54,7 +57,11 @@ fn entry(model: ModelId, item: TrayItem) -> Option<AnyElement> {
                 .into_element(),
             )
         }
-        TrayItem::Separator(_) => Some(view().py(px(S2)).child(ui::separator()).test_id("tray-separator").into_element()),
-        TrayItem::Spacer(_) => Some(view().h(px(S4)).accessibility_elements_hidden(true).test_id("tray-spacer").into_element()),
+        TrayItem::Separator(_) => {
+            Some(view().py(px(S2)).child(ui::separator()).test_id("tray-separator").into_element())
+        }
+        TrayItem::Spacer(_) => {
+            Some(view().h(px(S4)).accessibility_elements_hidden(true).test_id("tray-spacer").into_element())
+        }
     }
 }

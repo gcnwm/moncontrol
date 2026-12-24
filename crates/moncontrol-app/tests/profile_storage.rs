@@ -1,11 +1,11 @@
 //! Profile persistence on the real headless engine. All device reads come from a fake;
 //! every test file lives inside this worktree and is removed by its guard.
 
-use moncontrol_app::device::{set_backend, DeviceBackend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome};
+use moncontrol_app::device::{DeviceBackend, DeviceError, DeviceRead, DeviceTarget, WriteOutcome, set_backend};
 use moncontrol_app::profile_store::{
-    clear_profile_store, resolve_profile_store, serialize_entries, set_profile_store, FileProfileStore,
-    LoadOutcome, ProfileStore, ProfileStoreError, Profiles, Source, StoredProfile,
-    EPHEMERAL_PROFILES_TEST_KEY, LEGACY_PROFILES_KEY, PROFILES_FILE_NAME,
+    EPHEMERAL_PROFILES_TEST_KEY, FileProfileStore, LEGACY_PROFILES_KEY, LoadOutcome, PROFILES_FILE_NAME, ProfileStore,
+    ProfileStoreError, Profiles, Source, StoredProfile, clear_profile_store, resolve_profile_store, serialize_entries,
+    set_profile_store,
 };
 use moncontrol_app::store::{ModeSync, PersistFailed};
 use moncontrol_daemon::DaemonEvent;
@@ -16,7 +16,7 @@ use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use nsh_engine::EngineConfig;
-use nsh_testing::{windowed_root, Headless, MemoryStorage};
+use nsh_testing::{Headless, MemoryStorage, windowed_root};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -128,10 +128,21 @@ impl DeviceBackend for FakeMonitor {
         self.reads.fetch_add(1, Ordering::Relaxed);
         Ok(self.read.lock().unwrap().clone())
     }
-    fn set(&self, _: Option<&DeviceTarget>, _: &str, _: i32, _: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
+    fn set(
+        &self,
+        _: Option<&DeviceTarget>,
+        _: &str,
+        _: i32,
+        _: Option<&Reviewed>,
+    ) -> Result<WriteOutcome, DeviceError> {
         panic!("profile persistence must never write to a monitor")
     }
-    fn switch_mode(&self, _: Option<&DeviceTarget>, _: &ModeProfile, _: Option<&Reviewed>) -> Result<WriteOutcome, DeviceError> {
+    fn switch_mode(
+        &self,
+        _: Option<&DeviceTarget>,
+        _: &ModeProfile,
+        _: Option<&Reviewed>,
+    ) -> Result<WriteOutcome, DeviceError> {
         panic!("profile persistence must never switch monitor modes")
     }
     fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> {
@@ -232,9 +243,14 @@ fn PersistenceProbe() -> impl IntoElement {
     view()
         .child(moncontrol_app::main_window::shell())
         .child(nsh_base::button().test_id("refresh").on_press(move || store.refresh()).child("Refresh"))
-        .child(nsh_base::button().test_id("restore").on_press(move || {
-            *RESTORED.lock().unwrap() = Some(store.restore_profiles(vec![imported()]).map(|saved| saved.saved));
-        }).child("Restore"))
+        .child(
+            nsh_base::button()
+                .test_id("restore")
+                .on_press(move || {
+                    *RESTORED.lock().unwrap() = Some(store.restore_profiles(vec![imported()]).map(|saved| saved.saved));
+                })
+                .child("Restore"),
+        )
 }
 
 fn memory(legacy: Option<&Profiles>, ephemeral: bool) -> Arc<MemoryStorage> {
@@ -251,16 +267,14 @@ fn memory(legacy: Option<&Profiles>, ephemeral: bool) -> Arc<MemoryStorage> {
 fn start(storage: Arc<MemoryStorage>, data_dir: Option<PathBuf>) -> Headless {
     *OBSERVED.lock().unwrap() = None;
     *SYNC_SEEN.lock().unwrap() = None;
-    let config = EngineConfig {
-        storage: Some(storage),
-        data_dir,
-        ..EngineConfig::new(windowed_root::<PersistenceProbe>())
-    };
+    let config =
+        EngineConfig { storage: Some(storage), data_dir, ..EngineConfig::new(windowed_root::<PersistenceProbe>()) };
     let mut app = Headless::start(config).unwrap();
     app.first_render().unwrap();
     app.wait_until("initial fake read finished", Duration::from_secs(3), |_| {
         OBSERVED.lock().unwrap().as_ref().is_some_and(|seen| seen.has_monitor && !seen.busy)
-    }).unwrap();
+    })
+    .unwrap();
     app
 }
 
@@ -293,7 +307,8 @@ fn seeded(fake: &FakeMonitor) -> Profiles {
     [
         ((MODEL, "user"), StoredProfile { profile: user, source: Source::FromMonitor }),
         ((MODEL, "rts"), StoredProfile { profile: rts, source: Source::Imported }),
-    ].into()
+    ]
+    .into()
 }
 
 fn assert_disk_error(app: &Headless) {
@@ -443,8 +458,13 @@ fn legacy_nsh_storage_migrates_once_and_clears_legacy_key() {
     let fake = FakeMonitor::new(false);
     let original = seeded(&fake);
     let mut legacy_entries = serialize_entries(&original);
-    legacy_entries.iter_mut().find(|entry| entry["profile"]["mode"] == "rts")
-        .unwrap().as_object_mut().unwrap().remove("source");
+    legacy_entries
+        .iter_mut()
+        .find(|entry| entry["profile"]["mode"] == "rts")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("source");
     legacy_entries.push(serde_json::json!({ "profile": { "mode": "racing" } }));
     let storage = MemoryStorage::new([
         ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),

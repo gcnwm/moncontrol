@@ -4,9 +4,9 @@
 
 use super::category::{has_settings, not_connected, reminder_banner, status_banners};
 use super::shortlist::{self, Shortlist};
-use super::{go, Page};
+use super::{Page, go};
 use crate::controls::{read_only_reading, setting_row, value_label};
-use crate::i18n::{self, setting_label, t, Key, Lang};
+use crate::i18n::{self, Key, Lang, setting_label, t};
 use crate::osd::{self, Category};
 use crate::panel::mode_select;
 use crate::prefs::DEFAULT_OVERVIEW_CONTROLS;
@@ -22,18 +22,18 @@ pub fn page() -> impl IntoElement {
     let s = store();
     let model = computed(move || s.model());
     let editing = signal(false);
-    view()
-        .gap(px(ui::tokens::S6))
-        .child(reminder_banner())
-        .child(status_banners(Category::OledCare))
-        .child(dynamic(move || {
+    view().gap(px(ui::tokens::S6)).child(reminder_banner()).child(status_banners(Category::OledCare)).child(dynamic(
+        move || {
             let model = model.get();
             untracked(move || match model {
                 Some(model) => {
                     let quick = model.info().writable;
                     view()
                         .gap(px(ui::tokens::S6))
-                        .child(when(move || s.read_only_model() && !s.experimental_on(), || ui::group_footer(|| t(Key::ReadOnlyModel).into())))
+                        .child(when(
+                            move || s.read_only_model() && !s.experimental_on(),
+                            || ui::group_footer(|| t(Key::ReadOnlyModel).into()),
+                        ))
                         .child(care_group(model))
                         .child(state_group(model, quick))
                         .child(quick.then(|| quick_group(model, editing)))
@@ -43,7 +43,8 @@ pub fn page() -> impl IntoElement {
                 }
                 None => not_connected().key("none").into_element(),
             })
-        }))
+        },
+    ))
 }
 
 fn has(model: ModelId, id: &str) -> bool {
@@ -51,7 +52,12 @@ fn has(model: ModelId, id: &str) -> bool {
 }
 
 /// A fact named `overview-{id}`; with `to` it opens that page.
-fn fact(id: &str, label: impl Fn() -> SharedString + 'static, value: impl Fn() -> String + 'static, to: Option<Category>) -> AnyElement {
+fn fact(
+    id: &str,
+    label: impl Fn() -> SharedString + 'static,
+    value: impl Fn() -> String + 'static,
+    to: Option<Category>,
+) -> AnyElement {
     let open = to.map(|c| Box::new(move || go(Page::Monitor(c))) as Box<dyn Fn()>);
     view().test_id(&format!("overview-{id}")).child(ui::fact(label, move || value().into(), open)).into_element()
 }
@@ -59,7 +65,12 @@ fn fact(id: &str, label: impl Fn() -> SharedString + 'static, value: impl Fn() -
 /// The fact of setting `id` as the monitor reports it, where `model` has it.
 fn reading(model: ModelId, id: &'static str, to: Category) -> Option<AnyElement> {
     has(model, id).then(|| {
-        fact(id, move || setting_label(id, i18n::current()).into(), move || read_only_reading(id).map_or_else(unknown, |v| value_label(id, v)), Some(to))
+        fact(
+            id,
+            move || setting_label(id, i18n::current()).into(),
+            move || read_only_reading(id).map_or_else(unknown, |v| value_label(id, v)),
+            Some(to),
+        )
     })
 }
 
@@ -75,7 +86,12 @@ fn care_group(model: ModelId) -> View {
         facts.extend(reading(model, "pixel_shift", Category::OledCare));
         facts.extend(reading(model, "protect_notice", Category::OledCare));
     }
-    facts.push(fact("total_use", || t(Key::TotalUse).into(), || store().usage().map_or_else(unknown, |u| format_duration(u.total_seconds)), None));
+    facts.push(fact(
+        "total_use",
+        || t(Key::TotalUse).into(),
+        || store().usage().map_or_else(unknown, |u| format_duration(u.total_seconds)),
+        None,
+    ));
     let mut rows = Vec::new();
     if model.info().panel_protect {
         rows.push(since_clean_hero());
@@ -86,7 +102,9 @@ fn care_group(model: ModelId) -> View {
 }
 
 fn since_clean_hero() -> AnyElement {
-    let caption = |s: Box<dyn Fn() -> String>| text(s).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground);
+    let caption = |s: Box<dyn Fn() -> String>| {
+        text(s).text_size(ui::tokens::caption_size()).text_color(move || theme().muted_foreground)
+    };
     let last = || last_clean().map_or_else(|| t(Key::NoRecord).to_string(), |d| format!("{} {d}", t(Key::LastClean)));
     view()
         .test_id("overview-since_clean")
@@ -102,7 +120,12 @@ fn since_clean_hero() -> AnyElement {
                 .min_w(ui::tokens::label_min_w(ui::tokens::POPUP_MIN_W))
                 .gap(px(ui::tokens::S0))
                 .child(caption(Box::new(|| t(Key::SinceClean).into())))
-                .child(text(since_clean).text_size(ui::tokens::display_size()).font_weight(FontWeight::MEDIUM).tabular_nums())
+                .child(
+                    text(since_clean)
+                        .text_size(ui::tokens::display_size())
+                        .font_weight(FontWeight::MEDIUM)
+                        .tabular_nums(),
+                )
                 .child(caption(Box::new(last))),
         )
         .child(clean_button())
@@ -117,7 +140,12 @@ fn state_group(model: ModelId, quick: bool) -> View {
         facts.push(fact("hdr", || t(Key::HdrState).into(), hdr, Some(Category::Gaming)));
     }
     if has(model, "input_source") {
-        facts.push(fact("input_source", || setting_label("input_source", i18n::current()).into(), input, Some(Category::Input)));
+        facts.push(fact(
+            "input_source",
+            || setting_label("input_source", i18n::current()).into(),
+            input,
+            Some(Category::Input),
+        ));
     }
     if quick {
         facts.extend(reading(model, "adaptive_sync", Category::Gaming));
@@ -136,20 +164,29 @@ fn quick_group(model: ModelId, editing: Signal<bool>) -> View {
         .test_id("overview-quick")
         .gap(px(ui::tokens::S2))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .child(ui::group_title(|| t(Key::OverviewQuick).into()).flex_1())
-                .child(ui::btn(|| SharedString::from(t(Key::EditQuick)), Variant::Ghost, Size::Sm, move || editing.set(true)).mr(px(ui::tokens::S1))),
+            view().flex_row().items_center().child(ui::group_title(|| t(Key::OverviewQuick).into()).flex_1()).child(
+                ui::btn(|| SharedString::from(t(Key::EditQuick)), Variant::Ghost, Size::Sm, move || editing.set(true))
+                    .mr(px(ui::tokens::S1)),
+            ),
         )
         // Remade only when the list changes, so a read-back leaves a control and its focus alone.
         .child(dynamic(move || {
             let list = chosen.get();
             untracked(|| {
-                let mut rows: Vec<FormItem> = list.iter().filter_map(|id| quick_row(model, id, &list)).map(FormItem::Row).collect();
+                let mut rows: Vec<FormItem> =
+                    list.iter().filter_map(|id| quick_row(model, id, &list)).map(FormItem::Row).collect();
                 if rows.is_empty() {
-                    let empty = text(|| t(Key::OverviewQuickEmpty)).text_size(ui::tokens::body_size()).text_color(move || theme().muted_foreground);
-                    rows.push(FormItem::Row(view().min_h(px(ui::tokens::ROW)).py(px(ui::tokens::S1)).justify_center().child(empty).into_element()));
+                    let empty = text(|| t(Key::OverviewQuickEmpty))
+                        .text_size(ui::tokens::body_size())
+                        .text_color(move || theme().muted_foreground);
+                    rows.push(FormItem::Row(
+                        view()
+                            .min_h(px(ui::tokens::ROW))
+                            .py(px(ui::tokens::S1))
+                            .justify_center()
+                            .child(empty)
+                            .into_element(),
+                    ));
                 }
                 ui::form_card(rows).into_element()
             })
@@ -159,14 +196,24 @@ fn quick_group(model: ModelId, editing: Signal<bool>) -> View {
 fn quick_row(model: ModelId, id: &str, list: &[String]) -> Option<AnyElement> {
     if id == "mode" {
         let s = store();
-        let select = ui::busy_overlay(move || s.writing() == Some("mode") || s.reconnecting_mode(), crate::controls::communicating, mode_select(Variant::Outline));
-        return Some(ui::row(0, None, || t(Key::PictureMode).into(), None, select).test_id("quick-mode").into_element());
+        let select = ui::busy_overlay(
+            move || s.writing() == Some("mode") || s.reconnecting_mode(),
+            crate::controls::communicating,
+            mode_select(Variant::Outline),
+        );
+        return Some(
+            ui::row(0, None, || t(Key::PictureMode).into(), None, select).test_id("quick-mode").into_element(),
+        );
     }
     let id: &'static str = model.catalog().iter().find(|x| x.id == id)?.id;
     // While HDR is on the monitor takes HDR Brightness in place of Brightness.
     if id == "brightness" && has(model, "hdr_brightness") && !list.iter().any(|x| x == "hdr_brightness") {
         let s = store();
-        return Some(when(move || s.hdr(), || setting_row("hdr_brightness", 0, None, false)).otherwise(|| setting_row("brightness", 0, None, false)).into_element());
+        return Some(
+            when(move || s.hdr(), || setting_row("hdr_brightness", 0, None, false))
+                .otherwise(|| setting_row("brightness", 0, None, false))
+                .into_element(),
+        );
     }
     setting_row(id, 0, None, false).map(IntoElement::into_element)
 }
@@ -174,7 +221,9 @@ fn quick_row(model: ModelId, id: &str, list: &[String]) -> Option<AnyElement> {
 fn edit_dialog(editing: Signal<bool>) -> impl IntoElement {
     let s = store();
     let close = move || editing.set(false);
-    let restore = move || s.update_prefs(|p| p.overview_controls = DEFAULT_OVERVIEW_CONTROLS.iter().map(|x| x.to_string()).collect());
+    let restore = move || {
+        s.update_prefs(|p| p.overview_controls = DEFAULT_OVERVIEW_CONTROLS.iter().map(|x| x.to_string()).collect())
+    };
     ui::dialog::form_dialog(
         "overview-quick".into(),
         || t(Key::EditOverviewQuick).into(),
@@ -218,9 +267,11 @@ fn hdr() -> String {
 
 fn input() -> String {
     let known = store().model().is_some_and(osd::menus_known);
-    read_only_reading("input_source").map_or_else(unknown, |v| match osd::INPUTS.iter().find(|(n, _)| known && *n == v) {
-        Some((_, name)) => (*name).into(),
-        None => value_label("input_source", v),
+    read_only_reading("input_source").map_or_else(unknown, |v| {
+        match osd::INPUTS.iter().find(|(n, _)| known && *n == v) {
+            Some((_, name)) => (*name).into(),
+            None => value_label("input_source", v),
+        }
     })
 }
 
@@ -233,7 +284,10 @@ fn protections(model: ModelId) -> Vec<&'static str> {
 /// OLED Care's switches in a few words: what is off comes first, and one the monitor didn't
 /// report is never counted as on or off.
 fn care(model: ModelId) -> String {
-    care_summary(&protections(model).into_iter().map(|id| (id, read_only_reading(id))).collect::<Vec<_>>(), i18n::current())
+    care_summary(
+        &protections(model).into_iter().map(|id| (id, read_only_reading(id))).collect::<Vec<_>>(),
+        i18n::current(),
+    )
 }
 
 fn care_summary(switches: &[(&str, Option<i32>)], lang: Lang) -> String {
