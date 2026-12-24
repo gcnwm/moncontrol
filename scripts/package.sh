@@ -19,6 +19,7 @@ Usage: scripts/package.sh <macos|windows|linux> [options]
   --sign-identity ID       macOS codesign identity / Windows certificate subject
   --notarize              Submit macOS artifact and staple (requires signing)
   --notary-profile NAME   Keychain profile for xcrun notarytool
+  --notary-keychain PATH  Keychain that holds the profile (default: the login keychain)
   --dry-run               Print commands; skip builds, tool/host requirements and output writes
   -h, --help              Show this help
 
@@ -43,6 +44,7 @@ ICON=
 SIGN_IDENTITY=
 NOTARIZE=0
 NOTARY_PROFILE=
+NOTARY_KEYCHAIN=
 CHANNEL=stable
 APP_VERSION=
 BUILD_OVERRIDE=
@@ -55,7 +57,7 @@ shift
 case "$TARGET" in macos|windows|linux) ;; *) die "unknown target: $TARGET" ;; esac
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -o|--out|--format|--icon|--channel|--app-version|--build|--sign-identity|--notary-profile)
+        -o|--out|--format|--icon|--channel|--app-version|--build|--sign-identity|--notary-profile|--notary-keychain)
             [[ $# -ge 2 && -n $2 && $2 != --* ]] || die "$1 requires a value"
             case "$1" in
                 -o|--out) OUT=$2 ;;
@@ -66,6 +68,7 @@ while [[ $# -gt 0 ]]; do
                 --build) BUILD_OVERRIDE=$2 ;;
                 --sign-identity) SIGN_IDENTITY=$2 ;;
                 --notary-profile) NOTARY_PROFILE=$2 ;;
+                --notary-keychain) NOTARY_KEYCHAIN=$2 ;;
             esac
             shift 2 ;;
         --notarize) NOTARIZE=1; shift ;;
@@ -81,14 +84,14 @@ case "$TARGET:${FORMAT:-default}" in
     macos:dmg|macos:zip|macos:both|windows:installer|windows:zip|linux:appimage|linux:tarball) ;;
     *) die "unsupported format '$FORMAT' for $TARGET" ;;
 esac
-[[ $TARGET == macos || ( $NOTARIZE == 0 && -z $NOTARY_PROFILE ) ]] ||
+[[ $TARGET == macos || ( $NOTARIZE == 0 && -z $NOTARY_PROFILE && -z $NOTARY_KEYCHAIN ) ]] ||
     die "notarization is macOS-only"
 [[ $TARGET != linux || -z $SIGN_IDENTITY ]] || die "Linux signing is not supported"
 if [[ $NOTARIZE == 1 ]]; then
     [[ -n $SIGN_IDENTITY && $SIGN_IDENTITY != - && -n $NOTARY_PROFILE ]] ||
         die "--notarize requires --sign-identity and --notary-profile"
-elif [[ -n $NOTARY_PROFILE ]]; then
-    die "--notary-profile requires --notarize"
+elif [[ -n $NOTARY_PROFILE || -n $NOTARY_KEYCHAIN ]]; then
+    die "--notary-profile and --notary-keychain require --notarize"
 fi
 case "$CHANNEL" in stable|dev) ;; *) die "unknown channel: $CHANNEL (stable or dev)" ;; esac
 
@@ -194,7 +197,7 @@ case "$TARGET" in
     macos)
         need codesign; need ditto; need shasum; need tar
         [[ $FORMAT == zip ]] || need hdiutil
-        [[ $NOTARIZE == 0 ]] || need xcrun ;;
+        [[ $NOTARIZE == 0 ]] || { need xcrun; need plutil; need spctl; } ;;
     linux)
         need tar; need sha256sum
         [[ $FORMAT == tarball ]] || need appimagetool ;;
@@ -247,6 +250,26 @@ sign_macos() {
     fi
 }
 
+# notarytool's exit status doesn't say whether Apple accepted the upload, so read its answer, and
+# print Apple's log when it didn't.
+notarize() {
+    local credentials=(--keychain-profile "$NOTARY_PROFILE") answer="$STAGE/notary.json" id status
+    if [[ -n $NOTARY_KEYCHAIN ]]; then credentials+=(--keychain "$NOTARY_KEYCHAIN"); fi
+    local submit=(xcrun notarytool submit "$1" "${credentials[@]}" --wait --timeout 1h --output-format json)
+    if [[ $DRY_RUN == 1 ]]; then run "${submit[@]}"; return; fi
+    printf '+'
+    printf ' %q' "${submit[@]}"
+    printf '\n'
+    "${submit[@]}" > "$answer" || true
+    cat "$answer"
+    printf '\n'
+    id=$(plutil -extract id raw -o - "$answer" 2>/dev/null) || die "notarytool did not submit $1"
+    status=$(plutil -extract status raw -o - "$answer" 2>/dev/null) || status=unknown
+    [[ $status != Accepted ]] || return 0
+    xcrun notarytool log "$id" "${credentials[@]}" >&2 || true
+    die "notarization of $1 ended as $status (submission $id)"
+}
+
 case "$TARGET" in
     macos)
         BUNDLE="$STAGE/nsh/$NAME.app"
@@ -268,7 +291,7 @@ case "$TARGET" in
                 run codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
             fi
             if [[ $NOTARIZE == 1 ]]; then
-                run xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+                notarize "$DMG"
                 run xcrun stapler staple "$DMG"
                 # Staple the source app too, before producing the companion ZIP.
                 run xcrun stapler staple "$BUNDLE"
@@ -278,12 +301,17 @@ case "$TARGET" in
         if [[ $FORMAT != dmg ]]; then
             run ditto -c -k --keepParent "$BUNDLE" "$ZIP"
             if [[ $NOTARIZE == 1 && $FORMAT == zip ]]; then
-                run xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+                notarize "$ZIP"
                 run xcrun stapler staple "$BUNDLE"
                 run rm -f "$ZIP"
                 run ditto -c -k --keepParent "$BUNDLE" "$ZIP"
             fi
             ARTIFACTS+=("$BASE.zip")
+        fi
+        # What Gatekeeper decides on a user's Mac.
+        if [[ $NOTARIZE == 1 ]]; then
+            run xcrun stapler validate "$BUNDLE"
+            run spctl --assess --type execute --verbose=2 "$BUNDLE"
         fi
         UPDATE_ARCHIVE="$NAME-$VERSION-macos-$RUST_ARCH.tar.gz"
         run env COPYFILE_DISABLE=1 tar -C "$STAGE/nsh" -czf "$OUT/$UPDATE_ARCHIVE" "$NAME.app"
