@@ -213,6 +213,9 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Publishing:** the publish job signs `latest.json` with the `NSH_UPDATE_KEY` Actions secret,
   `nsh keygen`'s `.secret` for `updater.publicKey`. Never commit it. It also writes patches from
   the channel's previous archives.
+- **Package managers:** after either channel publishes, the `sync` job tells `gcnwm/scoop-bucket` and
+  `gcnwm/homebrew-tap` to refresh (`sync-moncontrol` for stable, `sync-moncontrol-dev` for dev). They read the public
+  release themselves. If it fails, rerun only that job.
 - **CI (`ci.yml`):** pull requests targeting `main` and pushes to `main` automatically run
   `.github/workflows/ci.yml` on `macos-15` and `windows-latest` (superseded PR runs cancel;
   `main` push runs always finish). Because CI has no `research/`, it runs

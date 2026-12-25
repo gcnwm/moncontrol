@@ -126,6 +126,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      published: ${{ steps.publish-stable.outputs.published || steps.publish-dev.outputs.published }}
     env:
       GH_TOKEN: ${{ github.token }}
       CHANNEL: ${{ needs.version.outputs.channel }}
@@ -192,11 +194,13 @@ jobs:
           (cd release && sha256sum -- * > SHA256SUMS)
           ls -l release
       - name: Publish stable release
+        id: publish-stable
         if: env.CHANNEL == 'stable'
         run: |
           set -euo pipefail
           gh release create "$TAG" --verify-tag --draft --title "MonControl $VERSION" --notes-file notes.md release/*
           gh release edit "$TAG" --draft=false --latest
+          echo "published=true" >> "$GITHUB_OUTPUT"
       - name: Publish dev prerelease
         id: publish-dev
         if: env.CHANNEL == 'dev'
@@ -224,32 +228,35 @@ jobs:
           done
           gh release edit dev --prerelease --title "MonControl $VERSION" --notes-file page.md
           echo "published=true" >> "$GITHUB_OUTPUT"
-      - name: Trigger scoop-bucket sync
-        if: env.CHANNEL == 'dev' && steps.publish-dev.outputs.published == 'true'
-        env:
-          SCOOP_BUCKET_DISPATCH_TOKEN: ${{ secrets.SCOOP_BUCKET_DISPATCH_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ -z $SCOOP_BUCKET_DISPATCH_TOKEN ]]; then
-            echo "::notice::SCOOP_BUCKET_DISPATCH_TOKEN is not set; skipping scoop-bucket sync"
-            exit 0
-          fi
-          GH_TOKEN="$SCOOP_BUCKET_DISPATCH_TOKEN" gh api -X POST repos/gcnwm/scoop-bucket/dispatches \
-            -f event_type=sync-moncontrol-dev \
-            -f "client_payload[version]=$VERSION" \
-            -f "client_payload[sha]=$GITHUB_SHA"
 
-      - name: Trigger Homebrew tap sync
-        if: ${{ !cancelled() && env.CHANNEL == 'dev' && steps.publish-dev.outputs.published == 'true' }}
+  # A separate job, so a failed sync can be rerun without publishing again.
+  sync:
+    name: sync (${{ matrix.repository }})
+    needs: [version, publish]
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: scoop-bucket
+            secret: SCOOP_BUCKET_DISPATCH_TOKEN
+          - repository: homebrew-tap
+            secret: HOMEBREW_TAP_DISPATCH_TOKEN
+    steps:
+      - name: Trigger the sync
         env:
-          HOMEBREW_TAP_DISPATCH_TOKEN: ${{ secrets.HOMEBREW_TAP_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ secrets[matrix.secret] }}
+          SECRET: ${{ matrix.secret }}
+          REPOSITORY: ${{ github.repository_owner }}/${{ matrix.repository }}
+          EVENT: ${{ needs.version.outputs.channel == 'stable' && 'sync-moncontrol' || 'sync-moncontrol-dev' }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ -z $HOMEBREW_TAP_DISPATCH_TOKEN ]]; then
-            echo "::notice::HOMEBREW_TAP_DISPATCH_TOKEN is not set; skipping Homebrew tap sync"
+          if [[ -z $GH_TOKEN ]]; then
+            echo "::notice::$SECRET is not set; skipping the $REPOSITORY sync"
             exit 0
           fi
-          GH_TOKEN="$HOMEBREW_TAP_DISPATCH_TOKEN" gh api -X POST repos/gcnwm/homebrew-tap/dispatches \
-            -f event_type=sync-moncontrol-dev \
-            -f "client_payload[version]=$VERSION" \
-            -f "client_payload[sha]=$GITHUB_SHA"
+          gh api -X POST "repos/$REPOSITORY/dispatches" -f "event_type=$EVENT" \
+            -f "client_payload[version]=$VERSION" -f "client_payload[sha]=$GITHUB_SHA"
