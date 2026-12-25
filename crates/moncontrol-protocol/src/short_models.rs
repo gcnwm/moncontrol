@@ -6,217 +6,7 @@ use crate::{
     model::Snapshot,
     short::{self, ShortValue},
 };
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum ShortModel {
-    #[serde(rename = "mpg271qrx_qd_oled")]
-    Mpg271qrx,
-    #[serde(rename = "mpg321urx_qd_oled")]
-    Mpg321urx,
-    #[serde(rename = "mpg341cqpx_qd_oled")]
-    Mpg341cqpx,
-    #[serde(rename = "mpg491cqpx_qd_oled")]
-    Mpg491cqpx,
-    #[serde(rename = "mpg321curx_qd_oled")]
-    Mpg321curx,
-    #[serde(rename = "mpg322urx_qd_oled")]
-    Mpg322urx,
-    #[serde(rename = "mpg272urx_qd_oled")]
-    Mpg272urx,
-    #[serde(rename = "mpg321urxw_qd_oled")]
-    Mpg321urxw,
-    #[serde(rename = "mpg273cqr")]
-    Mpg273cqr,
-    #[serde(rename = "mpg273cqrx_qd")]
-    Mpg273cqrxQd,
-    #[serde(rename = "mpg323cqr")]
-    Mpg323cqr,
-    #[serde(rename = "mag273cqr")]
-    Mag273cqr,
-    #[serde(rename = "mpg341qr")]
-    Mpg341qr,
-    #[serde(rename = "mpg321qrf_qd")]
-    Mpg321qrfQd,
-    #[serde(rename = "mpg321ur_qd")]
-    Mpg321urQd,
-    #[serde(rename = "mpg273cqr_qd")]
-    Mpg273cqrQd,
-    #[serde(rename = "mpg321ur_qd_xbox_edition")]
-    Mpg321urQdXboxEdition,
-    #[serde(rename = "mag401qr")]
-    Mag401qr,
-    #[serde(rename = "mag321qr_qd")]
-    Mag321qrQd,
-    #[serde(rename = "mag275cqrxf")]
-    Mag275cqrxf,
-    #[serde(rename = "meg342c_qd_oled")]
-    Meg342cQdOled,
-    #[serde(rename = "mag325cqrxf")]
-    Mag325cqrxf,
-    #[serde(rename = "mag325cqrf_qd")]
-    Mag325cqrfQd,
-    #[serde(rename = "mag275cqrf_qd")]
-    Mag275cqrfQd,
-    #[serde(rename = "mag323upf")]
-    Mag323upf,
-    #[serde(rename = "mag274upf")]
-    Mag274upf,
-    #[serde(rename = "mag322upf")]
-    Mag322upf,
-    #[serde(rename = "mag341cqp_qd_oled")]
-    Mag341cqpQdOled,
-    #[serde(rename = "mag274qrf_qd_e2")]
-    Mag274qrfQdE2,
-    #[serde(rename = "mpg491cqp_qd_oled")]
-    Mpg491cqpQdOled,
-    #[serde(rename = "mpg274urf_qd")]
-    Mpg274urfQd,
-    #[serde(rename = "mpg275cqrxf")]
-    Mpg275cqrxf,
-    #[serde(rename = "mpg325cqrxf")]
-    Mpg325cqrxf,
-    #[serde(rename = "mag274qrf_qd_e2_mh")]
-    Mag274qrfQdE2Mh,
-    #[serde(rename = "mag275cqrf_qd_e2")]
-    Mag275cqrfQdE2,
-    #[serde(rename = "mpg345cqr_qd")]
-    Mpg345cqrQd,
-    #[serde(rename = "mag325cqrf_qd_e2")]
-    Mag325cqrfQdE2,
-    #[serde(rename = "mag322urdfe16")]
-    Mag322urdfe16,
-    #[serde(rename = "mag272urdfe16")]
-    Mag272urdfe16,
-    #[serde(rename = "mpg346cqrfx24")]
-    Mpg346cqrfx24,
-    #[serde(rename = "mpg274urdfwe16m")]
-    Mpg274urdfwe16m,
-    #[serde(rename = "mpg242rx60n")]
-    Mpg242rx60n,
-    #[serde(rename = "mpg27c")]
-    Mpg27c,
-    #[serde(rename = "mpg27cq")]
-    Mpg27cq,
-    #[serde(rename = "mag241c")]
-    Mag241c,
-    #[serde(rename = "mag271c")]
-    Mag271c,
-    #[serde(rename = "mag241cr")]
-    Mag241cr,
-    #[serde(rename = "mag271cr")]
-    Mag271cr,
-    #[serde(rename = "mag271cqr")]
-    Mag271cqr,
-    #[serde(rename = "mpg27cq2")]
-    Mpg27cq2,
-    #[serde(rename = "mag321cqr")]
-    Mag321cqr,
-    #[serde(rename = "mag321curv")]
-    Mag321curv,
-    #[serde(rename = "mag271r")]
-    Mag271r,
-    #[serde(rename = "mag322cqrv")]
-    Mag322cqrv,
-    #[serde(rename = "mpg341cqr")]
-    Mpg341cqr,
-    #[serde(rename = "mag271v")]
-    Mag271v,
-    #[serde(rename = "mpg341cqrv")]
-    Mpg341cqrv,
-    #[serde(rename = "mag251rx")]
-    Mag251rx,
-    #[serde(rename = "mag271qr")]
-    Mag271qr,
-    #[serde(rename = "mag272crx")]
-    Mag272crx,
-    #[serde(rename = "mag272cqr")]
-    Mag272cqr,
-    #[serde(rename = "mag272r")]
-    Mag272r,
-    #[serde(rename = "mag272qr")]
-    Mag272qr,
-    #[serde(rename = "mag322cqr")]
-    Mag322cqr,
-    #[serde(rename = "mag322cr")]
-    Mag322cr,
-    #[serde(rename = "mag272c")]
-    Mag272c,
-    #[serde(rename = "mag272")]
-    Mag272,
-    #[serde(rename = "mag270cr")]
-    Mag270cr,
-    #[serde(rename = "mag271cqp")]
-    Mag271cqp,
-    #[serde(rename = "mag272qp")]
-    Mag272qp,
-    #[serde(rename = "mag272cr")]
-    Mag272cr,
-    #[serde(rename = "mag322c")]
-    Mag322c,
-    #[serde(rename = "mag301cr")]
-    Mag301cr,
-    #[serde(rename = "mag273")]
-    Mag273,
-    #[serde(rename = "mag273r")]
-    Mag273r,
-    #[serde(rename = "mag240cr")]
-    Mag240cr,
-    #[serde(rename = "mag274")]
-    Mag274,
-    #[serde(rename = "mag274r")]
-    Mag274r,
-    #[serde(rename = "mag271vcr")]
-    Mag271vcr,
-    #[serde(rename = "mpg343cqr")]
-    Mpg343cqr,
-    #[serde(rename = "mag274qrf")]
-    Mag274qrf,
-    #[serde(rename = "mag274qrf_qd")]
-    Mag274qrfQd,
-    #[serde(rename = "ag321cr")]
-    Ag321cr,
-    #[serde(rename = "ag321cqr")]
-    Ag321cqr,
-    #[serde(rename = "mag324cp")]
-    Mag324cp,
-    #[serde(rename = "pag304cr2")]
-    Pag304cr2,
-    #[serde(rename = "mag272cqp")]
-    Mag272cqp,
-    #[serde(rename = "mag322cqp")]
-    Mag322cqp,
-    #[serde(rename = "mag301rf")]
-    Mag301rf,
-    #[serde(rename = "mag245r")]
-    Mag245r,
-    #[serde(rename = "mag275r")]
-    Mag275r,
-    #[serde(rename = "mag273r2")]
-    Mag273r2,
-    #[serde(rename = "mag301cr3")]
-    Mag301cr3,
-    #[serde(rename = "mag274r2")]
-    Mag274r2,
-    #[serde(rename = "mag2742")]
-    Mag2742,
-    #[serde(rename = "mag2732")]
-    Mag2732,
-    #[serde(rename = "mag321qr")]
-    Mag321qr,
-    #[serde(rename = "mag274qrx")]
-    Mag274qrx,
-    #[serde(rename = "mag245r2")]
-    Mag245r2,
-    #[serde(rename = "mag275r2")]
-    Mag275r2,
-    #[serde(rename = "mag274cp")]
-    Mag274cp,
-    #[serde(rename = "mag281urf")]
-    Mag281urf,
-    #[serde(rename = "mag281urv")]
-    Mag281urv,
-}
+pub use data::ShortModel;
 
 // PageFactory.GetModeList and MonitorMode. GI explicitly labels 8 sRGB.
 pub const MODES: &[&str] = &[
@@ -321,27 +111,18 @@ impl ShortModel {
     }
 
     // Catalog is the union over firmware revisions, in first-seen order.
-    fn table(self) -> &'static Catalog {
-        static TABLE: std::sync::LazyLock<std::collections::BTreeMap<ShortModel, Catalog>> =
-            std::sync::LazyLock::new(|| {
-                let mut all = std::collections::BTreeMap::new();
-                for info in crate::model::MODELS {
-                    let crate::model::ModelId::Short(m) = info.id else { continue };
-                    let mut ids = Vec::new();
-                    for &(_, reads) in m.ranges() {
-                        for &id in reads {
-                            if id != 50 && !ids.contains(&(id, 0)) {
-                                let channels = if matches!(id, 40 | 158 | 159 | 161 | 162) { 3 } else { 1 };
-                                ids.extend((0..channels).map(|channel| (id, channel)));
-                            }
-                        }
-                    }
-                    let settings = ids.iter().map(|&(id, channel)| setting(m, id, channel)).collect();
-                    all.insert(m, Catalog { ids, settings });
+    fn build_catalog(self) -> Catalog {
+        let mut ids = Vec::new();
+        for &(_, reads) in self.ranges() {
+            for &id in reads {
+                if id != 50 && !ids.contains(&(id, 0)) {
+                    let channels = if matches!(id, 40 | 158 | 159 | 161 | 162) { 3 } else { 1 };
+                    ids.extend((0..channels).map(|channel| (id, channel)));
                 }
-                all
-            });
-        &TABLE[&self]
+            }
+        }
+        let settings = ids.iter().map(|&(id, channel)| setting(self, id, channel)).collect();
+        Catalog { ids, settings }
     }
 
     pub fn catalog(self) -> &'static [SettingInfo] {

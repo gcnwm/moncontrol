@@ -7,45 +7,50 @@
 
 pub mod codec;
 
-use crate::catalog::{Domain, Evidence, Risk, SettingInfo, SettingView};
+use super::combined::{
+    self, AUDIO, COMMON, Catalog, MULTI_ICON, OLED_CARE, OLED_LEVELS, PIP_COORDINATES, RGB, Reader, SCOPE, SENSORS,
+};
+use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
+use crate::model::Snapshot;
 use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
-use crate::models::mpg322ur_x24::plan::{read_setting, setting_available};
-use crate::models::mpg322ur_x24::settings::{self as mpg322ur_settings, Target};
-use crate::models::mpg322ur_x24::{Mode, ModeList, Payload, Profile};
+use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
-
-/// MPG 322UR QD-OLED X24 catalog entries whose field this model's `SyncDataToProfile` never reads.
-const NOT_ON_THIS_MODEL: &[&str] = &[
-    "sdr_brightness_mode", // 174
-    "corner_uniformity",   // 193
-];
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
 const SCREEN_SIZE_DOMAIN: Domain =
     Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")] };
 
-/// Shared domains and labels are for display only. No writes are evidenced for this model.
-static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
-    mpg322ur_settings::SETTINGS
-        .iter()
-        .zip(mpg322ur_settings::TARGETS)
-        .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
-        .map(|(s, &t)| {
-            let info = SettingInfo {
-                domain: if s.id == "screen_size" { SCREEN_SIZE_DOMAIN } else { s.domain },
-                risk: Risk::Blocked,
-                evidence: Evidence::UiDomain,
-                notes: "",
-                ..s.clone()
-            };
-            (info, t)
-        })
-        .unzip()
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+    Catalog::new(
+        &[
+            COMMON,
+            SCOPE,
+            PIP_COORDINATES,
+            AUDIO,
+            RGB,
+            SENSORS,
+            OLED_CARE,
+            OLED_LEVELS,
+            MULTI_ICON,
+            &["mprt", "display_hdr", "hdr_brightness"],
+        ],
+        SCREEN_SIZE_DOMAIN,
+        None,
+    )
 });
 
+pub(crate) static READER: Reader = Reader {
+    catalog: settings,
+    modes: &Mode::KEYS,
+    recognized_mode: |v| mpg322ur_x24::recognized_mode(v).map(Mode::key),
+    check_values: codec::check_values_report,
+    check_status: codec::check_status_report,
+    snapshot: read_snapshot,
+};
+
 pub fn settings() -> &'static [SettingInfo] {
-    &CATALOG.0
+    &CATALOG.settings
 }
 
 /// GI loads status, values, `UpdateAllBehavior` (not ported), status, values. On the second
@@ -62,32 +67,15 @@ pub fn load_state(values: &Payload, status: &Payload) -> Result<(Profile, ModeLi
     Ok((p, modes))
 }
 
-/// One view per catalogued setting. `available` follows the status report and the parent
-/// gates; nothing is `writable`.
+fn read_snapshot(values: &Payload, status: &Payload) -> Result<Snapshot, CodecError> {
+    let (p, modes) = load_state(values, status)?;
+    let settings = CATALOG.views_with(&p, |view| {
+        // GI gates HDR Brightness on the second status pass on this model.
+        if view.id == "hdr_brightness" { p.enabled(IMAGE_HDRBRIGHTNESS) } else { view.available }
+    });
+    Ok(combined::snapshot(&p, &modes, settings))
+}
+
 pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, CodecError> {
-    let (p, _) = load_state(values, status)?;
-    let (infos, targets) = &*CATALOG;
-    Ok(infos
-        .iter()
-        .zip(targets)
-        .map(|(s, &t)| {
-            let v = read_setting(t, &p);
-            SettingView {
-                id: s.id,
-                label: s.label,
-                group: s.group,
-                value: v,
-                ui_value: v + s.ui_offset,
-                available: if s.id == "hdr_brightness" {
-                    p.enabled(IMAGE_HDRBRIGHTNESS)
-                } else {
-                    setting_available(s.id, t, &p)
-                },
-                writable: false,
-                risk: s.risk,
-                domain: s.domain,
-                notes: s.notes,
-            }
-        })
-        .collect())
+    Ok(read_snapshot(values, status)?.settings)
 }

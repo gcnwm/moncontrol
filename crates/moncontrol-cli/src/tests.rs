@@ -1503,7 +1503,7 @@ mod ipc_routing_tests {
                     }
                     Err(err) => return Err(err),
                 };
-                let post_hdr = tx.read_hdr()?;
+                let post_hdr = tx.read_hdr().ok();
                 Ok(Ok(PlanTxOutcome::Applied {
                     plan,
                     read: AppliedDeviceRead {

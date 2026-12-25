@@ -1199,7 +1199,7 @@ fn device_read_from_applied(applied: AppliedDeviceRead) -> DaemonDeviceRead {
         model: applied.info.model,
         values: applied.values,
         status: applied.status,
-        hdr: Some(applied.hdr),
+        hdr: applied.hdr,
     }
 }
 
@@ -1212,6 +1212,25 @@ mod tests {
     use super::*;
     use crate::transport::{PlanTxError, PlanTxOutcome, RawReportsRead};
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn post_write_hdr_requires_an_independent_read_even_when_status_says_sdr() {
+        let model = ModelId::Mpg322urQdOledX24;
+        let status = vec![b'0'; 256];
+        assert_eq!(model.hdr_from_status(&status), Ok(Some(false)));
+        for (query, expected) in
+            [(Ok(true), Some(true)), (Ok(false), Some(false)), (Err(HidError::Timeout { what: "HDR status" }), None)]
+        {
+            let info = DeviceInfo { path: "/fake".into(), serial: None, product: None, model };
+            let applied =
+                moncontrol_hid::Applied { values: vec![42; 256], status: status.clone(), mismatched: vec![72] };
+            let read = AppliedDeviceRead::from_readback(info, applied, query);
+            assert_eq!(read.mismatched, [72]);
+            let read = device_read_from_applied(read);
+            assert_eq!(read.status, status);
+            assert_eq!(read.hdr, expected);
+        }
+    }
 
     struct BlockingListTransport {
         started_tx: mpsc::Sender<()>,

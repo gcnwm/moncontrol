@@ -1,6 +1,7 @@
 //! Per-model protocol implementations. Callers outside this crate should go through
 //! [`crate::model::ModelId`] instead of using a model module directly.
 
+pub(crate) mod combined;
 pub mod mag271kpd7;
 pub mod mag322urd16;
 pub mod mag401qr20;

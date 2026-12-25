@@ -1,7 +1,7 @@
 //! GI 0.1.4.11. Identical ordered command lists share the first model/version's constant.
 //! BuildGetCommand + GetCmds, GetModeList, GetConvertType and ScreenSizeItemList.
-use super::{Converter, ShortModel};
-use ShortModel::*;
+use super::{Catalog, Converter};
+use std::sync::OnceLock;
 
 use Converter::*;
 use super::MODES;
@@ -47,115 +47,146 @@ const fn row(reads: Reads, modes: Options<Modes>, converter: Options<Converter>,
     Row { reads, modes, converter, sizes }
 }
 
-impl ShortModel {
-    fn row(self) -> Row {
-        match self {
-            Mpg27c => row(LOAD_MPG27C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mpg27cq => row(LOAD_MPG27CQ, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag241c => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag271c => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag241cr => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag271cr => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag271cqr => row(LOAD_MAG271CQR, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mpg27cq2 => row(LOAD_MPG27CQ, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag321cqr => row(LOAD_MAG271CQR, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag321curv => row(LOAD_MAG321CURV, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag271r => row(LOAD_MAG271R, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag322cqrv => row(LOAD_MAG322CQRV, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_0123)),
-            Mpg341cqr => row(LOAD_MPG341CQR, Fixed(MODES_HDR), Fixed(Base), Fixed(ULTRA)),
-            Mag271v => row(LOAD_MAG271R, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mpg341cqrv => row(LOAD_MPG341CQRV, Fixed(MODES_HDR), Fixed(Base), Fixed(ULTRA)),
-            Mag251rx => row(LOAD_MAG251RX, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag271qr => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag272crx => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag272cqr => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag272r => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag272qr => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag322cqr => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag322cr => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag272c => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag272 => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag270cr => row(LOAD_MAG270CR, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
-            Mag271cqp => row(LOAD_MAG271CQR, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
-            Mag272qp => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag272cr => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag322c => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag301cr => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(WIDE)),
-            Mag273 => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag273r => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag240cr => row(LOAD_MAG270CR, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
-            Mag274 => row(LOAD_MAG274, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
-            Mag274r => row(LOAD_MAG274, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
-            Mag271vcr => row(LOAD_MAG270CR, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
-            Mpg343cqr => row(LOAD_MPG343CQR, Since(51, MODES_SRGB, MODES_ECO), Fixed(Adobe), Fixed(ULTRA)),
-            Mag274qrf => row(LOAD_MAG274QRF, Since(48, MODES_BASIC, MODES_P3), Fixed(Adobe), Fixed(SIZES_012)),
-            Mag274qrfQd => row(LOAD_MAG274QRF, Stages(48, MODES_BASIC, 56, MODES_RGB, MODES_PREMIUM_RGB), Since(56, Rgb, QdV2), Fixed(SIZES_012)),
-            Ag321cr => row(LOAD_MAG270CR, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
-            Ag321cqr => row(LOAD_AG321CQR, Fixed(MODES_SRGB), Fixed(Base), Fixed(ULTRA)),
-            Mag324cp => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Pag304cr2 => row(LOAD_PAG304CR2, Fixed(MODES_SRGB), Fixed(Base), Fixed(ULTRA)),
-            Mag272cqp => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
-            Mag322cqp => row(LOAD_MAG274, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
-            Mag301rf => row(LOAD_MAG274QRF, Fixed(MODES_SRGB), Fixed(Base), Fixed(WIDE)),
-            Mag245r => row(LOAD_MAG245R, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
-            Mag275r => row(LOAD_MAG245R, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
-            Mag273r2 => row(LOAD_MAG274, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
-            Mag301cr3 => row(LOAD_MAG301CR3, Fixed(MODES_BASIC), Fixed(Base), Fixed(WIDE)),
-            Mag274r2 => row(LOAD_MAG274R2, Since(48, MODES_BASIC, MODES_ECO), Fixed(Rgb), Fixed(SIZES_012)),
-            Mag2742 => row(LOAD_MAG274R2, Since(48, MODES_BASIC, MODES_ECO), Fixed(Rgb), Fixed(SIZES_012)),
-            Mag2732 => row(LOAD_MAG274, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
-            Mag321qr => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Mag274qrx => row(LOAD_MAG274QRX, Fixed(MODES_WIDE_GAMUT), Fixed(Full), Since(61, SIZES_0123, SIZES_01235)),
-            Mag245r2 => row(LOAD_MAG245R2, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Mag275r2 => row(LOAD_MAG245R2, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Mag274cp => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Mag281urf => row(LOAD_MAG281URF, Fixed(MODES_P3_ECO), Fixed(Rgb), Fixed(SIZES_0123)),
-            Mag281urv => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Mpg273cqr => row(LOAD_MPG273CQR, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Mpg323cqr => row(LOAD_MPG273CQR, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
-            Mpg273cqrQd => row(LOAD_MPG273CQR, Since(56, MODES_CALIBRATION, MODES_PREMIUM_CALIBRATION), Since(56, Calibration, V2), Fixed(SIZES_012)),
-            Mpg273cqrxQd => row(LOAD_MPG273CQRXQD, Since(56, MODES_CALIBRATION, MODES_PREMIUM_CALIBRATION), Since(56, Calibration, V2), Since(66, SIZES_0123, SIZES_01235)),
-            Mag273cqr => row(LOAD_MAG273CQR, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_0123)),
-            Mpg341qr => row(LOAD_MPG341QR, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_01234)),
-            Mpg321qrfQd => row(LOAD_MPG321QRFQD, Since(56, MODES_WIDE_GAMUT, MODES_PREMIUM_CALIBRATION), Since(56, Full, V2), Since(66, SIZES_0123, SIZES_01235)),
-            Mpg321urQd => row(LOAD_MPG321URQD, Since(56, MODES_WIDE_GAMUT, MODES_PREMIUM_CALIBRATION), Since(56, Full, V2), Since(66, SIZES_0123, SIZES_01235)),
-            Mpg321urQdXboxEdition => row(LOAD_MPG321URQD, Since(56, MODES_WIDE_GAMUT, MODES_PREMIUM_CALIBRATION), Since(56, Full, V2), Since(66, SIZES_0123, SIZES_01235)),
-            Mag401qr => row(LOAD_MAG401QR, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01234)),
-            Mag321qrQd => row(LOAD_MAG321QRQD, Since(56, MODES_CALIBRATION, MODES_PREMIUM_CALIBRATION), Since(56, Calibration, V2), Since(66, SIZES_012, SIZES_0125)),
-            Mag275cqrxf => row(LOAD_MAG275CQRXF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
-            Mag325cqrxf => row(LOAD_MAG275CQRXF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
-            Meg342cQdOled => row(LOAD_MEG342CQDOLED, Fixed(MODES), Since(56, Full, V2), Since(59, SIZES_01234, SIZES_0123478)),
-            Mag325cqrfQd => row(LOAD_MAG325CQRFQD, Fixed(MODES), Since(56, Calibration, V2), Since(66, SIZES_012, SIZES_0125)),
-            Mag275cqrfQd => row(LOAD_MAG325CQRFQD, Fixed(MODES), Since(56, Calibration, V2), Since(66, SIZES_012, SIZES_0125)),
-            Mag323upf => row(LOAD_MAG323UPF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
-            Mag322upf => row(LOAD_MAG323UPF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
-            Mag274upf => row(LOAD_MAG274UPF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
-            Mag341cqpQdOled => row(LOAD_MAG341CQPQDOLED, Fixed(MODES), Since(56, Full, V2), Fixed(SIZES_01234)),
-            Mag274qrfQdE2 => row(LOAD_MAG274QRFQDE2, Fixed(MODES), Since(56, Full, V2), Fixed(SIZES_0123)),
-            Mpg491cqpQdOled => row(LOAD_MPG491CQPQDOLED, Fixed(MODES), Since(56, Full, V2), Fixed(SIZES_01236)),
-            Mpg274urfQd => row(LOAD_MPG274URFQD, Fixed(MODES), Fixed(V2), Fixed(SIZES_01235)),
-            Mpg275cqrxf => row(LOAD_MPG274URFQD, Fixed(MODES_ECO), Fixed(AlternateAdobe), Fixed(SIZES_01235)),
-            Mpg325cqrxf => row(LOAD_MPG274URFQD, Fixed(MODES_ECO), Fixed(AlternateAdobe), Fixed(SIZES_01235)),
-            Mpg345cqrQd => row(LOAD_MPG274URFQD, Fixed(MODES_ECO), Fixed(AlternateAdobe), Fixed(SIZES_01234)),
-            Mag274qrfQdE2Mh => row(LOAD_MAG274QRFQDE2MH, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123)),
-            Mag275cqrfQdE2 => row(LOAD_MAG275CQRFQDE2, Fixed(MODES), Fixed(V2), Fixed(SIZES_01235)),
-            Mag325cqrfQdE2 => row(LOAD_MAG325CQRFQDE2, Fixed(MODES), Fixed(V2), Fixed(SIZES_01235)),
-            Mag322urdfe16 => row(LOAD_MAG322URDFE16, Fixed(MODES_P3), Fixed(DisplayP3), Fixed(SIZES_0123578)),
-            Mag272urdfe16 => row(LOAD_MAG272URDFE16, Until(21, MODES_ECO, MODES_SRGB), Fixed(Eco), Fixed(SIZES_012357)),
-            Mpg346cqrfx24 => row(LOAD_MPG346CQRFX24, Fixed(MODES_BASIC), Fixed(DisplayP3), Fixed(SIZES_01234)),
-            Mpg274urdfwe16m => row(LOAD_MPG274URDFWE16M, Fixed(MODES), Fixed(V2), Fixed(SIZES_012357)),
-            Mpg242rx60n => row(LOAD_MPG242RX60N, Fixed(MODES_SRGB), Fixed(Eco), Fixed(SIZES_01235)),
-            Mpg271qrx => row(LOAD_MPG271QRX, Fixed(MODES), Fixed(V2), Since(21, SIZES_01235, SIZES_012357)),
-            Mpg321urx => row(LOAD_MPG321URX, Fixed(MODES), Fixed(V2), Since(21, SIZES_01235, SIZES_0123578)),
-            Mpg341cqpx => row(LOAD_MPG341CQPX, Fixed(MODES), Fixed(V2), Since(21, SIZES_01234, SIZES_0123478)),
-            Mpg491cqpx => row(LOAD_MPG491CQPX, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123678)),
-            Mpg321curx => row(LOAD_MPG321CURX, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123578)),
-            Mpg322urx => row(LOAD_MPG322URX, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123578)),
-            Mpg272urx => row(LOAD_MPG272URX, Fixed(MODES), Fixed(V2), Fixed(SIZES_012357)),
-            Mpg321urxw => row(LOAD_MPG321URXW, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123578)),
+// The registry and serde use the same key. Each model builds only its own catalog.
+macro_rules! short_models {
+    ($($variant:ident, $key:literal => $row:expr,)+) => {
+        #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+        pub enum ShortModel {
+            $(#[serde(rename = $key)] $variant,)+
         }
-    }
 
+        impl ShortModel {
+            #[cfg(test)]
+            pub(crate) const ALL: &[Self] = &[$(Self::$variant,)+];
+
+            pub(crate) const fn key(self) -> &'static str {
+                match self { $(Self::$variant => $key,)+ }
+            }
+
+            fn row(self) -> Row {
+                match self { $(Self::$variant => $row,)+ }
+            }
+
+            pub(super) fn table(self) -> &'static Catalog {
+                let slot = match self {
+                    $(Self::$variant => {
+                        static TABLE: OnceLock<Catalog> = OnceLock::new();
+                        &TABLE
+                    },)+
+                };
+                slot.get_or_init(|| self.build_catalog())
+            }
+        }
+    };
+}
+
+short_models! {
+    Mpg271qrx, "mpg271qrx_qd_oled" => row(LOAD_MPG271QRX, Fixed(MODES), Fixed(V2), Since(21, SIZES_01235, SIZES_012357)),
+    Mpg321urx, "mpg321urx_qd_oled" => row(LOAD_MPG321URX, Fixed(MODES), Fixed(V2), Since(21, SIZES_01235, SIZES_0123578)),
+    Mpg341cqpx, "mpg341cqpx_qd_oled" => row(LOAD_MPG341CQPX, Fixed(MODES), Fixed(V2), Since(21, SIZES_01234, SIZES_0123478)),
+    Mpg491cqpx, "mpg491cqpx_qd_oled" => row(LOAD_MPG491CQPX, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123678)),
+    Mpg321curx, "mpg321curx_qd_oled" => row(LOAD_MPG321CURX, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123578)),
+    Mpg322urx, "mpg322urx_qd_oled" => row(LOAD_MPG322URX, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123578)),
+    Mpg272urx, "mpg272urx_qd_oled" => row(LOAD_MPG272URX, Fixed(MODES), Fixed(V2), Fixed(SIZES_012357)),
+    Mpg321urxw, "mpg321urxw_qd_oled" => row(LOAD_MPG321URXW, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123578)),
+    Mpg273cqr, "mpg273cqr" => row(LOAD_MPG273CQR, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+    Mpg273cqrxQd, "mpg273cqrx_qd" => row(LOAD_MPG273CQRXQD, Since(56, MODES_CALIBRATION, MODES_PREMIUM_CALIBRATION), Since(56, Calibration, V2), Since(66, SIZES_0123, SIZES_01235)),
+    Mpg323cqr, "mpg323cqr" => row(LOAD_MPG273CQR, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+    Mag273cqr, "mag273cqr" => row(LOAD_MAG273CQR, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_0123)),
+    Mpg341qr, "mpg341qr" => row(LOAD_MPG341QR, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_01234)),
+    Mpg321qrfQd, "mpg321qrf_qd" => row(LOAD_MPG321QRFQD, Since(56, MODES_WIDE_GAMUT, MODES_PREMIUM_CALIBRATION), Since(56, Full, V2), Since(66, SIZES_0123, SIZES_01235)),
+    Mpg321urQd, "mpg321ur_qd" => row(LOAD_MPG321URQD, Since(56, MODES_WIDE_GAMUT, MODES_PREMIUM_CALIBRATION), Since(56, Full, V2), Since(66, SIZES_0123, SIZES_01235)),
+    Mpg273cqrQd, "mpg273cqr_qd" => row(LOAD_MPG273CQR, Since(56, MODES_CALIBRATION, MODES_PREMIUM_CALIBRATION), Since(56, Calibration, V2), Fixed(SIZES_012)),
+    Mpg321urQdXboxEdition, "mpg321ur_qd_xbox_edition" => row(LOAD_MPG321URQD, Since(56, MODES_WIDE_GAMUT, MODES_PREMIUM_CALIBRATION), Since(56, Full, V2), Since(66, SIZES_0123, SIZES_01235)),
+    Mag401qr, "mag401qr" => row(LOAD_MAG401QR, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01234)),
+    Mag321qrQd, "mag321qr_qd" => row(LOAD_MAG321QRQD, Since(56, MODES_CALIBRATION, MODES_PREMIUM_CALIBRATION), Since(56, Calibration, V2), Since(66, SIZES_012, SIZES_0125)),
+    Mag275cqrxf, "mag275cqrxf" => row(LOAD_MAG275CQRXF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
+    Meg342cQdOled, "meg342c_qd_oled" => row(LOAD_MEG342CQDOLED, Fixed(MODES), Since(56, Full, V2), Since(59, SIZES_01234, SIZES_0123478)),
+    Mag325cqrxf, "mag325cqrxf" => row(LOAD_MAG275CQRXF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
+    Mag325cqrfQd, "mag325cqrf_qd" => row(LOAD_MAG325CQRFQD, Fixed(MODES), Since(56, Calibration, V2), Since(66, SIZES_012, SIZES_0125)),
+    Mag275cqrfQd, "mag275cqrf_qd" => row(LOAD_MAG325CQRFQD, Fixed(MODES), Since(56, Calibration, V2), Since(66, SIZES_012, SIZES_0125)),
+    Mag323upf, "mag323upf" => row(LOAD_MAG323UPF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
+    Mag274upf, "mag274upf" => row(LOAD_MAG274UPF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
+    Mag322upf, "mag322upf" => row(LOAD_MAG323UPF, Fixed(MODES_ECO), Fixed(Eco), Fixed(SIZES_01235)),
+    Mag341cqpQdOled, "mag341cqp_qd_oled" => row(LOAD_MAG341CQPQDOLED, Fixed(MODES), Since(56, Full, V2), Fixed(SIZES_01234)),
+    Mag274qrfQdE2, "mag274qrf_qd_e2" => row(LOAD_MAG274QRFQDE2, Fixed(MODES), Since(56, Full, V2), Fixed(SIZES_0123)),
+    Mpg491cqpQdOled, "mpg491cqp_qd_oled" => row(LOAD_MPG491CQPQDOLED, Fixed(MODES), Since(56, Full, V2), Fixed(SIZES_01236)),
+    Mpg274urfQd, "mpg274urf_qd" => row(LOAD_MPG274URFQD, Fixed(MODES), Fixed(V2), Fixed(SIZES_01235)),
+    Mpg275cqrxf, "mpg275cqrxf" => row(LOAD_MPG274URFQD, Fixed(MODES_ECO), Fixed(AlternateAdobe), Fixed(SIZES_01235)),
+    Mpg325cqrxf, "mpg325cqrxf" => row(LOAD_MPG274URFQD, Fixed(MODES_ECO), Fixed(AlternateAdobe), Fixed(SIZES_01235)),
+    Mag274qrfQdE2Mh, "mag274qrf_qd_e2_mh" => row(LOAD_MAG274QRFQDE2MH, Fixed(MODES), Fixed(V2), Fixed(SIZES_0123)),
+    Mag275cqrfQdE2, "mag275cqrf_qd_e2" => row(LOAD_MAG275CQRFQDE2, Fixed(MODES), Fixed(V2), Fixed(SIZES_01235)),
+    Mpg345cqrQd, "mpg345cqr_qd" => row(LOAD_MPG274URFQD, Fixed(MODES_ECO), Fixed(AlternateAdobe), Fixed(SIZES_01234)),
+    Mag325cqrfQdE2, "mag325cqrf_qd_e2" => row(LOAD_MAG325CQRFQDE2, Fixed(MODES), Fixed(V2), Fixed(SIZES_01235)),
+    Mag322urdfe16, "mag322urdfe16" => row(LOAD_MAG322URDFE16, Fixed(MODES_P3), Fixed(DisplayP3), Fixed(SIZES_0123578)),
+    Mag272urdfe16, "mag272urdfe16" => row(LOAD_MAG272URDFE16, Until(21, MODES_ECO, MODES_SRGB), Fixed(Eco), Fixed(SIZES_012357)),
+    Mpg346cqrfx24, "mpg346cqrfx24" => row(LOAD_MPG346CQRFX24, Fixed(MODES_BASIC), Fixed(DisplayP3), Fixed(SIZES_01234)),
+    Mpg274urdfwe16m, "mpg274urdfwe16m" => row(LOAD_MPG274URDFWE16M, Fixed(MODES), Fixed(V2), Fixed(SIZES_012357)),
+    Mpg242rx60n, "mpg242rx60n" => row(LOAD_MPG242RX60N, Fixed(MODES_SRGB), Fixed(Eco), Fixed(SIZES_01235)),
+    Mpg27c, "mpg27c" => row(LOAD_MPG27C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mpg27cq, "mpg27cq" => row(LOAD_MPG27CQ, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag241c, "mag241c" => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag271c, "mag271c" => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag241cr, "mag241cr" => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag271cr, "mag271cr" => row(LOAD_MAG241C, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag271cqr, "mag271cqr" => row(LOAD_MAG271CQR, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mpg27cq2, "mpg27cq2" => row(LOAD_MPG27CQ, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag321cqr, "mag321cqr" => row(LOAD_MAG271CQR, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag321curv, "mag321curv" => row(LOAD_MAG321CURV, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag271r, "mag271r" => row(LOAD_MAG271R, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag322cqrv, "mag322cqrv" => row(LOAD_MAG322CQRV, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_0123)),
+    Mpg341cqr, "mpg341cqr" => row(LOAD_MPG341CQR, Fixed(MODES_HDR), Fixed(Base), Fixed(ULTRA)),
+    Mag271v, "mag271v" => row(LOAD_MAG271R, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mpg341cqrv, "mpg341cqrv" => row(LOAD_MPG341CQRV, Fixed(MODES_HDR), Fixed(Base), Fixed(ULTRA)),
+    Mag251rx, "mag251rx" => row(LOAD_MAG251RX, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag271qr, "mag271qr" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag272crx, "mag272crx" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag272cqr, "mag272cqr" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag272r, "mag272r" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag272qr, "mag272qr" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag322cqr, "mag322cqr" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag322cr, "mag322cr" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag272c, "mag272c" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag272, "mag272" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag270cr, "mag270cr" => row(LOAD_MAG270CR, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
+    Mag271cqp, "mag271cqp" => row(LOAD_MAG271CQR, Fixed(MODES_BASIC), Fixed(Base), Fixed(LEGACY)),
+    Mag272qp, "mag272qp" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag272cr, "mag272cr" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag322c, "mag322c" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag301cr, "mag301cr" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(WIDE)),
+    Mag273, "mag273" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag273r, "mag273r" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag240cr, "mag240cr" => row(LOAD_MAG270CR, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
+    Mag274, "mag274" => row(LOAD_MAG274, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
+    Mag274r, "mag274r" => row(LOAD_MAG274, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
+    Mag271vcr, "mag271vcr" => row(LOAD_MAG270CR, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
+    Mpg343cqr, "mpg343cqr" => row(LOAD_MPG343CQR, Since(51, MODES_SRGB, MODES_ECO), Fixed(Adobe), Fixed(ULTRA)),
+    Mag274qrf, "mag274qrf" => row(LOAD_MAG274QRF, Since(48, MODES_BASIC, MODES_P3), Fixed(Adobe), Fixed(SIZES_012)),
+    Mag274qrfQd, "mag274qrf_qd" => row(LOAD_MAG274QRF, Stages(48, MODES_BASIC, 56, MODES_RGB, MODES_PREMIUM_RGB), Since(56, Rgb, QdV2), Fixed(SIZES_012)),
+    Ag321cr, "ag321cr" => row(LOAD_MAG270CR, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
+    Ag321cqr, "ag321cqr" => row(LOAD_AG321CQR, Fixed(MODES_SRGB), Fixed(Base), Fixed(ULTRA)),
+    Mag324cp, "mag324cp" => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+    Pag304cr2, "pag304cr2" => row(LOAD_PAG304CR2, Fixed(MODES_SRGB), Fixed(Base), Fixed(ULTRA)),
+    Mag272cqp, "mag272cqp" => row(LOAD_MAG271QR, Fixed(MODES_HDR), Fixed(Base), Fixed(SIZES_012)),
+    Mag322cqp, "mag322cqp" => row(LOAD_MAG274, Fixed(MODES_BASIC), Fixed(Base), Fixed(SIZES_012)),
+    Mag301rf, "mag301rf" => row(LOAD_MAG274QRF, Fixed(MODES_SRGB), Fixed(Base), Fixed(WIDE)),
+    Mag245r, "mag245r" => row(LOAD_MAG245R, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
+    Mag275r, "mag275r" => row(LOAD_MAG245R, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
+    Mag273r2, "mag273r2" => row(LOAD_MAG274, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
+    Mag301cr3, "mag301cr3" => row(LOAD_MAG301CR3, Fixed(MODES_BASIC), Fixed(Base), Fixed(WIDE)),
+    Mag274r2, "mag274r2" => row(LOAD_MAG274R2, Since(48, MODES_BASIC, MODES_ECO), Fixed(Rgb), Fixed(SIZES_012)),
+    Mag2742, "mag2742" => row(LOAD_MAG274R2, Since(48, MODES_BASIC, MODES_ECO), Fixed(Rgb), Fixed(SIZES_012)),
+    Mag2732, "mag2732" => row(LOAD_MAG274, Fixed(MODES_SRGB), Fixed(Base), Fixed(SIZES_012)),
+    Mag321qr, "mag321qr" => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+    Mag274qrx, "mag274qrx" => row(LOAD_MAG274QRX, Fixed(MODES_WIDE_GAMUT), Fixed(Full), Since(61, SIZES_0123, SIZES_01235)),
+    Mag245r2, "mag245r2" => row(LOAD_MAG245R2, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+    Mag275r2, "mag275r2" => row(LOAD_MAG245R2, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+    Mag274cp, "mag274cp" => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+    Mag281urf, "mag281urf" => row(LOAD_MAG281URF, Fixed(MODES_P3_ECO), Fixed(Rgb), Fixed(SIZES_0123)),
+    Mag281urv, "mag281urv" => row(LOAD_MAG324CP, Fixed(MODES_ECO), Fixed(Adobe), Fixed(SIZES_012)),
+}
+
+impl ShortModel {
     pub(super) fn ranges(self) -> Reads {
         self.row().reads
     }

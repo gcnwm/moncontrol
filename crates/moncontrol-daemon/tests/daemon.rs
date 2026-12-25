@@ -299,7 +299,7 @@ impl HardwareTransport for FakeTransport {
                 info: dev.info.clone(),
                 values: after_values,
                 status: dev.status.clone(),
-                hdr: dev.hdr,
+                hdr: Some(dev.hdr),
                 mismatched,
             },
         })
