@@ -4,7 +4,7 @@
 //! saved profiles stay out: the probe never has them, and [`Redactor`] takes them out of the
 //! app's log and of error messages.
 
-use crate::device::{DeviceError, ExperimentalSet, WriteOutcome, backend};
+use crate::device::{DeviceError, WriteOutcome, backend};
 use crate::store::store;
 use crate::updates;
 use moncontrol_daemon::{ProbeCandidate, ProbeReport};
@@ -61,36 +61,6 @@ pub fn noted_command<T>(
         Err(e) => format!("failed: {}", describe(e)),
     };
     remember(what, outcome, result.is_err());
-    result
-}
-
-/// [`noted`] for an experimental write: what it read before and after, for whoever adds the model.
-pub fn noted_experimental(
-    id: &str,
-    value: i32,
-    mode: &str,
-    result: Result<ExperimentalSet, DeviceError>,
-) -> Result<ExperimentalSet, DeviceError> {
-    let outcome = match &result {
-        Ok(ExperimentalSet { write: w, .. }) => {
-            let read_back = w.read_back.map_or_else(|| "nothing".to_owned(), |v| v.to_string());
-            let sent = match (w.from == w.to, w.acknowledged) {
-                (true, _) => "nothing to change",
-                (_, true) => "acknowledged",
-                (_, false) => "not acknowledged",
-            };
-            let verdict = if w.unexpected.is_empty() {
-                "as expected".to_owned()
-            } else {
-                format!("NOT as expected: {}", w.unexpected.join(", "))
-            };
-            format!("was {}, {sent}, read back {read_back}, {verdict}", w.from)
-        }
-        Err(e @ DeviceError::Unverified(_)) => format!("sent, but not read back: {}", describe(e)),
-        Err(e) => format!("not sent: {}", describe(e)),
-    };
-    let failed = !matches!(&result, Ok(s) if s.write.unexpected.is_empty());
-    remember(format!("experimental: set {id} = {value} in mode {mode}"), outcome, failed);
     result
 }
 
@@ -200,7 +170,6 @@ impl AppFacts {
                 (Some(info), key) => format!("{}, mode {}", info.name, key.map_or("unknown", |(_, mode)| mode)),
                 (None, _) => "none".to_owned(),
             };
-            let shown = if s.experimental_on() { format!("{shown}, experimental writes on") } else { shown };
             let target = s.displayed_target();
             Self {
                 version: nsh_core::element::app_info()

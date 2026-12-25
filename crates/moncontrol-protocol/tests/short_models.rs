@@ -109,11 +109,6 @@ fn fixed_reads_and_refusals() {
         let unknown = m.snapshot(b"5b00150V?7\r", &[]).unwrap();
         assert_eq!(unknown.mode, "unknown");
         assert!(unknown.settings.iter().all(|s| !s.available && !s.writable && s.value == -1));
-        for key in ["brightness", "contrast"] {
-            use moncontrol_protocol::short_models::write;
-            let hdr = !matches!(index, 0..=6 | 9 | 10 | 12 | 13 | 16 | 29 | 30 | 38 | 48 | 54 | 63 | 64 | 77 | 78);
-            assert_eq!(write::supports(model, key), write::ENABLED && hdr, "{index}");
-        }
         if !INDICES.contains(&index) {
             continue;
         }

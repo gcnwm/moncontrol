@@ -32,7 +32,6 @@ struct Catalog {
 
 #[rustfmt::skip] // a table laid out by hand
 mod data;
-pub mod write;
 
 // ConvertByteToModeValue implementations grouped by identical explicit returns.
 // GI returns User on fall-through. Only 00 and 10 actually encode User.

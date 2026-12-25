@@ -30,10 +30,7 @@ pub fn page() -> impl IntoElement {
                     let quick = model.info().writable;
                     view()
                         .gap(px(ui::tokens::S6))
-                        .child(when(
-                            move || s.read_only_model() && !s.experimental_on(),
-                            || ui::group_footer(|| t(Key::ReadOnlyModel).into()),
-                        ))
+                        .child(when(move || s.read_only_model(), || ui::group_footer(|| t(Key::ReadOnlyModel).into())))
                         .child(care_group(model))
                         .child(state_group(model, quick))
                         .child(quick.then(|| quick_group(model, editing)))

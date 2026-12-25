@@ -3,10 +3,7 @@
 //! [`HidTransport`] uses `moncontrol-hid`; tests inject a deterministic in-memory
 //! transport so the entire daemon service and IPC stack run offline without a monitor.
 
-use moncontrol_hid::{
-    Applied, DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, Monitor, ProbeBatch, ProbeCandidate,
-    ReminderReplyOutcome,
-};
+use moncontrol_hid::{Applied, DeviceInfo, HidError, Monitor, ProbeBatch, ProbeCandidate, ReminderReplyOutcome};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Plan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
@@ -94,20 +91,6 @@ pub trait HardwareTransport: Send + 'static {
     /// Read a batch of settings by `CommandType`, whatever model the monitor reports.
     fn probe(&self, _path: &str, _ids: &[u16], _pause: bool) -> Result<ProbeBatch, HidError> {
         Err(HidError::Unsupported)
-    }
-
-    /// One experimental write to a read-only short-command model, planned, sent and read back
-    /// under one lock ([`Monitor::experimental_write`]).
-    fn experimental_write(
-        &self,
-        _path: &str,
-        _expected_serial: Option<&str>,
-        _model: ModelId,
-        _id: &str,
-        _value: i32,
-        _from_mode: &str,
-    ) -> Result<ExperimentalWrite, ExperimentalError> {
-        Err(ExperimentalError::Hid(HidError::Unsupported))
     }
 
     /// Execute `read_stable -> read_hdr -> plan_fn -> (optional apply + verify)` atomically
@@ -398,26 +381,6 @@ impl HardwareTransport for HidTransport {
         // A pending reminder holds the path's only handle on macOS, so read through that one.
         let held = self.pool.with_held(path, |m| m.probe(ids, pause), is_fatal_hid_error);
         held.unwrap_or_else(|| moncontrol_hid::probe(path, ids, pause))
-    }
-
-    fn experimental_write(
-        &self,
-        path: &str,
-        expected_serial: Option<&str>,
-        model: ModelId,
-        id: &str,
-        value: i32,
-        from_mode: &str,
-    ) -> Result<ExperimentalWrite, ExperimentalError> {
-        self.pool.with_monitor(
-            path,
-            |p| Monitor::open(Some(p)).map_err(ExperimentalError::Hid),
-            |m| {
-                check_expected_serial(m.info.serial.as_deref(), expected_serial).map_err(ExperimentalError::Hid)?;
-                m.experimental_write(model, id, value, from_mode)
-            },
-            |err| matches!(err, ExperimentalError::Hid(h) | ExperimentalError::Unverified(h) if is_fatal_hid_error(h)),
-        )
     }
 
     fn execute_plan_tx<F>(

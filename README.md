@@ -67,10 +67,6 @@ A model's key is its name in lower case with underscores, such as `mpg271qrx_qd_
 
 Several models share one USB ID, so MonControl identifies the monitor by the model index it reports.
 
-**Do you own one of the models that answer one setting at a time?** In a development build, Preferences > Experimental
-lets you try changing Brightness and Contrast. It is off by default, reads every change back, and turns itself off if the result differs.
-It appears only for models that report their HDR state. Send us the diagnostic report afterwards: it is what we need to support changes for your model.
-
 **Is your MSI monitor missing?** Open a [monitor report](https://github.com/gcnwm/moncontrol/issues/new?template=monitor-report.yml) with the text from Preferences > Diagnostic report, or from `moncontrol probe`. Both only read settings, take up to a minute, and leave out serial numbers. The app never sends the report by itself.
 
 **Other MSI Gaming Intelligence monitors:** USB HID captures indicate that other MSI monitors supported by Gaming Intelligence use the same HID feature-report transport architecture. MonControl isolates all model-specific byte layouts, value domains, and interlock rules behind `moncontrol-protocol`'s model registry (`ModelId`, `ModelInfo`, `MODELS`), so the daemon, CLI, and desktop app do not need model-specific code. Additional models are only enabled once their report offsets, legal value domains, and interlocks are verified from captures and live read-back.
