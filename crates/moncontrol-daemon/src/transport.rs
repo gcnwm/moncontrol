@@ -4,7 +4,7 @@
 //! transport so the entire daemon service and IPC stack run offline without a monitor.
 
 use moncontrol_hid::{
-    DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, Monitor, ProbeBatch, ProbeCandidate,
+    Applied, DeviceInfo, ExperimentalError, ExperimentalWrite, HidError, Monitor, ProbeBatch, ProbeCandidate,
     ReminderReplyOutcome,
 };
 use moncontrol_protocol::model::ModelId;
@@ -39,8 +39,18 @@ pub struct AppliedDeviceRead {
     pub info: DeviceInfo,
     pub values: Vec<u8>,
     pub status: Vec<u8>,
-    pub hdr: bool,
+    /// Independent HDR query. The app compares it with status before backing up an SDR profile.
+    pub hdr: Option<bool>,
     pub mismatched: Vec<usize>,
+}
+
+impl AppliedDeviceRead {
+    pub(crate) fn from_readback(info: DeviceInfo, applied: Applied, hdr: Result<bool, HidError>) -> Self {
+        // The write has already been verified. A failed second query cannot undo that
+        // result, and substituting the status report would count the same evidence twice.
+        let hdr = hdr.inspect_err(|err| log::warn!("post-apply HDR read failed: {err}")).ok();
+        Self { info, values: applied.values, status: applied.status, hdr, mismatched: applied.mismatched }
+    }
 }
 
 /// Outcome of an atomic [`HardwareTransport::execute_plan_tx`] transaction.
@@ -482,26 +492,9 @@ impl HardwareTransport for HidTransport {
                             Err(err) => return Err(err),
                         };
 
-                        // `tx.apply` already completed the write and stable post-write verification read.
-                        // Refresh the HDR flag for UI state; if the secondary HDR read flakes after a
-                        // verified write, fall back to the verified status report instead of masking it.
-                        let post_hdr = match tx.read_hdr() {
-                            Ok(h) => h,
-                            Err(err) => {
-                                log::warn!("post-apply HDR read failed after verified write: {err}");
-                                tx.model().hdr_from_status(&applied.status).ok().flatten().unwrap_or(false)
-                            }
-                        };
-
                         Ok(Ok(PlanTxOutcome::Applied {
                             plan,
-                            read: AppliedDeviceRead {
-                                info: tx.info().clone(),
-                                values: applied.values,
-                                status: applied.status,
-                                hdr: post_hdr,
-                                mismatched: applied.mismatched,
-                            },
+                            read: AppliedDeviceRead::from_readback(tx.info().clone(), applied, tx.read_hdr()),
                         }))
                     })
                     .map_err(|e| SerialChecked::Inner(PlanTxError::Hid(e)))?

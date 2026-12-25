@@ -6,14 +6,16 @@
 //! flight a refresh is only remembered (`pending_refresh`) and a write is refused with a toast;
 //! a mode switch (one at a time) waits for it instead and then goes first (`end_busy`).
 
+mod profiles;
+
+use profiles::ProfileState;
+pub use profiles::{ApplyOffer, ModeSync, PersistFailed, SavedCopies};
+
 use crate::device::{DeviceError, DeviceRead, DeviceTarget, WriteOutcome, backend};
 use crate::diagnostics::{noted, noted_command, noted_experimental};
 use crate::i18n::{self, Key, Lang, setting_label, t, tf};
 use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
-use crate::profile_store::{
-    LEGACY_PROFILES_KEY, LoadOutcome, NshStorageProfileStore, ProfileStore, ProfileStoreError, resolve_profile_store,
-};
 pub use crate::profile_store::{Profiles, Source, StoredProfile};
 use crate::ui::{self, ChoiceDialog, Tone};
 use crate::usage::{self, Usage};
@@ -21,7 +23,7 @@ use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason, Watch
 use moncontrol_protocol::catalog::Risk;
 use moncontrol_protocol::model::{ModelId, Snapshot};
 use moncontrol_protocol::plan::{Change, Effect, PlanFingerprint, Refusal, Reviewed};
-use moncontrol_protocol::profiles::{ImportedProfile, ModeProfile};
+use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use moncontrol_protocol::short_models::write as short_write;
 use moncontrol_protocol::{ModelInfo, SettingView};
@@ -37,12 +39,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::task::{Context as TaskContext, Poll, Waker};
 
 pub const PREFS_KEY: &str = "prefs_v1";
 const USAGE_KEY: &str = "usage_v1";
-const PROFILES_KEY: &str = LEGACY_PROFILES_KEY;
 const REMINDER_NOTIF_PREFIX: &str = "panel-reminder:";
 /// Delays between the reads of a recovery (reads at about 1, 3, 7 and 15 s after its trigger).
 const RECOVERY_BACKOFF: [std::time::Duration; 4] = [
@@ -153,30 +154,6 @@ mod watch_tests {
 /// How long the controls stay locked after Panel Protect starts.
 pub const CLEANING_MS: u64 = 10 * 60 * 1000;
 
-/// How a picture mode's saved copy relates to the monitor ([`Store::mode_sync`]).
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum ModeSync {
-    /// The saved copy equals the live settings: the current mode, read in this session.
-    Synced,
-    /// A saved copy exists but does not match a trusted live read: any mode other than the
-    /// current one, or the current one when its read can't be trusted as its SDR settings (HDR
-    /// on by either check, an unknown mode byte, no monitor or several) or its backup could not
-    /// be saved.
-    Saved,
-    /// No saved copy: the mode can't be switched to, because switching applies that copy.
-    NotSaved,
-}
-
-impl ModeSync {
-    pub fn label(self) -> Key {
-        match self {
-            ModeSync::Synced => Key::ModeSynced,
-            ModeSync::Saved => Key::ModeSaved,
-            ModeSync::NotSaved => Key::ModeNotSaved,
-        }
-    }
-}
-
 struct OpenReminderDialog {
     id: u64,
     closer: Option<DialogCloser>,
@@ -202,19 +179,10 @@ pub struct Store {
     /// Setting write flows (one `set_setting`, one `run_settings`) from request to end.
     write_flows: Stored<u32>,
     error: Signal<Option<DeviceError>>,
-    profiles: Signal<Profiles>,
-    profile_store: Stored<Arc<dyn ProfileStore>>,
-    /// Legacy copies are retained in NSH until the file writer acknowledges their migration.
-    migration_pending: Signal<bool>,
-    /// The current mode's settings as of the latest trusted live read in this session (never
-    /// persisted): what [`Store::mode_sync`] compares a saved copy with.
-    live: Signal<Option<LiveCapture>>,
+    copies: ProfileState,
     /// The displayed monitor and its mode are known: a read succeeded and nothing since said
     /// the monitor is gone, ambiguous or in an unknown state ([`Store::lose_target`]).
     established: Stored<bool>,
-    /// The last auto-backup could not be saved; its error was shown once. Every later read
-    /// retries; the toast shows again only after a save has succeeded in between.
-    backup_save_failed: Signal<bool>,
     /// A mode switch owns the switch flow, from its request to its completion (single flight).
     switching: Stored<bool>,
     /// Flows waiting for the monitor (a switch, a color's channel writes), first come first
@@ -257,47 +225,7 @@ impl Store {
         Storage::remove_item("exposure_v1");
         let prefs = load::<Prefs>(PREFS_KEY).unwrap_or_default();
         let initial_reminders = prefs.panel_reminders;
-        let profile_store = resolve_profile_store();
-        let legacy = profile_store.is_legacy_nsh_storage();
-        let mut migration_pending = false;
-        let profiles = match profile_store.load() {
-            Ok(LoadOutcome::Loaded(profiles)) => {
-                if !legacy {
-                    Storage::remove_item(PROFILES_KEY);
-                }
-                profiles
-            }
-            outcome => {
-                match outcome {
-                    Ok(LoadOutcome::CorruptSetAside { aside, reason }) => {
-                        log::warn!("set corrupt profiles aside at {}: {reason}", aside.display());
-                    }
-                    Err(error) => log::warn!("could not load profiles: {error}"),
-                    _ => {}
-                }
-                if !legacy && Storage::get_item(PROFILES_KEY).is_some() {
-                    match NshStorageProfileStore.load() {
-                        Ok(LoadOutcome::Loaded(profiles)) => {
-                            match profile_store.save(&profiles) {
-                                Ok(()) => Storage::remove_item(PROFILES_KEY),
-                                Err(error) => {
-                                    log::warn!("could not migrate profiles: {error}");
-                                    migration_pending = true;
-                                }
-                            }
-                            profiles
-                        }
-                        Err(error) => {
-                            log::warn!("could not read legacy profiles: {error}");
-                            Profiles::new()
-                        }
-                        _ => Profiles::new(),
-                    }
-                } else {
-                    Profiles::new()
-                }
-            }
-        };
+        let copies = ProfileState::load();
         Store {
             read: signal(None),
             snapshot: signal(None),
@@ -310,12 +238,8 @@ impl Store {
             row_errors: signal(BTreeMap::new()),
             write_flows: stored(0),
             error: signal(None),
-            profiles: signal(profiles),
-            profile_store: stored(profile_store),
-            migration_pending: signal(migration_pending),
-            live: signal(None),
+            copies,
             established: stored(false),
-            backup_save_failed: signal(false),
             switching: stored(false),
             turn_waiters: stored(VecDeque::new()),
             color_commits: stored(BTreeMap::new()),
@@ -390,13 +314,6 @@ fn try_save<T: serde::Serialize>(key: &str, value: &T) -> bool {
 
 fn save<T: serde::Serialize>(key: &str, value: &T) {
     let _ = try_save(key, value);
-}
-
-fn profile_save_error_text(error: &ProfileStoreError) -> String {
-    match error {
-        ProfileStoreError::QuotaExceeded => t(Key::SaveFailed).to_string(),
-        ProfileStoreError::Io(error) => tf(Key::ProfileSaveFailed, &[("error", error.as_str())]),
-    }
 }
 
 /// Per-launch tag scoping OS notification IDs to this process session so a surviving
@@ -531,105 +448,6 @@ fn effect_lines(effects: &[Effect]) -> String {
 /// Fail closed: only catalogued Safe effects may bypass a saved-switch prompt.
 fn has_risky_effects(model: ModelId, effects: &[Effect]) -> bool {
     effects.iter().any(|effect| model.catalog().iter().find(|s| s.id == effect.id).is_none_or(|s| s.risk != Risk::Safe))
-}
-
-/// A trusted live read of the current mode: its settings, and the settings the monitor reports
-/// unavailable right now (their decoded values may be decoder defaults, not the monitor's).
-#[derive(Debug, Clone, PartialEq)]
-struct LiveCapture {
-    profile: ModeProfile,
-    /// JSON pointers to those settings' whole fields in `profile.data` (value and flags,
-    /// [`ModelId::profile_field_pointer`]). In the capture they are marked disabled, which a
-    /// mode switch reads as "not observed" and never applies.
-    unavailable: Vec<String>,
-    /// Pointers of the mode-scoped settings ([`ModelId::mode_scoped_settings`]) the monitor
-    /// reports available: what `Synced` compares. The other settings are global (a mode switch
-    /// never applies them), so a difference there says nothing about the mode's copy.
-    compared: Vec<String>,
-}
-
-impl LiveCapture {
-    /// The live settings as a saved copy: unavailable settings keep `previous`'s fields (value
-    /// and flags, when it has them), so a decoder default never replaces a real value; with no
-    /// previous copy they stay marked unobserved. Everything else is live.
-    fn merged_with(&self, previous: Option<&ModeProfile>) -> ModeProfile {
-        let mut out = self.profile.clone();
-        let Some(previous) = previous else { return out };
-        for ptr in &self.unavailable {
-            if let (Some(old), Some(slot)) = (previous.data.pointer(ptr), out.data.pointer_mut(ptr)) {
-                *slot = old.clone();
-            }
-        }
-        out
-    }
-
-    /// Whether `saved` holds the live values of the mode's own settings that are available.
-    fn matches(&self, saved: &ModeProfile) -> bool {
-        saved.model == self.profile.model
-            && saved.mode == self.profile.mode
-            && self
-                .compared
-                .iter()
-                .all(|ptr| saved.data.pointer(ptr).is_some_and(|v| self.profile.data.pointer(ptr) == Some(v)))
-    }
-}
-
-/// The current mode's settings in `r`, if this read can be trusted as that mode's live SDR
-/// state: HDR off by both the transport's check and the status report (they are read apart and
-/// can disagree), and a mode byte the model recognizes (an unknown byte decodes as Eco).
-fn live_capture(r: &DeviceRead, snap: &Snapshot) -> Option<LiveCapture> {
-    if r.hdr != Some(false) || !matches!(r.model.hdr_from_status(&r.status), Ok(Some(false))) {
-        return None;
-    }
-    let mode = r.model.recognized_mode(&r.values)?;
-    let profile = r.model.capture_profile(&r.values, &r.status).ok()?;
-    if profile.mode != mode {
-        return None;
-    }
-    let unavailable =
-        snap.settings.iter().filter(|v| !v.available).filter_map(|v| r.model.profile_field_pointer(v.id)).collect();
-    let scoped = r.model.mode_scoped_settings();
-    let compared = snap
-        .settings
-        .iter()
-        .filter(|v| v.available && scoped.contains(&v.id))
-        .filter_map(|v| r.model.profile_value_pointer(v.id))
-        .collect();
-    Some(LiveCapture { profile, unavailable, compared })
-}
-
-/// Restored profiles could not be saved (storage refused them); nothing changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PersistFailed;
-
-/// An imported or restored copy of the mode on screen, which the store did not save, offered to
-/// apply ("Apply now?", [`Store::apply_offer`]). It is bound to the monitor and mode it was made
-/// for: applied later to another monitor or after the mode changed, it is refused.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ApplyOffer {
-    profile: ModeProfile,
-    target: DeviceTarget,
-    mode: &'static str,
-}
-
-impl ApplyOffer {
-    /// The picture mode it applies.
-    pub fn mode(&self) -> &'static str {
-        self.mode
-    }
-}
-
-/// What an import or restore did. Copies of modes not on screen are saved (`saved` of them).
-/// The copy of the mode on screen is not: that mode's saved copy follows the device, so the new
-/// copy only counts once applied. It is offered as `current`; declined, it is dropped and the
-/// monitor's settings stay that mode's saved copy. `skipped` names the mode on screen when
-/// MonControl can't switch to it at all (so nothing could apply its copy): it is neither saved
-/// nor offered.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SavedCopies {
-    pub saved: usize,
-    pub current: Option<ApplyOffer>,
-    pub skipped: Option<&'static str>,
 }
 
 /// The monitor handed from the busy call that just ended to the waiting switch.
@@ -927,35 +745,6 @@ impl Store {
     }
     pub fn current_target(&self) -> Option<DeviceTarget> {
         self.read.with_untracked(|r| r.as_ref().map(DeviceRead::target))
-    }
-    pub fn profiles(&self) -> Profiles {
-        self.profiles.get()
-    }
-    pub fn stored_profiles_for_model(&self, model: ModelId) -> Vec<StoredProfile> {
-        self.profiles
-            .with(|m| model.picture_modes().iter().filter_map(|&mode| m.get(&(model, mode)).cloned()).collect())
-    }
-    /// Whether the connected model has saved copies to back up (reactive).
-    pub fn has_stored_profiles(&self) -> bool {
-        self.model().is_some_and(|m| !self.stored_profiles_for_model(m).is_empty())
-    }
-    pub fn profile(&self, model: ModelId, mode: &str) -> Option<StoredProfile> {
-        self.profiles.with(|p| p.iter().find(|((m, k), _)| *m == model && *k == mode).map(|(_, v)| v.clone()))
-    }
-    /// Sync status of picture mode `mode`'s saved copy on the connected model (reactive).
-    /// Without a monitor there is no model to look the copy up for, so this is `NotSaved`.
-    pub fn mode_sync(&self, mode: &str) -> ModeSync {
-        let Some(model) = self.model() else { return ModeSync::NotSaved };
-        let Some(saved) = self.profile(model, mode) else { return ModeSync::NotSaved };
-        // Only the current mode has live settings to compare with; `live` is that mode's, and
-        // only the settings the monitor reports available are compared. A matching copy must
-        // also have an acknowledged backup, including any pending legacy migration.
-        let synced = self.live.with(|live| live.as_ref().is_some_and(|l| l.matches(&saved.profile)));
-        if synced && !self.backup_save_failed.get() && !self.migration_pending.get() {
-            ModeSync::Synced
-        } else {
-            ModeSync::Saved
-        }
     }
     pub fn usage(&self) -> Option<Usage> {
         let key = self.info()?.key;
@@ -1427,14 +1216,7 @@ impl Store {
     fn accept(&self, r: DeviceRead) {
         match r.model.snapshot(&r.values, &r.status) {
             Ok(snap) => {
-                // Auto-backup: the current mode's saved copy follows the device.
-                let live = live_capture(&r, &snap);
-                if let Some(l) = &live
-                    && backend().backs_up_profiles()
-                {
-                    self.back_up_live(l);
-                }
-                self.live.set(live);
+                self.copies.observe(&r, &snap);
                 self.established.replace(true);
                 self.snapshot.set(Some(snap));
                 self.read.set(Some(r));
@@ -1465,8 +1247,7 @@ impl Store {
             Some(RecoveryOwner::Mode { target, from, profile, error }) => {
                 let reached = gave_up.is_none()
                     && self.mode() == Some(target)
-                    && (target != from
-                        || self.live.with_untracked(|l| l.as_ref().is_some_and(|l| l.matches(&profile))));
+                    && (target != from || self.copies.matches_live(&profile));
                 if !reached {
                     ui::toast(Tone::Danger, switch_failed_text(target, &error));
                 }
@@ -1572,53 +1353,6 @@ impl Store {
         self.error.set(Some(e));
     }
 
-    /// Acknowledge persistence before publishing copies or deleting their legacy source.
-    fn persist_profiles(&self, profiles: &Profiles) -> Result<(), ProfileStoreError> {
-        self.profile_store.with(|store| store.save(profiles))?;
-        if self.migration_pending.get_untracked() {
-            self.migration_pending.set(false);
-            Storage::remove_item(PROFILES_KEY);
-        }
-        Ok(())
-    }
-
-    /// Auto-backup of a live read: `p` (the device's current mode, as just read) replaces that
-    /// mode's saved copy whatever its source, imported or restored ones included, because the
-    /// device is the truth for the mode on screen. Copies of other modes are untouched. Only
-    /// memory and profile storage change here: nothing is sent to the monitor.
-    ///
-    /// The new map is published only once storage acknowledged it, so a copy that failed to save never
-    /// shows as `Synced`; the published map stays what storage holds, and the next read retries.
-    ///
-    /// The copy is the whole capture (an export carries a full snapshot), though a mode switch
-    /// applies only its mode-scoped settings and `Synced` compares only those.
-    fn back_up_live(&self, live: &LiveCapture) {
-        let key = (live.profile.model, live.profile.mode);
-        let previous = self.profiles.with_untracked(|m| m.get(&key).cloned());
-        let p = live.merged_with(previous.as_ref().map(|s| &s.profile));
-        if previous.as_ref().is_some_and(|s| s.profile == p && s.source == Source::FromMonitor)
-            && !self.migration_pending.get_untracked()
-            && !self.backup_save_failed.get_untracked()
-        {
-            return;
-        }
-        let mut candidate = self.profiles.with_untracked(Clone::clone);
-        candidate.insert(key, StoredProfile { profile: p, source: Source::FromMonitor });
-        match self.persist_profiles(&candidate) {
-            Ok(()) => {
-                self.profiles.set(candidate);
-                self.backup_save_failed.set(false);
-            }
-            Err(error) => {
-                let already_failed = self.backup_save_failed.get_untracked();
-                self.backup_save_failed.set(true);
-                if !already_failed {
-                    ui::toast(Tone::Danger, profile_save_error_text(&error));
-                }
-            }
-        }
-    }
-
     /// The connected model and the recognized mode on screen, while established.
     pub fn current_key(&self) -> Option<(ModelId, &'static str)> {
         if !self.established.with(|e| *e) {
@@ -1627,51 +1361,20 @@ impl Store {
         self.read.with_untracked(|r| r.as_ref().and_then(|r| r.model.recognized_mode(&r.values).map(|m| (r.model, m))))
     }
 
-    /// Save `copies` as imported in one write (nothing is published unless storage took it),
-    /// except the copy of the mode on screen, which becomes an offer or is skipped
-    /// ([`SavedCopies`]). With no established monitor, every copy is just saved.
-    fn save_copies(&self, copies: Vec<ModeProfile>) -> Result<SavedCopies, PersistFailed> {
-        let on_screen = self.current_key().zip(self.current_target());
-        let mut out = SavedCopies { saved: 0, current: None, skipped: None };
-        let mut candidate = self.profiles.with_untracked(Clone::clone);
-        for p in copies {
-            if let Some(((model, mode), target)) = &on_screen
-                && (p.model, p.mode) == (*model, *mode)
-            {
-                if self.hdr() && model.mode_blocked_while_hdr(mode) {
-                    out.skipped = Some(mode);
-                } else {
-                    out.current = Some(ApplyOffer { profile: p, target: target.clone(), mode });
-                }
-                continue;
-            }
-            candidate.insert((p.model, p.mode), StoredProfile { profile: p, source: Source::Imported });
-            out.saved += 1;
-        }
-        if out.saved > 0 {
-            if let Err(error) = self.persist_profiles(&candidate) {
-                ui::toast(Tone::Danger, profile_save_error_text(&error));
-                return Err(PersistFailed);
-            }
-            self.profiles.set(candidate);
-        }
-        Ok(out)
-    }
-
     /// The displayed monitor is gone, ambiguous, or in a state no read has confirmed: nothing is
     /// on screen any more for offers, and there are no live settings to compare with. Saved
     /// copies stay; the next successful read establishes the monitor again.
     fn lose_target(&self) {
         self.established.replace(false);
-        self.live.set(None);
+        self.copies.forget_live();
     }
 
     /// What a failed device call says about the displayed monitor.
     fn note_error(&self, e: &DeviceError) {
         match e {
             DeviceError::NotFound | DeviceError::MultipleDevices(_) | DeviceError::Unverified(_) => self.lose_target(),
-            // The monitor is in HDR now: its settings can't be compared until it is SDR again.
-            DeviceError::Refused(Refusal::HdrUnknown) => self.live.set(None),
+            // Wait for both HDR checks to confirm SDR again.
+            DeviceError::Refused(Refusal::HdrUnknown) => self.copies.forget_live(),
             _ => {}
         }
     }
@@ -2473,21 +2176,6 @@ impl Store {
     pub fn end_cleaning(&self) {
         self.cleaning_until.set(None);
         self.refresh();
-    }
-
-    // ---- profiles ----------------------------------------------------------------------
-
-    /// Save chosen imported profiles in one write (none if storage refuses them). The copy of
-    /// the mode on screen is not saved but returned as an offer, or skipped ([`SavedCopies`]).
-    pub fn save_imported(&self, chosen: Vec<ImportedProfile>) -> Result<SavedCopies, PersistFailed> {
-        self.save_copies(chosen.into_iter().map(|i| i.profile).collect())
-    }
-
-    /// Insert restored profiles as [`Source::Imported`] after persisting once; leaves the store
-    /// unchanged if persistence fails. Like [`Store::save_imported`], the copy of the mode on
-    /// screen is offered or skipped instead of saved.
-    pub fn restore_profiles(&self, profiles: Vec<ModeProfile>) -> Result<SavedCopies, PersistFailed> {
-        self.save_copies(profiles)
     }
 
     // ---- usage -------------------------------------------------------------------------

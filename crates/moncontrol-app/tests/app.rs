@@ -137,6 +137,7 @@ struct FakeBackend {
     /// `transient_status_once`, that outcome's read also has DisplayHDR unavailable (status 26).
     mismatch_once: Mutex<Option<Vec<usize>>>,
     transient_status_once: AtomicBool,
+    missing_post_write_hdr_once: AtomicBool,
     /// While above zero, `read` counts it down and fails with `NotFound` (the monitor re-enumerating).
     read_failures: AtomicUsize,
     /// The next `set` / `switch_mode` applies its plan, then fails with `Unverified`.
@@ -195,6 +196,7 @@ impl FakeBackend {
             calls: Mutex::new(Vec::new()),
             mismatch_once: Mutex::new(None),
             transient_status_once: AtomicBool::new(false),
+            missing_post_write_hdr_once: AtomicBool::new(false),
             read_failures: AtomicUsize::new(0),
             unverified_once: AtomicBool::new(false),
             switch_error_once: Mutex::new(None),
@@ -327,7 +329,11 @@ impl FakeBackend {
             }
             return WriteOutcome::Mismatch { read, offsets };
         }
-        WriteOutcome::Applied(self.snapshot())
+        let mut read = self.snapshot();
+        if self.missing_post_write_hdr_once.swap(false, Ordering::SeqCst) {
+            read.hdr = None;
+        }
+        WriteOutcome::Applied(read)
     }
     fn apply_checked(&self, plan: moncontrol_protocol::Plan) -> Result<WriteOutcome, DeviceError> {
         let outcome = self.apply(plan);
@@ -3372,6 +3378,27 @@ fn in_hdr_the_four_modes_say_hdr_is_the_reason() -> Result<(), String> {
     assert_ne!(block_of("fps").as_deref(), Some(hdr_reason), "a normal mode is not blocked by HDR");
     drop(app);
     backend.set_hdr_reports(false);
+    Ok(())
+}
+
+#[test]
+fn missing_post_write_hdr_keeps_the_saved_copy_until_a_trusted_read() -> Result<(), String> {
+    use moncontrol_app::store::ModeSync;
+    let (_guard, backend) = acquire_backend();
+    let storage = en_storage(None);
+    let mut app = start_probe(storage.clone());
+    wait_sync(&mut app, "user", ModeSync::Synced)?;
+    let before = stored_profiles(&storage);
+    assert_ne!(stored_brightness(&storage, "user"), Some(50));
+
+    backend.missing_post_write_hdr_once.store(true, Ordering::SeqCst);
+    app.press("id:probe-set-brightness")?;
+    wait_sync(&mut app, "user", ModeSync::Saved)?;
+    assert_eq!(stored_profiles(&storage), before);
+    app.press("id:probe-refresh")?;
+    wait_sync(&mut app, "user", ModeSync::Synced)?;
+    assert_eq!(stored_brightness(&storage, "user"), Some(50));
+    assert_eq!(backend.write_count(), 1);
     Ok(())
 }
 

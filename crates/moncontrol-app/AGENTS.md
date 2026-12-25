@@ -158,6 +158,9 @@ write and mode switch the store sends, and `noted_command` Panel Protect and rem
 
 ## Store rules (`src/store.rs`)
 
+- `src/store/profiles.rs` owns profile migration, auto-backup, import, restore and sync status.
+  An SDR backup needs both the independent HDR query and the status report to say SDR,
+  including after a verified write. Keep the previous copy if either result is missing.
 - `src/profile_store.rs` saves `mode_profiles_v1.json` atomically with `fsync`; inject `set_profile_store` for persistence tests.
 - A read-only short-command model's Brightness and Contrast are written only while `Store::experimental(id)`
   (root `AGENTS.md`, "Experimental writes"): `set_setting` then sends `DeviceBackend::experimental_set`, never `set`.

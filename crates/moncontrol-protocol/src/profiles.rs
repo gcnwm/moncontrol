@@ -3,7 +3,7 @@
 //! A [`ModeProfile`] is the full setting set of one picture mode of one model, kept as
 //! model-specific JSON `data`. Only that model's code interprets `data`.
 
-use crate::model::{self, ModelId};
+use crate::model::{self, ModelId, Protocol};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -69,17 +69,10 @@ pub fn import_gi_export(json: &str) -> Result<Vec<ImportedProfile>, ImportError>
         return Err(ImportError::MixedModels);
     }
     let info = model::by_gi_index(idx).ok_or(ImportError::UnknownModel(idx))?;
-    match info.id {
-        ModelId::Mpg322urQdOledX24 => crate::models::mpg322ur_x24::profiles::import(items),
+    match info.id.protocol() {
+        Protocol::X24 => crate::models::mpg322ur_x24::profiles::import(items),
         // Profiles only feed mode switches, which a read-only model refuses.
-        ModelId::Mpg271qrQdOledX50
-        | ModelId::Mpg341cqrQdOledX36
-        | ModelId::Short(_)
-        | ModelId::Mag401qr20
-        | ModelId::Mag271kpd7
-        | ModelId::Mag322urd16
-        | ModelId::MegX
-        | ModelId::Mpgoled322urdy24 => Err(ImportError::UnknownModel(idx)),
+        Protocol::ReadOnly(_) | Protocol::Short(_) => Err(ImportError::UnknownModel(idx)),
     }
 }
 

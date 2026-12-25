@@ -3,61 +3,47 @@
 //! Extra fields without evidenced domains are parsed into the profile only.
 pub mod codec;
 
-use crate::catalog::{Domain, Evidence, Risk, SettingInfo, SettingView};
+use super::combined::{self, AUDIO, COMMON, Catalog, OLED_CARE, PIP_COORDINATES, RGB, Reader, SCOPE, SENSORS};
+use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
+use crate::model::Snapshot;
 use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
-use crate::models::mpg322ur_x24::plan::{read_setting, setting_available};
-use crate::models::mpg322ur_x24::settings::{self as mpg322ur_settings, Target};
-use crate::models::mpg322ur_x24::{Mode, ModeList, Payload, Profile};
+use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
-
-/// MPG 322UR QD-OLED X24 catalog entries whose field this model's `SyncDataToProfile` never reads.
-const NOT_ON_THIS_MODEL: &[&str] = &[
-    "static_screen_start",
-    "static_screen_required",
-    "static_screen_level",
-    "multi_logo_level",
-    "taskbar_level",
-    "boundary_level",
-    "v_split_detection",
-    "v_split_level",
-    "auto_dim_start",
-    "auto_dim_reduce",
-    "auto_dim_level",
-    "multi_icon_detection",
-    "multi_icon_level",
-    "corner_uniformity",
-];
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
 const SCREEN_SIZE_DOMAIN: Domain = Domain::Enum {
     options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (5, "16:10 (forced)"), (7, "24.5\""), (8, "27\"")],
 };
 
-/// The MPG 322UR QD-OLED X24 catalog restricted to fields this model reads, every entry `Blocked`:
-/// values are shown, never written. Domains and labels are the MPG 322UR QD-OLED X24's (same GI
-/// profile fields); they only shape how a value is displayed here, and widening any of them for
-/// writes needs evidence from this model.
-static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
-    mpg322ur_settings::SETTINGS
-        .iter()
-        .zip(mpg322ur_settings::TARGETS)
-        .filter(|(s, _)| !NOT_ON_THIS_MODEL.contains(&s.id))
-        .map(|(s, &t)| {
-            let info = SettingInfo {
-                domain: if s.id == "screen_size" { SCREEN_SIZE_DOMAIN } else { s.domain },
-                risk: Risk::Blocked,
-                evidence: Evidence::UiDomain,
-                notes: "",
-                ..s.clone()
-            };
-            (info, t)
-        })
-        .unzip()
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+    Catalog::new(
+        &[
+            COMMON,
+            SCOPE,
+            PIP_COORDINATES,
+            AUDIO,
+            RGB,
+            SENSORS,
+            OLED_CARE,
+            &["mprt", "display_hdr", "hdr_brightness", "sdr_brightness_mode"],
+        ],
+        SCREEN_SIZE_DOMAIN,
+        None,
+    )
 });
 
+pub(crate) static READER: Reader = Reader {
+    catalog: settings,
+    modes: &Mode::KEYS,
+    recognized_mode: |v| mpg322ur_x24::recognized_mode(v).map(Mode::key),
+    check_values: codec::check_values_report,
+    check_status: codec::check_status_report,
+    snapshot: read_snapshot,
+};
+
 pub fn settings() -> &'static [SettingInfo] {
-    &CATALOG.0
+    &CATALOG.settings
 }
 
 /// Repeat status and values so PIP action buttons see the device switches.
@@ -73,33 +59,15 @@ pub fn load_state(values: &Payload, status: &Payload) -> Result<(Profile, ModeLi
     Ok((p, modes))
 }
 
-/// One view per catalogued setting. `available` follows the status report and the parent
-/// gates; nothing is `writable`.
+fn read_snapshot(values: &Payload, status: &Payload) -> Result<Snapshot, CodecError> {
+    let (p, modes) = load_state(values, status)?;
+    let settings = CATALOG.views_with(&p, |view| {
+        // Only the X24 reports HDR Brightness under EOTF Boost with the field disabled.
+        view.available && (view.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS))
+    });
+    Ok(combined::snapshot(&p, &modes, settings))
+}
+
 pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, CodecError> {
-    let (p, _) = load_state(values, status)?;
-    let (infos, targets) = &*CATALOG;
-    Ok(infos
-        .iter()
-        .zip(targets)
-        .map(|(s, &t)| {
-            let v = read_setting(t, &p);
-            // The shared rule makes HDR Brightness available under EOTF Boost whatever its
-            // status says, on OSD evidence from the MPG 322UR QD-OLED X24 only, and only that
-            // model reads byte 180 there. Here a disabled field was never read.
-            let available =
-                setting_available(s.id, t, &p) && (s.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS));
-            SettingView {
-                id: s.id,
-                label: s.label,
-                group: s.group,
-                value: v,
-                ui_value: v + s.ui_offset,
-                available,
-                writable: false,
-                risk: s.risk,
-                domain: s.domain,
-                notes: s.notes,
-            }
-        })
-        .collect())
+    Ok(read_snapshot(values, status)?.settings)
 }

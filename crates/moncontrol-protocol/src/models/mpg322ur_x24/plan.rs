@@ -249,7 +249,7 @@ pub fn plan_set(
         return Err(Refusal::OutOfDomain { id: s.id, value });
     }
     let hdr = hdr_state(status, ctx)?;
-    let (before, _) = load(values, status)?;
+    let (before, mut modes) = load(values, status)?;
     if hdr && (settings::refused_in_hdr(s.id) || (CUSTOM_RGB.contains(&s.id) && custom_rgb_off(&before))) {
         return Err(Refusal::NotAvailableInHdr { id: s.id });
     }
@@ -264,7 +264,7 @@ pub fn plan_set(
             return Err(Refusal::NotAvailable { id: s.id });
         }
     }
-    let (mut p, mut modes): (Profile, ModeList) = load(values, status)?;
+    let mut p = before.clone();
 
     // Exactly what a UI handler does before PageCtrlViewModel.LongCommand.
     match target {
@@ -511,8 +511,12 @@ fn is_reserved(i: usize) -> bool {
 }
 
 pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, CodecError> {
-    let (p, _) = load(values, status)?;
-    Ok(SETTINGS
+    Ok(read_snapshot(values, status)?.settings)
+}
+
+pub(crate) fn read_snapshot(values: &Payload, status: &Payload) -> Result<crate::model::Snapshot, CodecError> {
+    let (p, modes) = load(values, status)?;
+    let settings = SETTINGS
         .iter()
         .zip(TARGETS)
         .map(|(s, &t)| {
@@ -532,7 +536,8 @@ pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, 
                 notes: s.notes,
             }
         })
-        .collect())
+        .collect();
+    Ok(crate::models::combined::snapshot(&p, &modes, settings))
 }
 
 /// Cross-check from the availability report: in every captured HDR-on sample the

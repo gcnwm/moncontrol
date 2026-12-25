@@ -1,11 +1,11 @@
-//! Pure (I/O-free) protocol models for MSI monitors controlled over the Gaming Intelligence
-//! combined report.
+//! Pure (I/O-free) protocol models for MSI monitors controlled over Gaming Intelligence
+//! combined reports or short commands.
 //!
 //! * [`model`]: the model registry ([`ModelId`], [`ModelInfo`], [`MODELS`]) and the
 //!   model-independent entry points (snapshot, planning, verification, profile capture).
 //! * [`catalog`], [`plan`], [`profiles`], [`reminder`], [`error`]: model-independent types.
-//! * [`short`]: GI's one-setting read commands, for monitors without the combined report.
-//! * [`models`]: per-model implementations (currently `mpg322ur_x24`, the MPG322UR X24).
+//! * [`short`] and [`short_models`]: one-setting commands and firmware-dependent model tables.
+//! * [`models`]: per-model implementations for monitors with combined reports.
 //!
 //! No I/O happens here. The HID transport lives in `moncontrol-hid`.
 

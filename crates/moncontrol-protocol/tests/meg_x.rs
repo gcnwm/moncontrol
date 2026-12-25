@@ -500,11 +500,11 @@ fn picture_modes_follow_gis_mode_list_for_145() {
 }
 
 #[test]
-fn catalog_is_the_full_mpg322ur_qd_oled_x24_catalog_all_blocked() {
+fn catalog_keeps_the_103_meg_x_fields_in_shared_order_all_blocked() {
     assert_eq!(MEG_X.catalog().len(), 103);
-    assert_eq!(MEG_X.catalog().len(), X24.catalog().len());
-    for (s, shared) in MEG_X.catalog().iter().zip(X24.catalog()) {
-        assert_eq!(s.id, shared.id);
+    let mut shared_fields = X24.catalog().iter();
+    for s in MEG_X.catalog() {
+        let shared = shared_fields.find(|x| x.id == s.id).expect("missing or out-of-order shared field");
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
         assert_eq!(s.evidence, Evidence::UiDomain, "{}", s.id);
         assert!(s.notes.is_empty(), "{}", s.id);

@@ -38,7 +38,9 @@ the vendor app lacks.
 Cargo.toml, Cargo.lock          Rust workspace (edition 2024, rust 1.100, MIT).
 crates/
   moncontrol-protocol/          Pure protocol models. No I/O. Start here.
-    src/model.rs                Model registry (ModelId, ModelInfo, MODELS) + dispatch.
+    src/model.rs                ModelId entry points and protocol selection.
+    src/model/registry.rs       ModelId, ModelInfo, MODELS and USB / GI lookups.
+    src/models/combined.rs      Read-only combined readers and shared field groups.
     src/short.rs                GI's one-setting read commands (fixed list) + decoder, for `probe`.
     src/short_models.rs         The read-only short-command models: read lists, catalog, decoder.
     src/short_models/write.rs   Experimental writes to them, in development builds only.
@@ -66,8 +68,18 @@ research/                       (gitignored, NAS-synced) RE artefacts, golden ve
 and readers (`snapshot`, `plan_set`, `plan_switch_mode`, `verify`, `capture_profile`) and pure model
 metadata (`catalog`, `picture_modes`, `recognized_mode`, `mode_scoped_settings`, `disabled_in_hdr`,
 `refused_in_hdr`, `parent_gates`, `profile_value_pointer` / `profile_field_pointer`). CLI and app never import
-`models::mpg322ur_x24`. Adding a model: implement `models::<name>/`, register a `ModelInfo` row,
-and add one match arm per `ModelId` method.
+`models::mpg322ur_x24`.
+
+Adding a model:
+
+- For a read-only combined model, implement `models::<name>::READER`, register its ID and
+  `ModelInfo` in `model/registry.rs`, and select it once in `ModelId::protocol`. Select only
+  field groups the model decodes. A new X24 setting stays exclusive to X24 until another
+  model has evidence for it. Keep per-model parsing order and availability rules in the reader.
+- For a short-command model, add its key and UART row to `short_models/data.rs` and a
+  `short(...)` row to `model/registry.rs`. Keep the enumeration and registry orders stable.
+- Test registration, decoding and write refusal. Include new data-free test targets in
+  `.github/workflows/ci.yml` and check IPC compatibility when introducing wire keys.
 
 ## Safety invariants — do not break these
 
@@ -206,7 +218,8 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   `main` push runs always finish). Because CI has no `research/`, it runs
   `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `nsh check`, and the
   research-free offline test suites (`--workspace --lib`, `moncontrol-app`'s `app`,
-  `single_instance`, and `packaging`, and `moncontrol-protocol`'s `repo_rules`). The full
+  `single_instance`, and `packaging`, and `moncontrol-protocol`'s `repo_rules`, read-only model
+  suites and short-command tests except the private UART extraction comparison). The full
   `scripts/verify.sh` / `cargo test --workspace` stays a local check before merging.
   `release.yml` calls the same workflow before it packages, so a new check goes in `ci.yml` only.
   The app flows run through `scripts/app-flows.sh`, in several processes: they mostly wait, so

@@ -37,6 +37,10 @@ These checks run without `research/`. CI (`.github/workflows/ci.yml`) runs them 
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --lib --test cli_smoke --test single_instance --test packaging --test repo_rules
+cargo test --locked --workspace \
+  --test mag271kpd7 --test mag322urd16 --test mag401qr20 --test meg_x \
+  --test mpg271qr_qd_oled_x50 --test mpg341cqr_qd_oled_x36 --test mpgoled322urdy24 \
+  --test short --test short_models -- --skip every_uart_range_matches_the_gi_extraction
 scripts/app-flows.sh
 (cd crates/moncontrol-app && nsh check)
 ```
@@ -45,7 +49,7 @@ scripts/app-flows.sh
 
 `cargo test --workspace` and `scripts/verify.sh` require `research/` for:
 
-- `moncontrol-protocol`: `golden`, `hdr`, `model`, `profiles`, `safety`, `screen_size`, `short_models`
+- `moncontrol-protocol`: `golden`, `hdr`, `model`, `profiles`, `safety`, `screen_size`, and the GI extraction comparison in `short_models`
 - `moncontrol-daemon`: integration tests in `crates/moncontrol-daemon/tests/`
 - `moncontrol-cli`: unit tests in `crates/moncontrol-cli/src/tests.rs`
 - `moncontrol-app`: `crosshair_picker`, `profile_storage`

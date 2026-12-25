@@ -69,6 +69,13 @@ jobs:
       # One selection for the whole workspace: `-p` would build the dependencies again with other features.
       - run: cargo test --locked --workspace --lib --test app --test single_instance --test packaging --test repo_rules --no-run
       - run: cargo test --locked --workspace --lib --test single_instance --test packaging --test repo_rules
+      - name: Model catalogs, decoders and write refusals
+        # Only the UART comparison needs the private GI extraction. It runs in scripts/verify.sh.
+        run: |
+          cargo test --locked --workspace \
+            --test mag271kpd7 --test mag322urd16 --test mag401qr20 --test meg_x \
+            --test mpg271qr_qd_oled_x50 --test mpg341cqr_qd_oled_x36 --test mpgoled322urdy24 \
+            --test short --test short_models -- --skip every_uart_range_matches_the_gi_extraction
       # They mostly wait, so more processes than cores is fine.
       - run: scripts/app-flows.sh
         env:

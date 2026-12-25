@@ -179,7 +179,7 @@ impl HardwareTransport for Fake {
                     info: read.info.clone(),
                     values: read.values.clone(),
                     status: read.status.clone(),
-                    hdr: read.hdr.unwrap(),
+                    hdr: read.hdr,
                     mismatched: Vec::new(),
                 },
             })

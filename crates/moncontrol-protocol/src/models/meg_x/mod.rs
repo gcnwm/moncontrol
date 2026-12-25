@@ -3,11 +3,13 @@
 
 pub mod codec;
 
-use crate::catalog::{Domain, Evidence, Risk, SettingInfo, SettingView};
+use super::combined::{
+    AUDIO, COMMON, Catalog, MULTI_ICON, OLED_CARE, OLED_LEVELS, PIP_COORDINATES, RGB, Reader, SCOPE, SENSORS,
+};
+use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
+use crate::model::Snapshot;
 use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
-use crate::models::mpg322ur_x24::plan::{read_setting, setting_available};
-use crate::models::mpg322ur_x24::settings::{self, Target};
 use crate::models::mpg322ur_x24::{Mode, Payload, Profile};
 use std::sync::LazyLock;
 
@@ -52,29 +54,36 @@ const MODE_DOMAIN: Domain = Domain::Enum {
 const SCREEN_SIZE_DOMAIN: Domain =
     Domain::Enum { options: &[(0, "Auto"), (1, "4:3"), (2, "16:9"), (3, "1:1"), (4, "21:9")] };
 
-static CATALOG: LazyLock<(Vec<SettingInfo>, Vec<Target>)> = LazyLock::new(|| {
-    settings::SETTINGS
-        .iter()
-        .zip(settings::TARGETS)
-        .map(|(s, &t)| {
-            let info = SettingInfo {
-                domain: match s.id {
-                    "mode" => MODE_DOMAIN,
-                    "screen_size" => SCREEN_SIZE_DOMAIN,
-                    _ => s.domain,
-                },
-                risk: Risk::Blocked,
-                evidence: Evidence::UiDomain,
-                notes: "",
-                ..s.clone()
-            };
-            (info, t)
-        })
-        .unzip()
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+    Catalog::new(
+        &[
+            COMMON,
+            SCOPE,
+            PIP_COORDINATES,
+            AUDIO,
+            RGB,
+            SENSORS,
+            OLED_CARE,
+            OLED_LEVELS,
+            MULTI_ICON,
+            &["mprt", "display_hdr", "hdr_brightness", "sdr_brightness_mode", "corner_uniformity"],
+        ],
+        SCREEN_SIZE_DOMAIN,
+        Some(MODE_DOMAIN),
+    )
 });
 
+pub(crate) static READER: Reader = Reader {
+    catalog: settings,
+    modes: &MODE_KEYS,
+    recognized_mode,
+    check_values: codec::check_values_report,
+    check_status: codec::check_status_report,
+    snapshot: read_snapshot,
+};
+
 pub fn settings() -> &'static [SettingInfo] {
-    &CATALOG.0
+    &CATALOG.settings
 }
 
 pub fn recognized_mode(values: &Payload) -> Option<&'static str> {
@@ -113,33 +122,17 @@ pub fn load_state(values: &Payload, status: &Payload) -> Result<Profile, CodecEr
     Ok(p)
 }
 
-pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, CodecError> {
+fn read_snapshot(values: &Payload, status: &Payload) -> Result<Snapshot, CodecError> {
     let p = load_state(values, status)?;
-    let (infos, targets) = &*CATALOG;
-    Ok(infos
-        .iter()
-        .zip(targets)
-        .map(|(s, &t)| {
-            let v = read_setting(t, &p);
-            // The shared rule makes HDR Brightness available under EOTF Boost whatever its
-            // status says, on OSD evidence from the MPG 322UR QD-OLED X24 only, and only that
-            // model reads byte 180 there. Here a disabled field was never read, so it stays
-            // unavailable. GI reads crosshair selector 0 as icon -1: no icon, not a reading.
-            let available = setting_available(s.id, t, &p)
-                && (s.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS))
-                && (s.id != "crosshair_icon" || s.domain.contains(v));
-            SettingView {
-                id: s.id,
-                label: s.label,
-                group: s.group,
-                value: v,
-                ui_value: v + s.ui_offset,
-                available,
-                writable: false,
-                risk: s.risk,
-                domain: s.domain,
-                notes: s.notes,
-            }
-        })
-        .collect())
+    let settings = CATALOG.views_with(&p, |view| {
+        // Only the X24 reports HDR Brightness under EOTF Boost with the field disabled.
+        view.available && (view.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS))
+        // Selector zero decodes to -1, meaning no icon.
+        && (view.id != "crosshair_icon" || view.domain.contains(view.value))
+    });
+    Ok(Snapshot { mode: mode_key(values), available_modes: codec::available_modes(status), settings })
+}
+
+pub fn snapshot(values: &Payload, status: &Payload) -> Result<Vec<SettingView>, CodecError> {
+    Ok(read_snapshot(values, status)?.settings)
 }
