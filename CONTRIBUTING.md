@@ -66,15 +66,15 @@ MonControl enforces seven write-planning invariants in `moncontrol-protocol`. In
 6. Re-read and verify every write after sending.
 7. Never send raw HID bytes from the UI or over IPC.
 
-See [AGENTS.md](AGENTS.md#safety-invariants--do-not-break-these) for the full invariants, plus the experimental-write rules and crate boundaries enforced by `tests/repo_rules.rs` (exact `=` dependency pins, no I/O in `moncontrol-protocol`, no direct `moncontrol-hid` in `moncontrol-app`, no `research/` imports in production code).
+See [AGENTS.md](AGENTS.md#safety-invariants--do-not-break-these) for the full invariants, plus the crate boundaries enforced by `tests/repo_rules.rs` (exact `=` dependency pins, no I/O in `moncontrol-protocol`, no direct `moncontrol-hid` in `moncontrol-app`, no `research/` imports in production code).
 
 ## Helping with an Unsupported or Read-Only Model
 
 You do not need to write code to help add or unlock a monitor model:
 
 - **Unsupported monitor:** Open a [monitor report](https://github.com/gcnwm/moncontrol/issues/new?template=monitor-report.yml) with the output from **Preferences → Diagnostics → Diagnostic report → Create…** or `moncontrol probe`. Both only read settings and exclude serial numbers.
-- **Read-only short-command model:** Install a `dev` build, enable **Preferences → Experimental → Try changing brightness and contrast** (available on models that report HDR), try changing Brightness and Contrast, and attach the resulting **Diagnostic report** to a monitor report issue.
-- **Admitting new values or writable models:** Every domain widening or writable model requires OSD read-back evidence and a verified `--apply` write before merge.
+- **Read-only model:** Attach a **Diagnostic report** to a monitor report issue. It shows which settings your monitor answers and on which firmware.
+- **Admitting new values or writable models:** An offline test must show that the bytes equal Gaming Intelligence's own output for that model. See "Admitting a write" in [AGENTS.md](AGENTS.md#admitting-a-write).
 
 ## Pull Requests
 

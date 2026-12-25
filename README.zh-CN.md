@@ -65,11 +65,9 @@ MonControl 提供原生桌面应用（系统托盘快捷面板 + 与显示器 OS
 
 多个型号共用同一个 USB ID，MonControl 依据显示器上报的型号编号来识别型号。
 
-**你有上面这些短命令型号之一？** 在开发版的偏好设置 >“实验性功能”中，可以试着更改显示器的亮度和对比度。该开关默认关闭，每次更改都会读回核对，结果不符时会自动关闭。只有能报告 HDR 状态的型号才会显示它。试过后请把诊断报告发给我们，这正是支持该型号更改设置所需的证据。
-
 **没有你的 MSI 显示器？** 在偏好设置中生成诊断报告，或运行 `moncontrol probe`，把内容贴到[型号报告](https://github.com/gcnwm/moncontrol/issues/new?template=monitor-report.yml)里。两者都只读取设置，最多约一分钟，输出不含序列号。应用不会自动发送报告。
 
-**关于其他 MSI Gaming Intelligence 支持的显示器：** 从 USB HID 抓包分析来看，MSI Gaming Intelligence 支持的显示器普遍采用相同的 HID Feature Report 通信架构。MonControl 已将所有机型相关的字节偏移、合法取值域与联动规则隔离在 `moncontrol-protocol` 的型号注册表（`ModelId`、`ModelInfo`、`MODELS`）中，daemon、CLI 与桌面应用无需针对具体机型修改代码。后续型号将在完成抓包偏移确认、取值域校验与实机回读验证后逐步加入。
+**关于其他 MSI Gaming Intelligence 支持的显示器：** 从 USB HID 抓包分析来看，MSI Gaming Intelligence 支持的显示器普遍采用相同的 HID Feature Report 通信架构。MonControl 已将所有机型相关的字节偏移、合法取值域与联动规则隔离在 `moncontrol-protocol` 的型号注册表（`ModelId`、`ModelInfo`、`MODELS`）中，daemon、CLI 与桌面应用无需针对具体机型修改代码。只有离线测试证明 MonControl 发出的字节与 Gaming Intelligence 对该型号的输出一致后，才会开放写入；真机验证结果另行记录。
 
 ## 安装方式
 

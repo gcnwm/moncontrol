@@ -64,13 +64,6 @@ fn gate_reason(id: &str) -> Option<String> {
 pub fn availability(id: &str) -> Availability {
     let s = store();
     let Some(v) = s.setting(id) else { return Availability::Disabled(None) };
-    if v.available && s.experimental(id) {
-        return match (s.setting_block(id), s.experimental_block()) {
-            (Some(_), _) => Availability::Disabled(None),
-            (None, Some(reason)) => Availability::Disabled(Some(reason)),
-            (None, None) => Availability::Writable,
-        };
-    }
     if v.risk == Risk::Blocked {
         if v.available {
             return Availability::ReadOnly;

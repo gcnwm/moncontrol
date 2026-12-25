@@ -70,7 +70,7 @@ Click any fact value (except **Total use**) to jump to the sidebar page it comes
 
 Click **Edit…** on **Quick controls** to open **Edit quick controls**. Drag or add settings between **On Overview** and **Available** (without groups, separators, or spaces), add **Picture mode** if you want it there, or click **Restore default**.
 
-On read-only models, **Overview** shows a read-only note at the top (unless experimental writes are on), shows **Brightness** in **Status** in place of **Adaptive-Sync**, and omits **Quick controls**.
+On read-only models, **Overview** shows a read-only note at the top, shows **Brightness** in **Status** in place of **Adaptive-Sync**, and omits **Quick controls**.
 
 ### Monitor Pages
 
@@ -143,8 +143,6 @@ On a read-only model:
 - Short-command models answer one setting at a time, so a full read takes a few seconds. Any setting the monitor does not answer for displays as `—`. Because their OSD menu layouts are not confirmed, MonControl does not apply the MSI MPG 322UR QD-OLED X24's hiding rules, notes, or option name overrides to them.
 - Every setting change, picture-mode switch, profile capture, and Panel Protect command is refused.
 
-The only exception is [Experimental Writes](#experimental-writes) for eligible short-command models in a development build.
-
 ## Panel Protect and Reminders
 
 Panel Protect controls appear only on models where the maintenance command is verified (currently the **MSI MPG 322UR QD-OLED X24**).
@@ -181,8 +179,7 @@ Open **Preferences** from the gear button at the bottom of the sidebar or with `
 4. **Confirmations:** **Confirm before switching picture mode** (default on). Controls whether safe saved picture-mode switches prompt before applying.
 5. **Quick controls:** The two-pane arranger for the tray panel (separate from **Overview**'s **Quick controls**).
 6. **Command-line tool (moncontrol):** Install, update, or uninstall the bundled `moncontrol` CLI into your user directory without administrator privileges. If an unrelated file already exists at the target path, MonControl reports a conflict and leaves it untouched. If the install directory is not on your `PATH`, a banner shows which directory to add.
-7. **Experimental** *(development builds only, when an eligible short-command model is connected)*: **Try changing brightness and contrast** for the connected model.
-8. **Diagnostics:** **Diagnostic report** with **Create…**.
+7. **Diagnostics:** **Diagnostic report** with **Create…**.
 
 ## Updates and Channels
 
@@ -191,16 +188,6 @@ Automatic updates are available on packaged macOS (Apple Silicon) and Windows (x
 - **Automatic checks:** MonControl runs a quiet check at launch, then checks every 15 minutes whether a scheduled check is due (**Daily** by default, **Weekly**, or **Off**). Quiet checks only prompt when a newer update is available.
 - **Manual checks:** Use **Check Now** in **Preferences**, or **Check for Updates…** in the application menu or tray menu, to see all outcomes including up-to-date status and errors.
 - **Channels:** **Stable** follows tagged releases (`vX.Y.Z`). **Development** follows daily `dev` prereleases. Switching from **Development** back to **Stable** does not downgrade; you will be offered the next stable release with a higher version. Changing the frequency or channel does not start a check immediately.
-
-## Experimental Writes
-
-In a **development build** (a `dev` channel build or local debug build), owners of read-only short-command models that report their HDR state see **Preferences** → **Experimental** → **Try changing brightness and contrast**. Stable builds never offer or allow this.
-
-- Off by default, enabled per model after confirming a warning dialog. Note your current brightness and contrast in the monitor's OSD before turning it on.
-- Only **Brightness** and **Contrast** are unlocked, and only in the desktop app (not via the CLI or IPC).
-- Requires HDR to be reported off and a recognized picture mode.
-- Every change is sent once and read back twice, checking that the target value matches and that mode, HDR, and the other setting did not change. If anything differs or read-back fails, MonControl turns experimental writes off for that model automatically.
-- Every attempt and its read-back result are recorded in the [Diagnostic Report](#diagnostic-report) so you can share the evidence in a monitor report.
 
 ## Diagnostic Report
 

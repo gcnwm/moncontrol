@@ -12,7 +12,7 @@ use profiles::ProfileState;
 pub use profiles::{ApplyOffer, ModeSync, PersistFailed, SavedCopies};
 
 use crate::device::{DeviceError, DeviceRead, DeviceTarget, WriteOutcome, backend};
-use crate::diagnostics::{noted, noted_command, noted_experimental};
+use crate::diagnostics::{noted, noted_command};
 use crate::i18n::{self, Key, Lang, setting_label, t, tf};
 use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
@@ -25,7 +25,6 @@ use moncontrol_protocol::model::{ModelId, Snapshot};
 use moncontrol_protocol::plan::{Change, Effect, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
-use moncontrol_protocol::short_models::write as short_write;
 use moncontrol_protocol::{ModelInfo, SettingView};
 use nsh_core::desktop::Display;
 use nsh_core::element::DialogCloser;
@@ -670,45 +669,6 @@ impl Store {
     pub fn read_only_model(&self) -> bool {
         self.info().is_some_and(|i| !i.writable)
     }
-    /// Whether this build can try writes on the connected read-only model at all.
-    pub fn experimental_offered(&self) -> bool {
-        self.model().is_some_and(|m| short_write::supports(m, "brightness"))
-    }
-    /// The user turned experimental writes on for the connected model.
-    pub fn experimental_on(&self) -> bool {
-        self.experimental_offered()
-            && self.info().is_some_and(|i| self.prefs.with(|p| p.experimental_models.iter().any(|k| k == i.key)))
-    }
-    /// Whether `id` is written as an experiment on the connected model.
-    pub fn experimental(&self, id: &str) -> bool {
-        self.experimental_on() && self.model().is_some_and(|m| short_write::supports(m, id))
-    }
-    /// Why an experimental write is refused now, as the planner will: HDR must be known and
-    /// off, and the picture mode known.
-    pub fn experimental_block(&self) -> Option<String> {
-        self.read.with(|r| match r.as_ref().map(|r| (r.model, &r.values)) {
-            Some((ModelId::Short(m), values)) => match m.hdr(values) {
-                Some(false) => {
-                    ModelId::Short(m).recognized_mode(values).is_none().then(|| t(Key::ExperimentalModeUnknown).into())
-                }
-                Some(true) => Some(t(Key::ReasonHdrMonitor).into()),
-                None => Some(t(Key::ExperimentalHdrUnknown).into()),
-            },
-            _ => None,
-        })
-    }
-    pub fn set_experimental(&self, on: bool) {
-        let Some(key) = untracked(|| self.info()).map(|i| i.key) else { return };
-        self.update_prefs(|p| {
-            p.experimental_models.retain(|k| k != key);
-            if on {
-                p.experimental_models.push(key.to_string());
-            }
-        });
-        if on {
-            self.row_errors.update(|m| m.clear());
-        }
-    }
     pub fn hdr(&self) -> bool {
         self.read.with(|r| r.as_ref().is_some_and(|r| r.hdr == Some(true)))
     }
@@ -770,16 +730,6 @@ impl Store {
         if self.read_only_model() {
             return Some(t(Key::ReadOnlyModel).into());
         }
-        self.busy_block()
-    }
-
-    /// [`Store::write_block`] for setting `id`, which may be open to experimental writes.
-    pub fn setting_block(&self, id: &str) -> Option<String> {
-        if self.experimental(id) { self.busy_block() } else { self.write_block() }
-    }
-
-    /// Why nothing is written now whatever the model: Panel Protect or a reconnecting monitor.
-    fn busy_block(&self) -> Option<String> {
         if self.cleaning() {
             return Some(tf(Key::Cleaning, &[("n", &self.cleaning_minutes_left().unwrap_or(0).to_string())]));
         }
@@ -1704,7 +1654,7 @@ impl Store {
             ui::toast(Tone::Info, t(Key::Communicating));
             return;
         }
-        if let Some(reason) = untracked(|| self.setting_block(id)) {
+        if let Some(reason) = untracked(|| self.write_block()) {
             ui::toast(Tone::Danger, reason);
             return;
         }
@@ -1716,7 +1666,7 @@ impl Store {
         // never cancels an in-flight write or open confirmation dialog.
         Owner::detached().run(move || {
             spawn(async move {
-                if this.begin_unless(|s| s.setting_block(id)).await {
+                if this.begin_unless(|s| s.write_block()).await {
                     this.write_after_begin(id, value, ticket, aim).await;
                 }
                 this.release(id, ticket);
@@ -1817,9 +1767,6 @@ impl Store {
             self.end_busy();
             return gone.into();
         }
-        if untracked(|| self.experimental(id)) {
-            return self.experimental_after_begin(id, value, ticket, aim).await;
-        }
         let target = aim.target.clone();
         self.writing.set(Some(id));
         let this = self;
@@ -1869,61 +1816,6 @@ impl Store {
                 None => return WriteEnd::Done(ok),
             }
         }
-    }
-
-    /// `write_after_begin` for a read-only model's experiment. Anything but the expected read-back
-    /// turns experimental writes off for the model, so nothing more is sent until the user turns
-    /// them on again.
-    async fn experimental_after_begin(self, id: &'static str, value: i32, ticket: u64, aim: WriteAim) -> WriteEnd {
-        let row = Some((id, ticket));
-        let (Some(target), Some(model), Some(mode)) = (aim.target, aim.model, aim.pinned) else {
-            self.finish_write(Ok(Err(DeviceError::Refused(Refusal::StartingModeUnknown))), row, None);
-            return WriteEnd::Done(false);
-        };
-        self.writing.set(Some(id));
-        let result = blocking(move || {
-            noted_experimental(id, value, mode, backend().experimental_set(&target, model, id, value, mode))
-        })
-        .await
-        .map_err(|e| e.to_string());
-        let sent = match result {
-            Ok(Ok(sent)) => sent,
-            other => {
-                if matches!(other, Ok(Err(DeviceError::Unverified(_))) | Err(_)) {
-                    self.set_experimental(false);
-                    ui::toast(Tone::Danger, t(Key::ExperimentalStopped));
-                }
-                self.finish_write(other.map(|r| r.map(|_| unreachable!("handled above"))), row, Some(mode));
-                return WriteEnd::Done(false);
-            }
-        };
-        self.writing.set(None);
-        self.last_settled_ms.replace(Some(unix_ms() as u64));
-        let ok = sent.write.unexpected.is_empty();
-        batch(|| {
-            if ok {
-                self.unexpect(id, ticket);
-            } else {
-                self.set_experimental(false);
-                let found = sent.write.read_back.filter(|v| *v != value);
-                let text = match found {
-                    Some(found) => {
-                        tf(Key::ExperimentalDiffers, &[("value", &value.to_string()), ("found", &found.to_string())])
-                    }
-                    None => t(Key::ExperimentalUnexpected).to_string(),
-                };
-                self.fail_row(id, ticket, text);
-                ui::toast(Tone::Danger, t(Key::ExperimentalStopped));
-            }
-            match sent.read {
-                Some(read) => self.accept_good(read),
-                None => {
-                    self.pending_refresh.replace(true);
-                }
-            }
-        });
-        self.end_busy();
-        WriteEnd::Done(ok)
     }
 
     /// Switch picture mode, restoring its stored profile. Always confirmed, pinning the

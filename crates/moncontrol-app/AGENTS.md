@@ -130,8 +130,7 @@ for prerequisites and signing hooks.
 Made only when the user asks (Preferences) and never sent by the app; "Open GitHub issue" opens the forms in
 `.github/ISSUE_TEMPLATE/` with nothing in the URL. It reads the monitor through `DeviceBackend::probe` only. Anything
 free-form added to it (log lines, error messages) must go through `Redactor`. `diagnostics::noted` wraps every setting
-write and mode switch the store sends, and `noted_command` Panel Protect and reminder replies, and
-`noted_experimental` experimental writes; a new write path needs one too.
+write and mode switch the store sends, and `noted_command` Panel Protect and reminder replies; a new write path needs one too.
 
 ## Layout (main window)
 
@@ -162,8 +161,6 @@ write and mode switch the store sends, and `noted_command` Panel Protect and rem
   An SDR backup needs both the independent HDR query and the status report to say SDR,
   including after a verified write. Keep the previous copy if either result is missing.
 - `src/profile_store.rs` saves `mode_profiles_v1.json` atomically with `fsync`; inject `set_profile_store` for persistence tests.
-- A read-only short-command model's Brightness and Contrast are written only while `Store::experimental(id)`
-  (root `AGENTS.md`, "Experimental writes"): `set_setting` then sends `DeviceBackend::experimental_set`, never `set`.
 - Writes go through `set_setting` / `set_settings` / `set_color` / `switch_mode` / `apply_offer`
   only; each plans, asks when there are effects, then sends with the reviewed plan's fingerprint
   (and, for switches and offers, the mode it started from) and verifies. The daemon re-plans in the

@@ -38,9 +38,6 @@ pub struct Prefs {
     pub update_channel: Option<UpdateChannel>,
     /// When the last update check started (Unix ms), whoever started it.
     pub update_last_checked_ms: Option<u64>,
-    /// Keys of the read-only models the user turned experimental writes on for. Stable builds
-    /// ignore it.
-    pub experimental_models: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -115,7 +112,6 @@ impl Default for Prefs {
             update_frequency: UpdateFrequency::default(),
             update_channel: None,
             update_last_checked_ms: None,
-            experimental_models: Vec::new(),
         }
     }
 }

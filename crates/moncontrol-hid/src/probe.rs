@@ -184,12 +184,12 @@ fn short_snapshot<G>(
     Ok(values)
 }
 
-pub(crate) fn copy_body(slot: &mut [u8], raw: &[u8]) {
+fn copy_body(slot: &mut [u8], raw: &[u8]) {
     slot.copy_from_slice(&raw.strip_prefix(&[1]).unwrap_or(raw)[..11]);
 }
 
 /// One 64-byte report exchange, so tests can script a monitor.
-pub(crate) trait ShortIo {
+trait ShortIo {
     fn send(&self, report: &[u8; SHORT_LEN]) -> Result<(), HidError>;
     /// One input report, or an empty one after `timeout`.
     fn receive(&self, timeout: Duration) -> Result<Vec<u8>, HidError>;
@@ -213,7 +213,7 @@ impl ShortIo for hidapi::HidDevice {
 }
 
 /// [`drain`], then [`send_and_wait`].
-pub(crate) fn ask(
+fn ask(
     io: &impl ShortIo,
     query: &[u8],
     timeout: Duration,
@@ -224,7 +224,7 @@ pub(crate) fn ask(
 }
 
 /// Drop replies left over from an earlier command, or from another program's.
-pub(crate) fn drain(io: &impl ShortIo) -> Result<(), HidError> {
+fn drain(io: &impl ShortIo) -> Result<(), HidError> {
     // Systems queue at most 64; the limit only keeps a chattering device from looping forever.
     for _ in 0..=64 {
         if io.receive(Duration::ZERO)?.is_empty() {
@@ -235,7 +235,7 @@ pub(crate) fn drain(io: &impl ShortIo) -> Result<(), HidError> {
 }
 
 /// Send `query` once and wait for a report `accept` takes. `None` when none arrives in time.
-pub(crate) fn send_and_wait(
+fn send_and_wait(
     io: &impl ShortIo,
     query: &[u8],
     timeout: Duration,

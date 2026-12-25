@@ -5,9 +5,8 @@
 
 use moncontrol_daemon::{
     DaemonConfig, DaemonDeviceRead, DaemonError, DaemonEvent, DaemonHandle, DaemonHost, DaemonPlanOutcome,
-    ExperimentalFailure, ExperimentalWrite, HardwareTransport, HidTransport, IpcClient, IpcClientError,
-    IpcConnectError, IpcEndpoint, IpcStartError, PlanExecResult, ProbeBatch, ProbeCandidate, Request, Response,
-    WatchMode,
+    HardwareTransport, HidTransport, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError,
+    PlanExecResult, ProbeBatch, ProbeCandidate, Request, Response, WatchMode,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Refusal, Reviewed};
@@ -128,14 +127,6 @@ pub enum WriteOutcome {
     Mismatch { read: DeviceRead, offsets: Vec<usize> },
 }
 
-/// An experimental write to a read-only model that was read back.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExperimentalSet {
-    pub write: ExperimentalWrite,
-    /// The whole state afterwards, unless that read failed.
-    pub read: Option<DeviceRead>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceError {
     NotFound,
@@ -202,18 +193,6 @@ pub trait DeviceBackend: Send + Sync + 'static {
         profile: &ModeProfile,
         reviewed: Option<&Reviewed>,
     ) -> Result<WriteOutcome, DeviceError>;
-    /// Try setting `id` of a read-only short-command model (development builds only). `model`
-    /// is the one it was turned on for, `from_mode` the picture mode the user saw.
-    fn experimental_set(
-        &self,
-        _target: &DeviceTarget,
-        _model: ModelId,
-        _id: &str,
-        _value: i32,
-        _from_mode: &str,
-    ) -> Result<ExperimentalSet, DeviceError> {
-        Err(DeviceError::Unsupported)
-    }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError>;
     /// Whether this backend's reads are a real monitor whose current mode the store may back up
     /// into the saved profiles (auto-backup). The debug demo monitor is not: its captured state
@@ -459,20 +438,6 @@ impl DeviceBackend for DaemonBackend {
         outcome_from_daemon(outcome)
     }
 
-    fn experimental_set(
-        &self,
-        target: &DeviceTarget,
-        model: ModelId,
-        id: &str,
-        value: i32,
-        from_mode: &str,
-    ) -> Result<ExperimentalSet, DeviceError> {
-        match self.handle()?.experimental_write(&target.path, target.serial.as_deref(), model, id, value, from_mode) {
-            Ok(done) => Ok(ExperimentalSet { write: done.write, read: done.read.map(Into::into) }),
-            Err(ExperimentalFailure::NotSent(e)) => Err(e.into()),
-            Err(ExperimentalFailure::Unverified(m)) => Err(DeviceError::Unverified(m)),
-        }
-    }
     fn panel_protect(&self, target: Option<&DeviceTarget>) -> Result<(), DeviceError> {
         let path = target.map(|t| t.path.as_str());
         let serial = target.and_then(|t| t.serial.as_deref());
@@ -792,34 +757,6 @@ mod demo {
             let confirmation = Confirmation::for_request(false, reviewed.copied(), true)?;
             self.plan_and_apply(|v, s, ctx| self.model.plan_switch_mode_with(v, s, ctx, profile, confirmation))
         }
-        fn experimental_set(
-            &self,
-            _: &DeviceTarget,
-            model: ModelId,
-            id: &str,
-            value: i32,
-            from_mode: &str,
-        ) -> Result<ExperimentalSet, DeviceError> {
-            self.write_gate()?;
-            let ModelId::Short(m) = self.model else { return Err(DeviceError::Unsupported) };
-            if model != self.model {
-                return Err(DeviceError::Unsupported);
-            }
-            let mut state = self.state.lock().expect("demo state");
-            let write = m.plan_experimental(&state.0, id, value, from_mode)?;
-            let frame = write.frame();
-            if let Some(slot) = state.0.as_chunks_mut::<11>().0.iter_mut().find(|slot| slot[..7] == frame[..7]) {
-                *slot = frame;
-            }
-            let write = ExperimentalWrite {
-                from: write.from(),
-                to: value,
-                read_back: write.read_back(&state.0),
-                acknowledged: true,
-                unexpected: Vec::new(),
-            };
-            Ok(ExperimentalSet { write, read: Some(self.read_of(&state)) })
-        }
         fn panel_protect(&self, _: Option<&DeviceTarget>) -> Result<(), DeviceError> {
             Ok(())
         }
@@ -857,9 +794,6 @@ mod demo {
             assert_eq!(snap.settings.iter().find(|s| s.id == "brightness").unwrap().value, 70);
             assert!(demo.set(None, "brightness", 60, None).is_err());
             assert_eq!(demo.read().unwrap().values, read.values);
-            let done = demo.experimental_set(&read.target(), read.model, "brightness", 60, "fps").unwrap();
-            assert_eq!((done.write.read_back, done.write.unexpected.len()), (Some(60), 0));
-            assert!(demo.experimental_set(&read.target(), read.model, "input_source", 1, "fps").is_err());
             for m in moncontrol_protocol::MODELS.iter().filter(|m| matches!(m.id, ModelId::Short(_))) {
                 let read = DemoBackend::from_snapshot(m.key).unwrap().read().unwrap();
                 assert_eq!(read.model, m.id);
