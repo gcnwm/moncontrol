@@ -5,7 +5,11 @@ For desktop app / NSH specifics, also read `crates/moncontrol-app/AGENTS.md` and
 
 ## What this is
 
-Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence.
+Safe, cross-platform control of supported MSI monitors without MSI Gaming Intelligence (GI).
+**Goal (operator, 2026-12-25): replace GI completely**, for all 111 models it supports. Whatever GI can write is in
+scope; "Safety invariants" below says how it may be written, not what. The steps are in `research/plans/v0.2.0/` (local, not in git). Until a step
+lands, the code keeps its older, narrower limits: the "read-only" models and refusals described here are the current
+state, not the target.
 Supported now: **MSI MPG 322UR QD-OLED X24** (USB `1462:3FA4`, HID interface 0).
 Read-only: **MSI MPG 271QR QD-OLED X50** (GI model 135, same USB identity; `models::mpg271qr_qd_oled_x50`, #66),
 **MSI MPG 341CQR QD-OLED X36** (GI model 137; `models::mpg341cqr_qd_oled_x36`, #67),
@@ -18,7 +22,7 @@ The last six have no owner-reported USB ID, so their candidates are MSI's two GI
 `1462:3FA3` and `1462:3FA4`, interface 0.
 Read-only by short commands (`short_models`, #114–#116): GI's 103 short-command models, listed in `README.md`, with the
 same two candidate IDs. The 61 older ones (`newPage`, `newPageMPG27CQ`) may use `0416:5020` or `1038:1126` instead; add
-those only once an owner's report confirms one. On some of them GI names mode 8 "HDR", not "sRGB": key `hdr_mode`.
+those only with GI evidence for the interface, report size and models (0.2.4), or an owner's report. On some of them GI names mode 8 "HDR", not "sRGB": key `hdr_mode`.
 Each is a row of `short_models/data.rs`: read lists, picture modes, mode converter and screen sizes, by UART version.
 They have no combined report: `Monitor::read_reports` asks for each setting in GI's own load list, and one the monitor
 doesn't answer is unavailable, never a default. Their OSD menus are unknown, so the app applies none of the
@@ -74,8 +78,8 @@ Adding a model:
 
 - For a read-only combined model, implement `models::<name>::READER`, register its ID and
   `ModelInfo` in `model/registry.rs`, and select it once in `ModelId::protocol`. Select only
-  field groups the model decodes. A new X24 setting stays exclusive to X24 until another
-  model has evidence for it. Keep per-model parsing order and availability rules in the reader.
+  field groups the model decodes. A new MPG 322UR QD-OLED X24 setting stays exclusive to that
+  model until another has evidence for it. Keep per-model parsing order and availability rules in the reader.
 - For a short-command model, add its key and UART row to `short_models/data.rs` and a
   `short(...)` row to `model/registry.rs`. Keep the enumeration and registry orders stable.
 - Test registration, decoding and write refusal. Include new data-free test targets in
@@ -84,11 +88,18 @@ Adding a model:
 ## Safety invariants — do not break these
 
 Every change to write planning must preserve all seven invariants (read `plan.rs` and
-`models/mpg322ur_x24/plan.rs` before editing planning):
+`models/mpg322ur_x24/plan.rs` before editing planning). The operator widened 2, 4, 5 and 6 on 2026-12-25 to cover
+everything GI writes. Code that is still narrower is lifted by the roadmap step that needs it, with its tests; don't
+loosen a check in passing.
 
 1. **Two identical snapshots before planning.** `read_stable` reads values+status twice and requires equality.
-2. **Only the model's catalog is writable** (`ModelId::catalog` / `settings::SETTINGS`). Each entry has an evidence-backed `Domain`. Anything unlisted (input source, KVM, PBP, Type-C charging, presence sensing, hotkeys, OSD rotate, reserved bytes) is read-only.
-3. **HDR must be known; in HDR, follow GI's HDR path.** The HDR state is the dedicated read (`ctx.hdr_active`) and the status report (`hdr_from_status`) *agreeing*. Only evidenced encodings are known: the reply digits `000`/`001`, status bytes 26 and 115 each `0x30`/`0x31`. If either is unknown, or they disagree, every write and switch is refused (`HdrUnknown`; an unrecognized reply reaches the planner as `None`). With HDR on:
+2. **Only the model's catalog is writable** (`ModelId::catalog`). A catalog may hold anything GI writes on that model:
+   input source, KVM, PBP, Type-C charging, presence sensing, hotkeys, curves and one-shot actions included. An entry
+   needs GI evidence for that model and UART range: its `Domain`, its gates and its bytes (see "Admitting a write").
+   A setting GI hides on a model, reserved bytes, and anything unlisted stay refused. An unknown model is never written.
+3. **HDR must be known; in HDR, follow GI's HDR path for that model.** A model whose GI read list has no HDR query
+   (`CommandType` 83) has no HDR state, and follows GI's path for it. One that should answer and doesn't is unknown, and
+   refused. The rest of this item is the MPG 322UR QD-OLED X24's path. The HDR state is the dedicated read (`ctx.hdr_active`) and the status report (`hdr_from_status`) *agreeing*. Only evidenced encodings are known: the reply digits `000`/`001`, status bytes 26 and 115 each `0x30`/`0x31`. If either is unknown, or they disagree, every write and switch is refused (`HdrUnknown`; an unrecognized reply reaches the planner as `None`). With HDR on:
    - `settings::refused_in_hdr` is refused (`NotAvailableInHdr`). That's the OSD's HDR-disabled items (`disabled_in_hdr`: AI Vision, AI Brightness + level, AI Light Sensor, Optix Scope + ratio, SDR Brightness, PIP/PBP), plus the picture settings GI's HDR path always sends as 0xFF (brightness, contrast, color temperature, low blue light, saturation, six-axis, gamma).
    - Switching to `srgb` (sRGB), Adobe RGB, Display-P3 or Black-White is refused (`ModeNotAvailableInHdr`). In SDR these four are switchable when status allows (`ModeUnavailable` otherwise).
    - Every plan applies `codec::hdr_disables` before the build, so GI's HDR-disabled fields go out as 0xFF. HDR Brightness (180) is sent with 72 as 0xFF. Only after an HDR Brightness write (outside EOTF Boost) does the device copy 180 onto 72, so only then `expected_values[72]` mirrors 180 and `verify` checks 72; every other write expects 72 unchanged (device evidence 2026-11-28: a DisplayHDR write left 72 at 80 with 180 at 100).
@@ -96,18 +107,41 @@ Every change to write planning must preserve all seven invariants (read `plan.rs
    - Custom RGB (`color_r/g/b`) is refused (`NotAvailableInHdr`) when the status disables Color Temperature or its Custom option (bytes 57, 98); a mode switch keeps the live RGB bytes byte for byte. `verify` checks the HDR Brightness mirror at 72 (`Plan::verify_mirrored`).
    - **Evidenced** under HDR, byte for byte against the GI Frida capture (`tests/hdr.rs`): HDR Brightness and DisplayHDR 0–2 (call 615 is DisplayHDR 0). Calls 50/87/139/615 match exactly; call 13 differs only at offset 30, where we send 0xFF and GI sent the device's own value in its first write after loading.
    - Every other catalogued write, and mode switches, are allowed by the general rule only (`implemented—not witnessed` in `GI_PARITY.md`).
-4. **Interlock review, then byte-level review.** Run `behavior::update_behavior`, then inspect `wire_changes`: no byte in `PROTECTED_OFFSETS` may change, and any side effect requires `confirm_side_effects`. Only `plan_switch_mode` may change offset 71 (from a stored profile, always confirmed). A mode switch starts from the live device state and takes from the profile only the mode-scoped picture settings (`settings::MODE_SCOPED`: brightness, contrast, sharpness, image enhancement, color temperature + custom RGB, low blue light, saturation, six-axis, gamma) plus offset 71; every other byte keeps the device's raw value, and a field the profile stored unobserved (`enabled=false`) keeps the device's value. A confirmed send carries the reviewed plan's fingerprint (`ModelId::plan_fingerprint`; switches and offers also the starting mode), and the daemon/CLI re-plan inside the write transaction and refuse (`PlanChanged` / `ModeChanged`) instead of sending a plan that differs; a bare `confirm` on an apply is refused (`UnreviewedConfirm`; plain `--apply` of a simple write stays valid). Every fingerprint (preview, issued, reviewed) needs a recognized starting mode (`StartingModeUnknown` otherwise), and a reviewed mode switch must name it (CLI: `--confirm-plan <fp> --from-mode <mode> --apply`); `NeedsConfirmation` / `PlanChanged` carry the requested `Change` and the starting mode (since IPC protocol v2; v3 replaced `hdr_active` with `hdr_unknown` / `not_available_in_hdr` / `mode_not_available_in_hdr`).
-5. **No two-step writes.** If `pre_send_sync` requests a preliminary write, refuse (`PreliminaryWriteRequired`).
+4. **Interlock review, then byte-level review.** Run `behavior::update_behavior`, then inspect `wire_changes`: a byte in `PROTECTED_OFFSETS` may change only when the plan's own target is that setting (or, for a display swap, the two inputs it swaps) or GI's own interlock for that target changes it, such as PIP turning PBP off, and any side effect requires `confirm_side_effects`. Only `plan_switch_mode` may change offset 71 (from a stored profile, always confirmed). A mode switch starts from the live device state and takes from the profile only the mode-scoped picture settings (`settings::MODE_SCOPED`: brightness, contrast, sharpness, image enhancement, color temperature + custom RGB, low blue light, saturation, six-axis, gamma) plus offset 71; every other byte keeps the device's raw value, and a field the profile stored unobserved (`enabled=false`) keeps the device's value. A confirmed send carries the reviewed plan's fingerprint (`ModelId::plan_fingerprint`; switches and offers also the starting mode), and the daemon/CLI re-plan inside the write transaction and refuse (`PlanChanged` / `ModeChanged`) instead of sending a plan that differs; a bare `confirm` on an apply is refused (`UnreviewedConfirm`; plain `--apply` of a simple write stays valid). Every fingerprint (preview, issued, reviewed) needs a recognized starting mode (`StartingModeUnknown` otherwise), and a reviewed mode switch must name it (CLI: `--confirm-plan <fp> --from-mode <mode> --apply`); `NeedsConfirmation` / `PlanChanged` carry the requested `Change` and the starting mode (since IPC protocol v2; v3 replaced `hdr_active` with `hdr_unknown` / `not_available_in_hdr` / `mode_not_available_in_hdr`).
+5. **Every packet is planned.** Where GI sends several packets (a preliminary "switch the conflict off" write, a short-command
+   mode switch, an HDR curve after the combined report), the plan lists all of them, in GI's order and with GI's waits, and
+   the user reviews and confirms the whole sequence under one fingerprint. After a preliminary write, re-read and
+   re-check the rest; stop if it differs. Never resend a packet, and never add one the plan doesn't list.
+   Until sequences exist, `pre_send_sync` asking for a preliminary write is refused (`PreliminaryWriteRequired`).
 6. **Re-read and verify after sending.** `Monitor::apply` writes, waits, re-reads stably, and runs `ModelId::verify`.
+   What the monitor cannot report back (audio swap, PBP adjustment, HDR curve points, lighting effects) is declared
+   unverifiable in the catalog: still check that nothing else changed, and report "sent, can't be verified", never success.
+   Input, KVM, PD and display-swap writes can drop the link: always confirm, send alone, never store them in a mode profile. If the monitor is then
+   unreadable, report the result as unknown, don't resend or undo, and only read when it returns.
 7. **No raw bytes from the UI.** The app's device layer only calls planners; never add a raw-byte path.
 
+### Admitting a write
+
+- **GI-validated** is what admission needs: an offline test shows our bytes equal GI's own output for the same model,
+  UART, mode, HDR and inputs (`research/docs/gi-write-11/`, or a new oracle run where it has no case). A deliberate difference
+  (such as keeping a raw byte GI would clamp, or refusing a value GI repairs silently) is listed with its reason.
+- **Hardware-verified** is recorded separately, per model, setting and firmware, in `research/docs/GI_PARITY.md`. It isn't
+  needed to ship. Until a model has it, the app says once, before the first write, that nobody has tested writing to that model.
+- The report proves what GI sends, not what a monitor accepts. Never describe a GI-validated write as tested on hardware.
+- The operator tests what they own (the MPG 322UR QD-OLED X24) before those PRs merge. Other models can't wait for that.
+- Firmware updates (monitor, joystick, MCU, sensor) are not covered by the report. They need their own research and the
+  operator's go-ahead before any code that can write one.
+
 ### Experimental writes (#121)
+
+Current state only: admission no longer needs an owner's first write, so 0.2.0 removes this path (`research/plans/v0.2.0/0.2.0.md`).
+Don't extend it.
 
 An owner of a read-only short-command model may try Brightness and Contrast in a **development build** (a debug
 build, or `MONCONTROL_UPDATE_CHANNEL=dev`; `short_models::write::ENABLED`). Stable builds refuse in the planner. It is
 off by default, turned on per model in Preferences after a warning, and in-process only: no IPC request and no CLI
 command. This is how a first verified write can happen without one on record; `writable` stays false, and
-admitting a setting for everyone still needs the evidence below. The invariants, for one short command:
+admitting a setting for everyone still needs "Admitting a write" above. The invariants, for one short command:
 
 1. The monitor is of the model the owner turned this on for (`ModelMismatch`). The UART version,
    mode, HDR, Brightness and Contrast are read twice under one lock and must match.
@@ -254,6 +288,9 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 
 ## Conventions
 
+- Write a monitor's full name (`MPG 322UR QD-OLED X24`, key `mpg322ur_qd_oled_x24`) in code, comments, tests, docs,
+  issues and PRs. Never shorten it to the suffix: many models share one. Only the app's title drops the panel type
+  (`MPG 322UR X24`). Older identifiers that break this are renamed in 0.2.0.
 - Format Rust with `cargo fmt --all` (`rustfmt.toml`); CI refuses anything else. `git config core.hooksPath .githooks`
   checks it before each commit. `#[rustfmt::skip]` is only for the generated `fields.rs` and tables laid out by hand.
   Commits listed in `.git-blame-ignore-revs` must keep their SHA: never rebase or squash them.
@@ -262,15 +299,13 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - No I/O in `moncontrol-protocol` (`std::fs`, `hidapi`, network belong outside it).
 - Writes default to dry run (`--apply` in CLI; confirmation for side effects in app).
 - `research/` is evidence, not source — never import from it in production crate code.
-- Widening a `Domain` or admitting a setting needs evidence: an OSD read-back via `moncontrol show`
-  plus a verified `--apply` write, recorded in `research/docs/GI_PARITY.md` and cited in a comment on
-  the `settings.rs` entry (e.g. Saturation `0..=100`, 2026-11-28).
-  When an issue is `ready` + `needs-hardware`, the read-back evidence is enough to write the code
-  now: admit the values, and the operator's verified `--apply` is the PR's hardware test before merge.
+- Widening a `Domain` or admitting a setting needs GI evidence ("Admitting a write"), cited in a comment on the entry.
+  Values GI doesn't offer still need an OSD read-back via `moncontrol show` plus a verified `--apply` write, recorded in
+  `research/docs/GI_PARITY.md` (e.g. Saturation `0..=100`, 2026-11-28).
+  A `needs-hardware` issue can be built now; the operator's verified `--apply` is the PR's hardware test before merge.
 - Operator-confirmed OSD facts (category, order, names, HDR-disabled items) decide the app's layout;
   the protocol catalog decides domains, writability and interlocks.
-- Follow-up work is tracked as GitHub issues (`gh issue list`); hardware-dependent issues need a
-  capture or a device test before code.
+- Follow-up work is tracked as GitHub issues (`gh issue list`).
 
 ## Working on issues (agents)
 
@@ -280,7 +315,7 @@ Open work is tracked as GitHub issues. The goal is one issue, one branch from th
 Labels:
 - `ready`: can be built offline with fakes or the demo backend.
 - `needs-hardware`: implement it now (offline, with fakes); the operator tests it on the monitor before merge. It is not a reason to stop before coding.
-- `needs-capture`: new GI capture or device evidence is needed before any code is written.
+- `needs-capture`: the GI report doesn't answer it, so new GI or device evidence is needed before any code is written.
 - `needs-platform`: needs a Windows or Linux host, or an upstream NSH change.
 - `deferred`: postponed by the operator.
 
@@ -310,7 +345,7 @@ break; a test that doesn't prove what it claims. Skip far-fetched cases, hypothe
 issue for a real problem outside the scope. Stop reviewing when no finding qualifies.
 
 **Boundaries**
-- Keep all seven safety invariants, and never write to the real monitor.
+- Keep all seven safety invariants. Agents never write to the real monitor, whatever the product may write.
 - Never run `nsh run`. Bare `cargo run -p moncontrol-app` also shares the installed app's storage in non-demo mode; do
   not use it in tests. Use headless tests and `nsh test` with the demo backend (`MONCONTROL_DEMO_*`).
 - Never hand-edit golden expectations, and never push to `main` directly.
