@@ -69,7 +69,7 @@ Several models share one USB ID, so MonControl identifies the monitor by the mod
 
 **Is your MSI monitor missing?** Open a [monitor report](https://github.com/gcnwm/moncontrol/issues/new?template=monitor-report.yml) with the text from Preferences > Diagnostic report, or from `moncontrol probe`. Both only read settings, take up to a minute, and leave out serial numbers. The app never sends the report by itself.
 
-**Other MSI Gaming Intelligence monitors:** USB HID captures indicate that other MSI monitors supported by Gaming Intelligence use the same HID feature-report transport architecture. MonControl isolates all model-specific byte layouts, value domains, and interlock rules behind `moncontrol-protocol`'s model registry (`ModelId`, `ModelInfo`, `MODELS`), so the daemon, CLI, and desktop app do not need model-specific code. Additional models are only enabled once their report offsets, legal value domains, and interlocks are verified from captures and live read-back.
+**Other MSI Gaming Intelligence monitors:** USB HID captures indicate that other MSI monitors supported by Gaming Intelligence use the same HID feature-report transport architecture. MonControl isolates all model-specific byte layouts, value domains, and interlock rules behind `moncontrol-protocol`'s model registry (`ModelId`, `ModelInfo`, `MODELS`), so the daemon, CLI, and desktop app do not need model-specific code. A model stays read-only until offline tests show that MonControl sends the same bytes as Gaming Intelligence for it. Tests on a real monitor are recorded separately.
 
 ## Installation
 
