@@ -173,8 +173,9 @@ install anything, or touch monitor hardware.
 - macOS: host-architecture `.app` with CLI in `Contents/Helpers/moncontrol`, inside a
   DMG by default; `--format zip|both` also supported. Ad-hoc signed by default.
   `--sign-identity ID` enables hardened-runtime signing; `--notarize --notary-profile NAME`
-  submits with a Keychain notarytool profile and staples tickets. Distribution needs
-  the operator's Developer ID credentials; do not put credentials in source.
+  submits with a Keychain notarytool profile (`--notary-keychain PATH` when it isn't in the login
+  keychain) and staples tickets. Distribution needs the operator's Developer ID credentials; do not
+  put credentials in source.
 - Windows: `scripts/package.ps1 -Format installer` produces an Inno Setup 6 per-user
   `.exe` installer plus portable ZIP by default; `-Format zip` skips Inno Setup.
   No MSIX. Optional CLI-on-PATH task is unchecked and only modifies HKCU; uninstall
@@ -218,6 +219,11 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   `MonControl-VERSION-OS-ARCH` (macOS `.tar.gz`, Windows `.zip`, with Rust arch names
   `aarch64` / `x86_64`), which `nsh update-manifest` maps to platforms. NSH's own update archive
   predates the bundled CLI and the re-signing, so it is never shipped.
+- **macOS signing:** `scripts/macos-signing-keychain.sh` loads the Developer ID certificate and the
+  notary key from the `MACOS_*` Actions secrets it lists into a temporary keychain, and `package.sh`
+  signs, notarizes and staples with them. Without the secrets a dev build is ad-hoc signed and a
+  stable release fails; with only some of them every build fails. NSH's updater checks that an
+  update's signature is valid, not whose it is, so ad-hoc builds can update to signed ones.
 - **Publishing:** the publish job signs `latest.json` with the `NSH_UPDATE_KEY` Actions secret,
   `nsh keygen`'s `.secret` for `updater.publicKey`. Never commit it. It also writes patches from
   the channel's previous archives.

@@ -98,7 +98,23 @@ jobs:
           restore-keys: cargo-package-v2-${{ matrix.name }}-
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        run: scripts/package.sh macos --format dmg --channel "$CHANNEL" --app-version "$VERSION" --build "$BUILD"
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          arguments=$(scripts/macos-signing-keychain.sh "$CHANNEL")
+          unset "${!MACOS_@}" # the build doesn't need them
+          signing=()
+          while IFS= read -r argument; do [[ -z $argument ]] || signing+=("$argument"); done <<< "$arguments"
+          scripts/package.sh macos --format dmg --channel "$CHANNEL" --app-version "$VERSION" --build "$BUILD" \
+            ${signing[@]+"${signing[@]}"}
+      - name: Delete the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: scripts/macos-signing-keychain.sh --delete
       - name: Inno Setup
         if: runner.os == 'Windows'
         shell: pwsh
