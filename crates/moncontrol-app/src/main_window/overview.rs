@@ -2,7 +2,7 @@
 //! then the few controls the user picked. The facts open the page they come from; only the quick
 //! controls and Clean screen do something.
 
-use super::category::{has_settings, not_connected, reminder_banner, status_banners};
+use super::category::{has_settings, not_connected, reminder_banner};
 use super::shortlist::{self, Shortlist};
 use super::{Page, go};
 use crate::controls::{read_only_reading, setting_row, value_label};
@@ -22,26 +22,24 @@ pub fn page() -> impl IntoElement {
     let s = store();
     let model = computed(move || s.model());
     let editing = signal(false);
-    view().gap(px(ui::tokens::S6)).child(reminder_banner()).child(status_banners(Category::OledCare)).child(dynamic(
-        move || {
-            let model = model.get();
-            untracked(move || match model {
-                Some(model) => {
-                    let quick = model.info().writable;
-                    view()
-                        .gap(px(ui::tokens::S6))
-                        .child(when(move || s.read_only_model(), || ui::group_footer(|| t(Key::ReadOnlyModel).into())))
-                        .child(care_group(model))
-                        .child(state_group(model, quick))
-                        .child(quick.then(|| quick_group(model, editing)))
-                        .child(when(move || quick && editing.get(), move || edit_dialog(editing)))
-                        .key("overview")
-                        .into_element()
-                }
-                None => not_connected().key("none").into_element(),
-            })
-        },
-    ))
+    view().gap(px(ui::tokens::S6)).child(reminder_banner()).child(dynamic(move || {
+        let model = model.get();
+        untracked(move || match model {
+            Some(model) => {
+                let quick = model.info().writable;
+                view()
+                    .gap(px(ui::tokens::S6))
+                    .child(when(move || s.read_only_model(), || ui::group_footer(|| t(Key::ReadOnlyModel).into())))
+                    .child(care_group(model))
+                    .child(state_group(model, quick))
+                    .child(quick.then(|| quick_group(model, editing)))
+                    .child(when(move || quick && editing.get(), move || edit_dialog(editing)))
+                    .key("overview")
+                    .into_element()
+            }
+            None => not_connected().key("none").into_element(),
+        })
+    }))
 }
 
 fn has(model: ModelId, id: &str) -> bool {

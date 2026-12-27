@@ -22,7 +22,7 @@ use nsh_core::prelude::*;
 pub enum Availability {
     Writable,
     /// Disabled; `Some` reason when it belongs on the row (a gate, HDR on the monitor, the mode).
-    /// App-wide reasons (not connected, cleaning) are told once, by a banner.
+    /// App-wide reasons (not connected, a read-only model) are told once, by the page.
     Disabled(Option<String>),
     /// Never written by MonControl (catalog `Blocked`).
     ReadOnly,

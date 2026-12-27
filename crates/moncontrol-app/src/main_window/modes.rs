@@ -4,7 +4,7 @@
 //! export, restore a MonControl backup (preview, choose, save; never written to the monitor
 //! without asking).
 
-use super::category::{Hide, card_ids, group_view, status_banners};
+use super::category::{Hide, card_ids, group_view};
 use crate::i18n::{self, Key, mode_label, t, tf};
 use crate::osd::{self, Category};
 use crate::store::{ApplyOffer, ModeSync, SavedCopies, Source, Store, StoredProfile, store};
@@ -625,7 +625,7 @@ pub fn title_actions() -> AnyElement {
 pub fn page() -> impl IntoElement {
     let s = store();
     let model = computed(move || s.model());
-    view().gap(px(ui::tokens::S6)).child(status_banners(Category::Modes)).child(dynamic(move || {
+    view().gap(px(ui::tokens::S6)).child(dynamic(move || {
         let model = model.get();
         untracked(|| {
             let Some(model) = model else {

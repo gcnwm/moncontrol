@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 pub fn page(c: Category) -> impl IntoElement {
     let s = store();
     let model = computed(move || s.model());
-    view().gap(px(ui::tokens::S6)).child(status_banners(c)).child(dynamic(move || {
+    view().gap(px(ui::tokens::S6)).child((c == Category::Pip).then(pip_hdr_banner)).child(dynamic(move || {
         let model = model.get();
         untracked(|| match model {
             Some(model) => groups_view(model, c).key("groups").into_element(),
@@ -70,38 +70,14 @@ pub fn reminder_banner() -> impl IntoElement {
     )
 }
 
-/// The page-wide states: HDR on the PIP/PBP page (the whole menu is off) and cleaning. Takes no
-/// room while neither applies.
-pub fn status_banners(c: Category) -> impl IntoElement {
+/// HDR on the PIP/PBP page: the whole menu is off. Takes no room otherwise.
+fn pip_hdr_banner() -> impl IntoElement {
     let s = store();
-    let pip_off = move || c == Category::Pip && s.hdr() && s.model().is_some_and(osd::menus_known);
     when(
-        move || pip_off() || s.cleaning(),
+        move || s.hdr() && s.model().is_some_and(osd::menus_known),
         move || {
             ui::motion::glide();
-            view()
-                .gap(px(ui::tokens::S2))
-                .child(when(pip_off, move || ui::banner(BannerVariant::Warning, move || t(Key::PipHdr).into(), None)))
-                .child(when(
-                    move || s.cleaning(),
-                    move || {
-                        ui::banner(
-                            BannerVariant::Info,
-                            move || {
-                                tf(Key::Cleaning, &[("n", &s.cleaning_minutes_left().unwrap_or(0).to_string())]).into()
-                            },
-                            Some(
-                                ui::btn(
-                                    || SharedString::from(t(Key::ScreenBack)),
-                                    Variant::Ghost,
-                                    Size::Sm,
-                                    move || s.end_cleaning(),
-                                )
-                                .into_element(),
-                            ),
-                        )
-                    },
-                ))
+            ui::banner(BannerVariant::Warning, move || t(Key::PipHdr).into(), None)
         },
     )
 }
