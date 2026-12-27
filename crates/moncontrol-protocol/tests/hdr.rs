@@ -2,17 +2,17 @@
 
 use moncontrol_protocol::catalog::{Domain, Risk};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::models::mpg322ur_x24::Payload;
-use moncontrol_protocol::models::mpg322ur_x24::codec::{VALUES_HEADER, status_item_enabled};
-use moncontrol_protocol::models::mpg322ur_x24::plan::{MODE_OFFSET, PROTECTED_OFFSETS, plan_set, verify};
-use moncontrol_protocol::models::mpg322ur_x24::settings::{SETTINGS, find, wire_span};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::Payload;
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{VALUES_HEADER, status_item_enabled};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::plan::{MODE_OFFSET, PROTECTED_OFFSETS, plan_set, verify};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{SETTINGS, find, wire_span};
 use moncontrol_protocol::plan::{Change, Context, Refusal};
 use moncontrol_protocol::profiles::ModeProfile;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
-const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 const HDR: Context = Context { hdr_active: Some(true) };
 const SDR: Context = Context { hdr_active: Some(false) };
 const HDR_FIXTURES: [&str; 5] =
@@ -172,7 +172,7 @@ fn every_hdr_write_is_reviewed_and_bounded() {
                 let result = plan_set(&v, &s, HDR, st.id, val, true);
                 let custom_rgb_off =
                     CUSTOM_RGB.contains(&st.id) && !(status_item_enabled(s[57]) && status_item_enabled(s[98]));
-                if MPG322UR_X24.refused_in_hdr(st.id) || custom_rgb_off {
+                if MPG322UR_QD_OLED_X24.refused_in_hdr(st.id) || custom_rgb_off {
                     assert_eq!(result.unwrap_err(), Refusal::NotAvailableInHdr { id: st.id }, "{base} {}={val}", st.id);
                     refused += 1;
                     continue;
@@ -247,7 +247,11 @@ fn unknown_or_disagreeing_hdr_refuses_everything() {
             let val = candidates(&st.domain)[0];
             assert_eq!(plan_set(v, s, ctx, st.id, val, true).unwrap_err(), Refusal::HdrUnknown, "{name} {}", st.id);
         }
-        assert_eq!(MPG322UR_X24.plan_switch_mode(v, s, ctx, &fps, true).unwrap_err(), Refusal::HdrUnknown, "{name}");
+        assert_eq!(
+            MPG322UR_QD_OLED_X24.plan_switch_mode(v, s, ctx, &fps, true).unwrap_err(),
+            Refusal::HdrUnknown,
+            "{name}"
+        );
     }
 }
 
@@ -258,7 +262,7 @@ fn hdr_mode_switches() {
     for key in ["black_white", "srgb", "adobe_rgb", "display_p3"] {
         let Some(target) = profiles.iter().find(|p| p.mode == key) else { continue };
         assert_eq!(
-            MPG322UR_X24.plan_switch_mode(&v, &s, HDR, target, true).unwrap_err(),
+            MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, HDR, target, true).unwrap_err(),
             Refusal::ModeNotAvailableInHdr { mode: target.mode },
             "{key}"
         );
@@ -270,7 +274,7 @@ fn hdr_mode_switches() {
     );
 
     let fps = profiles.iter().find(|p| p.mode == "fps").unwrap();
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, HDR, fps, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, HDR, fps, true).unwrap();
     let mut allowed: Vec<usize> = vec![MODE_OFFSET];
     for id in ["sharpness", "image_enhancement"] {
         allowed.extend(span_of(id));
@@ -287,7 +291,7 @@ fn hdr_mode_switches() {
     for (key, value) in [("Image.ColorR", 1), ("Image.ColorG", 99), ("Image.ColorB", 2)] {
         other_rgb.data["cmds"][key][0] = serde_json::json!(value);
     }
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, HDR, &other_rgb, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, HDR, &other_rgb, true).unwrap();
     for i in rgb_bytes() {
         assert!(plan.payload[i] == 0xFF || plan.payload[i] == v[i], "custom RGB byte {i} is kept");
         assert!(!plan.wire_changes.iter().any(|c| c.offset == i), "custom RGB byte {i} changed");
@@ -303,7 +307,7 @@ fn hdr_mode_switches() {
     }
     assert!(plan.payload[180] == 0xFF || plan.payload[180] == v[180]);
     assert!(!plan.wire_changes.iter().any(|c| c.offset == 180));
-    assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
 }
 
 #[test]
@@ -330,7 +334,7 @@ fn hdr_brightness_is_writable_under_eotf_boost() {
     let from_disabled = plan_set(&v, &disabled, HDR, "hdr_brightness", 50, true).unwrap();
     assert_eq!(from_disabled.payload, gi_path.payload, "even when the status disables the field");
 
-    let snap = MPG322UR_X24.snapshot(&v, &s).unwrap();
+    let snap = MPG322UR_QD_OLED_X24.snapshot(&v, &s).unwrap();
     let view = snap.settings.iter().find(|x| x.id == "hdr_brightness").unwrap();
     assert!(view.available && view.writable);
     assert!(plan_set(&v, &s, HDR, "display_hdr", 0, true).is_ok());
@@ -348,9 +352,9 @@ fn hdr_brightness_reads_the_device_value_under_eotf_boost_when_the_status_disabl
     s[115] = b'0';
     let plan = plan_set(&v, &s, HDR, "hdr_brightness", 50, true).unwrap();
     let readback: Payload = plan.expected_values.clone().try_into().unwrap();
-    assert!(MPG322UR_X24.verify(&plan, &readback).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&plan, &readback).is_empty());
 
-    let snap = MPG322UR_X24.snapshot(&readback, &s).unwrap();
+    let snap = MPG322UR_QD_OLED_X24.snapshot(&readback, &s).unwrap();
     let view = snap.settings.iter().find(|x| x.id == "hdr_brightness").unwrap();
     assert_eq!(view.value, 50);
     assert!(view.available && view.writable);
@@ -431,7 +435,7 @@ fn custom_rgb_is_not_writable_in_hdr_while_the_status_disables_it() {
     for id in CUSTOM_RGB {
         assert_eq!(plan_set(&v, &s, HDR, id, 50, true).unwrap_err(), Refusal::NotAvailableInHdr { id }, "{id}");
     }
-    let snap = MPG322UR_X24.snapshot(&v, &s).unwrap();
+    let snap = MPG322UR_QD_OLED_X24.snapshot(&v, &s).unwrap();
     for id in CUSTOM_RGB {
         let view = snap.settings.iter().find(|x| x.id == id).unwrap();
         assert!(!view.available && !view.writable, "{id}");
@@ -451,7 +455,7 @@ fn unknown_hdr_encodings_in_either_source_refuse_every_write() {
                     let tag = format!("{base} status[{at}]={byte:#x} {ctx:?}");
                     assert_eq!(plan_set(&v, &s, ctx, "power_led", 0, true).unwrap_err(), Refusal::HdrUnknown, "{tag}");
                     assert_eq!(
-                        MPG322UR_X24.plan_switch_mode(&v, &s, ctx, &fps, true).unwrap_err(),
+                        MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, ctx, &fps, true).unwrap_err(),
                         Refusal::HdrUnknown,
                         "{tag}"
                     );
@@ -472,7 +476,7 @@ fn every_captured_status_report_has_a_known_hdr_state() {
         {
             let status = report(&name);
             assert!(
-                MPG322UR_X24.hdr_from_status(&status).unwrap().is_some(),
+                MPG322UR_QD_OLED_X24.hdr_from_status(&status).unwrap().is_some(),
                 "{name}: {:#x} {:#x}",
                 status[26],
                 status[115]
@@ -492,7 +496,7 @@ fn sixteen_ten_in_hdr_does_not_lock_out_later_writes() {
     assert!(plan_set(&on, &s, HDR, "power_led", 0, true).is_ok());
     assert!(plan_set(&on, &s, HDR, "screen_size", 0, true).is_ok());
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
-    assert!(MPG322UR_X24.plan_switch_mode(&on, &s, HDR, &fps, true).is_ok());
+    assert!(MPG322UR_QD_OLED_X24.plan_switch_mode(&on, &s, HDR, &fps, true).is_ok());
 
     let (sv, ss) = pair("x24-presence-all-restored");
     let sdr_on: Payload = plan_set(&sv, &ss, SDR, "screen_size", 5, true).unwrap().expected_values.try_into().unwrap();

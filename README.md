@@ -156,7 +156,7 @@ MSI Gaming Intelligence changes almost every setting by rewriting the entire 256
 
 | Crate | Purpose |
 | --- | --- |
-| `moncontrol-protocol` | Pure protocol models (no I/O). Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::mpg322ur_x24` holds the MPG 322UR QD-OLED X24 parsers, 256-byte combined write builder, interlock rules, and safety planner. |
+| `moncontrol-protocol` | Pure protocol models (no I/O). Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::mpg322ur_qd_oled_x24` holds the MPG 322UR QD-OLED X24 parsers, 256-byte combined write builder, interlock rules, and safety planner. |
 | `moncontrol-hid` | `hidapi` transport: discovery through the model registry, Feature report `0x11` exchange with header matching, HDR read, write ACK, apply + verify, Panel Protect, and cross-process locking (`USB_HID` mutex on Windows; per-user lock on macOS/Linux). |
 | `moncontrol-daemon` | Single dedicated HID worker thread, opt-in Panel Protect reminder state machine, and owner-private local NDJSON IPC server. |
 | `moncontrol-cli` | `moncontrol` command-line tool. Routes via app IPC when running; dry-run unless `--apply`. |

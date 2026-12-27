@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const PATH: &str = "/fake/x24";
+pub const PATH: &str = "/fake/mpg322ur_qd_oled_x24";
 pub const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
 
 pub fn config() -> DaemonConfig {

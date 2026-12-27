@@ -1,7 +1,7 @@
-//! Shared read side for combined-report models with the X24 field layout.
+//! Shared read side for combined-report models with the MPG 322UR QD-OLED X24 field layout.
 //! Each reader supplies its own framing, mode map and decoding order. There is no write callback.
 
-use super::mpg322ur_x24::{
+use super::mpg322ur_qd_oled_x24::{
     ModeList, Payload, Profile,
     plan::{read_setting, setting_available},
     settings::{self, Target},
@@ -28,7 +28,7 @@ pub(crate) fn snapshot(profile: &Profile, modes: &ModeList, settings: Vec<Settin
 }
 
 // Only fields evidenced by the model's decoder belong in its catalog. Keep these
-// groups explicit: new X24 settings must not appear on other models by default.
+// groups explicit: new MPG 322UR QD-OLED X24 settings must not appear on other models by default.
 pub(super) const COMMON: &[&str] = &[
     "brightness",
     "contrast",
@@ -211,7 +211,7 @@ mod tests {
     fn a_reader_only_exposes_fields_it_selected() {
         // Other valid targets such as brightness stay out until the reader opts in.
         let catalog = Catalog::new(&[&["contrast"]], Domain::Numeric, None);
-        let views = catalog.views(&Profile::new(crate::models::mpg322ur_x24::Mode::User));
+        let views = catalog.views(&Profile::new(crate::models::mpg322ur_qd_oled_x24::Mode::User));
         assert_eq!(views.len(), 1);
         assert_eq!(views[0].id, "contrast");
         assert_eq!(views[0].risk, Risk::Blocked);

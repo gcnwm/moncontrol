@@ -330,7 +330,7 @@ mod tests {
             for &key in id.picture_modes() {
                 assert_eq!(id.resolve_mode_key(&key.to_ascii_uppercase()), Some(key), "{id:?}");
             }
-            assert_eq!(info.writable, matches!(id.protocol(), crate::model::Protocol::X24));
+            assert_eq!(info.writable, matches!(id.protocol(), crate::model::Protocol::Mpg322urQdOledX24));
             assert_eq!(info.panel_protect, id.reminder_poll_command().is_some());
         }
     }

@@ -10,7 +10,7 @@ use super::combined::{self, AUDIO, COMMON, Catalog, PIP_COORDINATES, Reader, SCO
 use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::model::Snapshot;
-use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
+use crate::models::mpg322ur_qd_oled_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
 pub const MODE_KEYS: [&str; 9] = combined::MAG_MODES;
@@ -37,7 +37,7 @@ pub fn settings() -> &'static [SettingInfo] {
 }
 
 pub fn recognized_mode(values: &Payload) -> Option<Mode> {
-    mpg322ur_x24::recognized_mode(values).filter(|m| MODE_KEYS.contains(&m.key()))
+    mpg322ur_qd_oled_x24::recognized_mode(values).filter(|m| MODE_KEYS.contains(&m.key()))
 }
 
 /// One status pass followed by values: no status-gated reads or write interlocks.

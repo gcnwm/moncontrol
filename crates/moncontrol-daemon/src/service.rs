@@ -1164,7 +1164,7 @@ mod tests {
             let _ = self.started_tx.send(());
             let _ = self.release_rx.lock().unwrap().recv_timeout(Duration::from_secs(2));
             Ok(vec![DeviceInfo {
-                path: "/fake/x24-0".into(),
+                path: "/fake/mpg322ur_qd_oled_x24-0".into(),
                 serial: Some("SN001".into()),
                 product: None,
                 model: ModelId::Mpg322urQdOledX24,
@@ -1243,7 +1243,7 @@ mod tests {
         let queued = thread::spawn(move || {
             s2.send_request_with_deadline(
                 Request::PlanSet {
-                    path: Some("/fake/x24-0".into()),
+                    path: Some("/fake/mpg322ur_qd_oled_x24-0".into()),
                     expected_serial: None,
                     id: "brightness".into(),
                     value: 69,

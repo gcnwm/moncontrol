@@ -1,4 +1,4 @@
-//! The public, safety-filtered setting catalog of the MPG322UR X24.
+//! The public, safety-filtered setting catalog of the MPG 322UR QD-OLED X24.
 //!
 //! Only settings listed here can be read or written through the API. Each entry fixes the
 //! legal value domain (from `research/x24-field-domains.csv`: device-observed values or
@@ -7,7 +7,7 @@
 //! bytes, action buttons) cannot be written through this crate's high-level API.
 //!
 //! [`SETTINGS`] (model-independent description) and [`TARGETS`] (where the value lives in
-//! the MPG322UR X24 profile) are parallel: entry `i` of one describes entry `i` of the other.
+//! the MPG 322UR QD-OLED X24 profile) are parallel: entry `i` of one describes entry `i` of the other.
 
 use std::ops::Range;
 

@@ -154,7 +154,7 @@ MSI Gaming Intelligence 修改几乎所有设置时都会整包重写 256 字节
 
 | Crate | 说明 |
 | --- | --- |
-| `moncontrol-protocol` | 纯协议与安全规划层（无任何 I/O）。包含型号注册表（`ModelId`、`ModelInfo`、`MODELS`）及 `models::mpg322ur_x24` 的解析器、256 字节写包构建器、联动规则与安全规划器。 |
+| `moncontrol-protocol` | 纯协议与安全规划层（无任何 I/O）。包含型号注册表（`ModelId`、`ModelInfo`、`MODELS`）及 `models::mpg322ur_qd_oled_x24` 的解析器、256 字节写包构建器、联动规则与安全规划器。 |
 | `moncontrol-hid` | `hidapi` 传输层：基于型号注册表发现设备、Feature Report `0x11` 帧校验、HDR 读取、写入 ACK、应用与回读校验、Panel Protect 以及跨进程互斥锁。 |
 | `moncontrol-daemon` | 独占 HID 工作线程、可选 Panel Protect 提醒状态机以及当前用户私有的本地 NDJSON IPC 服务。 |
 | `moncontrol-cli` | `moncontrol` 命令行工具；应用运行时自动走 IPC，默认 dry-run，需 `--apply` 才会写入。 |

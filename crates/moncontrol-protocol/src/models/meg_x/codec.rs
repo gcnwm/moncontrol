@@ -2,12 +2,12 @@
 //! Static IL evidence: `research/docs/gi-model-families-2026-12-10.md`.
 
 use crate::error::CodecError;
-use crate::models::mpg322ur_x24::Profile;
-use crate::models::mpg322ur_x24::codec::{
+use crate::models::mpg322ur_qd_oled_x24::Profile;
+use crate::models::mpg322ur_qd_oled_x24::codec::{
     Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, pip_action_buttons, status_item_enabled,
     sync, undef, undef_min, undef_sec,
 };
-use crate::models::mpg322ur_x24::fields::{Cmd, cmd::*, num::*};
+use crate::models::mpg322ur_qd_oled_x24::fields::{Cmd, cmd::*, num::*};
 
 /// GI's `SetLongCommand` puts the CR here; not yet confirmed on a device reply.
 pub const VALUES_CR: usize = 245;

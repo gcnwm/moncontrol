@@ -1,8 +1,8 @@
 //! Safety properties of the write planner, checked on real captured device states.
 
 use moncontrol_protocol::catalog::{Domain, Risk};
-use moncontrol_protocol::models::mpg322ur_x24::plan::{PROTECTED_OFFSETS, plan_set, snapshot, verify};
-use moncontrol_protocol::models::mpg322ur_x24::{Payload, settings::SETTINGS};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::plan::{PROTECTED_OFFSETS, plan_set, snapshot, verify};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Payload, settings::SETTINGS};
 use moncontrol_protocol::plan::{Context, Refusal};
 use std::path::PathBuf;
 
@@ -44,7 +44,7 @@ const SDR: Context = Context { hdr_active: Some(false) };
 
 /// The payload bytes of catalogued setting `id`.
 fn span_of(id: &str) -> std::ops::Range<usize> {
-    use moncontrol_protocol::models::mpg322ur_x24::settings::{find, wire_span};
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{find, wire_span};
     wire_span(find(id).unwrap().1)
 }
 
@@ -340,7 +340,7 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
 
 #[test]
 fn every_non_reserved_payload_offset_is_catalogued_or_protected() {
-    use moncontrol_protocol::models::mpg322ur_x24::{
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
         Mode, Profile,
         codec::{VALUES_CR, build_values},
         fields::{CMD_FIELDS, Cmd},
@@ -371,7 +371,7 @@ fn every_non_reserved_payload_offset_is_catalogued_or_protected() {
 #[test]
 fn every_changed_byte_is_requested_setting_or_named_effect() {
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_x24::{
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
         load_state,
         plan::{MODE_OFFSET, hdr_from_status},
     };
@@ -576,9 +576,9 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
 #[test]
 fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_x24::{Mode, load_state, plan::MODE_OFFSET};
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, load_state, plan::MODE_OFFSET};
     use std::collections::BTreeSet;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
     let (v, s) = pair("x24-presence-all-restored");
     // Every byte some single catalogued, non-blocked write may change, plus the mode byte.
@@ -598,7 +598,7 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
         if !modes.get(mode) {
             assert!(
                 matches!(
-                    MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true),
+                    MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &target, true),
                     Err(Refusal::ModeUnavailable { .. })
                 ),
                 "{}",
@@ -606,7 +606,7 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
             );
             continue;
         }
-        match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, true) {
+        match MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &target, true) {
             Ok(plan) => {
                 switched += 1;
                 assert_eq!(plan.payload[MODE_OFFSET], 0x30 + mode.index() as u8, "{}", target.mode);
@@ -619,12 +619,12 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
                     );
                     assert!(allowed.contains(&ch.offset), "{} touches uncatalogued offset {}", target.mode, ch.offset);
                 }
-                assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+                assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
             }
             Err(Refusal::PreliminaryWriteRequired) => {}
             Err(e) => panic!("{}: unexpected refusal {e}", target.mode),
         }
-        match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &target, false) {
+        match MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &target, false) {
             Err(Refusal::NeedsConfirmation { id: "mode", .. }) | Err(Refusal::PreliminaryWriteRequired) => {}
             other => panic!("{}: switching without confirmation must be refused, got {other:?}", target.mode),
         }
@@ -633,21 +633,21 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
 
     let (hv, hs) = pair("x24-hdr-on");
     let user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
-    assert!(matches!(MPG322UR_X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrUnknown)));
+    assert!(matches!(MPG322UR_QD_OLED_X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrUnknown)));
 }
 
 #[test]
 fn mode_switch_enforces_catalog_domains() {
     use moncontrol_protocol::model::ModelId;
     use serde_json::json;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
     let (v, s) = pair("x24-presence-all-restored");
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     assert_eq!(fps.data["cmds"]["Image.SixAxisColorG"][0], 90);
 
     // 1. Real FPS preset (SixAxisG = 90) switches cleanly; 90 is allowed and 91 is refused.
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
     assert_eq!(plan.payload[83], 0x30 + 90);
     assert!(plan_set(&v, &s, SDR, "six_axis_g", 90, false).is_ok());
     assert_eq!(
@@ -660,31 +660,31 @@ fn mode_switch_enforces_catalog_domains() {
     let mut tampered = fps.clone();
     tampered.data["cmds"]["Image.Brightness"] = json!([101, true, true]);
     assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap_err(),
+        MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap_err(),
         Refusal::OutOfDomain { id: "brightness", value: 101 }
     );
     let mut tampered = fps.clone();
     tampered.data["cmds"]["Image.ScreenSize"] = json!([3, true, true]);
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap();
     assert!(untouched(&plan, "screen_size"), "{:?}", plan.wire_changes);
     let mut user_bad_contrast = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
     user_bad_contrast.data["cmds"]["Image.Contrast"] = json!([101, true, true]);
     assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &user_bad_contrast, true).unwrap_err(),
+        MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &user_bad_contrast, true).unwrap_err(),
         Refusal::OutOfDomain { id: "contrast", value: 101 }
     );
     // With AI Light Sensor on, Contrast is disabled. The light sensor is global, so the stored
     // profile (sensor off) no longer turns it off: Contrast stays disabled and is sent as 0xFF,
     // so its out-of-domain stored value never reaches the wire.
     let (av, as_) = pair("x24-ai-light-sensor-on");
-    let plan = MPG322UR_X24.plan_switch_mode(&av, &as_, SDR, &user_bad_contrast, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&av, &as_, SDR, &user_bad_contrast, true).unwrap();
     assert!(span_of("contrast").all(|i| plan.payload[i] == 0xFF), "{:?}", &plan.payload[span_of("contrast")]);
     assert!(untouched(&plan, "contrast") && untouched(&plan, "ai_light_sensor"), "{:?}", plan.wire_changes);
 
     // 3. Disabled DisplayHDR = [3, false, true] in SDR mode switches cleanly without touching offset 37.
     let mut disabled_hdr = fps.clone();
     disabled_hdr.data["cmds"]["Image.DisplayHDR"] = json!([3, false, true]);
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &disabled_hdr, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &disabled_hdr, true).unwrap();
     assert_eq!(plan.payload[37], 0xFF);
     assert!(plan.wire_changes.iter().all(|c| c.offset != 37), "{:?}", plan.wire_changes);
 }
@@ -693,7 +693,7 @@ fn mode_switch_enforces_catalog_domains() {
 fn multi_icon_detection_write_and_parent_gating() {
     use moncontrol_protocol::model::ModelId;
     use serde_json::json;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
     let (v, s) = pair("x24-presence-all-restored");
     assert_eq!(v[178], 0x31, "fixture starts with multi_icon_detection=1");
@@ -755,7 +755,7 @@ fn multi_icon_detection_write_and_parent_gating() {
         p
     };
     for (values, det, lvl) in [(v_off, 0, 2), (v, 0, 2), (v_off, 0, 99), (v_off, 0, 0), (v_off, 1, 2)] {
-        let plan = MPG322UR_X24.plan_switch_mode(&values, &s, SDR, &with_multi_icon(det, lvl), true).unwrap();
+        let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&values, &s, SDR, &with_multi_icon(det, lvl), true).unwrap();
         assert_eq!(plan.payload[178], values[178], "({det}, {lvl})");
         assert_eq!(plan.payload[179], values[179], "({det}, {lvl})");
         assert!(
@@ -763,7 +763,7 @@ fn multi_icon_detection_write_and_parent_gating() {
             "({det}, {lvl}): {:?}",
             plan.wire_changes
         );
-        assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+        assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
     }
 }
 
@@ -771,7 +771,7 @@ fn multi_icon_detection_write_and_parent_gating() {
 fn oled_care_and_pip_parent_gates_enforced() {
     use moncontrol_protocol::model::ModelId;
     use serde_json::json;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
     // 1. x24-presence-all-restored (pip == 0): PIP children unavailable and refused.
     let (v, s) = pair("x24-presence-all-restored");
@@ -789,16 +789,16 @@ fn oled_care_and_pip_parent_gates_enforced() {
     fps_pip.data["cmds"]["Gaming.AdaptiveSync"] = json!([1, true, true]);
     fps_pip.data["cmds"]["PIPPBP.PIPSwitch"] = json!([1, true, true]);
     fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([2, true, true]);
-    let pip_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
+    let pip_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
     assert_eq!(pip_plan.payload[94], v[94]);
     assert!(pip_plan.wire_changes.iter().all(|c| c.offset != 94), "{:?}", pip_plan.wire_changes);
     assert!(pip_plan.effects.iter().all(|e| e.id != "pip_size"), "{:?}", pip_plan.effects);
-    assert!(MPG322UR_X24.verify(&pip_plan, &pip_plan.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&pip_plan, &pip_plan.expected_values).is_empty());
 
     // PIP is global: none of it is applied by a switch, so even an out-of-domain stored
     // pip_size is ignored (not refused), and Adaptive-Sync / PIP keep the device's values.
     fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([99, true, true]);
-    let pip_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
+    let pip_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
     for id in ["adaptive_sync", "pip", "pip_size"] {
         assert!(untouched(&pip_plan, id), "{id}: {:?}", pip_plan.wire_changes);
     }
@@ -836,30 +836,30 @@ fn oled_care_and_pip_parent_gates_enforced() {
     let mut fps_static = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([0, true, true]);
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
-    let static_plan = MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
+    let static_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
     assert_eq!(static_plan.payload[118], v_static_off[118]);
     assert!(static_plan.wire_changes.iter().all(|c| c.offset != 118), "{:?}", static_plan.wire_changes);
     assert!(static_plan.effects.iter().all(|e| e.id != "static_screen_level"), "{:?}", static_plan.effects);
-    assert!(MPG322UR_X24.verify(&static_plan, &static_plan.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&static_plan, &static_plan.expected_values).is_empty());
 
     // Static Screen Detection is global: a profile that has it on doesn't turn it on.
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([1, true, true]);
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
-    let static_enable = MPG322UR_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
+    let static_enable = MPG322UR_QD_OLED_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
     assert!(
         untouched(&static_enable, "static_screen_detection") && untouched(&static_enable, "static_screen_level"),
         "{:?}",
         static_enable.wire_changes
     );
     assert_eq!(static_enable.payload[115], v_static_off[115]);
-    assert!(MPG322UR_X24.verify(&static_enable, &static_enable.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&static_enable, &static_enable.expected_values).is_empty());
 }
 
 #[test]
 fn phase_6_2_settings_domains_and_parent_gates() {
     use moncontrol_protocol::model::ModelId;
     use serde_json::json;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
     let (v, s) = pair("x24-presence-all-restored");
 
@@ -902,11 +902,11 @@ fn phase_6_2_settings_domains_and_parent_gates() {
 
     // Real User -> FPS mode switch preserves cur's ai_brightness_custom (70) without writing offset 30.
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
-    let fps_plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    let fps_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
     assert_eq!(fps_plan.payload[30], 0x30 + 70);
     assert!(fps_plan.wire_changes.iter().all(|c| c.offset != 30), "{:?}", fps_plan.wire_changes);
     assert!(fps_plan.effects.iter().all(|e| e.id != "ai_brightness_custom"), "{:?}", fps_plan.effects);
-    assert!(MPG322UR_X24.verify(&fps_plan, &fps_plan.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&fps_plan, &fps_plan.expected_values).is_empty());
 
     // AI Brightness is global: a stored profile's AI Brightness / custom level, in or out of
     // domain, is never applied by a switch (offsets 29 and 30 keep the device's values).
@@ -914,13 +914,13 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         let mut fps_ai = fps.clone();
         fps_ai.data["cmds"]["Gaming.AIBrightness"] = json!([mode, true, true]);
         fps_ai.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([custom, true, true]);
-        let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_ai, true).unwrap();
+        let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_ai, true).unwrap();
         assert!(
             untouched(&plan, "ai_brightness") && untouched(&plan, "ai_brightness_custom"),
             "{:?}",
             plan.wire_changes
         );
-        assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+        assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
     }
 
     // 2. alarm_clock_min_1..4 / alarm_clock_sec_1..4 (offsets 42..=49), ungated.
@@ -1087,10 +1087,10 @@ fn phase_6_2_settings_domains_and_parent_gates() {
 
 #[test]
 fn wire_span_matches_codec_for_every_catalog_target() {
-    use moncontrol_protocol::models::mpg322ur_x24::codec::{PAYLOAD_LEN, build_values};
-    use moncontrol_protocol::models::mpg322ur_x24::fields::cmd::CUR_MODE;
-    use moncontrol_protocol::models::mpg322ur_x24::settings::{TARGETS, Target, raw_wire_value, wire_span};
-    use moncontrol_protocol::models::mpg322ur_x24::{Mode, Profile};
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{PAYLOAD_LEN, build_values};
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::fields::cmd::CUR_MODE;
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{TARGETS, Target, raw_wire_value, wire_span};
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Profile};
 
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
         let span = wire_span(t);
@@ -1179,10 +1179,10 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
 #[test]
 fn mode_switch_changes_only_mode_scoped_settings() {
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_x24::settings::MODE_SCOPED;
-    use moncontrol_protocol::models::mpg322ur_x24::{Mode, load_state, plan::MODE_OFFSET};
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::MODE_SCOPED;
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, load_state, plan::MODE_OFFSET};
     use std::collections::BTreeSet;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
     // `wire_changes` lists every byte (below the checksum) the payload changes.
     let mut allowed: BTreeSet<usize> = BTreeSet::from([MODE_OFFSET]);
@@ -1200,7 +1200,7 @@ fn mode_switch_changes_only_mode_scoped_settings() {
         .into_iter()
         .chain([("x24-presence-all-restored, offset 45 = 0x6c", clamped)])
     {
-        let live = MPG322UR_X24.capture_profile(&v, &s).unwrap();
+        let live = MPG322UR_QD_OLED_X24.capture_profile(&v, &s).unwrap();
         let (_, modes) = load_state(&v, &s).unwrap();
         for target in imported_profiles() {
             let mode = Mode::from_key(target.mode).unwrap();
@@ -1212,17 +1212,17 @@ fn mode_switch_changes_only_mode_scoped_settings() {
             let mut other_globals = live.clone();
             other_globals.mode = target.mode;
             for id in MODE_SCOPED {
-                let ptr = MPG322UR_X24.profile_value_pointer(id).unwrap();
+                let ptr = MPG322UR_QD_OLED_X24.profile_value_pointer(id).unwrap();
                 *other_globals.data.pointer_mut(&ptr).unwrap() = target.data.pointer(&ptr).unwrap().clone();
             }
             for st in SETTINGS.iter().filter(|st| !MODE_SCOPED.contains(&st.id)) {
-                let ptr = MPG322UR_X24.profile_value_pointer(st.id).unwrap();
+                let ptr = MPG322UR_QD_OLED_X24.profile_value_pointer(st.id).unwrap();
                 let cur = other_globals.data.pointer(&ptr).unwrap().as_i64().unwrap() as i32;
                 if let Some(other) = candidates(&st.domain).into_iter().find(|c| *c != cur) {
                     *other_globals.data.pointer_mut(&ptr).unwrap() = serde_json::json!(other);
                 }
             }
-            let plan = match MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &other_globals, true) {
+            let plan = match MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &other_globals, true) {
                 Ok(plan) => plan,
                 Err(Refusal::PreliminaryWriteRequired) => continue,
                 Err(e) => panic!("{base} -> {}: {e}", target.mode),
@@ -1244,7 +1244,7 @@ fn mode_switch_changes_only_mode_scoped_settings() {
                     e.id
                 );
             }
-            assert!(MPG322UR_X24.verify(&plan, &plan.expected_values).is_empty());
+            assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
         }
     }
     assert!(checked > 20, "{checked}");
@@ -1253,7 +1253,7 @@ fn mode_switch_changes_only_mode_scoped_settings() {
     let mut v45 = v;
     v45[45] = 0x6c;
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
-    let plan = MPG322UR_X24.plan_switch_mode(&v45, &s, SDR, &fps, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v45, &s, SDR, &fps, true).unwrap();
     assert_eq!(plan.payload[45], 0x6c);
     assert!(untouched(&plan, "alarm_clock_sec_2"), "{:?} {:?}", plan.wire_changes, plan.effects);
 }
@@ -1264,18 +1264,18 @@ fn mode_switch_changes_only_mode_scoped_settings() {
 fn mode_switch_never_applies_an_unobserved_value() {
     use moncontrol_protocol::model::ModelId;
     use serde_json::json;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
     let (v, s) = pair("x24-presence-all-restored");
     assert_eq!(v[72], 0x30 + 70, "the device's Brightness is 70");
     let mut fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     // Captured under AI Brightness: decoded as the default 80, marked disabled.
     fps.data["cmds"]["Image.Brightness"] = json!([80, false, true]);
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
     assert_eq!(plan.payload[72], v[72]);
     assert!(untouched(&plan, "brightness"), "{:?}", plan.effects);
     // Observed, the same value is applied.
     fps.data["cmds"]["Image.Brightness"] = json!([80, true, true]);
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
     assert_eq!(plan.payload[72], 0x30 + 80);
 }
 
@@ -1332,7 +1332,7 @@ fn mode_switch_preserves_live_bytes_when_source_and_target_contrast_are_unobserv
 fn mode_switch_checks_fields_it_enables() {
     use moncontrol_protocol::model::ModelId;
     use serde_json::json;
-    const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+    const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
     let (mut v, mut s) = pair("x24-presence-all-restored");
     v[71] = 0x33; // FPS on screen...
     s[59] = 0x30; // ...which reports Saturation disabled (status item 59)
@@ -1341,7 +1341,7 @@ fn mode_switch_checks_fields_it_enables() {
     let mut user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
     user.data["cmds"]["Image.Saturation"] = json!([101, true, true]);
     assert_eq!(
-        MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &user, true).unwrap_err(),
+        MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &user, true).unwrap_err(),
         Refusal::OutOfDomain { id: "saturation", value: 101 }
     );
 }

@@ -1,4 +1,4 @@
-//! Safe write planning for the MPG322UR X24.
+//! Safe write planning for the MPG 322UR QD-OLED X24.
 //!
 //! A [`Plan`] is computed purely from a fresh device snapshot plus the requested change.
 //! It reproduces what Gaming Intelligence would send (`UpdateBehavior` → `SetLongCommand` →

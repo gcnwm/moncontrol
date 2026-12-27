@@ -478,7 +478,7 @@ mod tests {
                 assert_eq!(domain(parent), Some(moncontrol_protocol::catalog::Domain::Bool), "{parent} is a switch");
                 let card = GROUPS.iter().find(|g| g.ids.contains(parent)).expect("placed");
                 for child in *children {
-                    // GI 149 reports these switches without their X24 timing or level controls.
+                    // GI 149 reports these switches without their MPG 322UR QD-OLED X24 timing or level controls.
                     let switch_only = m.id == moncontrol_protocol::model::ModelId::Mpgoled322urdy24
                         && matches!(
                             *parent,

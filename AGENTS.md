@@ -46,7 +46,8 @@ crates/
     src/models/combined.rs      Read-only combined readers and shared field groups.
     src/short.rs                GI's one-setting read commands (fixed list) + decoder, for `probe`.
     src/short_models.rs         The read-only short-command models: read lists, catalog, decoder.
-    src/models/mpg322ur_x24/    MSI MPG 322UR QD-OLED X24: codec, fields, behavior, settings, planner, reminder.
+    src/models/mpg322ur_qd_oled_x24/
+                                MSI MPG 322UR QD-OLED X24: codec, fields, behavior, settings, planner, reminder.
   moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
   moncontrol-cli/               `moncontrol` binary. Routes via App IPC when running; dry-run unless --apply.
@@ -70,7 +71,7 @@ research/                       (gitignored, NAS-synced) RE artefacts, golden ve
 and readers (`snapshot`, `plan_set`, `plan_switch_mode`, `verify`, `capture_profile`) and pure model
 metadata (`catalog`, `picture_modes`, `recognized_mode`, `mode_scoped_settings`, `disabled_in_hdr`,
 `refused_in_hdr`, `parent_gates`, `profile_value_pointer` / `profile_field_pointer`). CLI and app never import
-`models::mpg322ur_x24`.
+`models::mpg322ur_qd_oled_x24`.
 
 Adding a model:
 
@@ -86,7 +87,7 @@ Adding a model:
 ## Safety invariants — do not break these
 
 Every change to write planning must preserve all seven invariants (read `plan.rs` and
-`models/mpg322ur_x24/plan.rs` before editing planning). The operator widened 2, 4, 5 and 6 on 2026-12-25 to cover
+`models/mpg322ur_qd_oled_x24/plan.rs` before editing planning). The operator widened 2, 4, 5 and 6 on 2026-12-25 to cover
 everything GI writes. Code that is still narrower is lifted by the roadmap step that needs it, with its tests; don't
 loosen a check in passing.
 
@@ -267,7 +268,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 
 - Write a monitor's full name (`MPG 322UR QD-OLED X24`, key `mpg322ur_qd_oled_x24`) in code, comments, tests, docs,
   issues and PRs. Never shorten it to the suffix: many models share one. Only the app's title drops the panel type
-  (`MPG 322UR X24`). Older identifiers that break this are renamed in 0.2.0.
+  (`MPG 322UR X24`). `repo_rules` refuses a bare suffix; the names of the files in `research/` keep theirs.
 - Format Rust with `cargo fmt --all` (`rustfmt.toml`); CI refuses anything else. `git config core.hooksPath .githooks`
   checks it before each commit. `#[rustfmt::skip]` is only for the generated `fields.rs` and tables laid out by hand.
   Commits listed in `.git-blame-ignore-revs` must keep their SHA: never rebase or squash them.

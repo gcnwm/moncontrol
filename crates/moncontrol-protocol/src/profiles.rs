@@ -70,7 +70,7 @@ pub fn import_gi_export(json: &str) -> Result<Vec<ImportedProfile>, ImportError>
     }
     let info = model::by_gi_index(idx).ok_or(ImportError::UnknownModel(idx))?;
     match info.id.protocol() {
-        Protocol::X24 => crate::models::mpg322ur_x24::profiles::import(items),
+        Protocol::Mpg322urQdOledX24 => crate::models::mpg322ur_qd_oled_x24::profiles::import(items),
         // Profiles only feed mode switches, which a read-only model refuses.
         Protocol::ReadOnly(_) | Protocol::Short(_) => Err(ImportError::UnknownModel(idx)),
     }

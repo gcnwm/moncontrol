@@ -585,7 +585,7 @@ mod tests {
 
         let (id, handle) = pool
             .poll_with(
-                "/dev/x24-0",
+                "/dev/mpg322ur_qd_oled_x24-0",
                 |_| Ok::<_, MockErr>(factory.open("SN001")),
                 |m| {
                     m.polls.fetch_add(1, Ordering::SeqCst);
@@ -607,7 +607,7 @@ mod tests {
         // Idle read opens ephemeral handle and closes it immediately.
         let read_id = pool
             .with_monitor(
-                "/dev/x24-0",
+                "/dev/mpg322ur_qd_oled_x24-0",
                 |_| Ok::<_, MockErr>(factory.open("SN001")),
                 |m| {
                     m.reads.fetch_add(1, Ordering::SeqCst);
@@ -630,7 +630,7 @@ mod tests {
         // 1. Initial poll detects a reminder and keeps `active_handle` alive (refcount = 1).
         let (first_id, active_handle) = pool
             .poll_with(
-                "/dev/x24-0",
+                "/dev/mpg322ur_qd_oled_x24-0",
                 |_| Ok::<_, MockErr>(factory.open("SN001")),
                 |m| {
                     m.polls.fetch_add(1, Ordering::SeqCst);
@@ -641,12 +641,12 @@ mod tests {
             .unwrap();
         assert_eq!(first_id, 1);
         assert_eq!(factory.open_count(), 1);
-        assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 1);
+        assert_eq!(pool.entries.lock().unwrap()["/dev/mpg322ur_qd_oled_x24-0"].refcount, 1);
 
         // 2. Subsequent 1s poll reuses the exact same handle without reopening (refcount 1 -> 2 -> 1).
         let (second_id, temp_handle) = pool
             .poll_with(
-                "/dev/x24-0",
+                "/dev/mpg322ur_qd_oled_x24-0",
                 |_| panic!("must reuse held handle instead of reopening"),
                 |m| {
                     m.polls.fetch_add(1, Ordering::SeqCst);
@@ -657,19 +657,19 @@ mod tests {
             .unwrap();
         assert_eq!(second_id, 1);
         assert_eq!(factory.open_count(), 1);
-        assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 2);
+        assert_eq!(pool.entries.lock().unwrap()["/dev/mpg322ur_qd_oled_x24-0"].refcount, 2);
         drop(temp_handle);
         assert_eq!(factory.drop_count(), 0);
-        assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 1);
+        assert_eq!(pool.entries.lock().unwrap()["/dev/mpg322ur_qd_oled_x24-0"].refcount, 1);
 
         // A probe reads through the held handle too, and opens its own only without one.
-        assert_eq!(pool.with_held("/dev/x24-0", |m| Ok(m.instance_id), is_fatal), Some(Ok(1)));
+        assert_eq!(pool.with_held("/dev/mpg322ur_qd_oled_x24-0", |m| Ok(m.instance_id), is_fatal), Some(Ok(1)));
         assert!(pool.with_held("/dev/other", |m| Ok(m.instance_id), is_fatal).is_none());
 
         // 3. UI refresh / CLI read / CLI write reuses the exact same handle without reopening.
         let read_id = pool
             .with_monitor(
-                "/dev/x24-0",
+                "/dev/mpg322ur_qd_oled_x24-0",
                 |_| panic!("must reuse held handle instead of reopening"),
                 |m| {
                     m.reads.fetch_add(1, Ordering::SeqCst);
@@ -683,14 +683,14 @@ mod tests {
 
         // 4. Transient error or serial mismatch must NOT evict the live held handle.
         let transient: Result<(), MockErr> = pool.with_monitor(
-            "/dev/x24-0",
+            "/dev/mpg322ur_qd_oled_x24-0",
             |_| panic!("must reuse held handle"),
             |_| Err(MockErr::Transient),
             is_fatal,
         );
         assert_eq!(transient, Err(MockErr::Transient));
         let serial_err: Result<(), MockErr> = pool.with_monitor(
-            "/dev/x24-0",
+            "/dev/mpg322ur_qd_oled_x24-0",
             |_| panic!("must reuse held handle"),
             |m| {
                 if m.serial != "WRONG" { Err(MockErr::SerialMismatch) } else { Ok(()) }
@@ -699,7 +699,7 @@ mod tests {
         );
         assert_eq!(serial_err, Err(MockErr::SerialMismatch));
         assert_eq!(factory.drop_count(), 0);
-        assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 1);
+        assert_eq!(pool.entries.lock().unwrap()["/dev/mpg322ur_qd_oled_x24-0"].refcount, 1);
 
         // 5. Sending the reply uses the exact same open handle and closes it upon completion.
         let replied_id = pool
@@ -726,14 +726,19 @@ mod tests {
 
         // 1. Monitor A opens with token 1 and holds an active pending reminder.
         let (id_a, stale_handle) = pool
-            .poll_with("/dev/x24-0", |_| Ok::<_, MockErr>(factory.open("SN-A")), |m| Ok(m.instance_id), is_fatal)
+            .poll_with(
+                "/dev/mpg322ur_qd_oled_x24-0",
+                |_| Ok::<_, MockErr>(factory.open("SN-A")),
+                |m| Ok(m.instance_id),
+                is_fatal,
+            )
             .unwrap();
         assert_eq!(id_a, 1);
         assert_eq!(factory.drop_count(), 0);
 
         // 2. Monitor A disconnects -> next HID op hits fatal error and immediately evicts token 1.
         let read_err: Result<(), MockErr> = pool.with_monitor(
-            "/dev/x24-0",
+            "/dev/mpg322ur_qd_oled_x24-0",
             |_| panic!("should attempt existing held monitor first"),
             |_| Err(MockErr::Fatal),
             is_fatal,
@@ -746,7 +751,7 @@ mod tests {
         let b_replies = Arc::new(AtomicUsize::new(0));
         let (id_b, handle_b) = pool
             .poll_with(
-                "/dev/x24-0",
+                "/dev/mpg322ur_qd_oled_x24-0",
                 |_| {
                     let mut m = factory.open("SN-B");
                     m.replies = Arc::clone(&b_replies);
@@ -773,7 +778,7 @@ mod tests {
         assert_eq!(stale_res, Err(MockErr::NotFound));
         assert_eq!(b_replies.load(Ordering::SeqCst), 0);
         assert_eq!(factory.drop_count(), 1);
-        assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 1);
+        assert_eq!(pool.entries.lock().unwrap()["/dev/mpg322ur_qd_oled_x24-0"].refcount, 1);
 
         // 5. Monitor B's own handle still works and cleans up on reply.
         let b_res = pool
@@ -799,17 +804,27 @@ mod tests {
         let factory = MockFactory::new();
 
         let (_, old_handle) = pool
-            .poll_with("/dev/x24-0", |_| Ok::<_, MockErr>(factory.open("SN001")), |m| Ok(m.instance_id), is_fatal)
+            .poll_with(
+                "/dev/mpg322ur_qd_oled_x24-0",
+                |_| Ok::<_, MockErr>(factory.open("SN001")),
+                |m| Ok(m.instance_id),
+                is_fatal,
+            )
             .unwrap();
         let (_, new_handle) = pool
-            .poll_with("/dev/x24-0", |_| panic!("must reuse held handle"), |m| Ok(m.instance_id), is_fatal)
+            .poll_with(
+                "/dev/mpg322ur_qd_oled_x24-0",
+                |_| panic!("must reuse held handle"),
+                |m| Ok(m.instance_id),
+                is_fatal,
+            )
             .unwrap();
-        assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 2);
+        assert_eq!(pool.entries.lock().unwrap()["/dev/mpg322ur_qd_oled_x24-0"].refcount, 2);
 
         // Superseding drops the old handle while keeping refcount == 1 for the new handle.
         drop(old_handle);
         assert_eq!(factory.drop_count(), 0);
-        assert_eq!(pool.entries.lock().unwrap()["/dev/x24-0"].refcount, 1);
+        assert_eq!(pool.entries.lock().unwrap()["/dev/mpg322ur_qd_oled_x24-0"].refcount, 1);
 
         let replied_id = pool.reply_on(new_handle, || MockErr::NotFound, |m| Ok(m.instance_id), is_fatal).unwrap();
         assert_eq!(replied_id, 1);

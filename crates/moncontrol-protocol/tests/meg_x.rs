@@ -4,13 +4,13 @@ use moncontrol_protocol::catalog::{Domain, Evidence, Risk};
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::{ModelId, UsbId, by_gi_index, by_key, by_usb};
 use moncontrol_protocol::models::meg_x::{MODE_KEYS, codec, load_state};
-use moncontrol_protocol::models::mpg322ur_x24::{Mode, Payload, Profile};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportError, ModeProfile, import_gi_export};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply, ReminderReplyError};
 
 const MEG_X: ModelId = ModelId::MegX;
-const X24: ModelId = ModelId::Mpg322urQdOledX24;
+const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
 // SyncDataToProfile by field path. Crosshair (7) and RGB Brightness (133) map separately.
 const ONE: &[(&str, usize)] = &[
@@ -489,9 +489,9 @@ fn picture_modes_follow_gis_mode_list_for_145() {
     }
     assert_eq!(id.resolve_mode_key("MOBA"), Some("moba"));
     assert_eq!(id.resolve_mode_key("hdr"), Some("srgb"));
-    assert_eq!(X24.resolve_mode_key("moba"), None);
+    assert_eq!(MPG322UR_QD_OLED_X24.resolve_mode_key("moba"), None);
     v[71] = b'?';
-    assert_eq!(X24.recognized_mode(&v), None);
+    assert_eq!(MPG322UR_QD_OLED_X24.recognized_mode(&v), None);
     let mode = id.catalog().iter().find(|s| s.id == "mode").unwrap();
     let Domain::Enum { options } = mode.domain else {
         panic!("mode must be an enum");
@@ -502,7 +502,7 @@ fn picture_modes_follow_gis_mode_list_for_145() {
 #[test]
 fn catalog_keeps_the_103_meg_x_fields_in_shared_order_all_blocked() {
     assert_eq!(MEG_X.catalog().len(), 103);
-    let mut shared_fields = X24.catalog().iter();
+    let mut shared_fields = MPG322UR_QD_OLED_X24.catalog().iter();
     for s in MEG_X.catalog() {
         let shared = shared_fields.find(|x| x.id == s.id).expect("missing or out-of-order shared field");
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
@@ -526,8 +526,8 @@ fn registry_identifies_the_meg_x_by_its_reported_index_only() {
     assert_eq!(by_gi_index(145).map(|m| m.id), Some(id));
     assert_eq!(by_key("meg_x").map(|m| m.id), Some(id));
     assert_eq!(by_usb(0x1462, 0x3FA3, 0).map(|m| m.id), Some(ModelId::Mpg341cqrQdOledX36));
-    assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(X24));
-    for model in [X24, ModelId::Mpg271qrQdOledX50] {
+    assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(MPG322UR_QD_OLED_X24));
+    for model in [MPG322UR_QD_OLED_X24, ModelId::Mpg271qrQdOledX50] {
         assert_eq!(model.info().usb_ids, [usb[1]]);
     }
     assert_eq!(id.reminder_poll_command(), None);
@@ -565,7 +565,9 @@ fn reports_are_checked_per_model() {
     assert_eq!(id.check_status_report(&status()), Ok(()));
     // MAG271KPD7 shares the MEG X's CR at 245.
     assert_eq!(ModelId::Mag271kpd7.check_values_report(&values()), Ok(()));
-    for (other, offset) in [(X24, 197), (ModelId::Mpg271qrQdOledX50, 161), (ModelId::Mpg341cqrQdOledX36, 185)] {
+    for (other, offset) in
+        [(MPG322UR_QD_OLED_X24, 197), (ModelId::Mpg271qrQdOledX50, 161), (ModelId::Mpg341cqrQdOledX36, 185)]
+    {
         let mut v = values();
         v[offset..].fill(0);
         v[offset] = b'\r';
@@ -608,7 +610,7 @@ fn every_write_path_refuses() {
         assert_eq!(id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
         assert_eq!(id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(), read_only);
     }
-    let other_profile = ModeProfile { model: X24, ..profile.clone() };
+    let other_profile = ModeProfile { model: MPG322UR_QD_OLED_X24, ..profile.clone() };
     assert_eq!(id.plan_switch_mode(&v, &s, ctx, &other_profile, true).err(), read_only);
     assert!(id.protected_offsets().is_empty());
 
@@ -622,7 +624,7 @@ fn every_write_path_refuses() {
     other_status[138] = b'\r';
     other_status[115] = b'0';
     other_status[26] = b'0';
-    let plan = X24.plan_set(&other_values, &other_status, ctx, "sharpness", 2, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_set(&other_values, &other_status, ctx, "sharpness", 2, true).unwrap();
     for payload in [v.as_slice(), &plan.payload, &[]] {
         assert_eq!(id.check_write_payload(payload), Err(CodecError::Unsupported { what: "writing" }));
     }

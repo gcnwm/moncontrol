@@ -9,8 +9,8 @@ use super::combined::{
 use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::model::Snapshot;
-use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
-use crate::models::mpg322ur_x24::{Mode, Payload, Profile};
+use crate::models::mpg322ur_qd_oled_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
+use crate::models::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
 use std::sync::LazyLock;
 
 /// GI's `PageFactory.GetModeList(145)`, in protocol index order.
@@ -125,7 +125,7 @@ pub fn load_state(values: &Payload, status: &Payload) -> Result<Profile, CodecEr
 fn read_snapshot(values: &Payload, status: &Payload) -> Result<Snapshot, CodecError> {
     let p = load_state(values, status)?;
     let settings = CATALOG.views_with(&p, |view| {
-        // Only the X24 reports HDR Brightness under EOTF Boost with the field disabled.
+        // Only the MPG 322UR QD-OLED X24 reports HDR Brightness under EOTF Boost with the field disabled.
         view.available && (view.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS))
         // Selector zero decodes to -1, meaning no icon.
         && (view.id != "crosshair_icon" || view.domain.contains(view.value))

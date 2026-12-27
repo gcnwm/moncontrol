@@ -1,7 +1,7 @@
 //! Import of a real Gaming Intelligence export (`research/backup/current_config.txt`).
 
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::models::mpg322ur_x24::{Mode, Profile, fields::cmd, profiles};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Profile, fields::cmd, profiles};
 use moncontrol_protocol::profiles::{
     BackupError, ImportError, ModeProfile, PROFILE_BACKUP_VERSION, export_profile_backup, import_gi_export,
     import_profile_backup,

@@ -12,11 +12,11 @@
 //! (static IL, read 2026-12-12): `research/docs/gi-model-families-2026-12-10.md`.
 
 use crate::error::CodecError;
-use crate::models::mpg322ur_x24::codec::{
+use crate::models::mpg322ur_qd_oled_x24::codec::{
     Payload, STATUS_HEADER, VALUES_HEADER, digits3, digits4, parse_status_shared, undef, undef_min, undef_sec,
 };
-use crate::models::mpg322ur_x24::fields::{Cmd, cmd::*, num::*};
-use crate::models::mpg322ur_x24::{ModeList, Profile};
+use crate::models::mpg322ur_qd_oled_x24::fields::{Cmd, cmd::*, num::*};
+use crate::models::mpg322ur_qd_oled_x24::{ModeList, Profile};
 
 /// CR of the values report. GI's MPG 271QR QD-OLED X50 `SetLongCommand` writes it at 161 (the MPG
 /// 322UR QD-OLED X24's at 197); an owner's read-back documents the same layout for the device's

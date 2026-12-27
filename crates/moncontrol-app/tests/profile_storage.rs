@@ -88,7 +88,7 @@ impl FakeMonitor {
         };
         let fake = Arc::new(Self {
             read: Mutex::new(DeviceRead {
-                path: "/fake/profile-storage-x24".to_owned(),
+                path: "/fake/profile-storage-mpg322ur_qd_oled_x24".to_owned(),
                 serial: Some("PROFILE-TEST".to_owned()),
                 model: MODEL,
                 values: report("values"),
