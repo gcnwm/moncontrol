@@ -3,12 +3,12 @@
 //! Status covers nine modes, Optix Scope but not its ratio, HDMI CEC and three items at 139–141.
 
 use crate::error::CodecError;
-use crate::models::mpg322ur_x24::codec::{
+use crate::models::mpg322ur_qd_oled_x24::codec::{
     Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, pip_action_buttons, status_item_enabled,
     undef, undef_min, undef_sec,
 };
-use crate::models::mpg322ur_x24::fields::{Cmd, cmd::*, num::*};
-use crate::models::mpg322ur_x24::{Mode, ModeList, Profile};
+use crate::models::mpg322ur_qd_oled_x24::fields::{Cmd, cmd::*, num::*};
+use crate::models::mpg322ur_qd_oled_x24::{Mode, ModeList, Profile};
 
 /// GI's `SetLongCommand` puts the CR here; not yet confirmed on a device reply.
 pub const VALUES_CR: usize = 245;

@@ -2,12 +2,12 @@
 
 use moncontrol_protocol::catalog::Domain;
 use moncontrol_protocol::model::{MODELS, ModelId};
-use moncontrol_protocol::models::mpg322ur_x24::Payload;
-use moncontrol_protocol::models::mpg322ur_x24::plan::{plan_set, verify};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::Payload;
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::plan::{plan_set, verify};
 use moncontrol_protocol::plan::{Context, Plan, Refusal};
 use std::path::PathBuf;
 
-const MPG322UR_X24: ModelId = ModelId::Mpg322urQdOledX24;
+const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 const SDR: Context = Context { hdr_active: Some(false) };
 const HDR: Context = Context { hdr_active: Some(true) };
 
@@ -136,7 +136,7 @@ fn size_27_state_keeps_adaptive_sync_and_size_through_other_writes_and_mode_swit
     assert!(led.wire_changes.iter().all(|c| c.offset != 40 && c.offset != 70), "{:?}", led.wire_changes);
     assert!(led.effects.iter().all(|e| e.id != "adaptive_sync" && e.id != "screen_size"), "{:?}", led.effects);
 
-    let plan = MPG322UR_X24.plan_switch_mode(&v, &s, SDR, &fps_profile(), true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_profile(), true).unwrap();
     assert!(plan.wire_changes.iter().all(|c| c.offset != 40 && c.offset != 70), "{:?}", plan.wire_changes);
     assert!(plan.effects.iter().all(|e| e.id != "adaptive_sync" && e.id != "screen_size"), "{:?}", plan.effects);
     assert_eq!((plan.expected_values[40], plan.expected_values[70]), (0x31, 0x38));

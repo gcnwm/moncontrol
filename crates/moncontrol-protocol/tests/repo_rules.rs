@@ -122,13 +122,138 @@ fn only_hid_reaches_into_model_internals() {
     for krate in ["moncontrol-cli", "moncontrol-daemon", "moncontrol-app"] {
         for f in rust_files(&crate_dir(krate).join("src")) {
             for (n, line) in code_lines(&read(&f)) {
-                if line.contains("mpg322ur_x24") || line.contains("moncontrol_protocol::models") {
+                // With `::`: the bare name is also the model's key.
+                if line.contains("mpg322ur_qd_oled_x24::") || line.contains("moncontrol_protocol::models") {
                     bad.push(format!("{}:{n}", f.display()));
                 }
             }
         }
     }
     assert!(bad.is_empty(), "call `ModelId` methods instead of `models::<model>` internals:\n{}", bad.join("\n"));
+}
+
+/// Series suffixes several monitors share. A suffix glued to its model (`MPGOLED322URDY24`) is a full name.
+const SHARED_SUFFIXES: [&str; 4] = ["x24", "x36", "x50", "y24"];
+
+/// Model and panel type that must come right before a suffix, in lowercase without separators.
+const FULL_NAMES: [&str; 3] = ["322urqdoled", "271qrqdoled", "341cqrqdoled"];
+
+/// The app's titles leave out the panel type, and macOS calls the MPG 322UR QD-OLED X24 "MPG 322U X24".
+const TITLES: [&str; 6] = ["MPG 322UR ", "MPG 322U ", "MPG 271QR ", "MPG 341CQR ", "MPG 322URD ", "MPG 346CQRF "];
+
+/// Files under `research/`, whose names keep the old short form.
+const RESEARCH_FILES: [&str; 10] = [
+    "-golden",
+    "-profile-defaults",
+    "-field-domains",
+    "-displayhdr-behavior-il",
+    "-presence-",
+    "-hdr-",
+    "-pip-",
+    "-dsc-",
+    "-ai-",
+    "-screen-size-",
+];
+
+/// Line numbers in `text` that name a monitor by its suffix alone, in prose or in an identifier.
+fn bare_suffixes(text: &str) -> Vec<usize> {
+    // Joins wrapped lines, so a name split across two comment lines still reads as one.
+    let mut joined = String::new();
+    let mut starts = Vec::new();
+    for line in text.lines() {
+        starts.push(joined.len());
+        joined.push_str(line.trim_start_matches(|c: char| c.is_whitespace() || "/!#*>-".contains(c)).trim_end());
+        joined.push(' ');
+    }
+    let lower = joined.to_ascii_lowercase();
+    let mut bad = Vec::new();
+    for suffix in SHARED_SUFFIXES {
+        for (at, _) in lower.match_indices(suffix) {
+            let (before, after) = (&joined[..at], &joined[at + suffix.len()..]);
+            // `Mpg322urQdOledX24` starts a word at the capital; `0x24` and `MPG346CQRFX24` don't.
+            let camel =
+                joined.as_bytes()[at].is_ascii_uppercase() && before.ends_with(|c: char| c.is_ascii_lowercase());
+            let inside_word = before.ends_with(|c: char| c.is_ascii_alphanumeric()) && !camel;
+            if inside_word || after.starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            let model: Vec<char> = before.chars().rev().filter(|c| !" _-".contains(*c)).take(12).collect();
+            let model = model.into_iter().rev().collect::<String>().to_ascii_lowercase();
+            let research = lower[at..].starts_with("x24") && RESEARCH_FILES.iter().any(|f| after.starts_with(f));
+            if FULL_NAMES.iter().any(|n| model.ends_with(n)) || TITLES.iter().any(|t| before.ends_with(t)) || research {
+                continue;
+            }
+            bad.push(starts.partition_point(|s| *s <= at));
+        }
+    }
+    bad.sort();
+    bad
+}
+
+#[test]
+fn bare_suffixes_are_told_from_full_names() {
+    for ok in [
+        "MSI MPG 322UR QD-OLED X24",
+        "/// the MPG 322UR\n/// QD-OLED X24's layout",
+        "mpg341cqr_qd_oled_x36::READER",
+        "ModelId::Mpg271qrQdOledX50",
+        "MPGOLED322URDY24 and MPG346CQRFX24",
+        "\"MPG 322UR X24\"",
+        "research/golden/x24-golden.json",
+        "0x24, x245, 1945x50",
+    ] {
+        assert_eq!(bare_suffixes(ok), [0usize; 0], "{ok}");
+    }
+    for bad in [
+        "the X24 only",
+        "mpg322ur_x24::Mode",
+        "Protocol::X24",
+        "MPG322UR X24",
+        "singleX24",
+        "/fake/x24-0",
+        "QD-OLED X50",
+        "x24_golden",
+    ] {
+        assert_eq!(bare_suffixes(&format!("\n{bad}")), [2], "{bad}");
+    }
+}
+
+#[test]
+fn monitors_go_by_their_full_name() {
+    const TEXT: [&str; 12] = ["rs", "md", "tsx", "sh", "ps1", "yml", "toml", "json", "txt", "rules", "in", "desktop"];
+    const SKIP_DIRS: [&str; 5] = ["target", ".nsh", ".agents", "node_modules", "dist"];
+    let root = root();
+    let mut files: Vec<PathBuf> =
+        ["AGENTS.md", "CONTRIBUTING.md", "README.md", "README.zh-CN.md", "Cargo.toml"].map(|f| root.join(f)).to_vec();
+    let mut stack = ["crates", "docs", "packaging", "scripts", "skills", ".github"].map(|d| root.join(d)).to_vec();
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !SKIP_DIRS.contains(&name.as_str()) {
+                    stack.push(path);
+                }
+            } else if path.extension().is_some_and(|e| TEXT.iter().any(|t| e == *t)) {
+                files.push(path);
+            }
+        }
+    }
+    let mut bad = Vec::new();
+    for f in files {
+        let rel = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        // This file spells out the names it refuses.
+        if rel == "crates/moncontrol-protocol/tests/repo_rules.rs" {
+            continue;
+        }
+        bad.extend(bare_suffixes(&rel).iter().map(|_| format!("{rel}: file name")));
+        bad.extend(bare_suffixes(&read(&f)).iter().map(|n| format!("{rel}:{n}")));
+    }
+    assert!(
+        bad.is_empty(),
+        "several monitors share a suffix; write the full name (`MPG 322UR QD-OLED X24`, `mpg322ur_qd_oled_x24`):\n{}",
+        bad.join("\n")
+    );
 }
 
 #[test]
@@ -163,7 +288,7 @@ fn production_code_never_reads_research() {
 
 #[test]
 fn generated_fields_keep_their_header_and_imports() {
-    let text = read(&crate_dir("moncontrol-protocol").join("src/models/mpg322ur_x24/fields.rs"));
+    let text = read(&crate_dir("moncontrol-protocol").join("src/models/mpg322ur_qd_oled_x24/fields.rs"));
     assert!(
         text.starts_with("// @generated by research/tools/oracle/gen_fields.py"),
         "fields.rs is generated: regenerate it, don't edit it"

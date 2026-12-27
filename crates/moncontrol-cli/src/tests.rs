@@ -93,10 +93,10 @@ impl FakeCliBackend {
     }
 
     fn short_monitor(m: moncontrol_protocol::short_models::ShortModel) -> Self {
-        let backend = FakeCliBackend::single_x24();
+        let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         {
             let mut state = backend.state.lock().unwrap();
-            let dev = state.devices.get_mut("/fake/x24-0").unwrap();
+            let dev = state.devices.get_mut("/fake/mpg322ur_qd_oled_x24-0").unwrap();
             dev.info.model = ModelId::Short(m);
             dev.values = b"5b00150V21\r".to_vec();
             dev.status.clear();
@@ -115,13 +115,13 @@ impl FakeCliBackend {
         backend
     }
 
-    fn single_x24() -> Self {
+    fn single_mpg322ur_qd_oled_x24() -> Self {
         let backend = Self::empty();
-        backend.add_x24("/fake/x24-0", Some("SN001"));
+        backend.add_mpg322ur_qd_oled_x24("/fake/mpg322ur_qd_oled_x24-0", Some("SN001"));
         backend
     }
 
-    fn add_x24(&self, path: &str, serial: Option<&str>) {
+    fn add_mpg322ur_qd_oled_x24(&self, path: &str, serial: Option<&str>) {
         let values = load_report("x24-presence-all-restored-values.txt");
         let status = load_report("x24-presence-all-restored-status.txt");
         let info = DeviceInfo {
@@ -476,7 +476,7 @@ fn probe_gives_up_on_a_silent_monitor_and_rejects_write_flags() {
 
 #[test]
 fn set_brightness_69_dry_run_and_noop_70() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
     let out = run(&backend, &["set", "brightness", "69", "--json"]);
     assert_eq!(out.code, 0);
@@ -502,7 +502,7 @@ fn set_brightness_69_dry_run_and_noop_70() {
 
 #[test]
 fn set_mprt_requires_confirmation_with_effects() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let out = run(&backend, &["set", "mprt", "1", "--json"]);
     assert_eq!(out.code, 3);
     let v = parse_single_json(&out);
@@ -532,10 +532,10 @@ fn set_mprt_requires_confirmation_with_effects() {
 
 #[test]
 fn adaptive_dim_is_read_only_and_ai_brightness_names_its_effect() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     {
         let mut state = backend.state.lock().unwrap();
-        let dev = state.devices.get_mut("/fake/x24-0").unwrap();
+        let dev = state.devices.get_mut("/fake/mpg322ur_qd_oled_x24-0").unwrap();
         dev.values = load_report("x24-presence-adaptive-dim-on-values.txt");
         dev.status = load_report("x24-presence-adaptive-dim-on-status.txt");
     }
@@ -592,7 +592,7 @@ fn adaptive_dim_is_read_only_and_ai_brightness_names_its_effect() {
 
 #[test]
 fn confirm_preview_prints_the_exact_rerun_command() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let human = run(&backend, &["set", "brightness", "69", "--confirm"]);
     assert_eq!(human.code, 0);
     let fp = human.stdout.lines().find_map(|l| l.strip_prefix("fingerprint: ")).unwrap().to_owned();
@@ -616,7 +616,7 @@ fn confirm_preview_prints_the_exact_rerun_command() {
 
 #[test]
 fn bare_confirm_with_apply_is_refused_before_the_device_is_opened() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     for argv in [
         vec!["set", "brightness", "69", "--confirm", "--apply"],
         vec!["mode", "fps", "--gi", &gi_export_path(), "--confirm", "--apply"],
@@ -639,11 +639,11 @@ fn bare_confirm_with_apply_is_refused_before_the_device_is_opened() {
 
 #[test]
 fn a_moved_value_shows_the_new_change_in_the_second_prompt() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let preview = parse_single_json(&run(&backend, &["set", "brightness", "69", "--confirm", "--json"]));
     let fp = preview["fingerprint"].as_str().unwrap().to_owned();
 
-    backend.set_value_byte("/fake/x24-0", 72, 0x30 + 20);
+    backend.set_value_byte("/fake/mpg322ur_qd_oled_x24-0", 72, 0x30 + 20);
     let json = parse_single_json(&run(
         &backend,
         &["set", "brightness", "69", "--confirm-plan", &fp, "--from-mode", "user", "--apply", "--json"],
@@ -670,7 +670,7 @@ fn a_moved_value_shows_the_new_change_in_the_second_prompt() {
 
 #[test]
 fn mode_confirm_plan_needs_the_starting_mode() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let gi = gi_export_path();
     let fp = "0123456789abcdef";
     for argv in [
@@ -690,7 +690,7 @@ fn mode_confirm_plan_needs_the_starting_mode() {
 
 #[test]
 fn a_mismatched_starting_mode_sends_nothing() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let gi = gi_export_path();
     let fp = parse_single_json(&run(&backend, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]))["fingerprint"]
         .as_str()
@@ -708,7 +708,7 @@ fn a_mismatched_starting_mode_sends_nothing() {
 
 #[test]
 fn confirm_plan_applies_only_the_reviewed_plan() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let refusal = parse_single_json(&run(&backend, &["set", "mprt", "1", "--json"]));
     let old_fp = refusal["error"]["fingerprint"].as_str().unwrap().to_owned();
 
@@ -723,7 +723,7 @@ fn confirm_plan_applies_only_the_reviewed_plan() {
     assert_eq!(backend.calls().5, 0);
 
     // The monitor changes after review: nothing is sent, the new plan is returned.
-    backend.set_value_byte("/fake/x24-0", 40, b'0');
+    backend.set_value_byte("/fake/mpg322ur_qd_oled_x24-0", 40, b'0');
     let changed =
         run(&backend, &["set", "mprt", "1", "--confirm-plan", &old_fp, "--from-mode", "user", "--apply", "--json"]);
     assert_eq!(changed.code, 3);
@@ -755,7 +755,7 @@ fn confirm_plan_applies_only_the_reviewed_plan() {
 
 #[test]
 fn confirm_plan_flag_is_validated_before_any_device_access() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let fp = "0123456789abcdef";
     for argv in [
         vec!["set", "mprt", "1", "--confirm-plan", "nope", "--json"],
@@ -773,8 +773,8 @@ fn confirm_plan_flag_is_validated_before_any_device_access() {
 
 #[test]
 fn set_brightness_69_apply_mismatch_exits_4_and_never_resends() {
-    let backend = FakeCliBackend::single_x24();
-    backend.set_mismatch_offsets("/fake/x24-0", vec![72]);
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
+    backend.set_mismatch_offsets("/fake/mpg322ur_qd_oled_x24-0", vec![72]);
 
     let out = run(&backend, &["set", "brightness", "69", "--apply", "--json"]);
     assert_eq!(out.code, 4);
@@ -789,7 +789,7 @@ fn set_brightness_69_apply_mismatch_exits_4_and_never_resends() {
 
 #[test]
 fn set_brightness_69_apply_verified_exits_0() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let out = run(&backend, &["set", "brightness", "69", "--apply", "--json"]);
     assert_eq!(out.code, 0);
     let v = parse_single_json(&out);
@@ -814,7 +814,7 @@ fn mode_srgb_canonical_and_legacy_hdr_alias_and_sdr_switches() {
         ("display_p3", "display_p3"),
         ("black_white", "black_white"),
     ] {
-        let backend = FakeCliBackend::single_x24();
+        let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let gi = gi_export_path();
         let preview = parse_single_json(&run(&backend, &["mode", input, "--gi", &gi, "--json"]));
         assert_eq!(preview["error"]["refusal"]["code"], "needs_confirmation", "{input}: {preview}");
@@ -845,7 +845,7 @@ fn mode_srgb_canonical_and_legacy_hdr_alias_and_sdr_switches() {
 
 #[test]
 fn mode_fps_requires_confirm_and_dry_runs_with_confirm() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let gi = gi_export_path();
 
     let unconfirmed = run(&backend, &["mode", "fps", "--gi", &gi, "--json"]);
@@ -867,7 +867,7 @@ fn mode_fps_requires_confirm_and_dry_runs_with_confirm() {
 
 #[test]
 fn get_and_show_and_dump_json_contracts() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
     let bright = run(&backend, &["get", "brightness", "--json"]);
     assert_eq!(bright.code, 0);
@@ -913,8 +913,8 @@ fn get_and_show_and_dump_json_contracts() {
 #[test]
 fn device_selection_multiple_single_and_missing() {
     let backend = FakeCliBackend::empty();
-    backend.add_x24("/fake/mon-a", Some("AAA"));
-    backend.add_x24("/fake/mon-b", Some("BBB"));
+    backend.add_mpg322ur_qd_oled_x24("/fake/mon-a", Some("AAA"));
+    backend.add_mpg322ur_qd_oled_x24("/fake/mon-b", Some("BBB"));
 
     let ambig = run(&backend, &["show", "--json"]);
     assert_eq!(ambig.code, 2);
@@ -976,7 +976,7 @@ fn short_get_uses_shared_ids_and_never_issues_a_second_hdr_query() {
 #[test]
 fn show_uses_the_mag401qr20_report_after_open() {
     let backend = FakeCliBackend::empty();
-    backend.add_x24("candidate", None);
+    backend.add_mpg322ur_qd_oled_x24("candidate", None);
     {
         let mut state = backend.state.lock().unwrap();
         state.open_results.insert("candidate".into(), Some(ModelId::Mag401qr20));
@@ -1001,8 +1001,8 @@ fn show_uses_the_mag401qr20_report_after_open() {
 #[test]
 fn list_uses_opened_model_and_keeps_unavailable_devices() {
     let backend = FakeCliBackend::empty();
-    backend.add_x24("one", None);
-    backend.add_x24("two", None);
+    backend.add_mpg322ur_qd_oled_x24("one", None);
+    backend.add_mpg322ur_qd_oled_x24("two", None);
     let learned = ModelId::Mpg271qrQdOledX50;
     backend.state.lock().unwrap().open_results.extend([("one".into(), Some(learned)), ("two".into(), None)]);
     let out = run(&backend, &["list", "--json"]);
@@ -1066,7 +1066,7 @@ fn argument_errors_exit_2_with_zero_backend_calls() {
     ];
 
     for argv in cases {
-        let backend = FakeCliBackend::single_x24();
+        let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let out = run(&backend, argv);
         assert_eq!(out.code, 2, "expected exit 2 for {argv:?}, got {out:?}");
         let v = parse_single_json(&out);
@@ -1079,8 +1079,8 @@ fn argument_errors_exit_2_with_zero_backend_calls() {
 
 #[test]
 fn writes_plan_while_hdr_is_on_except_the_hdr_disabled_items() {
-    let backend = FakeCliBackend::single_x24();
-    backend.set_hdr_reports("/fake/x24-0");
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
+    backend.set_hdr_reports("/fake/mpg322ur_qd_oled_x24-0");
 
     let ok = run(&backend, &["set", "power_led", "0", "--json"]);
     assert_eq!(ok.code, 0, "{ok:?}");
@@ -1092,7 +1092,7 @@ fn writes_plan_while_hdr_is_on_except_the_hdr_disabled_items() {
     assert_eq!(refused.code, 3);
     assert_eq!(parse_single_json(&refused)["error"]["refusal"]["code"], "not_available_in_hdr");
 
-    backend.set_hdr("/fake/x24-0", false);
+    backend.set_hdr("/fake/mpg322ur_qd_oled_x24-0", false);
     let disagree = run(&backend, &["set", "power_led", "0", "--json"]);
     assert_eq!(disagree.code, 3);
     assert_eq!(parse_single_json(&disagree)["error"]["refusal"]["code"], "hdr_unknown");
@@ -1100,9 +1100,9 @@ fn writes_plan_while_hdr_is_on_except_the_hdr_disabled_items() {
 
 #[test]
 fn unknown_hdr_reply_refuses_a_write_without_applying() {
-    let backend = FakeCliBackend::single_x24();
-    backend.set_hdr_reports("/fake/x24-0");
-    backend.set_bad_hdr("/fake/x24-0", true);
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
+    backend.set_hdr_reports("/fake/mpg322ur_qd_oled_x24-0");
+    backend.set_bad_hdr("/fake/mpg322ur_qd_oled_x24-0", true);
 
     let out = run(&backend, &["set", "power_led", "0", "--apply", "--json"]);
     assert_eq!(out.code, 3);
@@ -1112,20 +1112,20 @@ fn unknown_hdr_reply_refuses_a_write_without_applying() {
 
 #[test]
 fn negative_values_and_hdr_and_apply_timeout() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let neg = run(&backend, &["set", "gamma", "-1", "--json"]);
     assert_eq!(neg.code, 3);
     let vn = parse_single_json(&neg);
     assert_eq!(vn["error"]["kind"], "refusal");
     assert_eq!(vn["error"]["refusal"]["code"], "out_of_domain");
 
-    backend.set_hdr("/fake/x24-0", true);
+    backend.set_hdr("/fake/mpg322ur_qd_oled_x24-0", true);
     let hdr = run(&backend, &["set", "brightness", "50", "--json"]);
     assert_eq!(hdr.code, 3);
     assert_eq!(parse_single_json(&hdr)["error"]["refusal"]["code"], "hdr_unknown");
 
-    backend.set_hdr("/fake/x24-0", false);
-    backend.set_fail_apply_timeout("/fake/x24-0", true);
+    backend.set_hdr("/fake/mpg322ur_qd_oled_x24-0", false);
+    backend.set_fail_apply_timeout("/fake/mpg322ur_qd_oled_x24-0", true);
     let timeout = run(&backend, &["set", "brightness", "69", "--apply", "--json"]);
     assert_eq!(timeout.code, 1);
     assert_eq!(parse_single_json(&timeout)["error"]["kind"], "timeout");
@@ -1134,7 +1134,7 @@ fn negative_values_and_hdr_and_apply_timeout() {
 
 #[test]
 fn mode_errors_and_bom_stripping() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let gi = gi_export_path();
 
     let bad_mode = run(&backend, &["mode", "nope", "--gi", &gi, "--json"]);
@@ -1153,7 +1153,7 @@ fn mode_errors_and_bom_stripping() {
 
 #[test]
 fn human_output_and_help_paths() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
     let help = run(&backend, &["--help"]);
     assert_eq!(help.code, 0);
@@ -1177,8 +1177,8 @@ fn human_output_and_help_paths() {
 
 #[test]
 fn set_brightness_69_apply_post_write_read_exits_4_and_never_resends() {
-    let backend = FakeCliBackend::single_x24();
-    backend.set_fail_apply_post_write_read("/fake/x24-0", true);
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
+    backend.set_fail_apply_post_write_read("/fake/mpg322ur_qd_oled_x24-0", true);
 
     let out = run(&backend, &["set", "brightness", "69", "--apply", "--json"]);
     assert_eq!(out.code, 4);
@@ -1207,7 +1207,7 @@ fn set_brightness_69_apply_post_write_read_exits_4_and_never_resends() {
 
 #[test]
 fn get_and_set_unknown_setting_exit_2_identically() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
     let get_out = run(&backend, &["get", "nope", "--json"]);
     assert_eq!(get_out.code, 2);
@@ -1229,7 +1229,7 @@ fn non_utf8_os_args_do_not_panic() {
 
     let non_utf8 = OsString::from_vec(vec![0xff]);
 
-    let backend_mode = FakeCliBackend::single_x24();
+    let backend_mode = FakeCliBackend::single_mpg322ur_qd_oled_x24();
     let mode_args = vec![
         OsString::from("--json"),
         OsString::from("mode"),
@@ -1249,7 +1249,7 @@ fn non_utf8_os_args_do_not_panic() {
         vec![OsString::from("--json"), OsString::from("show"), OsString::from("--device"), non_utf8.clone()],
         vec![OsString::from("--json"), OsString::from("settings"), OsString::from("--model"), non_utf8],
     ] {
-        let backend = FakeCliBackend::single_x24();
+        let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let out = execute(&bad_args, &backend);
         assert_eq!(out.code, 2, "expected exit 2 for {bad_args:?}: {out:?}");
         let v = parse_single_json(&out);
@@ -1261,7 +1261,7 @@ fn non_utf8_os_args_do_not_panic() {
 
 #[test]
 fn multi_icon_detection_and_parent_gated_level() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
     let settings_out = run(&backend, &["settings", "--model", "mpg322ur_qd_oled_x24", "--json"]);
     assert_eq!(settings_out.code, 0);
@@ -1288,7 +1288,7 @@ fn multi_icon_detection_and_parent_gated_level() {
     assert_eq!(changes[0]["to"], 0x30);
     assert_eq!(backend.calls().5, 0);
 
-    backend.set_value_byte("/fake/x24-0", 178, 0x30);
+    backend.set_value_byte("/fake/mpg322ur_qd_oled_x24-0", 178, 0x30);
     let gated = run(&backend, &["set", "multi_icon_level", "1", "--json"]);
     assert_eq!(gated.code, 3);
     let vg = parse_single_json(&gated);
@@ -1300,7 +1300,7 @@ fn multi_icon_detection_and_parent_gated_level() {
 
 #[test]
 fn phase_6_2_settings_catalog_gating_and_rgb() {
-    let backend = FakeCliBackend::single_x24();
+    let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
     let settings_out = run(&backend, &["settings", "--model", "mpg322ur_qd_oled_x24", "--json"]);
     assert_eq!(settings_out.code, 0);
@@ -1337,8 +1337,8 @@ fn phase_6_2_settings_catalog_gating_and_rgb() {
     assert_eq!(vg["error"]["refusal"]["id"], "ai_brightness_custom");
 
     // rgb_led == 1 -> rgb_brightness 60 dry-runs touching only offset 133.
-    backend.set_value_byte("/fake/x24-0", 132, 0x31);
-    backend.set_value_byte("/fake/x24-0", 133, 0x30 + 40);
+    backend.set_value_byte("/fake/mpg322ur_qd_oled_x24-0", 132, 0x31);
+    backend.set_value_byte("/fake/mpg322ur_qd_oled_x24-0", 133, 0x30 + 40);
     let rgb_bri = run(&backend, &["set", "rgb_brightness", "60", "--json"]);
     assert_eq!(rgb_bri.code, 0);
     let vr = parse_single_json(&rgb_bri);
@@ -1610,8 +1610,8 @@ mod ipc_routing_tests {
     #[test]
     fn ipc_list_show_get_dump_set_mode_match_direct_contracts() {
         let tmp = TempCliEndpoint::new("full");
-        let daemon_backend = FakeCliBackend::single_x24();
-        let fallback = FakeCliBackend::single_x24();
+        let daemon_backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
+        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let (ev_tx, ev_rx) = mpsc::channel();
 
         let host = DaemonHost::start(
@@ -1633,7 +1633,7 @@ mod ipc_routing_tests {
         assert_eq!(list_out.code, 0);
         let vl = parse_single_json(&list_out);
         assert_eq!(vl["devices"].as_array().unwrap().len(), 1);
-        assert_eq!(vl["devices"][0]["path"], "/fake/x24-0");
+        assert_eq!(vl["devices"][0]["path"], "/fake/mpg322ur_qd_oled_x24-0");
         assert_eq!(vl["devices"][0]["model"], "mpg322ur_qd_oled_x24");
 
         // show --json
@@ -1711,7 +1711,7 @@ mod ipc_routing_tests {
         assert!(matches!(ev_rx.recv_timeout(Duration::from_secs(1)).unwrap(), DaemonEvent::DeviceUpdated(_)));
 
         // set mismatch -> exit 4
-        daemon_backend.set_mismatch_offsets("/fake/x24-0", vec![72]);
+        daemon_backend.set_mismatch_offsets("/fake/mpg322ur_qd_oled_x24-0", vec![72]);
         let mm = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "68", "--apply", "--json"]);
         assert_eq!(mm.code, 4);
         let vmm = parse_single_json(&mm);
@@ -1722,8 +1722,8 @@ mod ipc_routing_tests {
         let _ = ev_rx.recv_timeout(Duration::from_secs(1));
 
         // set PostWriteRead -> exit 4 verification_read_failed
-        daemon_backend.set_mismatch_offsets("/fake/x24-0", Vec::new());
-        daemon_backend.set_fail_apply_post_write_read("/fake/x24-0", true);
+        daemon_backend.set_mismatch_offsets("/fake/mpg322ur_qd_oled_x24-0", Vec::new());
+        daemon_backend.set_fail_apply_post_write_read("/fake/mpg322ur_qd_oled_x24-0", true);
         let pwr = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "68", "--apply", "--json"]);
         assert_eq!(pwr.code, 4);
         let vpwr = parse_single_json(&pwr);
@@ -1734,7 +1734,7 @@ mod ipc_routing_tests {
         assert_eq!(daemon_backend.calls().5, 3);
 
         // mode dry-run & apply
-        daemon_backend.set_fail_apply_post_write_read("/fake/x24-0", false);
+        daemon_backend.set_fail_apply_post_write_read("/fake/mpg322ur_qd_oled_x24-0", false);
         let gi = gi_export_path();
         let mode_ref = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--json"]);
         assert_eq!(mode_ref.code, 3);
@@ -1815,7 +1815,7 @@ mod ipc_routing_tests {
             stream.flush().unwrap();
         });
 
-        let fallback = FakeCliBackend::single_x24();
+        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let res = run_ep(&tmp.endpoint, &fallback, &["list", "--json"]);
         server.join().unwrap();
 
@@ -1829,7 +1829,7 @@ mod ipc_routing_tests {
     #[test]
     fn ipc_not_running_falls_back_to_direct_backend_and_offline_commands_never_connect() {
         let tmp = TempCliEndpoint::new("absent");
-        let fallback = FakeCliBackend::single_x24();
+        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
         // Offline commands (`--help`, `settings`) touch neither IPC nor fallback backend.
         let help = run_ep(&tmp.endpoint, &fallback, &["--help", "--json"]);
@@ -1853,9 +1853,9 @@ mod ipc_routing_tests {
     #[test]
     fn ipc_dump_succeeds_even_when_hdr_fails() {
         let tmp = TempCliEndpoint::new("dumphdr");
-        let daemon_backend = FakeCliBackend::single_x24();
-        daemon_backend.set_fail_hdr("/fake/x24-0", true);
-        let fallback = FakeCliBackend::single_x24();
+        let daemon_backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
+        daemon_backend.set_fail_hdr("/fake/mpg322ur_qd_oled_x24-0", true);
+        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
         let host = DaemonHost::start(
             DaemonConfig {
@@ -1936,7 +1936,7 @@ mod ipc_routing_tests {
         assert_eq!(empty.calls().0, 0);
 
         // 3. Direct mode apply runs inside Monitor::transaction.
-        let single = FakeCliBackend::single_x24();
+        let single = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let fp = parse_single_json(&run(&single, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]))["fingerprint"]
             .as_str()
             .unwrap()
@@ -1977,7 +1977,7 @@ mod ipc_routing_tests {
             stream.flush().unwrap();
         });
 
-        let fallback = FakeCliBackend::single_x24();
+        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let res = run_ep(&tmp.endpoint, &fallback, &["list", "--json"]);
         server.join().unwrap();
 
@@ -1990,7 +1990,7 @@ mod ipc_routing_tests {
 mod human_formatting_tests {
     use super::*;
 
-    fn synthetic_x24_backend() -> FakeCliBackend {
+    fn synthetic_mpg322ur_qd_oled_x24_backend() -> FakeCliBackend {
         let mut values = vec![b'0'; 256];
         values[..6].copy_from_slice(b"5b001q");
         values[197] = b'\r';
@@ -2023,7 +2023,7 @@ mod human_formatting_tests {
         status[115] = b'0'; // HDR off in status
 
         let backend = FakeCliBackend::empty();
-        let path = "/fake/synth-x24";
+        let path = "/fake/synth-mpg322ur_qd_oled_x24";
         let info = DeviceInfo {
             path: path.to_owned(),
             serial: Some("SYNTH01".to_owned()),
@@ -2115,15 +2115,15 @@ mod human_formatting_tests {
             assert!(v["settings"].is_array());
         }
 
-        let x24 = run(&backend, &["settings", "--model", "mpg322ur_qd_oled_x24"]);
-        assert!(x24.stdout.contains("safe"), "{}", x24.stdout);
-        assert!(x24.stdout.contains("side effects"), "{}", x24.stdout);
-        assert!(x24.stdout.contains("blocked"), "{}", x24.stdout);
+        let writable = run(&backend, &["settings", "--model", "mpg322ur_qd_oled_x24"]);
+        assert!(writable.stdout.contains("safe"), "{}", writable.stdout);
+        assert!(writable.stdout.contains("side effects"), "{}", writable.stdout);
+        assert!(writable.stdout.contains("blocked"), "{}", writable.stdout);
     }
 
     #[test]
     fn show_and_get_format_booleans_enums_and_all_offset_settings() {
-        let backend = synthetic_x24_backend();
+        let backend = synthetic_mpg322ur_qd_oled_x24_backend();
 
         let show_human = run(&backend, &["show"]);
         assert_eq!(show_human.code, 0);
@@ -2177,7 +2177,7 @@ mod human_formatting_tests {
 
     #[test]
     fn set_dry_run_and_confirmation_refusal_show_labels_and_hide_raw_wire_bytes() {
-        let backend = synthetic_x24_backend();
+        let backend = synthetic_mpg322ur_qd_oled_x24_backend();
 
         // Confirmation refusal for side-effect setting
         let ref_json = parse_single_json(&run(&backend, &["set", "mprt", "1", "--json"]));
@@ -2214,7 +2214,7 @@ mod human_formatting_tests {
         assert!(!dry_json["plan"]["wire_changes"].as_array().unwrap().is_empty());
 
         // PlanChanged refusal also uses labels
-        backend.set_value_byte("/fake/synth-x24", 40, b'0');
+        backend.set_value_byte("/fake/synth-mpg322ur_qd_oled_x24", 40, b'0');
         let changed_human =
             run(&backend, &["set", "mprt", "1", "--confirm-plan", &fp, "--from-mode", "user", "--apply"]);
         assert_eq!(changed_human.code, 3);

@@ -13,8 +13,8 @@ use super::combined::{
 use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::model::Snapshot;
-use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
-use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
+use crate::models::mpg322ur_qd_oled_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
+use crate::models::mpg322ur_qd_oled_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
@@ -43,7 +43,7 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
 pub(crate) static READER: Reader = Reader {
     catalog: settings,
     modes: &Mode::KEYS,
-    recognized_mode: |v| mpg322ur_x24::recognized_mode(v).map(Mode::key),
+    recognized_mode: |v| mpg322ur_qd_oled_x24::recognized_mode(v).map(Mode::key),
     check_values: codec::check_values_report,
     check_status: codec::check_status_report,
     snapshot: read_snapshot,

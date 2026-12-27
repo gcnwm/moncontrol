@@ -13,12 +13,12 @@
 //! reads 99 or 115. `ConvertFactory.ConvertUARTToMode` uses the same mapping for 137, 135 and 142.
 
 use crate::error::CodecError;
-use crate::models::mpg322ur_x24::codec::{
+use crate::models::mpg322ur_qd_oled_x24::codec::{
     Payload, STATUS_HEADER, VALUES_HEADER, apply_status, digits3, digits4, parse_status_shared, sync, undef, undef_min,
     undef_sec,
 };
-use crate::models::mpg322ur_x24::fields::{Cmd, cmd::*, num::*};
-use crate::models::mpg322ur_x24::{ModeList, Profile};
+use crate::models::mpg322ur_qd_oled_x24::fields::{Cmd, cmd::*, num::*};
+use crate::models::mpg322ur_qd_oled_x24::{ModeList, Profile};
 
 /// GI's MPG 341CQR QD-OLED X36 `SetLongCommand` writes the CR at 185. The MPG 322UR QD-OLED X24
 /// (197) and MPG 271QR QD-OLED X50 (161) reply with the CR where GI writes it; this is not yet

@@ -394,6 +394,6 @@ fn setting(model: ShortModel, id: u16, channel: usize) -> SettingInfo {
 }
 
 fn shared(key: &'static str) -> (&'static str, &'static str, &'static str, i32) {
-    let (s, _) = crate::models::mpg322ur_x24::settings::find(key).expect("shared catalog key");
+    let (s, _) = crate::models::mpg322ur_qd_oled_x24::settings::find(key).expect("shared catalog key");
     (s.id, s.label, s.group, s.ui_offset)
 }

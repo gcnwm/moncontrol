@@ -4,14 +4,14 @@
 use moncontrol_protocol::catalog::{Domain, Evidence, Risk};
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::{ModelId, UsbId, by_gi_index, by_key, by_usb};
-use moncontrol_protocol::models::mpg322ur_x24::{Mode, Payload, Profile};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
 use moncontrol_protocol::models::mpgoled322urdy24::{codec, load_state as load};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportError, ModeProfile, import_gi_export};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply, ReminderReplyError};
 
 const MPGOLED322URDY24: ModelId = ModelId::Mpgoled322urdy24;
-const X24: ModelId = ModelId::Mpg322urQdOledX24;
+const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
 // SyncDataToProfile by field path.
 const ONE: &[(&str, usize)] = &[
@@ -455,7 +455,7 @@ fn picture_modes_follow_gis_mode_list_for_149() {
 fn catalog_contains_only_read_fields_and_is_blocked() {
     assert_eq!(MPGOLED322URDY24.catalog().len(), 89);
     for s in MPGOLED322URDY24.catalog() {
-        let shared = X24.catalog().iter().find(|x| x.id == s.id).unwrap();
+        let shared = MPG322UR_QD_OLED_X24.catalog().iter().find(|x| x.id == s.id).unwrap();
         assert_eq!(s.domain != shared.domain, s.id == "screen_size", "{}", s.id);
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
         assert_eq!(s.evidence, Evidence::UiDomain, "{}", s.id);
@@ -477,8 +477,8 @@ fn registry_identifies_the_mpgoled322urdy24_by_its_reported_index_only() {
     assert_eq!(by_gi_index(149).map(|m| m.id), Some(id));
     assert_eq!(by_key("mpgoled322urdy24").map(|m| m.id), Some(id));
     assert_eq!(by_usb(0x1462, 0x3FA3, 0).map(|m| m.id), Some(ModelId::Mpg341cqrQdOledX36));
-    assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(X24));
-    for model in [X24, ModelId::Mpg271qrQdOledX50] {
+    assert_eq!(by_usb(0x1462, 0x3FA4, 0).map(|m| m.id), Some(MPG322UR_QD_OLED_X24));
+    for model in [MPG322UR_QD_OLED_X24, ModelId::Mpg271qrQdOledX50] {
         assert_eq!(model.info().usb_ids, [usb[1]]);
     }
     assert_eq!(id.reminder_poll_command(), None);
@@ -514,7 +514,9 @@ fn reports_are_checked_per_model() {
     let id = MPGOLED322URDY24;
     assert_eq!(id.check_values_report(&values()), Ok(()));
     assert_eq!(id.check_status_report(&status()), Ok(()));
-    for (other, offset) in [(X24, 197), (ModelId::Mpg271qrQdOledX50, 161), (ModelId::Mpg341cqrQdOledX36, 185)] {
+    for (other, offset) in
+        [(MPG322UR_QD_OLED_X24, 197), (ModelId::Mpg271qrQdOledX50, 161), (ModelId::Mpg341cqrQdOledX36, 185)]
+    {
         let mut v = values();
         v[offset..].fill(0);
         v[offset] = b'\r';
@@ -557,7 +559,7 @@ fn every_write_path_refuses() {
         assert_eq!(id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
         assert_eq!(id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(), read_only);
     }
-    let other_profile = ModeProfile { model: X24, ..profile.clone() };
+    let other_profile = ModeProfile { model: MPG322UR_QD_OLED_X24, ..profile.clone() };
     assert_eq!(id.plan_switch_mode(&v, &s, ctx, &other_profile, true).err(), read_only);
     assert!(id.protected_offsets().is_empty());
 
@@ -571,7 +573,7 @@ fn every_write_path_refuses() {
     other_status[138] = b'\r';
     other_status[115] = b'0';
     other_status[26] = b'0';
-    let plan = X24.plan_set(&other_values, &other_status, ctx, "sharpness", 2, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24.plan_set(&other_values, &other_status, ctx, "sharpness", 2, true).unwrap();
     for payload in [v.as_slice(), &plan.payload, &[]] {
         assert_eq!(id.check_write_payload(payload), Err(CodecError::Unsupported { what: "writing" }));
     }

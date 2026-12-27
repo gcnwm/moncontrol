@@ -1,15 +1,17 @@
-//! Conformance against vectors produced by running Gaming Intelligence 0.1.4.9's own MPG322UR X24 code
+//! Conformance against vectors produced by running Gaming Intelligence 0.1.4.9's own MPG 322UR QD-OLED X24 code
 //! (research/tools/oracle/Oracle.cs `golden`) on 223 real device snapshots.
 //!
-//! Set X24_GOLDEN to override the default path.
+//! Set MPG322UR_QD_OLED_X24_GOLDEN to override the default path.
 
-use moncontrol_protocol::models::mpg322ur_x24::{Mode, ModeList, Payload, Profile, behavior, codec, load_state};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
+    Mode, ModeList, Payload, Profile, behavior, codec, load_state,
+};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
 static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
-    let path = std::env::var_os("X24_GOLDEN")
+    let path = std::env::var_os("MPG322UR_QD_OLED_X24_GOLDEN")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../research/golden/x24-golden.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));

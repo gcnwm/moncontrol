@@ -512,7 +512,10 @@ Not read: 1462:5020 interface 0, MSI Monitor (may not be an MSI monitor; `moncon
         let writes = [WriteRecord { at_ms: 0, what: "switch to mode user".into(), outcome: "failed: user".into() }];
         let none = Monitors { probed: Ok(Vec::new()), unread: Vec::new() };
         let out = render(&facts, "Linux", 0, &none, &writes, "", &Redactor::new(Some("/home/user"), Some("user"), &[]));
-        assert!(out.contains("X24, mode user\n") && out.contains("switch to mode user: failed: <user>"), "{out}");
+        assert!(
+            out.contains("MPG 322UR QD-OLED X24, mode user\n") && out.contains("switch to mode user: failed: <user>"),
+            "{out}"
+        );
     }
 
     #[test]

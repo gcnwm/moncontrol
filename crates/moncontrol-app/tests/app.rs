@@ -174,7 +174,7 @@ impl FakeBackend {
             set_error_once: Mutex::new(None),
             protect_error_once: Mutex::new(None),
             model: Mutex::new(MODEL),
-            identity: Mutex::new(("/fake/x24-0".into(), Some("SN001".into()))),
+            identity: Mutex::new(("/fake/mpg322ur_qd_oled_x24-0".into(), Some("SN001".into()))),
             emit_updates: AtomicBool::new(false),
             set_gate: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
@@ -187,7 +187,7 @@ impl FakeBackend {
             switch_change_once: Mutex::new(None),
             switch_timeout_after_apply_once: AtomicBool::new(false),
             candidates: Mutex::new(vec![ProbeCandidate {
-                path: "/fake/x24-0".into(),
+                path: "/fake/mpg322ur_qd_oled_x24-0".into(),
                 product: Some("MPG 322U X24".into()),
                 vendor_id: 0x1462,
                 product_id: 0x3FA4,
@@ -1472,7 +1472,7 @@ fn make_pending_for(id: u64, path: &str, serial: Option<&str>, event: ReminderEv
 }
 
 fn make_pending(id: u64, event: ReminderEvent) -> PendingReminder {
-    make_pending_for(id, "/fake/x24-0", Some("SN001"), event)
+    make_pending_for(id, "/fake/mpg322ur_qd_oled_x24-0", Some("SN001"), event)
 }
 
 #[test]
@@ -1602,7 +1602,10 @@ fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
 
     app.wait_for("text:Panel Protect reminder canceled")?;
     app.wait_for_gone("id:pending-reminder-banner", Duration::from_secs(3))?;
-    assert_eq!(backend.replies(), vec![(10, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]);
+    assert_eq!(
+        backend.replies(),
+        vec![(10, "/fake/mpg322ur_qd_oled_x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]
+    );
     assert!(notifier.closed_ids().contains(&expected_notif_id));
 
     // Stale second notification press -> zero dialogs, zero additional sends.
@@ -1643,7 +1646,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     app.wait_for("text:Panel Protect reminder postponed")?;
     assert_eq!(
         backend.replies(),
-        vec![(21, "/fake/x24-0".into(), ReminderEvent::ShortTimeWithLater, ReminderReply::Later)]
+        vec![(21, "/fake/mpg322ur_qd_oled_x24-0".into(), ReminderEvent::ShortTimeWithLater, ReminderReply::Later)]
     );
 
     // 2a. Un-ACKed Execute, Later, and Cancel report no device confirmation honestly, and
@@ -1810,7 +1813,10 @@ fn reminder_delivery_failure_opens_fallback_dialog_and_disables_future_polling()
     assert_eq!(app.pending_dialog().and_then(|d| d.title.as_deref()), Some("Panel Protect recommended"));
     app.answer_dialog(DialogAnswer::Press("Run Panel Protect".to_owned()))?;
     app.wait_for("text:/Panel Protect request sent/")?;
-    assert_eq!(backend.replies(), vec![(41, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Execute)]);
+    assert_eq!(
+        backend.replies(),
+        vec![(41, "/fake/mpg322ur_qd_oled_x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Execute)]
+    );
     Ok(())
 }
 
@@ -1890,7 +1896,7 @@ fn tray_clean_arm_folds_back_when_another_monitor_is_shown() -> Result<(), Strin
     panel.press("role:button[Clean screen]")?;
     panel.wait_for("role:button[Confirm]")?;
 
-    *backend.identity.lock().unwrap() = ("/fake/x24-other".into(), Some("SN999".into()));
+    *backend.identity.lock().unwrap() = ("/fake/mpg322ur_qd_oled_x24-other".into(), Some("SN999".into()));
     backend.push_event(DaemonEvent::DevicesChanged(Vec::new()));
     panel.wait_until("arm folds back", Duration::from_secs(3), |s| {
         s.count("role:button[Clean screen]").unwrap_or(0) == 1
@@ -1914,7 +1920,10 @@ fn tray_shows_pending_reminder_banner_and_opens_dialog() -> Result<(), String> {
     panel.press("id:tray-pending-reminder-banner >> text:Review reminder")?;
     panel.wait_for("text:Panel Protect reminder canceled")?;
     panel.wait_for_gone("id:tray-pending-reminder-banner", Duration::from_secs(3))?;
-    assert_eq!(backend.replies(), vec![(55, "/fake/x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]);
+    assert_eq!(
+        backend.replies(),
+        vec![(55, "/fake/mpg322ur_qd_oled_x24-0".into(), ReminderEvent::ShortTime, ReminderReply::Cancel)]
+    );
     Ok(())
 }
 
@@ -2167,7 +2176,7 @@ fn pinned_monitor_ignores_other_device_updates_and_reprompts_on_changed_effects(
 
     // 1. DeviceUpdated for a DIFFERENT monitor path MUST NOT overwrite the displayed monitor!
     let mut other_monitor = backend.daemon_read();
-    other_monitor.path = "/fake/x24-other".into();
+    other_monitor.path = "/fake/mpg322ur_qd_oled_x24-other".into();
     other_monitor.serial = Some("SN999".into());
     other_monitor.values[72] = 0x30 + 12;
     backend.push_event(DaemonEvent::DeviceUpdated(other_monitor));
@@ -2216,7 +2225,8 @@ fn pinned_monitor_ignores_other_device_updates_and_reprompts_on_changed_effects(
     app.answer_dialog(DialogAnswer::Press("Apply".to_owned()))?;
     wait_selected(&mut app, "rts")?;
     assert_eq!(backend.write_count(), writes_before + 1);
-    let expected_target = Some(DeviceTarget { path: "/fake/x24-0".into(), serial: Some("SN001".into()) });
+    let expected_target =
+        Some(DeviceTarget { path: "/fake/mpg322ur_qd_oled_x24-0".into(), serial: Some("SN001".into()) });
     assert!(
         !backend.write_targets().is_empty() && backend.write_targets().iter().all(|t| t == &expected_target),
         "all writes must carry the pinned displayed monitor target: {:?}",
@@ -3623,9 +3633,9 @@ fn an_offer_is_refused_once_the_monitor_or_its_mode_changed() -> Result<(), Stri
     assert!(app.screen().dialogs().is_empty());
     assert!(backend.write_targets().is_empty(), "nothing was planned or sent");
 
-    // Back on User, but another X24 (another serial) is the one connected now. Refused.
+    // Back on User, but another MPG 322UR QD-OLED X24 (another serial) is the one connected now. Refused.
     backend.set_raw_value_byte(71, 0x31);
-    *backend.identity.lock().unwrap() = ("/fake/x24-0".into(), Some("SN002".into()));
+    *backend.identity.lock().unwrap() = ("/fake/mpg322ur_qd_oled_x24-0".into(), Some("SN002".into()));
     app.press("id:probe-refresh")?;
     wait_sync(&mut app, "user", ModeSync::Synced)?;
     let shown = app.screen().count(&format!("text:{OFFER_STALE}"))?;
@@ -5247,7 +5257,7 @@ fn phase3_a_queued_write_is_not_sent_to_another_monitor() -> Result<(), String> 
     let gate = hold_a_read(&backend)?;
     app.press("id:power_led >> role:switch")?;
     app.idle(Duration::from_millis(200))?;
-    *backend.identity.lock().unwrap() = ("/fake/x24-other".into(), Some("SN999".into()));
+    *backend.identity.lock().unwrap() = ("/fake/mpg322ur_qd_oled_x24-other".into(), Some("SN999".into()));
     release_read(&backend, &gate);
     app.wait_for("id:main-toasts >> id:toast")?;
     app.idle(Duration::from_millis(400))?;
@@ -6353,7 +6363,7 @@ fn a_diagnostic_report_is_shown_whole_then_copied_saved_and_never_sent() -> Resu
     ] {
         assert!(report.contains(line), "{line}: {report}");
     }
-    for secret in ["/fake/x24-0", "SN001"] {
+    for secret in ["/fake/mpg322ur_qd_oled_x24-0", "SN001"] {
         assert!(!report.contains(secret), "{secret}: {report}");
     }
 
@@ -6396,7 +6406,7 @@ fn a_diagnostic_report_covers_missing_unknown_and_failing_monitors() -> Result<(
 
     // The probe fails after its first batch.
     backend.probed.lock().unwrap().clear();
-    *backend.probe_error.lock().unwrap() = Some(DeviceError::Hid("lost /fake/x24-0".into()));
+    *backend.probe_error.lock().unwrap() = Some(DeviceError::Hid("lost /fake/mpg322ur_qd_oled_x24-0".into()));
     let report = report_text(&mut open_report()?)?;
     assert!(report.contains("Read:         3 commands"), "{report}");
     assert!(report.contains("Stopped early: lost <removed>\n"), "{report}");
@@ -6470,9 +6480,9 @@ fn a_diagnostic_report_lists_panel_protect_and_reminder_replies() -> Result<(), 
     app.wait_for("text:Panel Protect reminder canceled")?;
 
     app.on_dialog(|_| DialogAnswer::Press("Start cleaning".to_owned()));
-    *backend.protect_error_once.lock().unwrap() = Some(DeviceError::Hid("lost /fake/x24-0".into()));
+    *backend.protect_error_once.lock().unwrap() = Some(DeviceError::Hid("lost /fake/mpg322ur_qd_oled_x24-0".into()));
     app.press("role:button[Clean screen]")?;
-    app.wait_for("text:lost /fake/x24-0")?;
+    app.wait_for("text:lost /fake/mpg322ur_qd_oled_x24-0")?;
     app.idle(Duration::from_millis(300))?;
     app.press("role:button[Clean screen]")?;
     app.wait_until("Panel Protect sent", Duration::from_secs(3), |_| backend.write_count() == 1)?;

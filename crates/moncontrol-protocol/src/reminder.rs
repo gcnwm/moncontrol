@@ -47,7 +47,7 @@ impl ReminderEvent {
 /// Decoded result of a Panel Protect reminder poll response.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReminderPoll {
-    /// Observed the zero reply (`6b00;30000\r` on X24).
+    /// Observed the zero reply (`6b00;30000\r` on the MPG 322UR QD-OLED X24).
     ///
     /// This is explicitly the ambiguous zero reply, NOT proven idle: the scaler returns
     /// `6b00;30000\r` both when no reminder is pending and immediately after a

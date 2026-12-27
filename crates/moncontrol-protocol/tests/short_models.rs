@@ -243,7 +243,7 @@ fn shared_ids_keep_the_same_meaning_and_ui_units() {
 
 #[test]
 fn each_shared_setting_reads_its_own_command() {
-    use moncontrol_protocol::models::mpg322ur_x24::{
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
         fields::CMD_FIELDS,
         settings::{self, Target},
     };

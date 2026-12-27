@@ -1,5 +1,5 @@
 //! Gaming Intelligence profile export import and stored-profile (de)serialisation for the
-//! MPG322UR X24.
+//! MPG 322UR QD-OLED X24.
 //!
 //! Export entries are `ProfileInfo` objects: BaseCmd fields are `{"CmdValue", "Enabled",
 //! "Visible", ...}` objects at `Group.Field` (or at the root for `CurMode`); plain fields
@@ -70,7 +70,7 @@ fn import_one(item: &Value) -> Result<ImportedProfile, ImportError> {
     })
 }
 
-/// Import every entry of an MPG322UR X24 export (the caller has checked `ModelIndex`).
+/// Import every entry of an MPG 322UR QD-OLED X24 export (the caller has checked `ModelIndex`).
 pub fn import(items: &[Value]) -> Result<Vec<ImportedProfile>, ImportError> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(items.len());

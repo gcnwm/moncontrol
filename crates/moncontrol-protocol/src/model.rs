@@ -8,7 +8,7 @@ use crate::catalog::{SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::models::combined::Reader;
 use crate::models::{
-    mag271kpd7, mag322urd16, mag401qr20, meg_x, mpg271qr_qd_oled_x50, mpg322ur_x24, mpg341cqr_qd_oled_x36,
+    mag271kpd7, mag322urd16, mag401qr20, meg_x, mpg271qr_qd_oled_x50, mpg322ur_qd_oled_x24, mpg341cqr_qd_oled_x36,
     mpgoled322urdy24,
 };
 use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
@@ -18,7 +18,7 @@ use crate::short_models::{self, ShortModel};
 use serde::Serialize;
 
 pub(crate) enum Protocol {
-    X24,
+    Mpg322urQdOledX24,
     ReadOnly(&'static Reader),
     Short(ShortModel),
 }
@@ -34,15 +34,15 @@ pub struct Snapshot {
 }
 
 /// The models share the MPG 322UR QD-OLED X24's 256-byte report type.
-fn combined_report(b: &[u8]) -> Result<&mpg322ur_x24::Payload, CodecError> {
-    <&mpg322ur_x24::Payload>::try_from(b)
-        .map_err(|_| CodecError::BadLength { expected: mpg322ur_x24::PAYLOAD_LEN, got: b.len() })
+fn combined_report(b: &[u8]) -> Result<&mpg322ur_qd_oled_x24::Payload, CodecError> {
+    <&mpg322ur_qd_oled_x24::Payload>::try_from(b)
+        .map_err(|_| CodecError::BadLength { expected: mpg322ur_qd_oled_x24::PAYLOAD_LEN, got: b.len() })
 }
 
 impl ModelId {
     pub(crate) fn protocol(self) -> Protocol {
         match self {
-            Self::Mpg322urQdOledX24 => Protocol::X24,
+            Self::Mpg322urQdOledX24 => Protocol::Mpg322urQdOledX24,
             Self::Mpg271qrQdOledX50 => Protocol::ReadOnly(&mpg271qr_qd_oled_x50::READER),
             Self::Mpg341cqrQdOledX36 => Protocol::ReadOnly(&mpg341cqr_qd_oled_x36::READER),
             Self::Mag271kpd7 => Protocol::ReadOnly(&mag271kpd7::READER),
@@ -56,7 +56,7 @@ impl ModelId {
 
     pub fn catalog(self) -> &'static [SettingInfo] {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::settings::SETTINGS,
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::settings::SETTINGS,
             Protocol::ReadOnly(reader) => (reader.catalog)(),
             Protocol::Short(m) => m.catalog(),
         }
@@ -65,7 +65,7 @@ impl ModelId {
     /// Picture-mode keys in protocol index order.
     pub fn picture_modes(self) -> &'static [&'static str] {
         match self.protocol() {
-            Protocol::X24 => &mpg322ur_x24::Mode::KEYS,
+            Protocol::Mpg322urQdOledX24 => &mpg322ur_qd_oled_x24::Mode::KEYS,
             Protocol::ReadOnly(reader) => reader.modes,
             Protocol::Short(m) => m.picture_modes(),
         }
@@ -88,19 +88,19 @@ impl ModelId {
 
     /// Exact lowercase legacy keys accepted on profile/backup/storage load.
     pub fn mode_aliases(self) -> &'static [(&'static str, &'static str)] {
-        mpg322ur_x24::Mode::KEY_ALIASES
+        mpg322ur_qd_oled_x24::Mode::KEY_ALIASES
     }
 
     /// The settings each picture mode keeps for itself: what a mode switch applies from a stored
     /// profile (everything else is global and keeps the device's value).
     pub fn mode_scoped_settings(self) -> &'static [&'static str] {
-        mpg322ur_x24::settings::MODE_SCOPED
+        mpg322ur_qd_oled_x24::settings::MODE_SCOPED
     }
 
     /// Protected payload offsets and field names that high-level writes may not alter.
     pub fn protected_offsets(self) -> &'static [(usize, &'static str)] {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::plan::PROTECTED_OFFSETS,
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::plan::PROTECTED_OFFSETS,
             // Nothing is written to a read-only model.
             Protocol::ReadOnly(_) | Protocol::Short(_) => &[],
         }
@@ -108,24 +108,24 @@ impl ModelId {
 
     /// Picture modes that may not be applied while HDR is on.
     pub fn mode_blocked_while_hdr(self, mode: &str) -> bool {
-        mpg322ur_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr())
+        mpg322ur_qd_oled_x24::Mode::from_key(mode).is_some_and(|m| !m.allowed_while_hdr())
     }
 
     /// Settings the monitor's OSD greys out while HDR is on; the planners refuse them in HDR.
     pub fn disabled_in_hdr(self, id: &str) -> bool {
-        mpg322ur_x24::settings::disabled_in_hdr(id)
+        mpg322ur_qd_oled_x24::settings::disabled_in_hdr(id)
     }
 
     /// Settings the planners refuse while HDR is on ([`Self::disabled_in_hdr`] plus the picture
     /// settings Gaming Intelligence's HDR path never sends).
     pub fn refused_in_hdr(self, id: &str) -> bool {
-        mpg322ur_x24::settings::refused_in_hdr(id)
+        mpg322ur_qd_oled_x24::settings::refused_in_hdr(id)
     }
 
     /// The parent predicates (`(parent id, required value)`) that must all hold for setting
     /// `id` to be active; empty when it has none.
     pub fn parent_gates(self, id: &str) -> &'static [(&'static str, i32)] {
-        mpg322ur_x24::settings::parent_gates(id)
+        mpg322ur_qd_oled_x24::settings::parent_gates(id)
     }
 
     /// Validate that `profile` belongs to `self`, names a picture mode of `self`, and has
@@ -138,10 +138,10 @@ impl ModelId {
             return Err(ImportError::BadField("mode".into()));
         }
         match self.protocol() {
-            Protocol::X24 => {
-                let mode =
-                    mpg322ur_x24::Mode::from_key(profile.mode).ok_or_else(|| ImportError::BadField("mode".into()))?;
-                mpg322ur_x24::profiles::from_data(mode, &profile.data)?;
+            Protocol::Mpg322urQdOledX24 => {
+                let mode = mpg322ur_qd_oled_x24::Mode::from_key(profile.mode)
+                    .ok_or_else(|| ImportError::BadField("mode".into()))?;
+                mpg322ur_qd_oled_x24::profiles::from_data(mode, &profile.data)?;
             }
             Protocol::ReadOnly(_) | Protocol::Short(_) => {
                 return Err(ImportError::UnknownModel(self.info().gi_model_index));
@@ -153,7 +153,7 @@ impl ModelId {
     /// Validate a values report (`5800<00` reply) for this model: length, header, CR.
     pub fn check_values_report(self, values: &[u8]) -> Result<(), CodecError> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::codec::check_values_report(combined_report(values)?),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::codec::check_values_report(combined_report(values)?),
             Protocol::ReadOnly(reader) => (reader.check_values)(combined_report(values)?),
             Protocol::Short(m) => m.validate(values),
         }
@@ -162,7 +162,7 @@ impl ModelId {
     /// Validate a status report for this model.
     pub fn check_status_report(self, status: &[u8]) -> Result<(), CodecError> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::codec::check_status_report(combined_report(status)?),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::codec::check_status_report(combined_report(status)?),
             Protocol::ReadOnly(reader) => (reader.check_status)(combined_report(status)?),
             Protocol::Short(_) => short_models::check_status(status),
         }
@@ -175,16 +175,16 @@ impl ModelId {
         }
         let p = combined_report(payload)?;
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::codec::check_values_report(p),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::codec::check_values_report(p),
             Protocol::ReadOnly(_) | Protocol::Short(_) => Err(CodecError::Unsupported { what: "writing" }),
         }
     }
 
     pub fn hdr_from_status(self, status: &[u8]) -> Result<Option<bool>, CodecError> {
         match self.protocol() {
-            Protocol::X24 => Ok(mpg322ur_x24::plan::hdr_from_status(combined_report(status)?)),
+            Protocol::Mpg322urQdOledX24 => Ok(mpg322ur_qd_oled_x24::plan::hdr_from_status(combined_report(status)?)),
             Protocol::ReadOnly(_) => {
-                // Even models reading offsets 26 and 115 lack evidence for the X24 encodings.
+                // Even models reading offsets 26 and 115 lack evidence for the MPG 322UR QD-OLED X24 encodings.
                 combined_report(status)?;
                 Ok(None)
             }
@@ -194,7 +194,9 @@ impl ModelId {
 
     pub fn snapshot(self, values: &[u8], status: &[u8]) -> Result<Snapshot, CodecError> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::plan::read_snapshot(combined_report(values)?, combined_report(status)?),
+            Protocol::Mpg322urQdOledX24 => {
+                mpg322ur_qd_oled_x24::plan::read_snapshot(combined_report(values)?, combined_report(status)?)
+            }
             Protocol::ReadOnly(reader) => (reader.snapshot)(combined_report(values)?, combined_report(status)?),
             Protocol::Short(m) => m.snapshot(values, status),
         }
@@ -211,7 +213,7 @@ impl ModelId {
     ) -> Result<Plan, Refusal> {
         self.check_writable()?;
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::plan::plan_set(
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::plan::plan_set(
                 combined_report(values)?,
                 combined_report(status)?,
                 ctx,
@@ -237,12 +239,12 @@ impl ModelId {
             return Err(Refusal::WrongModel { expected: self, got: target.model });
         }
         match self.protocol() {
-            Protocol::X24 => {
-                let mode = mpg322ur_x24::Mode::from_key(target.mode)
+            Protocol::Mpg322urQdOledX24 => {
+                let mode = mpg322ur_qd_oled_x24::Mode::from_key(target.mode)
                     .ok_or_else(|| Refusal::Codec { message: format!("unknown picture mode {:?}", target.mode) })?;
-                let p = mpg322ur_x24::profiles::from_data(mode, &target.data)
+                let p = mpg322ur_qd_oled_x24::profiles::from_data(mode, &target.data)
                     .map_err(|e| Refusal::Codec { message: e.to_string() })?;
-                mpg322ur_x24::plan::plan_switch_mode(
+                mpg322ur_qd_oled_x24::plan::plan_switch_mode(
                     combined_report(values)?,
                     combined_report(status)?,
                     ctx,
@@ -388,7 +390,7 @@ impl ModelId {
     /// Offsets of `after_values` that disagree with the plan (empty = verified).
     pub fn verify(self, plan: &Plan, after_values: &[u8]) -> Vec<usize> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::plan::verify(plan, after_values),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::plan::verify(plan, after_values),
             // Nothing is ever applied to a read-only model, so nothing can verify.
             Protocol::ReadOnly(_) | Protocol::Short(_) => (0..after_values.len()).collect(),
         }
@@ -399,7 +401,8 @@ impl ModelId {
     /// for such a byte (as the vendor app does), so check this before trusting their mode.
     pub fn recognized_mode(self, values: &[u8]) -> Option<&'static str> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::recognized_mode(combined_report(values).ok()?).map(mpg322ur_x24::Mode::key),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::recognized_mode(combined_report(values).ok()?)
+                .map(mpg322ur_qd_oled_x24::Mode::key),
             Protocol::ReadOnly(reader) => (reader.recognized_mode)(combined_report(values).ok()?),
             Protocol::Short(m) => m.mode(values),
         }
@@ -410,7 +413,7 @@ impl ModelId {
     /// setting's value between profiles without knowing the data layout.
     pub fn profile_value_pointer(self, id: &str) -> Option<String> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::profiles::value_pointer(id),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::profiles::value_pointer(id),
             Protocol::ReadOnly(_) | Protocol::Short(_) => None,
         }
     }
@@ -419,7 +422,7 @@ impl ModelId {
     /// (its value with any flags, e.g. whether it was observed when captured).
     pub fn profile_field_pointer(self, id: &str) -> Option<String> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::profiles::field_pointer(id),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::profiles::field_pointer(id),
             Protocol::ReadOnly(_) | Protocol::Short(_) => None,
         }
     }
@@ -427,9 +430,9 @@ impl ModelId {
     /// The device's current settings as a stored profile of its current mode.
     pub fn capture_profile(self, values: &[u8], status: &[u8]) -> Result<ModeProfile, CodecError> {
         match self.protocol() {
-            Protocol::X24 => {
-                let (p, _) = mpg322ur_x24::load_state(combined_report(values)?, combined_report(status)?)?;
-                Ok(ModeProfile { model: self, mode: p.mode.key(), data: mpg322ur_x24::profiles::to_data(&p) })
+            Protocol::Mpg322urQdOledX24 => {
+                let (p, _) = mpg322ur_qd_oled_x24::load_state(combined_report(values)?, combined_report(status)?)?;
+                Ok(ModeProfile { model: self, mode: p.mode.key(), data: mpg322ur_qd_oled_x24::profiles::to_data(&p) })
             }
             // A stored profile only feeds a mode switch, which a read-only model refuses.
             Protocol::ReadOnly(_) | Protocol::Short(_) => Err(CodecError::Unsupported { what: "profile capture" }),
@@ -439,7 +442,7 @@ impl ModelId {
     /// Short-report command to poll for a pending Panel Protect reminder, if supported.
     pub fn reminder_poll_command(self) -> Option<&'static [u8]> {
         match self.protocol() {
-            Protocol::X24 => Some(mpg322ur_x24::reminder::POLL_CMD),
+            Protocol::Mpg322urQdOledX24 => Some(mpg322ur_qd_oled_x24::reminder::POLL_CMD),
             Protocol::ReadOnly(_) | Protocol::Short(_) => None,
         }
     }
@@ -447,7 +450,7 @@ impl ModelId {
     /// Decode a Panel Protect reminder poll response for this model, if supported.
     pub fn decode_reminder(self, raw: &[u8]) -> Option<ReminderPoll> {
         match self.protocol() {
-            Protocol::X24 => Some(mpg322ur_x24::reminder::decode(raw)),
+            Protocol::Mpg322urQdOledX24 => Some(mpg322ur_qd_oled_x24::reminder::decode(raw)),
             Protocol::ReadOnly(_) | Protocol::Short(_) => None,
         }
     }
@@ -459,7 +462,7 @@ impl ModelId {
         reply: ReminderReply,
     ) -> Result<&'static [u8], ReminderReplyError> {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::reminder::encode_reply(event, reply),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::reminder::encode_reply(event, reply),
             Protocol::ReadOnly(_) | Protocol::Short(_) => Err(ReminderReplyError::UnsupportedModel { model: self }),
         }
     }
@@ -467,7 +470,7 @@ impl ModelId {
     /// Returns `true` if `raw` is a valid Panel Protect reminder reply ACK for this model.
     pub fn is_reminder_ack(self, raw: &[u8]) -> bool {
         match self.protocol() {
-            Protocol::X24 => mpg322ur_x24::reminder::is_ack(raw),
+            Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::reminder::is_ack(raw),
             Protocol::ReadOnly(_) | Protocol::Short(_) => false,
         }
     }

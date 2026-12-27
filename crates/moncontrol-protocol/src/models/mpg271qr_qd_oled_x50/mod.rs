@@ -15,7 +15,7 @@ use super::combined::{self, COMMON, Catalog, OLED_CARE, OLED_LEVELS, PIP_COORDIN
 use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::model::Snapshot;
-use crate::models::mpg322ur_x24::{Mode, ModeList, Payload, Profile};
+use crate::models::mpg322ur_qd_oled_x24::{Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.

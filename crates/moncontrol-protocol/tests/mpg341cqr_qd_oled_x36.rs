@@ -4,8 +4,8 @@
 use moncontrol_protocol::catalog::{Evidence, Risk};
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::{MODELS, ModelId, UsbId, by_gi_index, by_usb};
-use moncontrol_protocol::models::mpg322ur_x24::settings::{SETTINGS, TARGETS, wire_span};
-use moncontrol_protocol::models::mpg322ur_x24::{Mode, Payload, Profile};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{SETTINGS, TARGETS, wire_span};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
 use moncontrol_protocol::models::mpg341cqr_qd_oled_x36::{codec, load_state};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportError, ModeProfile, import_gi_export};

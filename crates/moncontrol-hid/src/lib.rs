@@ -23,7 +23,7 @@ use moncontrol_protocol::model::{self, ModelId};
 // The combined-report framing (queries, headers, length, report ID) is shared by every
 // registered model; report validation is per model (`ModelId::check_*`).
 use moncontrol_protocol::Plan;
-use moncontrol_protocol::models::mpg322ur_x24::codec::{
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{
     PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
 };
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
@@ -50,7 +50,7 @@ const HDR_ANSWER_PREFIX: &[u8] = b"5b00190";
 
 /// Standard model read, CommandType 53 (`5800140\r`); answer `5b00140` + `00` + value byte +
 /// `\r`. Gaming Intelligence (`Nuvoton.GetReturnValue`, case 53) decodes the model index as the
-/// value byte minus `0x30`; the MPG322UR X24 answers `0xBE` (142).
+/// value byte minus `0x30`; the MPG 322UR QD-OLED X24 answers `0xBE` (142).
 const MODEL_QUERY: &[u8] = b"5800140\r";
 const MODEL_ANSWER_PREFIX: &[u8] = b"5b00140";
 
@@ -683,25 +683,25 @@ impl Monitor {
     }
 
     /// `5800<00`: current values. Validated (header + CR).
-    /// GI combined-report channel; verified on the MPG322UR X24.
+    /// GI combined-report channel; verified on the MPG 322UR QD-OLED X24.
     pub fn read_values(&self) -> Result<Report, HidError> {
         self.transaction(|tx| tx.read_values())
     }
 
     /// `5800<10`: availability/status. Validated (header + CR).
-    /// GI combined-report channel; verified on the MPG322UR X24.
+    /// GI combined-report channel; verified on the MPG 322UR QD-OLED X24.
     pub fn read_status(&self) -> Result<Report, HidError> {
         self.transaction(|tx| tx.read_status())
     }
 
     /// Read both reports twice and require identical results, so a write is never planned
-    /// from a stale or half-updated snapshot. GI combined-report channel; verified on the MPG322UR X24.
+    /// from a stale or half-updated snapshot. GI combined-report channel; verified on the MPG 322UR QD-OLED X24.
     pub fn read_stable(&self) -> Result<(Report, Report), HidError> {
         self.transaction(|tx| tx.read_stable())
     }
 
     /// Standard 64-byte HDR read (CommandType 83). Returns true when HDR is active.
-    /// GI single-command channel; verified on the MPG322UR X24.
+    /// GI single-command channel; verified on the MPG 322UR QD-OLED X24.
     pub fn read_hdr(&self) -> Result<bool, HidError> {
         self.transaction(|tx| tx.read_hdr())
     }
@@ -711,7 +711,7 @@ impl Monitor {
     /// Mirrors `MSILedDll._LongCMD` + `Nuvoton.LongCMD`: SetFeature, then GetFeature for up to
     /// 2 s; the app treats `5600+\r` as accepted. On no ACK the app sleeps 2 s and resends once;
     /// we never resend automatically — the caller re-reads and verifies instead.
-    /// GI combined-report channel; verified on the MPG322UR X24.
+    /// GI combined-report channel; verified on the MPG 322UR QD-OLED X24.
     pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
         if self.model.check_write_payload(payload).is_err() {
             return Err(HidError::BadResponse { what: "outgoing payload", raw: payload.to_vec() });
@@ -737,11 +737,11 @@ impl Monitor {
         self.transaction(|tx| tx.panel_protect_short())
     }
 
-    /// Poll the monitor for a pending Panel Protect reminder (`6800;30\r` on X24).
+    /// Poll the monitor for a pending Panel Protect reminder (`6800;30\r` on the MPG 322UR QD-OLED X24).
     ///
     /// Returns the raw input report bytes (WITHOUT pre-stripping report ID `0x01`) for
     /// [`ModelId::decode_reminder`] to classify. Skips empty reads and unrelated short
-    /// reports queued ahead of the reminder response up to 1500 ms. On X24, nonzero reminder
+    /// reports queued ahead of the reminder response up to 1500 ms. On the MPG 322UR QD-OLED X24, nonzero reminder
     /// events are consume-on-read, so callers must only poll when reminder handling is enabled.
     pub fn poll_reminder(&self) -> Result<Vec<u8>, HidError> {
         if self.model.reminder_poll_command().is_none() {
@@ -750,7 +750,7 @@ impl Monitor {
         self.transaction(|tx| tx.poll_reminder())
     }
 
-    /// Send an explicit Panel Protect reminder reply (`5b00;3000[012]\r` on X24).
+    /// Send an explicit Panel Protect reminder reply (`5b00;3000[012]\r` on the MPG 322UR QD-OLED X24).
     ///
     /// Validates the command via [`ModelId::encode_reminder_reply`], acquires the cross-process
     /// HID lock, sends the 64-byte `0x01` output report **once** (never resends), and reads for
@@ -1311,7 +1311,7 @@ mod tests {
         HidError, Report, WriteAck, apply_plan_with, model_for, parse_hdr_response, parse_model_response,
         poll_reminder_with,
     };
-    use moncontrol_protocol::models::mpg322ur_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
+    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
     use moncontrol_protocol::plan::ByteChange;
     use moncontrol_protocol::{ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
     use std::collections::VecDeque;
@@ -1875,24 +1875,24 @@ mod tests {
         }
     }
 
-    /// The X24's live reply to `5800140\r` (research/data/read-probes-all.csv), padded to 64 bytes.
-    fn x24_model_reply() -> Vec<u8> {
+    /// The MPG 322UR QD-OLED X24's live reply to `5800140\r` (research/data/read-probes-all.csv), padded to 64 bytes.
+    fn mpg322ur_qd_oled_x24_model_reply() -> Vec<u8> {
         let mut raw = vec![0x01, b'5', b'b', b'0', b'0', b'1', b'4', b'0', b'0', b'0', 0xBE, b'\r'];
         raw.resize(64, 0);
         raw
     }
 
     #[test]
-    fn model_response_decodes_the_x24_capture() {
-        assert_eq!(parse_model_response(&x24_model_reply()).unwrap(), 142);
+    fn model_response_decodes_the_mpg322ur_qd_oled_x24_capture() {
+        assert_eq!(parse_model_response(&mpg322ur_qd_oled_x24_model_reply()).unwrap(), 142);
         // Without the report ID too.
-        assert_eq!(parse_model_response(&x24_model_reply()[1..]).unwrap(), 142);
+        assert_eq!(parse_model_response(&mpg322ur_qd_oled_x24_model_reply()[1..]).unwrap(), 142);
     }
 
     #[test]
     fn model_response_rejects_malformed_frames() {
         let bad = |mutate: &dyn Fn(&mut Vec<u8>)| {
-            let mut raw = x24_model_reply();
+            let mut raw = mpg322ur_qd_oled_x24_model_reply();
             mutate(&mut raw);
             matches!(parse_model_response(&raw), Err(HidError::BadResponse { what: "model", .. }))
         };

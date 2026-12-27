@@ -14,7 +14,7 @@ from `src/ui/motion.rs`. Platform differences live only in `src/ui/{material,tok
 - The subject is always *the connected monitor*. Titles and capability switches (Panel Protect)
   come from `ModelInfo`; no screen names a model.
   A model shows as series, model, suffix (`short_name`: "MPG 322UR X24" for the MSI MPG 322UR
-  QD-OLED X24; "X24" is its refresh-rate tier, not the model). The brand and the panel type
+  QD-OLED X24; the suffix is its refresh-rate tier, not the model). The brand and the panel type
   (QD-OLED, WOLED) stay out. "QD" alone stays: it tells two LCD models apart (MAG 274QRF and
   MAG 274QRF QD). The diagnostic report and the CLI give the full name.
   Many models are supported read-only; the MSI MPG 322UR QD-OLED X24 is the only writable one.

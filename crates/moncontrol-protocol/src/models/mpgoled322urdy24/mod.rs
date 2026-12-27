@@ -7,8 +7,8 @@ use super::combined::{self, AUDIO, COMMON, Catalog, OLED_CARE, PIP_COORDINATES, 
 use crate::catalog::{Domain, SettingInfo, SettingView};
 use crate::error::CodecError;
 use crate::model::Snapshot;
-use crate::models::mpg322ur_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
-use crate::models::mpg322ur_x24::{self, Mode, ModeList, Payload, Profile};
+use crate::models::mpg322ur_qd_oled_x24::fields::cmd::IMAGE_HDRBRIGHTNESS;
+use crate::models::mpg322ur_qd_oled_x24::{self, Mode, ModeList, Payload, Profile};
 use std::sync::LazyLock;
 
 /// GI's `ScreenSizeItemConverter.ScreenSizeItemList` for this model.
@@ -36,7 +36,7 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
 pub(crate) static READER: Reader = Reader {
     catalog: settings,
     modes: &Mode::KEYS,
-    recognized_mode: |v| mpg322ur_x24::recognized_mode(v).map(Mode::key),
+    recognized_mode: |v| mpg322ur_qd_oled_x24::recognized_mode(v).map(Mode::key),
     check_values: codec::check_values_report,
     check_status: codec::check_status_report,
     snapshot: read_snapshot,
@@ -62,7 +62,7 @@ pub fn load_state(values: &Payload, status: &Payload) -> Result<(Profile, ModeLi
 fn read_snapshot(values: &Payload, status: &Payload) -> Result<Snapshot, CodecError> {
     let (p, modes) = load_state(values, status)?;
     let settings = CATALOG.views_with(&p, |view| {
-        // Only the X24 reports HDR Brightness under EOTF Boost with the field disabled.
+        // Only the MPG 322UR QD-OLED X24 reports HDR Brightness under EOTF Boost with the field disabled.
         view.available && (view.id != "hdr_brightness" || p.enabled(IMAGE_HDRBRIGHTNESS))
     });
     Ok(combined::snapshot(&p, &modes, settings))

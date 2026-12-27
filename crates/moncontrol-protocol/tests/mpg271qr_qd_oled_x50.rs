@@ -6,8 +6,8 @@
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::{ModelId, UsbId, by_gi_index, by_usb};
 use moncontrol_protocol::models::mpg271qr_qd_oled_x50::codec;
-use moncontrol_protocol::models::mpg322ur_x24::settings::{SETTINGS, TARGETS, wire_span};
-use moncontrol_protocol::models::mpg322ur_x24::{self as mpg322ur, Mode, ModeList, Profile};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{SETTINGS, TARGETS, wire_span};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{self as mpg322ur, Mode, ModeList, Profile};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportError, ModeProfile, import_gi_export};
 

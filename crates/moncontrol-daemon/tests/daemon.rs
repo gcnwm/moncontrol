@@ -91,13 +91,13 @@ impl FakeTransport {
         Self { state: Arc::new(Mutex::new(FakeState::default())) }
     }
 
-    fn single_x24() -> Self {
+    fn single_mpg322ur_qd_oled_x24() -> Self {
         let t = Self::empty();
-        t.add_x24("/fake/x24-0", Some("SN001"));
+        t.add_mpg322ur_qd_oled_x24("/fake/mpg322ur_qd_oled_x24-0", Some("SN001"));
         t
     }
 
-    fn add_x24(&self, path: &str, serial: Option<&str>) {
+    fn add_mpg322ur_qd_oled_x24(&self, path: &str, serial: Option<&str>) {
         let values = load_report("x24-presence-all-restored-values.txt");
         let status = load_report("x24-presence-all-restored-status.txt");
         let info = DeviceInfo {
@@ -403,7 +403,7 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) {
 #[test]
 fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
     let tmp = TempEndpoint::new("rt");
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let (ev_tx, ev_rx) = mpsc::channel();
 
     let host = DaemonHost::start(
@@ -456,7 +456,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
     assert_eq!(
         devices,
         vec![DaemonDeviceInfo {
-            path: "/fake/x24-0".into(),
+            path: "/fake/mpg322ur_qd_oled_x24-0".into(),
             serial: Some("SN001".into()),
             product: Some("MPG 322UR X24".into()),
             model: ModelId::Mpg322urQdOledX24,
@@ -596,7 +596,7 @@ fn ipc_recovers_stale_socket_and_refuses_regular_file() {
 #[test]
 fn ipc_mismatch_post_write_read_and_switch_mode() {
     let tmp = TempEndpoint::new("plan");
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let (ev_tx, ev_rx) = mpsc::channel();
 
     let host = DaemonHost::start(
@@ -616,7 +616,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
 
     // Verification mismatch returns Mismatch with offsets and emits DeviceUpdated.
-    transport.set_mismatch_offsets("/fake/x24-0", vec![72]);
+    transport.set_mismatch_offsets("/fake/mpg322ur_qd_oled_x24-0", vec![72]);
     let mm = match client
         .request(Request::PlanSet {
             path: None,
@@ -638,8 +638,8 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
     assert!(matches!(wait_for_event(&ev_rx, Duration::from_secs(1)), DaemonEvent::DeviceUpdated(_)));
 
     // PostWriteRead preserves model, plan, and message over IPC.
-    transport.set_mismatch_offsets("/fake/x24-0", Vec::new());
-    transport.set_fail_post_write_read("/fake/x24-0", true);
+    transport.set_mismatch_offsets("/fake/mpg322ur_qd_oled_x24-0", Vec::new());
+    transport.set_fail_post_write_read("/fake/mpg322ur_qd_oled_x24-0", true);
     let pwr = client.request(Request::PlanSet {
         path: None,
         expected_serial: None,
@@ -661,7 +661,7 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
     assert_eq!(transport.apply_calls(), 2);
 
     // PlanSwitchMode requires confirm, dry-runs with confirm, and applies cleanly.
-    transport.set_fail_post_write_read("/fake/x24-0", false);
+    transport.set_fail_post_write_read("/fake/mpg322ur_qd_oled_x24-0", false);
     let fps = load_fps_profile();
     let unconfirmed = client.request(Request::PlanSwitchMode {
         path: None,
@@ -736,8 +736,8 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
 fn ipc_version_mismatch_oversized_frame_and_multiple_devices() {
     let tmp = TempEndpoint::new("guard");
     let transport = FakeTransport::empty();
-    transport.add_x24("/fake/mon-a", Some("AAA"));
-    transport.add_x24("/fake/mon-b", Some("BBB"));
+    transport.add_mpg322ur_qd_oled_x24("/fake/mon-a", Some("AAA"));
+    transport.add_mpg322ur_qd_oled_x24("/fake/mon-b", Some("BBB"));
 
     let host = DaemonHost::start(
         DaemonConfig {
@@ -809,7 +809,7 @@ fn ipc_version_mismatch_oversized_frame_and_multiple_devices() {
 #[test]
 fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance_in_process_only() {
     let tmp = TempEndpoint::new("txpin");
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = DaemonHost::start(
         DaemonConfig {
             endpoint: Some(tmp.endpoint.clone()),
@@ -824,13 +824,21 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
     let handle = host.handle();
 
     // Wrong expected_serial is rejected before touching any write.
-    let wrong_sn = handle.plan_set(Some("/fake/x24-0"), Some("WRONG-SERIAL"), "brightness", 69, false, None, true);
+    let wrong_sn = handle.plan_set(
+        Some("/fake/mpg322ur_qd_oled_x24-0"),
+        Some("WRONG-SERIAL"),
+        "brightness",
+        69,
+        false,
+        None,
+        true,
+    );
     assert!(matches!(wrong_sn, Err(DaemonError::NotFound { .. })));
     assert_eq!(transport.apply_calls(), 0);
 
     // Matching (path, serial) executes in one atomic plan_tx call.
     let ok = handle
-        .plan_set(Some("/fake/x24-0"), Some("SN001"), "brightness", 69, false, None, true)
+        .plan_set(Some("/fake/mpg322ur_qd_oled_x24-0"), Some("SN001"), "brightness", 69, false, None, true)
         .expect("matching serial apply");
     assert_eq!(ok.result, PlanExecResult::Verified);
     assert_eq!(transport.plan_tx_calls(), 1);
@@ -838,11 +846,13 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
 
     // In-process manual Panel Protect enforces expected_serial too.
     assert!(matches!(
-        handle.panel_protect_manual(Some("/fake/x24-0"), Some("WRONG")),
+        handle.panel_protect_manual(Some("/fake/mpg322ur_qd_oled_x24-0"), Some("WRONG")),
         Err(DaemonError::NotFound { .. })
     ));
     assert_eq!(transport.panel_protect_calls(), 0);
-    handle.panel_protect_manual(Some("/fake/x24-0"), Some("SN001")).expect("in-process manual panel protect");
+    handle
+        .panel_protect_manual(Some("/fake/mpg322ur_qd_oled_x24-0"), Some("SN001"))
+        .expect("in-process manual panel protect");
     assert_eq!(transport.panel_protect_calls(), 1);
 
     // Over IPC wire, `panel_protect_manual` is rejected as InvalidRequest with 0 calls.
@@ -869,7 +879,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
     }
 
     // ReadReports succeeds even when HDR exchange fails (parity with direct `moncontrol dump`).
-    transport.set_fail_hdr("/fake/x24-0", true);
+    transport.set_fail_hdr("/fake/mpg322ur_qd_oled_x24-0", true);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     assert!(matches!(
         client.request(Request::ReadDevice { path: None }),
@@ -894,7 +904,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         (vec![51], false),
         (vec![9999], false),
     ] {
-        let path = "/fake/x24-0".to_owned();
+        let path = "/fake/mpg322ur_qd_oled_x24-0".to_owned();
         match client.request(Request::Probe { path, ids: ids.clone(), pause: true }) {
             Err(IpcClientError::Daemon(DaemonError::Unsupported { .. })) if valid => {}
             Err(IpcClientError::Daemon(DaemonError::InvalidRequest { .. })) if !valid => {}
@@ -903,8 +913,14 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
     }
     // The app asks in-process, under the same rule.
     assert!(matches!(host.handle().probe_candidates(), Err(DaemonError::Unsupported { .. })));
-    assert!(matches!(host.handle().probe("/fake/x24-0", &[16], true), Err(DaemonError::Unsupported { .. })));
-    assert!(matches!(host.handle().probe("/fake/x24-0", &[28], true), Err(DaemonError::InvalidRequest { .. })));
+    assert!(matches!(
+        host.handle().probe("/fake/mpg322ur_qd_oled_x24-0", &[16], true),
+        Err(DaemonError::Unsupported { .. })
+    ));
+    assert!(matches!(
+        host.handle().probe("/fake/mpg322ur_qd_oled_x24-0", &[28], true),
+        Err(DaemonError::InvalidRequest { .. })
+    ));
 
     host.shutdown();
 }
@@ -925,7 +941,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
             poll_interval: Duration::from_secs(60),
             ..DaemonConfig::default()
         },
-        FakeTransport::single_x24(),
+        FakeTransport::single_mpg322ur_qd_oled_x24(),
         |_| {},
     )
     .expect("start daemon");
@@ -1064,8 +1080,8 @@ fn ipc_unix_override_parent_preserves_safe_mode_rejects_writable_and_locks_insta
 
 #[test]
 fn reminder_default_disabled_does_zero_polls() {
-    let transport = FakeTransport::single_x24();
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
     let (ev_tx, ev_rx) = mpsc::channel();
 
     let host = DaemonHost::start(
@@ -1093,7 +1109,7 @@ fn reminder_default_disabled_does_zero_polls() {
 
 #[test]
 fn reminder_disallowed_without_ownership_refuses_enabling() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = DaemonHost::start(
         DaemonConfig {
             endpoint: None,
@@ -1117,7 +1133,7 @@ fn reminder_disallowed_without_ownership_refuses_enabling() {
 
 #[test]
 fn reminder_zero_unknown_and_malformed_frames_produce_no_prompt_and_no_reply() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let frames = vec![
         pad_short_frame(b"6b00;30000\r"), // Zero
         pad_short_frame(b"6b00;30005\r"), // unverified
@@ -1137,7 +1153,7 @@ fn reminder_zero_unknown_and_malformed_frames_produce_no_prompt_and_no_reply() {
     ];
     let expected_polls = frames.len();
     for frame in frames {
-        transport.push_poll("/fake/x24-0", frame);
+        transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", frame);
     }
 
     let (ev_tx, ev_rx) = mpsc::channel();
@@ -1166,12 +1182,12 @@ fn reminder_zero_unknown_and_malformed_frames_produce_no_prompt_and_no_reply() {
 
 #[test]
 fn reminder_dedup_consume_on_read_invalid_reply_explicit_reply_and_stale_second_click() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     // Repeated ShortTime followed by consume-on-read Zero must emit exactly 1 ReminderDue
     // and keep the pending reminder alive across Zero.
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30000\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30000\r"));
 
     let (ev_tx, ev_rx) = mpsc::channel();
     let host = DaemonHost::start(
@@ -1227,7 +1243,7 @@ fn reminder_dedup_consume_on_read_invalid_reply_explicit_reply_and_stale_second_
     assert_eq!(transport.sent_replies().len(), 1);
 
     // Also verify ShortTimeWithLater ('=') accepts Later and sends exact `5b00;30002\r` once.
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;3000=\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;3000=\r"));
     let later_rem = match wait_for_event(&ev_rx, Duration::from_secs(1)) {
         DaemonEvent::ReminderDue(p) => p,
         other => panic!("expected ReminderDue(ShortTimeWithLater), got {other:?}"),
@@ -1247,7 +1263,7 @@ fn reminder_dedup_consume_on_read_invalid_reply_explicit_reply_and_stale_second_
     assert_eq!(replies[1].3, b"5b00;30002\r");
 
     // Verify Execute sends exact `5b00;30001\r` once.
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30002\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30002\r"));
     let exec_rem = match wait_for_event(&ev_rx, Duration::from_secs(1)) {
         DaemonEvent::ReminderDue(p) => p,
         other => panic!("expected ReminderDue(LongTime), got {other:?}"),
@@ -1270,8 +1286,8 @@ fn reminder_dedup_consume_on_read_invalid_reply_explicit_reply_and_stale_second_
 fn reminder_bound_to_opened_handle_blocks_replacement_even_without_serial() {
     let transport = FakeTransport::empty();
     // Monitor with NO serial number at all.
-    transport.add_x24("/fake/x24-0", None);
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
+    transport.add_mpg322ur_qd_oled_x24("/fake/mpg322ur_qd_oled_x24-0", None);
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
 
     let (ev_tx, ev_rx) = mpsc::channel();
     let host = DaemonHost::start(
@@ -1297,8 +1313,8 @@ fn reminder_bound_to_opened_handle_blocks_replacement_even_without_serial() {
 
     // Disconnect original monitor and plug a DIFFERENT monitor into the exact same USB path,
     // also with `serial: None` so enumeration metadata `(path, serial, model)` looks identical!
-    transport.remove_device("/fake/x24-0");
-    transport.add_x24("/fake/x24-0", None);
+    transport.remove_device("/fake/mpg322ur_qd_oled_x24-0");
+    transport.add_mpg322ur_qd_oled_x24("/fake/mpg322ur_qd_oled_x24-0", None);
 
     // Sending Execute MUST fail on the original bound handle and deliver ZERO bytes to the replacement.
     let err = handle.reply_reminder(rem.id, &rem.device_path, ReminderEvent::ShortTime, ReminderReply::Execute);
@@ -1314,8 +1330,8 @@ fn reminder_bound_to_opened_handle_blocks_replacement_even_without_serial() {
 
 #[test]
 fn reminder_ttl_expires_with_zero_sends_and_rejects_late_reply() {
-    let transport = FakeTransport::single_x24();
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
 
     let (ev_tx, ev_rx) = mpsc::channel();
     let host = DaemonHost::start(
@@ -1358,7 +1374,7 @@ fn reminder_ttl_expires_with_zero_sends_and_rejects_late_reply() {
 #[test]
 fn ipc_activate_emits_event_without_blocking_behind_hid() {
     let tmp = TempEndpoint::new("activate");
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let release_rx = Mutex::new(release_rx);
@@ -1397,7 +1413,7 @@ fn ipc_activate_emits_event_without_blocking_behind_hid() {
 #[test]
 fn ipc_activate_version_mismatch_is_rejected() {
     let tmp = TempEndpoint::new("actver");
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let (event_tx, event_rx) = mpsc::channel();
     let host = DaemonHost::start(
         DaemonConfig { endpoint: Some(tmp.endpoint.clone()), ..DaemonConfig::default() },
@@ -1451,8 +1467,8 @@ fn ipc_client_custom_timeout_bounds_a_silent_peer() {
 #[test]
 fn multi_monitor_disable_halts_remaining_device_polls_immediately() {
     let transport = FakeTransport::empty();
-    transport.add_x24("/fake/mon-a", Some("AAA"));
-    transport.add_x24("/fake/mon-b", Some("BBB"));
+    transport.add_mpg322ur_qd_oled_x24("/fake/mon-a", Some("AAA"));
+    transport.add_mpg322ur_qd_oled_x24("/fake/mon-b", Some("BBB"));
 
     let (polled_a_tx, polled_a_rx) = mpsc::channel();
     let (resume_a_tx, resume_a_rx) = mpsc::channel();
@@ -1506,7 +1522,7 @@ fn multi_monitor_disable_halts_remaining_device_polls_immediately() {
 
 #[test]
 fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let (ev_tx, ev_rx) = mpsc::channel();
     let host = DaemonHost::start(
         DaemonConfig {
@@ -1524,7 +1540,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     let handle = host.handle();
 
     // 1. Dismiss clears pending with 0 HID sends.
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
     handle.set_reminders_enabled(true).unwrap();
     let rem1 = match wait_for_event(&ev_rx, Duration::from_secs(1)) {
         DaemonEvent::ReminderDue(p) => p,
@@ -1544,7 +1560,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     assert_eq!(transport.poll_calls(), polls_after_disable, "disabling reminders must stop polling immediately");
 
     // Re-enable with pending reminder then disable -> ReminderCleared(Disabled).
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30003\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30003\r"));
     handle.set_reminders_enabled(true).unwrap();
     let rem2 = match wait_for_event(&ev_rx, Duration::from_secs(1)) {
         DaemonEvent::ReminderDue(p) => p,
@@ -1557,13 +1573,13 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     );
 
     // Automatic disconnect clear during active polling.
-    transport.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
+    transport.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
     handle.set_reminders_enabled(true).unwrap();
     let rem3 = match wait_for_event(&ev_rx, Duration::from_secs(1)) {
         DaemonEvent::ReminderDue(p) => p,
         other => panic!("expected ReminderDue, got {other:?}"),
     };
-    transport.remove_device("/fake/x24-0");
+    transport.remove_device("/fake/mpg322ur_qd_oled_x24-0");
     assert_eq!(
         wait_for_event(&ev_rx, Duration::from_secs(1)),
         DaemonEvent::ReminderCleared { id: rem3.id, reason: ReminderClearReason::Disconnected }
@@ -1572,8 +1588,8 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     host.shutdown();
 
     // 3. Serial change before reply refuses reply with StaleReminder + Disconnected, 0 sends.
-    let transport2 = FakeTransport::single_x24();
-    transport2.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
+    let transport2 = FakeTransport::single_mpg322ur_qd_oled_x24();
+    transport2.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
     let (ev_tx2, ev_rx2) = mpsc::channel();
     let host2 = DaemonHost::start(
         DaemonConfig {
@@ -1594,7 +1610,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
         DaemonEvent::ReminderDue(p) => p,
         other => panic!("expected ReminderDue, got {other:?}"),
     };
-    transport2.set_serial("/fake/x24-0", Some("SN-DIFFERENT"));
+    transport2.set_serial("/fake/mpg322ur_qd_oled_x24-0", Some("SN-DIFFERENT"));
     let serial_err = h2.reply_reminder(rem4.id, &rem4.device_path, ReminderEvent::ShortTime, ReminderReply::Execute);
     assert!(matches!(serial_err, Err(DaemonError::StaleReminder { .. })));
     assert_eq!(
@@ -1604,7 +1620,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     assert!(transport2.sent_replies().is_empty());
 
     // Shutdown with a new pending reminder emits ReminderCleared(Disabled) cleanly.
-    transport2.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30004\r"));
+    transport2.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30004\r"));
     h2.set_reminders_enabled(false).unwrap();
     h2.set_reminders_enabled(true).unwrap();
     let rem5 = match wait_for_event(&ev_rx2, Duration::from_secs(1)) {
@@ -1619,8 +1635,8 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
 
     // 4. pause_reminder_polling stops future polls immediately while keeping an already-consumed
     //    pending reminder answerable once (used on OS notification delivery failure).
-    let transport3 = FakeTransport::single_x24();
-    transport3.push_poll("/fake/x24-0", pad_short_frame(b"6b00;30001\r"));
+    let transport3 = FakeTransport::single_mpg322ur_qd_oled_x24();
+    transport3.push_poll("/fake/mpg322ur_qd_oled_x24-0", pad_short_frame(b"6b00;30001\r"));
     let (ev_tx3, ev_rx3) = mpsc::channel();
     let host3 = DaemonHost::start(
         DaemonConfig {
@@ -1658,7 +1674,7 @@ fn reminder_dismiss_disable_shutdown_and_disconnect_safety() {
     host3.shutdown();
 }
 
-const X24_PATH: &str = "/fake/x24-0";
+const MPG322UR_QD_OLED_X24_PATH: &str = "/fake/mpg322ur_qd_oled_x24-0";
 
 fn start_in_process(transport: &FakeTransport) -> DaemonHost {
     DaemonHost::start(
@@ -1684,10 +1700,10 @@ fn reviewed(fingerprint: PlanFingerprint, from_mode: Option<&'static str>) -> Op
 
 #[test]
 fn confirmed_set_sends_only_the_reviewed_plan() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = start_in_process(&transport);
     let handle = host.handle();
-    let set = |confirm, rev| handle.plan_set(Some(X24_PATH), None, "mprt", 1, confirm, rev, true);
+    let set = |confirm, rev| handle.plan_set(Some(MPG322UR_QD_OLED_X24_PATH), None, "mprt", 1, confirm, rev, true);
 
     let (effects, fp) = needs_confirmation(set(false, None));
     assert!(effects.iter().any(|e| e.id == "adaptive_sync" && e.from == 1 && e.to == 0), "{effects:?}");
@@ -1701,7 +1717,7 @@ fn confirmed_set_sends_only_the_reviewed_plan() {
     assert_eq!(transport.apply_calls(), 0);
 
     // The monitor changes after review (adaptive sync already off): nothing is sent.
-    transport.set_value_byte(X24_PATH, 40, b'0');
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 40, b'0');
     let (new_effects, new_fp) = match set(true, reviewed(fp, None)) {
         Err(DaemonError::Refused(Refusal::PlanChanged { id: "mprt", effects, fingerprint, change, from_mode })) => {
             assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
@@ -1722,16 +1738,18 @@ fn confirmed_set_sends_only_the_reviewed_plan() {
 
 #[test]
 fn confirmed_set_on_an_unchanged_device_sends_once() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = start_in_process(&transport);
     let handle = host.handle();
-    let (_, fp) = needs_confirmation(handle.plan_set(Some(X24_PATH), None, "mprt", 1, false, None, true));
-    let dry = handle.plan_set(Some(X24_PATH), None, "mprt", 1, true, None, false).expect("preview");
+    let (_, fp) =
+        needs_confirmation(handle.plan_set(Some(MPG322UR_QD_OLED_X24_PATH), None, "mprt", 1, false, None, true));
+    let dry = handle.plan_set(Some(MPG322UR_QD_OLED_X24_PATH), None, "mprt", 1, true, None, false).expect("preview");
     assert_eq!(dry.result, PlanExecResult::DryRun);
     assert_eq!(ModelId::Mpg322urQdOledX24.plan_fingerprint(&dry.read.unwrap().values, &dry.plan), fp);
     assert_eq!(transport.apply_calls(), 0);
 
-    let applied = handle.plan_set(Some(X24_PATH), None, "mprt", 1, true, reviewed(fp, None), true).unwrap();
+    let applied =
+        handle.plan_set(Some(MPG322UR_QD_OLED_X24_PATH), None, "mprt", 1, true, reviewed(fp, None), true).unwrap();
     assert_eq!(applied.result, PlanExecResult::Verified);
     assert_eq!(transport.apply_calls(), 1);
     host.shutdown();
@@ -1739,10 +1757,11 @@ fn confirmed_set_on_an_unchanged_device_sends_once() {
 
 #[test]
 fn screen_size_27_is_reviewed_then_sent_and_verified() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = start_in_process(&transport);
     let handle = host.handle();
-    let set = |confirm, rev| handle.plan_set(Some(X24_PATH), None, "screen_size", 8, confirm, rev, true);
+    let set =
+        |confirm, rev| handle.plan_set(Some(MPG322UR_QD_OLED_X24_PATH), None, "screen_size", 8, confirm, rev, true);
 
     let (_, fp) = needs_confirmation(set(false, None));
     assert_eq!(transport.apply_calls(), 0);
@@ -1764,27 +1783,40 @@ fn sdr_switches_for_srgb_adobe_rgb_display_p3_and_black_white_and_hdr_refusal() 
     let raw = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
     let profiles = import_gi_export(&raw).unwrap();
     for (mode, byte) in [("srgb", 0x38), ("adobe_rgb", 0x39), ("display_p3", 0x3a), ("black_white", 0x37)] {
-        let transport = FakeTransport::single_x24();
+        let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
         let host = start_in_process(&transport);
         let handle = host.handle();
         let profile = profiles.iter().find(|p| p.profile.mode == mode).unwrap().profile.clone();
-        let (_, fp) =
-            needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, profile.clone(), false, None, true));
+        let (_, fp) = needs_confirmation(handle.plan_switch_mode(
+            Some(MPG322UR_QD_OLED_X24_PATH),
+            None,
+            profile.clone(),
+            false,
+            None,
+            true,
+        ));
         assert_eq!(transport.apply_calls(), 0);
         let result = handle
-            .plan_switch_mode(Some(X24_PATH), None, profile.clone(), true, reviewed(fp, Some("user")), true)
+            .plan_switch_mode(
+                Some(MPG322UR_QD_OLED_X24_PATH),
+                None,
+                profile.clone(),
+                true,
+                reviewed(fp, Some("user")),
+                true,
+            )
             .unwrap();
         assert_eq!(result.result, PlanExecResult::Verified);
         assert_eq!(result.read.unwrap().values[71], byte);
         assert_eq!(transport.apply_calls(), 1);
         {
             let mut state = transport.state.lock().unwrap();
-            let device = state.devices.get_mut(X24_PATH).unwrap();
+            let device = state.devices.get_mut(MPG322UR_QD_OLED_X24_PATH).unwrap();
             device.values = load_report("x24-hdr-on-values.txt");
             device.status = load_report("x24-hdr-on-status.txt");
             device.hdr = true;
         }
-        assert!(matches!(handle.plan_switch_mode(Some(X24_PATH), None, profile, false, None, true),
+        assert!(matches!(handle.plan_switch_mode(Some(MPG322UR_QD_OLED_X24_PATH), None, profile, false, None, true),
             Err(DaemonError::Refused(Refusal::ModeNotAvailableInHdr { mode: m })) if m == mode));
         assert_eq!(transport.apply_calls(), 1, "HDR refusal sends nothing");
         host.shutdown();
@@ -1793,11 +1825,12 @@ fn sdr_switches_for_srgb_adobe_rgb_display_p3_and_black_white_and_hdr_refusal() 
 
 #[test]
 fn confirmed_mode_switch_sends_only_the_reviewed_plan() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = start_in_process(&transport);
     let handle = host.handle();
     let fps = load_fps_profile();
-    let switch = |confirm, rev| handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), confirm, rev, true);
+    let switch =
+        |confirm, rev| handle.plan_switch_mode(Some(MPG322UR_QD_OLED_X24_PATH), None, fps.clone(), confirm, rev, true);
 
     let (effects, fp) = needs_confirmation(switch(false, None));
     assert_eq!(transport.apply_calls(), 0);
@@ -1810,7 +1843,7 @@ fn confirmed_mode_switch_sends_only_the_reviewed_plan() {
     assert_eq!(transport.apply_calls(), 0);
 
     // The OSD changed brightness meanwhile: the effects differ, so the review is void.
-    transport.set_value_byte(X24_PATH, 72, 0x30 + 42);
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 72, 0x30 + 42);
     let (new_effects, new_fp) = match switch(true, reviewed(fp, Some("user"))) {
         Err(DaemonError::Refused(Refusal::PlanChanged { id: "mode", effects, fingerprint, change, from_mode })) => {
             assert_eq!(change, Change::Mode { from: "user", to: "fps" });
@@ -1832,18 +1865,25 @@ fn confirmed_mode_switch_sends_only_the_reviewed_plan() {
 
 #[test]
 fn reviewed_starting_mode_must_still_match() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = start_in_process(&transport);
     let handle = host.handle();
     let model = ModelId::Mpg322urQdOledX24;
     let fps = load_fps_profile();
     let start = model.recognized_mode(&load_report("x24-presence-all-restored-values.txt")).unwrap();
-    let switch = |rev| handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), true, rev, true);
+    let switch = |rev| handle.plan_switch_mode(Some(MPG322UR_QD_OLED_X24_PATH), None, fps.clone(), true, rev, true);
 
-    let (_, fp) = needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), false, None, true));
+    let (_, fp) = needs_confirmation(handle.plan_switch_mode(
+        Some(MPG322UR_QD_OLED_X24_PATH),
+        None,
+        fps.clone(),
+        false,
+        None,
+        true,
+    ));
 
     let other_byte = 0x30 + model.picture_modes().iter().position(|m| *m != start && *m != "fps").unwrap() as u8;
-    transport.set_value_byte(X24_PATH, 71, other_byte);
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 71, other_byte);
     let mut dev = [0u8; 256];
     dev[71] = other_byte;
     let found = model.recognized_mode(&dev);
@@ -1856,7 +1896,7 @@ fn reviewed_starting_mode_must_still_match() {
         other => panic!("expected ModeChanged, got {other:?}"),
     }
 
-    transport.set_value_byte(X24_PATH, 71, 0xff);
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 71, 0xff);
     match switch(reviewed(fp, Some(start))) {
         Err(DaemonError::Refused(Refusal::ModeChanged { found: None, .. })) => {}
         other => panic!("expected ModeChanged with an unknown mode, got {other:?}"),
@@ -1883,7 +1923,7 @@ fn ipc_daemon(name: &str, transport: &FakeTransport) -> (TempEndpoint, DaemonHos
 
 fn plan_set_request(confirm: bool, reviewed: Option<moncontrol_daemon::WireReviewed>, apply: bool) -> Request {
     Request::PlanSet {
-        path: Some(X24_PATH.into()),
+        path: Some(MPG322UR_QD_OLED_X24_PATH.into()),
         expected_serial: None,
         id: "mprt".into(),
         value: 1,
@@ -1895,7 +1935,7 @@ fn plan_set_request(confirm: bool, reviewed: Option<moncontrol_daemon::WireRevie
 
 #[test]
 fn ipc_bare_confirm_on_an_apply_is_refused_without_touching_the_device() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let (tmp, host) = ipc_daemon("bareconfirm", &transport);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     match client.request(plan_set_request(true, None, true)) {
@@ -1908,8 +1948,8 @@ fn ipc_bare_confirm_on_an_apply_is_refused_without_touching_the_device() {
 
 #[test]
 fn ipc_unknown_hdr_refuses_a_write_without_touching_the_device() {
-    let transport = FakeTransport::single_x24();
-    transport.set_unknown_hdr(X24_PATH, true);
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
+    transport.set_unknown_hdr(MPG322UR_QD_OLED_X24_PATH, true);
     let (tmp, host) = ipc_daemon("unknownhdr", &transport);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     match client.request(plan_set_request(false, None, true)) {
@@ -1923,7 +1963,7 @@ fn ipc_unknown_hdr_refuses_a_write_without_touching_the_device() {
 #[test]
 fn ipc_refusals_carry_the_change_and_starting_mode() {
     use moncontrol_daemon::WireReviewed;
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let (tmp, host) = ipc_daemon("refusalchange", &transport);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
 
@@ -1940,7 +1980,7 @@ fn ipc_refusals_carry_the_change_and_starting_mode() {
         other => panic!("expected NeedsConfirmation with change and mode, got {other:?}"),
     };
 
-    transport.set_value_byte(X24_PATH, 40, b'0');
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 40, b'0');
     let reviewed = WireReviewed { fingerprint: fp.to_string(), from_mode: None };
     match client.request(plan_set_request(true, Some(reviewed), true)) {
         Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged {
@@ -1961,17 +2001,17 @@ fn ipc_refusals_carry_the_change_and_starting_mode() {
 
 #[test]
 fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     {
         let mut state = transport.state.lock().unwrap();
-        let dev = state.devices.get_mut(X24_PATH).unwrap();
+        let dev = state.devices.get_mut(MPG322UR_QD_OLED_X24_PATH).unwrap();
         dev.values = load_report("x24-presence-adaptive-dim-on-values.txt");
         dev.status = load_report("x24-presence-adaptive-dim-on-status.txt");
     }
     let (tmp, host) = ipc_daemon("adaptivedim", &transport);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     let request = |id: &str, reviewed: Option<Reviewed>| Request::PlanSet {
-        path: Some(X24_PATH.into()),
+        path: Some(MPG322UR_QD_OLED_X24_PATH.into()),
         expected_serial: None,
         id: id.into(),
         value: if id == "adaptive_dim" { 0 } else { 1 },
@@ -1997,7 +2037,7 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
     let reviewed = Some(Reviewed { fingerprint: fp, from_mode: Some("user") });
 
     // An unseen monitor edit invalidates the review, even though it removes the side effect.
-    transport.set_value_byte(X24_PATH, 28, b'0');
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 28, b'0');
     match client.request(request("ai_brightness", reviewed)) {
         Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged { effects, fingerprint, .. }))) => {
             assert!(effects.is_empty());
@@ -2008,7 +2048,7 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
     assert_eq!(transport.apply_calls(), 0);
 
     // Restore the reviewed starting state: one transaction sends and verifies both bytes.
-    transport.set_value_byte(X24_PATH, 28, b'1');
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 28, b'1');
     match client.request(request("ai_brightness", reviewed)).unwrap() {
         Response::PlanOutcome { outcome } => {
             assert_eq!(outcome.result, PlanExecResult::Verified);
@@ -2032,14 +2072,22 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
 
 #[test]
 fn a_reviewed_switch_over_an_unknown_mode_is_refused() {
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = start_in_process(&transport);
     let handle = host.handle();
     let fps = load_fps_profile();
-    let (_, fp) = needs_confirmation(handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), false, None, true));
-    transport.set_value_byte(X24_PATH, 71, 0xff);
+    let (_, fp) = needs_confirmation(handle.plan_switch_mode(
+        Some(MPG322UR_QD_OLED_X24_PATH),
+        None,
+        fps.clone(),
+        false,
+        None,
+        true,
+    ));
+    transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 71, 0xff);
     for from in [None, Some("user")] {
-        let r = handle.plan_switch_mode(Some(X24_PATH), None, fps.clone(), true, reviewed(fp, from), true);
+        let r =
+            handle.plan_switch_mode(Some(MPG322UR_QD_OLED_X24_PATH), None, fps.clone(), true, reviewed(fp, from), true);
         match (from, r) {
             (None, Err(DaemonError::Refused(Refusal::StartingModeUnknown)))
             | (Some(_), Err(DaemonError::Refused(Refusal::ModeChanged { found: None, .. }))) => {}
@@ -2047,7 +2095,7 @@ fn a_reviewed_switch_over_an_unknown_mode_is_refused() {
         }
     }
     assert!(matches!(
-        handle.plan_switch_mode(Some(X24_PATH), None, fps, false, None, true),
+        handle.plan_switch_mode(Some(MPG322UR_QD_OLED_X24_PATH), None, fps, false, None, true),
         Err(DaemonError::Refused(Refusal::StartingModeUnknown))
     ));
     assert_eq!(transport.apply_calls(), 0);
@@ -2058,7 +2106,7 @@ fn a_reviewed_switch_over_an_unknown_mode_is_refused() {
 fn invalid_reviewed_is_an_invalid_request() {
     use moncontrol_daemon::WireReviewed;
     let tmp = TempEndpoint::new("badreviewed");
-    let transport = FakeTransport::single_x24();
+    let transport = FakeTransport::single_mpg322ur_qd_oled_x24();
     let host = DaemonHost::start(
         DaemonConfig {
             endpoint: Some(tmp.endpoint.clone()),
@@ -2073,7 +2121,7 @@ fn invalid_reviewed_is_an_invalid_request() {
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     let mut send = |reviewed: WireReviewed| {
         client.request(Request::PlanSet {
-            path: Some(X24_PATH.into()),
+            path: Some(MPG322UR_QD_OLED_X24_PATH.into()),
             expected_serial: None,
             id: "mprt".into(),
             value: 1,

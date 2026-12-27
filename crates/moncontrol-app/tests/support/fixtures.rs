@@ -1,6 +1,6 @@
 //! Synthetic MPG 322UR QD-OLED X24 reports and Gaming Intelligence export.
 use super::{MODEL, TempFile};
-use moncontrol_protocol::models::mpg322ur_x24::{codec::*, mode::Mode, profiles};
+use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{codec::*, mode::Mode, profiles};
 use serde_json::{Value, json};
 
 type Reports = (Vec<u8>, Vec<u8>);
