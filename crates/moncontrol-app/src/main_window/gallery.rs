@@ -357,7 +357,7 @@ pub fn page() -> impl IntoElement {
                 .child(wrap().child(ui::badge(label("HDR"), BadgeVariant::Inverse)).child(ui::badge(label("Neutral"), BadgeVariant::Neutral)).child(ui::badge(label("Current"), BadgeVariant::Success)).child(ui::spinner()))
                 .child(ui::banner(BannerVariant::Warning, label("PIP/PBP isn't available while HDR is on"), None))
                 .child(ui::banner(BannerVariant::Danger, label("The monitor did not respond"), None))
-                .child(ui::banner(BannerVariant::Info, label("Cleaning — controls return in about 9 min"), None))
+                .child(ui::banner(BannerVariant::Info, label("Panel Protect is due"), None))
                 .child(wrap().child(ui::skeleton(16.0, 16.0)).child(ui::skeleton(180.0, 12.0))),
         ))
         .child(group(

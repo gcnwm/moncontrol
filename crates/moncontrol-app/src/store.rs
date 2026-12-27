@@ -150,9 +150,6 @@ mod watch_tests {
     }
 }
 
-/// How long the controls stay locked after Panel Protect starts.
-pub const CLEANING_MS: u64 = 10 * 60 * 1000;
-
 struct OpenReminderDialog {
     id: u64,
     closer: Option<DialogCloser>,
@@ -193,7 +190,6 @@ pub struct Store {
     color_commit_seq: Stored<u64>,
     prefs: Signal<Prefs>,
     usage: Signal<BTreeMap<String, Usage>>,
-    cleaning_until: Signal<Option<u64>>,
     now_ms: Signal<u64>,
     pending_reminders: Signal<Vec<PendingReminder>>,
     reminder_dialog_open: Stored<Option<OpenReminderDialog>>,
@@ -245,7 +241,6 @@ impl Store {
             color_commit_seq: stored(0),
             prefs: signal(prefs),
             usage: signal(load(USAGE_KEY).unwrap_or_default()),
-            cleaning_until: signal(None),
             now_ms: signal(unix_ms() as u64),
             pending_reminders: signal(Vec::new()),
             reminder_dialog_open: stored(None),
@@ -713,15 +708,6 @@ impl Store {
     pub fn now_ms(&self) -> u64 {
         self.now_ms.get()
     }
-    /// Minutes left in a running cleaning, `None` when not cleaning.
-    pub fn cleaning_minutes_left(&self) -> Option<u64> {
-        let until = self.cleaning_until.get()?;
-        let now = self.now_ms.get();
-        (until > now).then(|| (until - now).div_ceil(60_000))
-    }
-    pub fn cleaning(&self) -> bool {
-        self.cleaning_minutes_left().is_some()
-    }
     /// Why writes are off right now, if they are.
     pub fn write_block(&self) -> Option<String> {
         if self.read.with(|r| r.is_none()) {
@@ -729,9 +715,6 @@ impl Store {
         }
         if self.read_only_model() {
             return Some(t(Key::ReadOnlyModel).into());
-        }
-        if self.cleaning() {
-            return Some(tf(Key::Cleaning, &[("n", &self.cleaning_minutes_left().unwrap_or(0).to_string())]));
         }
         if self.recovery.with(|r| r.as_ref().is_some_and(|r| r.stale)) {
             return Some(t(Key::Reconnecting).into());
@@ -1038,7 +1021,6 @@ impl Store {
                                     let now = unix_ms() as u64;
                                     this.now_ms.set(now);
                                     this.update_usage_for_model(model, |u| usage::mark_cleaned(u, now));
-                                    this.cleaning_until.set(Some(now + CLEANING_MS));
                                     ui::toast(Tone::Success, t(Key::ReminderExecuteSent));
                                 } else {
                                     ui::toast(Tone::Info, t(Key::ReminderExecuteSentNoAck));
@@ -1859,7 +1841,7 @@ impl Store {
     }
 
     /// The profile and pinned monitor a switch request applies now, or `None` (with a toast)
-    /// when it can't: writes are off (cleaning, no monitor), the saved copy is gone, or an
+    /// when it can't: writes are off (no monitor, a read-only model), the saved copy is gone, or an
     /// offer no longer matches the monitor and mode it was made for.
     fn switch_preconditions(&self, req: &SwitchRequest) -> Option<(ModeProfile, Option<DeviceTarget>)> {
         if let Some(reason) = untracked(|| self.write_block()) {
@@ -2052,7 +2034,6 @@ impl Store {
             Ok(Ok(())) => {
                 let now = unix_ms() as u64;
                 self.update_usage(|u| usage::mark_cleaned(u, now));
-                self.cleaning_until.set(Some(now + CLEANING_MS));
                 ui::toast(Tone::Success, t(Key::CleanStarted));
             }
             Ok(Err(e)) => {
@@ -2062,12 +2043,6 @@ impl Store {
             Err(e) => ui::toast(Tone::Danger, e.to_string()),
         }
         self.end_busy();
-    }
-
-    /// The user says the screen is back.
-    pub fn end_cleaning(&self) {
-        self.cleaning_until.set(None);
-        self.refresh();
     }
 
     // ---- usage -------------------------------------------------------------------------
@@ -2086,7 +2061,7 @@ impl Store {
         save(USAGE_KEY, &self.usage.get_untracked());
     }
 
-    /// Once a minute: count usage, expire cleaning, and refresh even while hidden.
+    /// Once a minute: count usage and refresh even while hidden.
     pub fn minute(&self) {
         self.now_ms.set(unix_ms() as u64);
         let ok = self.ok_this_minute.replace(false);
@@ -2099,9 +2074,6 @@ impl Store {
             if n.is_multiple_of(5) {
                 save(USAGE_KEY, &self.usage.get_untracked());
             }
-        }
-        if self.cleaning_until.get_untracked().is_some_and(|u| u <= self.now_ms.get_untracked()) {
-            self.cleaning_until.set(None);
         }
         self.refresh();
     }

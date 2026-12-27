@@ -2,7 +2,7 @@
 //! MonControl's reminders) where the model has Panel Protect, then Pixel Shift, Static Screen
 //! Detection, the element detections and Auto DIM.
 
-use super::category::{groups_view, groups_view_where, not_connected, reminder_banner, reminders_row, status_banners};
+use super::category::{groups_view, groups_view_where, not_connected, reminder_banner, reminders_row};
 use super::overview::{clean_button, last_clean, since_clean};
 use crate::controls::page_row;
 use crate::i18n::{Key, t};
@@ -15,27 +15,20 @@ use nsh_core::prelude::*;
 pub fn page() -> impl IntoElement {
     let s = store();
     let model = computed(move || s.model());
-    view().gap(px(ui::tokens::S6)).child(reminder_banner()).child(status_banners(Category::OledCare)).child(dynamic(
-        move || {
-            let model = model.get();
-            untracked(move || match model {
-                Some(model) if model.info().panel_protect => view()
-                    .gap(px(ui::tokens::S6))
-                    .child(panel_group())
-                    // Protect Notice is in the panel group above.
-                    .child(groups_view_where(
-                        model,
-                        Category::OledCare,
-                        |g| g.title != Some(Key::GroupPanelProtect),
-                        None,
-                    ))
-                    .key("care")
-                    .into_element(),
-                Some(model) => groups_view(model, Category::OledCare).key("groups").into_element(),
-                None => not_connected().key("none").into_element(),
-            })
-        },
-    ))
+    view().gap(px(ui::tokens::S6)).child(reminder_banner()).child(dynamic(move || {
+        let model = model.get();
+        untracked(move || match model {
+            Some(model) if model.info().panel_protect => view()
+                .gap(px(ui::tokens::S6))
+                .child(panel_group())
+                // Protect Notice is in the panel group above.
+                .child(groups_view_where(model, Category::OledCare, |g| g.title != Some(Key::GroupPanelProtect), None))
+                .key("care")
+                .into_element(),
+            Some(model) => groups_view(model, Category::OledCare).key("groups").into_element(),
+            None => not_connected().key("none").into_element(),
+        })
+    }))
 }
 
 /// The time since the last cleaning in large figures, with the command that starts one.

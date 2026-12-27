@@ -152,7 +152,7 @@ Panel Protect controls appear only on models where the maintenance command is ve
 - On **Overview** or **OLED Care**, click **Clean screen**. MonControl asks **Start screen cleaning?**; click **Start cleaning** to send the command.
 - In the tray panel header, click the **Clean screen** icon. It turns into a **Confirm** button in place for 4 seconds; click **Confirm** to start cleaning, or wait for it to fold back.
 
-During cleaning, the screen goes dark for a few minutes and recovers automatically. Keep the monitor powered on. MonControl disables writes while cleaning is active; click **Screen is back** if the monitor finishes early.
+During cleaning, the screen goes dark for a few minutes and recovers automatically. Keep the monitor powered on. You can still change settings meanwhile; MonControl reads each change back as usual.
 
 ### Panel Protect Reminders
 
@@ -260,7 +260,7 @@ A setting is disabled when:
 - **A parent setting is off** or set to another option (for example, **Turn on PIP to change this.** or **Brightness** while **AI Brightness** is Auto/Custom).
 - **The current picture mode or AI Light Sensor disables it** (on **Modes**, per-mode exclusions are hidden instead of greyed out).
 - **The setting is read-only** (**Change this on the monitor.**) because changing it over USB can cut video, power, or lock the PC.
-- **The monitor model is read-only**, or Panel Protect cleaning is in progress.
+- **The monitor model is read-only.**
 
 ### Verification Mismatch or Reconnecting
 

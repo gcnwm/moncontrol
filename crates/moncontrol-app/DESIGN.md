@@ -265,7 +265,7 @@ setting, the picture mode. If either changed by the commit, nothing is written a
 | Custom-only field (custom RGB, X/Y) | Appears when its selector is Custom (glide + fade) |
 | Read-only (catalog `Blocked`) | Muted value; "Change this on the monitor." + the catalog's risk note |
 | Read-only and unavailable (`Blocked`, `available == false`) | "—" instead of a value (the monitor may not have reported one) + the known reason, else "Not available right now."; no input is marked current |
-| Cleaning | Writes disabled, countdown line, "Screen is back" button |
+| Cleaning | Nothing is locked, as in GI: the monitor never reports that a cleaning runs or ends. A toast says it started and that the screen comes back in a few minutes |
 | Writing | The control shows the value just asked for (`Store::shown_value`; device truth stays in `value` for gates and availability) and a spinner appears after 150 ms: in the slider's value readout (the number fades out, the spinner in) or as an overlay before the control. No layout shift, neighbours stay usable. Ends when the verified read-back arrives (same update) |
 | Write failed (error, refused, mismatch) | The value returns (`BASE`), the row's description line becomes the error in danger color (role Alert; "Couldn't change this. {reason}", or the mismatch text), and the danger toast shows only in the tray panel (its fixed-height rows have no room for the line); the main window does not repeat the row's error as a toast. The row error clears when the row's next write starts. A user cancel and the app-wide write block leave no row error |
 | Busy | "Talking to the monitor…" toast only for a second action while a write (or a mode switch) is in flight; the action is dropped. A write requested during a background read (refresh, update re-read, tick) waits for its turn silently, showing the asked value and spinner |
@@ -414,7 +414,7 @@ buttons 0.95. Reduced motion: `nsh_core::prelude::reduce_motion()`.
 | All | OSD / HDR state sync and monitor attach / detach | Existing value, gated-row and connection-state updates only; no added motion or focus changes | Existing instant/static alternatives |
 | All | Reconnecting (rows disabled, spinner kept) | No new motion: the gated-row opacity `FAST` and the Writing spinner | Instant; spinner static |
 | All | Custom-only field appears / leaves | `LayoutAnimation` `BASE` + fade in `FAST` | Instant |
-| All | Banner (HDR, error, cleaning, reminder) appears | `LayoutAnimation` expands, fades in `FAST` | Appears at once |
+| All | Banner (HDR, error, reminder) appears | `LayoutAnimation` expands, fades in `FAST` | Appears at once |
 | All | Toast ("Talking to the monitor…" only for a second action during a write) | Rises 8pt and fades in, `SLOW`; leaves `BASE`. Hugs its text (≤ `TOAST_MAX_W` 420), centered at the bottom of the content pane (the main window) | Fade, `INSTANT` |
 | All | Switch disclosure: children appear / leave with their switch | `Collapsible` reveal: the clipped height springs open and shut (response `BASE`, critically damped); what follows moves with it; content leaves once closed | Instant |
 | All | Disclosure opened / closed by the user | Same reveal; the chevron turns right → down, `BASE` ease-in-out; the header (a group title, no fill at rest) washes faintly on hover, `INSTANT` | Instant |
@@ -547,7 +547,7 @@ Finishing checklist:
 - **Platforms:** macOS witnessed. Windows (hidden title bar + Mica, Acrylic tray, Fluent
   metrics) and Linux (tray-less launch policy) are implemented and render headless on their
   tokens (`every_page_renders_on_each_desktop`), but are **not witnessed** on real hosts.
-- **States of content:** not connected (empty + Retry), first load, HDR, cleaning, gated,
+- **States of content:** not connected (empty + Retry), first load, HDR, gated,
   read-only, reminders due: designed; HDR and gated states seen live on the demo monitor.
 
 Design review:
@@ -556,8 +556,8 @@ Design review:
    the panel need now?" first.
 2. **Actions:** every switch or select writes through the same planner and confirmation path.
    Read-only items say where to change them.
-3. **Hierarchy:** one accent (selection and on-states); banners only for PIP/PBP in HDR, cleaning
-   and reminders.
+3. **Hierarchy:** one accent (selection and on-states); banners only for PIP/PBP in HDR and
+   reminders.
 4. **Restraint:** "Modes & import" became part of Modes (round 2: profiles' commands moved to the
    title bar); OLED Care has its own page again, and Overview keeps to facts and the controls the user picked (#126, #127);
    the only user-collapsed group is six-axis color (rarely changed); other children follow their

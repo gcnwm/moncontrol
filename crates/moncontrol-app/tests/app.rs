@@ -1650,7 +1650,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     );
 
     // 2a. Un-ACKed Execute, Later, and Cancel report no device confirmation honestly, and
-    //     un-ACKed Execute MUST NOT mark cleaning history or activate cleaning write-lock.
+    //     un-ACKed Execute MUST NOT mark cleaning history.
     app.answer_dialogs_myself();
     backend.set_reply_accepted(false);
     backend.push_event(DaemonEvent::ReminderDue(make_pending(24, ReminderEvent::LongTime)));
@@ -1661,10 +1661,6 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     app.wait_for("text:Panel Protect request sent without a device confirmation reply")?;
     app.idle(Duration::from_millis(150))?;
     assert!(app.shows("No record yet"), "un-ACKed Execute must not record last clean: {}", shot(&app));
-    assert!(
-        !app.screen().accessibility_state("role:button[Clean screen]")?.disabled,
-        "un-ACKed Execute must not activate cleaning write-lock"
-    );
     let usage_after_unacked: serde_json::Value = serde_json::from_str(&storage.entries()["usage_v1"]).unwrap();
     assert!(usage_after_unacked["mpg322ur_qd_oled_x24"]["last_clean_unix_ms"].is_null());
     assert_eq!(usage_after_unacked["mpg322ur_qd_oled_x24"]["since_clean_seconds"], 3600);
@@ -1684,7 +1680,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     app.wait_for("text:Panel Protect cancel request sent without a device confirmation reply")?;
 
     // 2b. ACKed Execute sends Execute once, shows the honest "request sent" toast, records
-    //     last_clean_unix_ms, resets since_clean_seconds to 0, and activates cleaning_until.
+    //     last_clean_unix_ms and resets since_clean_seconds to 0. It locks nothing (GI doesn't).
     backend.set_reply_accepted(true);
     backend.push_event(DaemonEvent::ReminderDue(make_pending(22, ReminderEvent::ShortTime)));
     app.wait_for("id:pending-reminder-banner")?;
@@ -1692,9 +1688,6 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     app.wait_until("execute dialog opened", Duration::from_secs(3), |s| s.dialogs().len() == 5)?;
     app.answer_dialog(DialogAnswer::Press("Run Panel Protect".to_owned()))?;
     app.wait_for("text:/Panel Protect request sent \\(cleaning runs/")?;
-    app.wait_until("cleaning write-lock activated", Duration::from_secs(3), |s| {
-        s.accessibility_state("role:button[Clean screen]").ok().is_some_and(|a| a.disabled)
-    })?;
     app.idle(Duration::from_millis(150))?;
     assert_eq!(backend.replies().len(), 5);
     assert_eq!(backend.replies()[4].3, ReminderReply::Execute);
@@ -1703,8 +1696,8 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
     app.press("id:nav-oled_care")?;
     app.wait_for("label:Static Screen Detection")?;
     assert!(
-        app.screen().accessibility_state("label:Static Screen Detection")?.disabled,
-        "cleaning write-lock must disable monitor write controls"
+        !app.screen().accessibility_state("label:Static Screen Detection")?.disabled,
+        "settings stay writable while the monitor cleans"
     );
     let usage_after_acked: serde_json::Value = serde_json::from_str(&storage.entries()["usage_v1"]).unwrap();
     assert!(
@@ -1863,7 +1856,9 @@ fn tray_scroll_reaches_the_last_quick_control_in_a_full_popup() -> Result<(), St
 #[test]
 fn tray_clean_confirms_in_place() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let prefs = r#"{"language":"en","quick_controls":["static_screen_detection"]}"#;
+    let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs.to_owned())]);
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
     panel.answer_dialogs_myself();
     panel.wait_for("role:button[Clean screen]")?;
 
@@ -1881,6 +1876,12 @@ fn tray_clean_confirms_in_place() -> Result<(), String> {
     panel.press("role:button[Confirm]")?;
     panel.wait_until("cleaning started", Duration::from_secs(3), |_| backend.write_count() == 1)?;
     assert_eq!(panel.screen().dialogs().len(), 0);
+    panel.wait_for("text:/^Screen cleaning started/")?;
+
+    // Nothing is locked while the monitor cleans: a setting still goes out.
+    assert!(!panel.screen().accessibility_state("label:Static Screen Detection")?.disabled);
+    panel.press("label:Static Screen Detection")?;
+    panel.wait_until("setting sent", Duration::from_secs(3), |_| backend.write_count() == 2)?;
     Ok(())
 }
 
@@ -3768,13 +3769,12 @@ fn panel_protect_in_flight_ends_through_the_same_path_as_a_waiting_switch() -> R
     app.idle(Duration::from_millis(200))?;
     assert_eq!(backend.write_count(), 0, "the switch waits for Panel Protect");
 
-    // Panel Protect ends: the switch takes its turn, finds cleaning under way and says so; it
-    // sends nothing and releases the monitor.
+    // The command is sent: the switch takes its turn, though the monitor is still cleaning, then
+    // releases the monitor.
     gate.release();
-    app.wait_for("text:/^Cleaning — controls return in about/")?;
+    app.wait_until("the switch ran", Duration::from_secs(3), |_| stored_brightness(&storage, "user") == Some(33))?;
     app.idle(Duration::from_millis(200))?;
-    assert_eq!(backend.write_count(), 1, "only Panel Protect");
-    assert!(stored_brightness(&storage, "user") != Some(33));
+    assert_eq!(backend.write_count(), 2, "Panel Protect, then the switch");
     // Nothing is left holding the monitor: a read runs (and the switch slot is free).
     let changed = values_with_brightness(&backend, 42);
     backend.state.lock().unwrap().0 = changed;

@@ -197,7 +197,7 @@ fn tidy(items: Vec<TrayItem>) -> Vec<TrayItem> {
 }
 
 /// Height of the tray popup for `items`: its header, each entry, and room for one banner line
-/// (reminder, cleaning, error or HDR). Fixed before the popup opens, because on Windows it opens
+/// (reminder, error or HDR). Fixed before the popup opens, because on Windows it opens
 /// above the taskbar and must not grow past its anchor afterwards.
 pub fn panel_height(items: &[TrayItem]) -> f32 {
     fn sum(items: &[TrayItem]) -> f32 {

@@ -81,9 +81,7 @@ keys! {
     Cancel => "取消", "Cancel";
     Apply => "应用", "Apply";
     ApplyDontAskAgain => "应用且不再询问", "Apply & don't ask again";
-    CleanStarted => "屏幕清洁已开始", "Screen cleaning started";
-    Cleaning => "正在清洁，约 {n} 分钟后可调整", "Cleaning — controls return in about {n} min";
-    ScreenBack => "屏幕已恢复", "Screen is back";
+    CleanStarted => "屏幕清洁已开始，几分钟后自动恢复", "Screen cleaning started. Back in a few minutes";
     ConfirmSetTitle => "修改“{label}”会同时改变其他设置", "Changing “{label}” also changes other settings";
     ConfirmModeChange => "画面模式：{from} → {to}", "Picture mode: {from} → {to}";
     ConfirmModeRestore => "恢复“{mode}”模式的已保存设置", "Apply the saved settings of {mode}";

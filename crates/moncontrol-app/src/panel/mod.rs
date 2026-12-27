@@ -1,12 +1,12 @@
 //! The tray panel: header (device, HDR, actions), mode and usage line, quick controls, and
-//! the footer for cleaning or errors.
+//! the footer for errors.
 
 mod controls;
 mod header;
 
 pub use header::mode_select;
 
-use crate::i18n::{self, Key, t, tf};
+use crate::i18n::{self, Key, t};
 use crate::store::{error_text, reminder_banner_text, store};
 use crate::ui::{self, BannerVariant, IconName, Size, Variant};
 use nsh_base::theme;
@@ -115,25 +115,6 @@ fn footer() -> impl IntoElement {
                             .into_element()
                     })
                 })
-            },
-        ))
-        .child(when(
-            move || s.cleaning(),
-            move || {
-                ui::motion::glide();
-                ui::banner(
-                    BannerVariant::Info,
-                    move || tf(Key::Cleaning, &[("n", &s.cleaning_minutes_left().unwrap_or(0).to_string())]).into(),
-                    Some(
-                        ui::btn(
-                            || SharedString::from(t(Key::ScreenBack)),
-                            Variant::Ghost,
-                            Size::Sm,
-                            move || s.end_cleaning(),
-                        )
-                        .into_element(),
-                    ),
-                )
             },
         ))
         .child(when(
