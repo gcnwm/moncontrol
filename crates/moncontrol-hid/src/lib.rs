@@ -158,6 +158,10 @@ impl ModelCache {
         self.0.insert(info.path.clone(), LearnedModel { usb, serial: info.serial.clone(), model: info.model });
     }
 
+    fn learned(&self, device: &DeviceInfo) -> Option<ModelId> {
+        self.0.get(&device.path).filter(|m| m.serial == device.serial).map(|m| m.model)
+    }
+
     fn listed(&mut self, devices: impl Iterator<Item = ((u16, u16), DeviceInfo)>) -> Vec<DeviceInfo> {
         let mut out = Vec::<DeviceInfo>::new();
         for (usb, mut info) in devices {
@@ -186,6 +190,12 @@ pub fn list() -> Result<Vec<DeviceInfo>, HidError> {
     let api = hidapi::HidApi::new()?;
     let devices = supported(&api).map(|(d, info)| ((d.vendor_id(), d.product_id()), info));
     Ok(MODELS.lock().unwrap_or_else(|e| e.into_inner()).listed(devices))
+}
+
+/// The model `device`, as [`list`] just returned it, reported when this process opened it, or
+/// `None` if it hasn't been opened since it was connected. Never opens the device.
+pub fn identified_model(device: &DeviceInfo) -> Option<ModelId> {
+    MODELS.lock().unwrap_or_else(|e| e.into_inner()).learned(device)
 }
 
 /// Result of [`Monitor::apply`] / [`MonitorTx::apply`]: the stable post-write reports and the
@@ -1298,7 +1308,10 @@ mod tests {
             vec![((usb.0, 0x3fa3), info.clone())],
             vec![((0, usb.1), info.clone())],
         ] {
+            assert_eq!(cache.learned(&info), None);
             cache.remember(usb, &opened);
+            assert_eq!(cache.learned(&info), Some(learned));
+            assert_eq!(cache.learned(&super::DeviceInfo { serial: None, ..info.clone() }), None);
             for _ in 0..2 {
                 assert_eq!(cache.listed(std::iter::once((usb, info.clone())))[0].model, learned);
             }

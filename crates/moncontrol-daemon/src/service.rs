@@ -552,6 +552,22 @@ impl<T: HardwareTransport> WorkerState<T> {
         }
     }
 
+    /// Replace each USB candidate with the model the monitor reports. One that can't be opened
+    /// keeps its candidate and doesn't affect the others.
+    fn identify(&self, devices: &mut [DeviceInfo], deadline: Option<Instant>) {
+        for device in devices {
+            // An unresponsive monitor takes seconds; the client must still get its answer.
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                log::warn!("no time left to identify the monitor at {}", device.path);
+                continue;
+            }
+            match self.transport.identify(device) {
+                Ok(model) => device.model = model,
+                Err(err) => log::warn!("could not identify the monitor at {}: {err}", device.path),
+            }
+        }
+    }
+
     fn select_device(
         &mut self,
         requested_path: Option<&str>,
@@ -623,7 +639,8 @@ impl<T: HardwareTransport> WorkerState<T> {
         match req {
             Request::Ping | Request::Activate => unreachable!("handled above"),
             Request::ListDevices => {
-                let devices = self.transport.list().map_err(DaemonError::from_hid)?;
+                let mut devices = self.transport.list().map_err(DaemonError::from_hid)?;
+                self.identify(&mut devices, deadline);
                 self.reconcile_topology(&devices, emit_changes);
                 let devices = devices.into_iter().map(DaemonDeviceInfo::from).collect();
                 Ok(Response::Devices { devices })
@@ -1169,6 +1186,10 @@ mod tests {
                 product: None,
                 model: ModelId::Mpg322urQdOledX24,
             }])
+        }
+
+        fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
+            Ok(device.model)
         }
 
         fn read_device(&self, _path: &str) -> Result<RawDeviceRead, HidError> {

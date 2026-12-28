@@ -78,7 +78,14 @@ pub trait HardwareTransport: Send + 'static {
     /// immediately unless stored for an active pending reminder.
     type ReminderHandle;
 
+    /// Every connected supported monitor. Never opens one, so the model is a USB candidate until
+    /// the monitor has been opened.
     fn list(&self) -> Result<Vec<DeviceInfo>, HidError>;
+
+    /// The model that `device`, just returned by [`list`](Self::list), reports itself. Opens the
+    /// monitor only if this process hasn't identified it yet, so only call it on request, never
+    /// from a background tick.
+    fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError>;
 
     fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError>;
     fn read_reports(&self, path: &str) -> Result<RawReportsRead, HidError>;
@@ -203,6 +210,21 @@ impl<M> HeldMonitorPool<M> {
         drop(map);
         let monitor = open(path)?;
         op(&monitor)
+    }
+
+    /// The model the monitor at `device`'s path reported when it was opened, through the handle a
+    /// pending reminder holds, if any. `NotFound` if another monitor has taken the path.
+    fn identify(
+        &self,
+        device: &DeviceInfo,
+        open: impl FnOnce(&str) -> Result<M, HidError>,
+        info: impl FnOnce(&M) -> &DeviceInfo,
+    ) -> Result<ModelId, HidError> {
+        let op = |m: &M| {
+            let opened = info(m);
+            if opened.serial == device.serial { Ok(opened.model) } else { Err(HidError::NotFound) }
+        };
+        self.with_monitor(&device.path, open, op, is_fatal_hid_error)
     }
 
     /// Run `op` on the monitor a pending reminder holds for `path`, or return `None`.
@@ -339,6 +361,13 @@ impl HardwareTransport for HidTransport {
 
     fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
         moncontrol_hid::list()
+    }
+
+    fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
+        if let Some(model) = moncontrol_hid::identified_model(device) {
+            return Ok(model);
+        }
+        self.pool.identify(device, |p| Monitor::open(Some(p)), |m| &m.info)
     }
 
     fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError> {
@@ -619,6 +648,34 @@ mod tests {
         assert_eq!(read_id, 2);
         assert_eq!(factory.open_count(), 2);
         assert_eq!(factory.drop_count(), 2);
+        assert!(pool.entries.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn identifying_a_monitor_uses_the_handle_a_pending_reminder_holds() {
+        let candidate = DeviceInfo {
+            path: "/dev/shared-usb-id".into(),
+            serial: Some("SN001".into()),
+            product: None,
+            model: ModelId::Mpg322urQdOledX24,
+        };
+        let opened = DeviceInfo { model: ModelId::Mpg271qrQdOledX50, ..candidate.clone() };
+        let pool = HeldMonitorPool::<DeviceInfo>::new();
+        // Opening again fails while the handle is held, as on macOS.
+        let exclusive = |_: &str| -> Result<DeviceInfo, HidError> { panic!("the monitor is already open") };
+
+        let hold = || pool.poll_with(&candidate.path, |_| Ok::<_, HidError>(opened.clone()), |_| Ok(()), |_| false);
+        let (_, handle) = hold().unwrap();
+        assert_eq!(pool.identify(&candidate, exclusive, |m| m).unwrap(), opened.model);
+        assert_eq!(pool.entries.lock().unwrap().len(), 1, "the reminder keeps its handle");
+
+        // Another monitor on the same path is not taken for the one the reminder came from.
+        let replaced = DeviceInfo { serial: Some("SN002".into()), ..candidate.clone() };
+        assert!(matches!(pool.identify(&replaced, exclusive, |m| m), Err(HidError::NotFound)));
+        drop(handle);
+
+        // Without a reminder the monitor is opened for this call only.
+        assert_eq!(pool.identify(&candidate, |_| Ok(opened.clone()), |m| m).unwrap(), opened.model);
         assert!(pool.entries.lock().unwrap().is_empty());
     }
 
