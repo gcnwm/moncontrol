@@ -102,12 +102,10 @@ jobs:
             --test mag271kpd7 --test mag322urd16 --test mag401qr20 --test meg_x \
             --test mpg271qr_qd_oled_x50 --test mpg341cqr_qd_oled_x36 --test mpgoled322urdy24 \
             --test short --test short_models -- --skip every_uart_range_matches_the_gi_extraction
-      # They mostly wait, so more processes than cores is fine.
-      - run: scripts/app-flows.sh
+      - name: App flows and nsh check
+        run: scripts/verify.sh --app-checks
         env:
           APP_FLOW_SHARDS: 8
-      - run: nsh check
-        working-directory: crates/moncontrol-app
       # Pull requests read main's cache. Their own would be of no use to other branches.
       - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
