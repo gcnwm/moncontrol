@@ -93,8 +93,8 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # Only suites that run without private research/ data. App flows use synthetic reports.
       # One selection for the whole workspace: `-p` would build the dependencies again with other features.
-      - run: cargo test --locked --workspace --lib --test app --test single_instance --test packaging --test repo_rules --no-run
-      - run: cargo test --locked --workspace --lib --test single_instance --test packaging --test repo_rules
+      - run: cargo test --locked --workspace --lib --test app --test single_instance --test packaging --test repo_rules --example serve --no-run
+      - run: cargo test --locked --workspace --lib --test single_instance --test packaging --test repo_rules --example serve
       - name: Model catalogs, decoders and write refusals
         # Only the UART comparison needs the private GI extraction. It runs in scripts/verify.sh.
         run: |

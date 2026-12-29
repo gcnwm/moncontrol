@@ -77,19 +77,20 @@ impl fmt::Display for IpcEndpoint {
 
 /// Resolve the default owner-private local IPC endpoint, honoring [`ENV_IPC_ENDPOINT`].
 pub fn default_endpoint() -> IpcEndpoint {
-    if let Some(raw) = std::env::var_os(ENV_IPC_ENDPOINT)
-        && !raw.is_empty()
-    {
-        #[cfg(unix)]
-        {
-            return IpcEndpoint::UnixSocket(PathBuf::from(raw));
-        }
-        #[cfg(windows)]
-        {
-            return IpcEndpoint::NamedPipe(raw.to_string_lossy().into_owned());
-        }
-    }
+    endpoint_override().unwrap_or_else(installed_endpoint)
+}
 
+/// Resolve only an explicit, nonempty override. Development hosts must opt in.
+pub fn endpoint_override() -> Option<IpcEndpoint> {
+    let raw = std::env::var_os(ENV_IPC_ENDPOINT).filter(|raw| !raw.is_empty())?;
+    #[cfg(unix)]
+    return Some(IpcEndpoint::UnixSocket(raw.into()));
+    #[cfg(windows)]
+    return Some(IpcEndpoint::NamedPipe(raw.to_string_lossy().into_owned()));
+}
+
+/// Standard application endpoint, ignoring development overrides.
+pub fn installed_endpoint() -> IpcEndpoint {
     #[cfg(unix)]
     {
         IpcEndpoint::UnixSocket(moncontrol_hid::default_runtime_dir().join("daemon.sock"))

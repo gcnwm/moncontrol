@@ -136,11 +136,20 @@ loosen a check in passing.
 ```sh
 cargo test --workspace                                      # all tests, no device needed
 cargo test -p moncontrol-protocol                           # golden (223 snapshots, 1947 changes) + safety
-cargo run -p moncontrol-cli -- show                         # needs the monitor
+cd crates/moncontrol-app && nsh check                       # app checks
+```
+
+For operator testing of a checkout, quit the installed app and Gaming Intelligence first.
+Use the same override in both terminals (on Windows set `$env:MONCONTROL_IPC_ENDPOINT = '\\.\pipe\moncontrol-dev'`).
+The development example uses real HID with reminders disabled. Press Enter to stop it.
+
+```sh
+export MONCONTROL_IPC_ENDPOINT="$HOME/.moncontrol-dev/mc.sock"
+cargo run -p moncontrol-daemon --example serve              # terminal 1
+cargo run -p moncontrol-cli -- show                         # terminal 2, needs the monitor
 cargo run -p moncontrol-cli -- set gamma 4                  # dry run; prints bytes and side effects
 cargo run -p moncontrol-cli -- set gamma 4 --apply          # sends + verifies (device connected)
 cargo run -p moncontrol-cli -- mode fps --gi research/backup/current_config.txt --confirm
-cd crates/moncontrol-app && nsh check                       # app; nsh test --target macos for screenshots
 ```
 
 Verification before claiming done: `cargo test -p moncontrol-protocol` must pass offline. Live
