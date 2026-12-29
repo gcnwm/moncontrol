@@ -85,6 +85,9 @@ impl RefusingPrimary {
                     }
                     Err(err) => panic!("{err}"),
                 };
+                // On macOS an accepted stream inherits the listener's non-blocking mode. Reading before the
+                // client has written would then fail at once, and closing would break the client's write.
+                stream.set_nonblocking(false).unwrap();
                 // macOS refuses this (EINVAL) once the client has hung up, as one does when its
                 // attempt times out: nobody is left to answer.
                 if stream.set_read_timeout(Some(Duration::from_millis(200))).is_err() {
