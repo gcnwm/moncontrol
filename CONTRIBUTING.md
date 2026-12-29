@@ -5,7 +5,7 @@ Thank you for contributing. Read [AGENTS.md](AGENTS.md) for architecture and saf
 ## Prerequisites
 
 - **Rust** `1.100` (edition 2024) with `clippy` and `rustfmt`
-- **NSH CLI** `0.11.0` (for `nsh check` and `nsh package`)
+- **NSH CLI** `0.11.1` (for `nsh check` and `nsh package`)
 - **Linux:** GTK 4.14+ (Ubuntu 22.04's system GTK 4.6 is too old) and `appimagetool` for AppImage builds
 - **Windows:** Inno Setup 6 (`iscc.exe`) for `.exe` installers
 

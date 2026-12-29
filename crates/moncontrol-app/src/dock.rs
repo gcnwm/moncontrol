@@ -1,5 +1,5 @@
-//! NSH 0.11.0 reads accessory startup in nsh-macos-app/lib.rs:141–145 (the policy:
-//! nsh-platform-macos/app.rs:205–212). Its window.rs:2345–2366 (`in_background`)
+//! NSH 0.11.1 reads accessory startup in nsh-macos-app/lib.rs:141–145 (the policy:
+//! nsh-platform-macos/app.rs:205–212). Its window.rs:2389–2396 (`in_background`)
 //! caches background mode, so never switch a prohibited application.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,7 +19,7 @@ pub(crate) use native::*;
 mod native {
     use super::{Policy, policy};
     use nsh_core::prelude::*;
-    // NSH 0.11.0 re-exports these bindings in lib.rs:87–89.
+    // NSH 0.11.1 re-exports these bindings in lib.rs:87–89.
     use nsh_platform_macos::{
         objc2::MainThreadMarker,
         objc2_app_kit::{NSApplication, NSApplicationActivationPolicy as Native},
