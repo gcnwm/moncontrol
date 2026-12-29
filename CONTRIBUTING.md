@@ -31,7 +31,7 @@ Some integration tests read private hardware captures and golden vectors from `r
 
 ### Without `research/`
 
-These checks run without `research/`. CI (`.github/workflows/ci.yml`) runs them on macOS and Windows for every pull request, except `cli_smoke`. `scripts/app-flows.sh` runs the headless app flows in several processes:
+These checks run without `research/`. CI (`.github/workflows/ci.yml`) runs them on macOS and Windows for every pull request, except `cli_smoke`. `scripts/verify.sh --app-checks` runs `nsh check` alongside `scripts/app-flows.sh`. The headless flows use a manual clock for application timers and animations.
 
 ```sh
 cargo fmt --all -- --check
@@ -41,8 +41,7 @@ cargo test --locked --workspace \
   --test mag271kpd7 --test mag322urd16 --test mag401qr20 --test meg_x \
   --test mpg271qr_qd_oled_x50 --test mpg341cqr_qd_oled_x36 --test mpgoled322urdy24 \
   --test short --test short_models -- --skip every_uart_range_matches_the_gi_extraction
-scripts/app-flows.sh
-(cd crates/moncontrol-app && nsh check)
+scripts/verify.sh --app-checks
 ```
 
 ### Requiring `research/`

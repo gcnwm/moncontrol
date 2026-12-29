@@ -234,8 +234,9 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   suites and short-command tests except the private UART extraction comparison). The full
   `scripts/verify.sh` / `cargo test --workspace` stays a local check before merging.
   `release.yml` calls the same workflow before it packages, so a new check goes in `ci.yml` only.
-  The app flows run through `scripts/app-flows.sh`, in several processes: they mostly wait, so
-  run them with it rather than `cargo test --test app` when you need all of them. Only `main`
+  Run all headless flows with `scripts/app-flows.sh`. Each engine has a manual clock for frames
+  and timers. Wait for external work by observing its result. CI runs the flows alongside
+  `nsh check` with `scripts/verify.sh --app-checks`. Only `main`
   saves the build cache.
 - **Manual release dry runs:** `gh workflow run release.yml --ref <branch>` runs the release
   checks and builds the dev packages as workflow artifacts, without publishing.

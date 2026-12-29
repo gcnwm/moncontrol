@@ -646,16 +646,26 @@ fn acquire_backend() -> (TestGuard, Arc<FakeBackend>) {
     (guard, backend)
 }
 
+// NSH advances frames and timers during steps and still waits for external workers in real time.
+// Give each engine its own clock so tests cannot advance one another.
+fn flow_clock() -> Clock {
+    Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+}
+
 fn start(root: Root) -> Headless {
     let prefs = r#"{"language":"zh"}"#.to_owned();
-    start_with_storage(root, MemoryStorage::new([("prefs_v1".to_owned(), prefs)]), Clock::system())
+    start_with_storage(root, MemoryStorage::new([("prefs_v1".to_owned(), prefs)]))
 }
 
-fn start_with_storage(root: Root, storage: Arc<MemoryStorage>, clock: Clock) -> Headless {
-    start_on(Os::MacOs, root, storage, clock)
+fn start_with_storage(root: Root, storage: Arc<MemoryStorage>) -> Headless {
+    start_on(Os::MacOs, root, storage)
 }
 
-fn start_on(os: Os, root: Root, storage: Arc<MemoryStorage>, clock: Clock) -> Headless {
+fn start_on(os: Os, root: Root, storage: Arc<MemoryStorage>) -> Headless {
+    start_at(os, root, storage, flow_clock())
+}
+
+fn start_at(os: Os, root: Root, storage: Arc<MemoryStorage>, clock: Clock) -> Headless {
     let mut config = EngineConfig {
         viewport: Size::new(px(1100.0), px(900.0)),
         storage: Some(storage),
@@ -835,8 +845,7 @@ fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
         ("mode_profiles_v1".to_owned(), seeded_profiles),
     ]);
 
-    let clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), clock.clone());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
 
     // 1. exposure_v1 is cleared on Store startup.
     app.wait_for("text:Total use")?;
@@ -873,7 +882,8 @@ fn migration_clears_exposure_and_preserves_state() -> Result<(), String> {
     assert_eq!(usage_json["mpg322ur_qd_oled_x24"]["since_clean_seconds"], 120);
 
     // 5. Restarting with the resulting storage preserves prefs, updated usage, and mode profile.
-    let mut app2 = start_with_storage(
+    let mut app2 = start_at(
+        Os::MacOs,
         windowed_root::<MainPreview>(),
         storage.clone(),
         Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_001_000)),
@@ -932,7 +942,6 @@ fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> 
     let mut app = start_with_storage(
         windowed_root::<MainPreview>(),
         MemoryStorage::new([("prefs_v1".to_owned(), en_prefs.clone())]),
-        Clock::system(),
     );
     app.press("label:Modes")?;
     app.wait_for("text:Back up profiles…")?;
@@ -999,7 +1008,7 @@ fn backup_and_restore_two_modes_and_switch_confirmation() -> Result<(), String> 
 
     // Fresh instance with clean storage: restore the 2-mode backup.
     let storage2 = MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]);
-    let mut app2 = start_with_storage(windowed_root::<MainPreview>(), storage2.clone(), Clock::system());
+    let mut app2 = start_with_storage(windowed_root::<MainPreview>(), storage2.clone());
     app2.press("label:Modes")?;
     wait_hint(&mut app2, "user", "Synced")?;
     wait_hint(
@@ -1077,7 +1086,7 @@ fn corrupt_backups_leave_storage_and_device_untouched() -> Result<(), String> {
         ("prefs_v1".to_owned(), en_prefs),
         ("mode_profiles_v1".to_owned(), seeded_profiles.clone()),
     ]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.set_viewport(Size::new(px(760.0), px(520.0)))?;
     app.press("label:Modes")?;
     app.wait_for("label:More profile actions")?;
@@ -1189,11 +1198,8 @@ fn overwriting_existing_backup_is_atomic_and_leaves_no_temp_files() -> Result<()
     let (_guard, _) = acquire_backend();
 
     let en_prefs = r#"{"language":"en"}"#.to_owned();
-    let mut app = start_with_storage(
-        windowed_root::<MainPreview>(),
-        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
-        Clock::system(),
-    );
+    let mut app =
+        start_with_storage(windowed_root::<MainPreview>(), MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]));
     app.press("label:Modes")?;
     wait_hint(&mut app, "user", "Synced")?;
 
@@ -1239,7 +1245,7 @@ fn restore_persistence_failure_leaves_memory_and_storage_untouched() -> Result<(
         ("mode_profiles_v1".to_owned(), seeded_profiles.clone()),
         ("filler".to_owned(), filler),
     ]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("label:Modes")?;
     wait_hint(&mut app, "user", "Synced")?;
     wait_hint(
@@ -1290,11 +1296,8 @@ fn file_picker_errors_surface_danger_toasts_and_cancel_stays_quiet() -> Result<(
     let (_guard, _) = acquire_backend();
 
     let en_prefs = r#"{"language":"en"}"#.to_owned();
-    let mut app = start_with_storage(
-        windowed_root::<MainPreview>(),
-        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
-        Clock::system(),
-    );
+    let mut app =
+        start_with_storage(windowed_root::<MainPreview>(), MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]));
     app.press("label:Modes")?;
     wait_hint(&mut app, "user", "Synced")?;
 
@@ -1348,7 +1351,6 @@ fn multi_icon_detection_nesting_and_parent_gate() -> Result<(), String> {
     let mut app = start_with_storage(
         windowed_root::<MainPreviewWithMultiIconProbe>(),
         MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
-        Clock::system(),
     );
 
     // 1–2. OLED Care holds multi_icon_detection, its burn-in note,
@@ -1412,11 +1414,8 @@ fn phase_6_2_nested_controls_and_rgb_parent_gate() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
 
     let en_prefs = r#"{"language":"en"}"#.to_owned();
-    let mut app = start_with_storage(
-        windowed_root::<MainPreview>(),
-        MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]),
-        Clock::system(),
-    );
+    let mut app =
+        start_with_storage(windowed_root::<MainPreview>(), MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]));
 
     app.press("label:General")?;
     app.wait_for("id:rgb_led")?;
@@ -1480,7 +1479,7 @@ fn panel_reminders_default_off_and_opt_in_permission_matrix() -> Result<(), Stri
     let (_guard, backend, notifier) = acquire_env();
     let en_prefs = r#"{"language":"en"}"#.to_owned();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), en_prefs)]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:nav-oled_care")?;
 
     // 1. Default panel_reminders is false: zero enable calls on startup, switch visible & off on OLED Care.
@@ -1546,7 +1545,7 @@ fn startup_with_revoked_permission_resets_persisted_opt_in() -> Result<(), Strin
 
     let seeded_prefs = r#"{"language":"en","panel_reminders":true}"#.to_owned();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), seeded_prefs)]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:nav-oled_care")?;
 
     app.wait_for("id:panel-protect-reminders")?;
@@ -1568,7 +1567,7 @@ fn startup_with_revoked_permission_resets_persisted_opt_in() -> Result<(), Strin
 fn reminder_short_time_dedup_cancel_and_stale_click() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
@@ -1628,7 +1627,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
         ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),
         ("usage_v1".to_owned(), seeded_usage),
     ]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.wait_for("text:No record yet")?;
     app.wait_for("text:1h 00min")?;
 
@@ -1737,7 +1736,7 @@ fn reminder_later_execute_request_sent_and_dismiss_zero_sends() -> Result<(), St
 fn reminder_cleared_on_disconnect_closes_notification_and_blocks_stale_click() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
@@ -1781,7 +1780,7 @@ fn reminder_delivery_failure_opens_fallback_dialog_and_disables_future_polling()
 
     let seeded_prefs = r#"{"language":"en","panel_reminders":true}"#.to_owned();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), seeded_prefs)]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:nav-oled_care")?;
 
     // Startup enables polling since permission is Granted.
@@ -1836,7 +1835,7 @@ fn tray_scroll_reaches_the_last_quick_control_in_a_full_popup() -> Result<(), St
     let (_guard, backend, _) = acquire_env();
     let prefs = r#"{"language":"en","quick_controls":["brightness","contrast","sharpness","low_blue_light","saturation","gamma","power_led","rgb_led","auto_scan","auto_dim","static_screen_detection","alarm_clock","audio_mute"]}"#;
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs.to_owned())]);
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage);
     panel.set_viewport(Size { width: px(320.0), height: px(560.0) })?;
     panel.wait_for("id:audio_mute")?;
     let bottom = |app: &Headless| -> Result<f32, String> {
@@ -1858,7 +1857,7 @@ fn tray_clean_confirms_in_place() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();
     let prefs = r#"{"language":"en","quick_controls":["static_screen_detection"]}"#;
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs.to_owned())]);
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage);
     panel.answer_dialogs_myself();
     panel.wait_for("role:button[Clean screen]")?;
 
@@ -1891,7 +1890,7 @@ fn tray_clean_confirms_in_place() -> Result<(), String> {
 #[test]
 fn tray_clean_arm_folds_back_when_another_monitor_is_shown() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None));
     panel.answer_dialogs_myself();
     panel.wait_for("role:button[Clean screen]")?;
     panel.press("role:button[Clean screen]")?;
@@ -1912,7 +1911,7 @@ fn tray_clean_arm_folds_back_when_another_monitor_is_shown() -> Result<(), Strin
 fn tray_shows_pending_reminder_banner_and_opens_dialog() -> Result<(), String> {
     let (_guard, backend, _) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage);
     panel.wait_for("text:MPG 322UR X24")?;
 
     backend.push_event(DaemonEvent::ReminderDue(make_pending(55, ReminderEvent::ShortTime)));
@@ -1932,7 +1931,7 @@ fn tray_shows_pending_reminder_banner_and_opens_dialog() -> Result<(), String> {
 fn multi_monitor_reminders_stay_tracked_and_transient_error_preserves_banner() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
@@ -2003,7 +2002,7 @@ fn multi_monitor_reminders_stay_tracked_and_transient_error_preserves_banner() -
 fn cross_session_stale_notification_id_is_ignored() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
@@ -2045,8 +2044,7 @@ fn MainPreviewWithReminderOffProbe() -> impl nsh_core::prelude::IntoElement {
 fn toggle_off_while_enable_or_permission_in_flight_wins_cleanly() -> Result<(), String> {
     let (_guard, backend, notifier) = acquire_env();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app =
-        start_with_storage(windowed_root::<MainPreviewWithReminderOffProbe>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreviewWithReminderOffProbe>(), storage.clone());
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
 
@@ -2115,7 +2113,7 @@ fn non_ipc_owner_and_busy_backend_refuse_reminder_polling() -> Result<(), String
     backend.set_ipc_owner(false);
     let storage =
         MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","panel_reminders":true}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:nav-oled_care")?;
     app.wait_for("id:panel-protect-reminders")?;
     app.wait_until("startup resets non-owner panel_reminders", Duration::from_secs(3), |s| {
@@ -2171,7 +2169,7 @@ fn pinned_monitor_ignores_other_device_updates_and_reprompts_on_changed_effects(
         ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),
         ("mode_profiles_v1".to_owned(), seeded_profiles),
     ]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("label:Modes")?;
     app.wait_for("text:70")?;
 
@@ -2254,7 +2252,7 @@ fn dock_follows_main_window_lifetime() -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     let (_guard, _backend) = acquire_backend();
     let storage = MemoryStorage::new(std::iter::empty::<(String, String)>());
-    let mut app = start_with_storage(Root::of::<DockProbe>(), storage, Clock::system());
+    let mut app = start_with_storage(Root::of::<DockProbe>(), storage);
     app.wait_for("text:MPG 322UR X24")?;
     assert!(MAIN_OPEN.load(SeqCst));
     app.press_window_close("main")?;
@@ -2271,7 +2269,7 @@ fn app_window_model_v2_lifecycle() -> Result<(), String> {
 
     // 1. First launch (empty storage) opens the main window automatically and persists prefs.
     let storage = MemoryStorage::new(std::iter::empty::<(String, String)>());
-    let mut app = start_with_storage(Root::of::<App>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(Root::of::<App>(), storage.clone());
     app.wait_for("text:MPG 322UR X24")?;
     assert_eq!(app.window_ids()?, vec!["main".to_owned()]);
     assert!(storage.entries().contains_key("prefs_v1"));
@@ -2292,7 +2290,7 @@ fn app_window_model_v2_lifecycle() -> Result<(), String> {
     let mut config = EngineConfig {
         viewport: Size::new(px(1100.0), px(900.0)),
         storage: Some(storage),
-        clock: Clock::system(),
+        clock: flow_clock(),
         ..EngineConfig::new(Root::of::<App>())
     };
     config.environment.os = Os::Windows;
@@ -2333,7 +2331,7 @@ fn clipped_texts(app: &Headless) -> Vec<String> {
 #[test]
 fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
-    let mut app = start_on(Os::Windows, windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_on(Os::Windows, windowed_root::<MainPreview>(), en_storage(None));
     app.set_viewport(Size::new(px(760.0), px(520.0)))?;
     app.wait_for("id:overview-mode")?;
     let height = |app: &Headless, sel: &str| app.screen().layout(sel).unwrap().unwrap().bounds.size.height.0;
@@ -2367,7 +2365,7 @@ fn controls_grow_with_the_largest_text_size() -> Result<(), String> {
         assert_eq!(overlapping_texts(&app), Vec::<String>::new(), "{page}");
     }
 
-    let mut panel = start_on(Os::Windows, windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let mut panel = start_on(Os::Windows, windowed_root::<TrayPanelPreview>(), en_storage(None));
     panel.wait_for("label:Brightness")?;
     panel.set_environment("text at 225%", |e| e.font_scale = 2.25)?;
     panel.idle(Duration::from_millis(300))?;
@@ -2432,7 +2430,7 @@ fn overlapping_texts(app: &Headless) -> Vec<String> {
 #[test]
 fn digit_fields_keep_clear_of_their_neighbours_at_the_largest_text_size() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_on(Os::Windows, windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_on(Os::Windows, windowed_root::<MainPreview>(), en_storage(None));
     app.set_viewport(Size::new(px(760.0), px(520.0)))?;
     app.set_environment("text at 225%", |e| e.font_scale = 2.25)?;
     app.press("id:nav-ai")?;
@@ -2476,7 +2474,7 @@ fn digit_fields_keep_clear_of_their_neighbours_at_the_largest_text_size() -> Res
 #[test]
 fn a_menu_highlights_the_item_the_arrow_keys_are_on() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-modes")?;
     app.press("label:More profile actions")?;
     let fill = |app: &Headless, item: &str| {
@@ -2501,7 +2499,7 @@ fn a_read_only_model_shows_one_based_levels() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     *backend.model.lock().unwrap() = ModelId::Mpg271qrQdOledX50;
     *backend.state.lock().unwrap() = fixtures::mpg271qr_qd_oled_x50();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-oled_care")?;
     app.wait_for("id:static_screen_level >> text:3")?;
     app.wait_for("id:auto_dim_level >> text:6")?;
@@ -2523,7 +2521,7 @@ fn a_disabled_read_only_setting_shows_no_value() -> Result<(), String> {
     let brightness = snap.settings.iter().find(|v| v.id == "brightness").ok_or("no brightness")?;
     assert_eq!((brightness.value, brightness.available), (80, false), "the default is what must not show");
 
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-modes")?;
     app.wait_for("id:brightness >> text:—")?;
     app.wait_for("id:brightness >> text:Unavailable while AI Brightness is Auto or Custom.")?;
@@ -2535,7 +2533,7 @@ fn a_disabled_read_only_setting_shows_no_value() -> Result<(), String> {
     app.press("id:nav-input")?;
     app.wait_for("id:input-2 >> text:Current")?;
 
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None));
     panel.wait_for("id:brightness >> text:—")?;
     assert_eq!(panel.screen().count("id:brightness >> text:80")?, 0);
     assert_eq!(backend.write_count(), 0);
@@ -2573,7 +2571,7 @@ fn a_short_command_model_shows_only_what_it_reported() -> Result<(), String> {
     *backend.model.lock().unwrap() = ModelId::Short(m);
     *backend.state.lock().unwrap() = (values, Vec::new());
 
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     // Overview: what it reported, no cleaning (it has no Panel Protect).
     app.wait_for("id:overview-brightness >> text:70")?;
     app.wait_for("id:overview-mode >> text:sRGB")?;
@@ -2634,7 +2632,7 @@ fn every_page_renders_on_each_desktop() -> Result<(), String> {
     ];
     for os in [Os::MacOs, Os::Windows, Os::Linux] {
         let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-        let mut app = start_on(os, windowed_root::<MainPreview>(), storage, Clock::system());
+        let mut app = start_on(os, windowed_root::<MainPreview>(), storage);
         for (page, marker) in pages {
             app.press(&format!("id:nav-{page}"))?;
             app.wait_for(marker).map_err(|e| format!("{os:?} {page}: {e}"))?;
@@ -2653,7 +2651,7 @@ fn every_page_renders_on_each_desktop() -> Result<(), String> {
 fn timer_durations_dialog_writes_only_on_save() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-gaming")?;
     app.wait_for("id:alarm_clock_preset >> text:Edit durations…")?;
     let before = backend.write_count();
@@ -2696,7 +2694,7 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
 
     // SDR: DisplayHDR is the one HDR-dependent row that is off; no ★ row mentions HDR.
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-gaming")?;
     app.wait_for(&format!("id:display_hdr >> text:{sdr_reason}"))?;
     assert_eq!(app.screen().count(&format!("text:{hdr_reason}"))?, 0, "{}", shot(&app));
@@ -2709,7 +2707,7 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
     // HDR: the ★ rows say so; the rest stay writable and no banner says writes are off.
     backend.set_hdr_reports(true);
     let storage = en_storage(Some(serde_json::json!([imported_seed("fps", 55)])));
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-gaming")?;
     app.wait_for(&format!("id:optix_scope >> text:{hdr_reason}"))?;
     app.wait_for(&format!("id:sdr_brightness_mode >> text:{hdr_reason}"))?;
@@ -2747,7 +2745,7 @@ fn hdr_and_sdr_grey_out_what_the_monitor_does() -> Result<(), String> {
 
 fn start_gaming_in_hdr(backend: &FakeBackend) -> Result<Headless, String> {
     backend.set_hdr_reports(true);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-gaming")?;
     app.wait_for("id:display_hdr")?;
     Ok(app)
@@ -2838,7 +2836,7 @@ fn hdr_brightness_is_writable_on_the_gaming_page_under_eotf_boost() -> Result<()
     let (_guard, backend) = acquire_backend();
     backend.set_hdr_fixture(Some(fixtures::hdr(true)));
     backend.set_raw_status_byte(115, b'0');
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-gaming")?;
     app.wait_for("id:display_hdr")?;
     assert_eq!(device_value(&backend, "display_hdr"), 2);
@@ -2863,7 +2861,7 @@ fn writes_work_while_hdr_is_on_and_back_nothing_up() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     backend.set_hdr_reports(true);
     let storage = en_storage(None);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:nav-general")?;
     app.wait_for("id:power_led >> role:switch")?;
     let old = device_value(&backend, "power_led");
@@ -3070,7 +3068,7 @@ fn legacy_hdr_nsh_storage_migrates_saves_canonical_and_canonical_wins() -> Resul
     for entries in [vec![legacy.clone()], vec![legacy.clone(), canonical.clone()], vec![canonical, legacy]] {
         let expected = if entries.len() == 1 { 30 } else { 60 };
         let storage = en_storage(Some(serde_json::json!(entries)));
-        let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+        let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
         app.wait_until("auto-backup saves normalized entries", Duration::from_secs(3), |_| {
             stored_copy(&storage, "user").is_some()
         })?;
@@ -3092,7 +3090,7 @@ fn mode_switch_dont_ask_again_persists_and_preferences_reenables_it() -> Result<
     let seed =
         serde_json::json!([{ "profile": copy_with_brightness(&backend, "rts", 70).to_json(), "source": "imported" }]);
     let storage = en_storage(Some(seed));
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:nav-modes")?;
     wait_hint(&mut app, "rts", "Saved")?;
     app.answer_dialogs_myself();
@@ -3116,7 +3114,7 @@ fn mode_switch_dont_ask_again_persists_and_preferences_reenables_it() -> Result<
     assert_eq!(backend.write_count(), 2);
     drop(app);
 
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:nav-modes")?;
     wait_hint(&mut app, "rts", "Saved")?;
     app.answer_dialogs_myself();
@@ -3216,7 +3214,7 @@ fn wait_device(app: &mut Headless, what: &str, done: impl Fn() -> bool) -> Resul
 
 fn start_probe(storage: Arc<MemoryStorage>) -> Headless {
     reset_mode_sync_probe();
-    start_with_storage(windowed_root::<ModeSyncProbe>(), storage, Clock::system())
+    start_with_storage(windowed_root::<ModeSyncProbe>(), storage)
 }
 
 #[test]
@@ -3511,7 +3509,7 @@ fn a_copy_of_the_mode_on_screen_is_only_saved_once_applied() -> Result<(), Strin
 fn apply_offers_through_both_real_dialogs() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = en_storage(None);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("label:Modes")?;
     wait_hint(&mut app, "user", "Synced")?;
 
@@ -3593,7 +3591,7 @@ fn a_restore_of_an_hdr_blocked_mode_on_screen_says_it_was_skipped() -> Result<()
     backend.set_hdr_reports(true);
     backend.set_raw_value_byte(71, 0x39); // Adobe RGB on screen
     let storage = en_storage(None);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("label:Modes")?;
     app.wait_for("id:tab-adobe_rgb")?;
     let before = stored_copy(&storage, "adobe_rgb");
@@ -4075,7 +4073,7 @@ fn Phase1Harness() -> impl nsh_core::prelude::IntoElement {
 fn phase1_disclosures_reveal_and_hide_their_children() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-gallery")?;
     app.wait_for("id:gallery-switch-disclosure")?;
     app.wait_for("text:Static Screen: Level")?;
@@ -4103,7 +4101,7 @@ fn phase1_disclosures_reveal_and_hide_their_children() -> Result<(), String> {
 fn phase1_disclosure_state_persists() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<Phase1Harness>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<Phase1Harness>(), storage.clone());
     app.wait_for("role:button[Persisted group]")?;
     assert_eq!(app.screen().count("id:phase1-inside")?, 0);
     app.press("role:button[Persisted group]")?;
@@ -4112,7 +4110,7 @@ fn phase1_disclosure_state_persists() -> Result<(), String> {
     drop(app);
     let prefs: serde_json::Value = serde_json::from_str(&storage.entries()["prefs_v1"]).unwrap();
     assert_eq!(prefs["expanded_groups"], serde_json::json!(["phase1_group"]), "{prefs}");
-    let mut app = start_with_storage(windowed_root::<Phase1Harness>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<Phase1Harness>(), storage);
     app.wait_for("id:phase1-inside")?;
     Ok(())
 }
@@ -4124,7 +4122,7 @@ fn phase1_disclosure_state_persists() -> Result<(), String> {
 fn phase1_color_field_writes_only_changed_channels() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<Phase1Harness>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<Phase1Harness>(), storage);
     let swatch = "label:/^Crosshair color, #/";
     app.wait_for(swatch)?;
     let before = backend.write_count();
@@ -4205,7 +4203,7 @@ fn quick_preferences(quick: Option<&[&str]>) -> Result<(Headless, Arc<MemoryStor
         None => r#"{"language":"en"}"#.to_owned(),
     };
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs)]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.set_viewport(Size { width: px(1100.0), height: px(1500.0) })?;
     app.press("id:nav-preferences")?;
     app.wait_for("id:quick-chosen >> role:adjustable")?;
@@ -4420,7 +4418,7 @@ fn the_tray_draws_and_collapses_groups() -> Result<(), String> {
     })
     .to_string();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs)]);
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage.clone(), Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage.clone());
     panel.wait_for("id:pixel_shift")?;
     assert_eq!(panel.screen().count("id:tray-separator")?, 1);
     assert_eq!(panel.screen().count("id:tray-spacer")?, 1);
@@ -4452,7 +4450,7 @@ fn the_tray_draws_and_collapses_groups() -> Result<(), String> {
     );
     drop(panel);
 
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage, Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), storage);
     panel.wait_for(header)?;
     panel.wait_for("id:brightness")?;
     assert_eq!(panel.screen().accessibility_state(header)?.expanded, Some(false));
@@ -4467,7 +4465,7 @@ fn the_tray_draws_and_collapses_groups() -> Result<(), String> {
 fn phase1_preferences_opens_from_the_gear() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.wait_for("id:nav-dashboard")?;
     assert_eq!(app.screen().count("role:tab[Preferences]")?, 0, "Preferences is not a list entry");
     assert_eq!(app.screen().count("role:tab[Components]")?, 0, "the gallery is not a list entry");
@@ -4485,8 +4483,8 @@ fn phase1_preferences_opens_from_the_gear() -> Result<(), String> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn start_preferences_updates(storage: Arc<MemoryStorage>, clock: Clock) -> Result<Headless, String> {
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, clock);
+fn start_preferences_updates(storage: Arc<MemoryStorage>) -> Result<Headless, String> {
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("role:button[Preferences]")?;
     app.wait_for("id:update-version")?;
     Ok(app)
@@ -4501,7 +4499,7 @@ fn stored_prefs(storage: &MemoryStorage) -> serde_json::Value {
 #[test]
 fn preferences_shows_updates_not_checked_yet() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_preferences_updates(en_storage(None), Clock::system())?;
+    let mut app = start_preferences_updates(en_storage(None))?;
     app.wait_for("text:Updates")?;
     app.wait_for("id:update-version >> text:Not checked yet")?;
     app.wait_for("id:update-check-now >> text:Check Now")?;
@@ -4523,7 +4521,7 @@ fn preferences_shows_updates_not_checked_yet() -> Result<(), String> {
 fn update_frequency_and_channel_persist_in_prefs() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = en_storage(None);
-    let mut app = start_preferences_updates(storage.clone(), Clock::system())?;
+    let mut app = start_preferences_updates(storage.clone())?;
     app.press("id:update-frequency >> role:tab[Weekly]")?;
     app.press("id:update-channel >> role:tab[Development]")?;
     app.idle(Duration::from_millis(100))?;
@@ -4545,8 +4543,7 @@ fn update_frequency_and_channel_persist_in_prefs() -> Result<(), String> {
 fn check_now_records_the_check_time_on_the_stores_clock() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = en_storage(None);
-    let clock = Clock::manual(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
-    let mut app = start_preferences_updates(storage.clone(), clock)?;
+    let mut app = start_preferences_updates(storage.clone())?;
     app.wait_for("id:update-version >> text:Not checked yet")?;
     app.press("id:update-check-now")?;
     app.wait_for("id:update-version >> text:Last checked just now")?;
@@ -4564,7 +4561,7 @@ fn start_preferences_with_cli(status: CliInstallStatus) -> Result<(Headless, Arc
     let installer = Arc::new(FakeInstaller::new(status));
     set_installer(installer.clone());
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("role:button[Preferences]")?;
     app.wait_for("id:cli-tool-card")?;
     Ok((app, installer))
@@ -4619,7 +4616,7 @@ fn update_replaces_the_stale_cli_copy() -> Result<(), String> {
 fn phase1_toast_hugs_its_content_up_to_the_max_width() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-gallery")?;
     app.wait_for("text:IconButton")?;
     let max = moncontrol_app::ui::tokens::TOAST_MAX_W;
@@ -4653,7 +4650,7 @@ fn phase1_toast_hugs_its_content_up_to_the_max_width() -> Result<(), String> {
 fn phase1_tab_strip_selection_follows_its_owner() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-gallery")?;
     app.wait_for("id:tab-fps")?;
     app.wait_for("id:tab-eco >> text:Eco")?;
@@ -4702,7 +4699,7 @@ fn phase1_tab_strip_selection_follows_its_owner() -> Result<(), String> {
 fn oled_care_has_its_own_page_and_the_stored_page_opens_it() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","page":"oled_care"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.wait_for("id:pixel_shift")?;
     assert!(app.screen().accessibility_state("id:nav-oled_care")?.selected);
     let top = |app: &Headless, sel: &str| {
@@ -4745,7 +4742,7 @@ fn overview_list(storage: &MemoryStorage) -> Vec<String> {
 #[test]
 fn overview_leads_with_care_and_each_fact_opens_its_page() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.wait_for("id:overview-since_clean >> role:button[Clean screen]")?;
     app.wait_for("id:overview-oled_care >> text:3 off")?;
     app.wait_for("id:overview-hdr >> text:Off")?;
@@ -4788,7 +4785,7 @@ fn overview_leads_with_care_and_each_fact_opens_its_page() -> Result<(), String>
 #[test]
 fn overview_facts_stay_on_one_line() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.wait_for("id:overview-total_use")?;
     let origin =
         |app: &Headless, id: &str| app.screen().layout(&format!("id:overview-{id}")).unwrap().unwrap().bounds.origin;
@@ -4817,7 +4814,7 @@ fn overview_quick_controls_are_picked_by_the_user() -> Result<(), String> {
         r#"{"language":"en","quick_controls":["gamma"],"overview_controls":["brightness","other_model_setting"]}"#
             .to_owned(),
     )]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.press("id:overview-quick >> role:button[Edit…]")?;
     app.wait_for("id:overview-available >> role:button[Add Low Blue Light]")?;
     assert_eq!(app.screen().count("role:button[Add Group]")?, 0, "no layout entries on Overview");
@@ -4839,7 +4836,7 @@ fn overview_quick_controls_are_picked_by_the_user() -> Result<(), String> {
     wait_device(&mut app, "the write", || backend.write_count() == 1)?;
     drop(app);
 
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone(), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
     app.wait_for("id:overview-quick >> id:low_blue_light")?;
     // From the keyboard: Escape closes the dialog.
     app.press("id:overview-quick >> role:button[Edit…]")?;
@@ -4857,7 +4854,7 @@ fn overview_quick_controls_are_picked_by_the_user() -> Result<(), String> {
 #[test]
 fn overview_dialog_fits_the_smallest_window() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.set_viewport(Size::new(px(760.0), px(520.0)))?;
     app.press("id:overview-quick >> role:button[Edit…]")?;
     app.wait_for("id:overview-available")?;
@@ -4875,11 +4872,11 @@ fn overview_dialog_fits_the_smallest_window() -> Result<(), String> {
 fn overview_follows_hdr() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     backend.set_hdr(true);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.wait_for("id:overview-hdr >> text:—")?;
     drop(app);
     backend.set_hdr_reports(true);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.wait_for("id:overview-hdr >> text:On")?;
     app.wait_for("id:overview-quick >> id:hdr_brightness")?;
     assert_eq!(app.screen().count("id:overview-quick >> id:brightness")?, 0);
@@ -4891,7 +4888,7 @@ fn overview_follows_hdr() -> Result<(), String> {
 fn overview_without_a_monitor_offers_retry() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     *backend.read_error.lock().unwrap() = Some(DeviceError::NotFound);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.wait_for("text:No supported monitor found")?;
     app.wait_for("role:button[Retry]")?;
     assert!(!app.shows("Total use") && !app.shows("Since last cleaning"), "{}", shot(&app));
@@ -4904,7 +4901,7 @@ fn overview_without_a_monitor_offers_retry() -> Result<(), String> {
 fn phase2_crosshair_disclosure_and_custom_color_field() -> Result<(), String> {
     let (_guard, _) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-ai")?;
     app.wait_for("id:crosshair")?;
     assert_eq!(app.screen().count("id:crosshair_icon")?, 0, "the crosshair is off: its settings are hidden");
@@ -4930,7 +4927,7 @@ fn phase2_crosshair_disclosure_and_custom_color_field() -> Result<(), String> {
 fn phase2_modes_tabs_and_per_mode_hiding() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-modes")?;
     wait_selected(&mut app, "user")?;
     assert_eq!(app.screen().count("id:mode-strip >> role:tab")?, 11, "{}", shot(&app));
@@ -4955,7 +4952,7 @@ fn phase2_modes_tabs_and_per_mode_hiding() -> Result<(), String> {
     // FPS (mode 3: ASCII "3" at offset 71): Saturation leaves; the rest stays.
     backend.set_raw_value_byte(71, 0x30 + 3);
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","page":"modes"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     wait_selected(&mut app, "fps")?;
     app.wait_for("id:contrast")?;
     assert_eq!(app.screen().count("id:saturation")?, 0, "FPS hides Saturation: {}", shot(&app));
@@ -4965,7 +4962,7 @@ fn phase2_modes_tabs_and_per_mode_hiding() -> Result<(), String> {
     // sRGB (`srgb`, mode 8: ASCII "8"): Contrast, Low Blue Light, Saturation and six-axis leave.
     backend.set_raw_value_byte(71, 0x30 + 8);
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en","page":"modes"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     wait_selected(&mut app, "srgb")?;
     app.wait_for("id:brightness")?;
     for id in ["contrast", "low_blue_light", "saturation", "six-axis"] {
@@ -4982,7 +4979,7 @@ fn phase2_modes_tabs_and_per_mode_hiding() -> Result<(), String> {
 fn phase2_mode_tab_press_switches_after_the_confirmation() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-modes")?;
     wait_selected(&mut app, "user")?;
     // Give RTS a saved copy by importing the GI export (User's copy is offered: cancel it).
@@ -5014,7 +5011,7 @@ fn phase2_mode_tab_press_switches_after_the_confirmation() -> Result<(), String>
 /// Modes page with RTS saved (User's own copy not offered), on User, ready to press `id:tab-rts`.
 fn modes_with_rts_saved() -> Result<Headless, String> {
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-modes")?;
     wait_selected(&mut app, "user")?;
     let export = fixtures::export_file();
@@ -5068,7 +5065,7 @@ fn a_switch_whose_read_back_times_out_but_reached_the_mode_is_a_success() -> Res
 const COMMUNICATING: &str = "Talking to the monitor…";
 
 fn general_page() -> Result<Headless, String> {
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-general")?;
     app.wait_for("id:power_led >> role:switch")?;
     app.wait_for("id:hdmi_cec >> role:switch")?;
@@ -5272,7 +5269,7 @@ fn phase3_a_queued_write_is_not_sent_to_another_monitor() -> Result<(), String> 
 #[test]
 fn phase3_a_queued_mode_scoped_write_is_not_sent_in_another_mode() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-modes")?;
     app.wait_for("id:brightness")?;
     let (writes, targets) = (backend.write_count(), backend.write_targets().len());
@@ -5314,7 +5311,7 @@ fn phase3_a_queued_mode_scoped_write_is_not_sent_in_another_mode() -> Result<(),
 #[test]
 fn phase3_an_unrelated_device_change_does_not_cost_the_confirmed_send_a_recheck() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-gaming")?;
     app.wait_for("id:mprt >> role:switch")?;
     // SLMB has a side effect (Adaptive-Sync turns off), so the write asks first.
@@ -5365,7 +5362,7 @@ fn a_switch_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Res
         ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),
         ("mode_profiles_v1".to_owned(), seeded_profiles),
     ]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("label:Modes")?;
     app.wait_for("id:tab-rts")?;
     app.answer_dialogs_myself();
@@ -5399,7 +5396,7 @@ fn a_switch_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Res
 #[test]
 fn a_setting_confirmation_is_asked_again_when_the_monitor_changed_unseen() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-gaming")?;
     app.wait_for("id:mprt >> role:switch")?;
     app.answer_dialogs_myself();
@@ -5448,7 +5445,7 @@ fn adaptive_dim_is_read_only_and_its_side_effect_is_reviewed_in_both_languages()
         *backend.state.lock().unwrap() = fixtures::adaptive_dim();
         let storage =
             MemoryStorage::new([("prefs_v1".to_owned(), serde_json::json!({ "language": lang }).to_string())]);
-        let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+        let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
         app.press("id:nav-ai")?;
         app.wait_for(&format!("id:presence_sensing >> text:{on}"))?;
         app.wait_for(&format!("id:adaptive_dim >> text:{on}"))?;
@@ -5488,7 +5485,7 @@ fn adaptive_dim_is_read_only_and_its_side_effect_is_reviewed_in_both_languages()
 fn adaptive_dim_is_hidden_with_ai_care_off_and_omitted_from_quick_controls() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     assert_eq!(backend.state.lock().unwrap().0[22], b'0');
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-ai")?;
     app.wait_for("id:presence_sensing >> text:Off")?;
     assert_eq!(app.screen().count("id:adaptive_dim")?, 0);
@@ -5505,7 +5502,7 @@ fn adaptive_dim_is_hidden_with_ai_care_off_and_omitted_from_quick_controls() -> 
 fn every_confirmation_dialog_names_the_requested_change() -> Result<(), String> {
     use moncontrol_app::store::ModeSync;
     let (_guard, backend) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-gaming")?;
     app.wait_for("id:mprt >> role:switch")?;
     app.answer_dialogs_myself();
@@ -5557,7 +5554,7 @@ fn a_saved_switch_keeps_the_mode_it_was_asked_in_and_stops_when_the_monitor_move
         ("prefs_v1".to_owned(), r#"{"language":"en"}"#.to_owned()),
         ("mode_profiles_v1".to_owned(), seeded_profiles),
     ]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.press("id:nav-modes")?;
     app.wait_for("id:tab-rts")?;
     app.wait_for("id:brightness")?;
@@ -5676,7 +5673,7 @@ const BRIGHTNESS_READOUT: &str = "label:Brightness, 70, edit";
 const BRIGHTNESS_FIELD: &str = "role:textbox[Brightness]";
 
 fn modes_page() -> Result<Headless, String> {
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-modes")?;
     app.wait_for("id:brightness")?;
     app.wait_for(BRIGHTNESS_READOUT)?;
@@ -5820,7 +5817,7 @@ fn value_entry_drops_a_draft_when_the_mode_changes() -> Result<(), String> {
 #[test]
 fn slider_drops_a_drag_when_the_mode_changes_before_release() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None));
     panel.wait_for(BRIGHTNESS_READOUT)?;
     let thumb = "role:adjustable[Brightness]";
     let left = nsh_core::Point { x: px(-40.0), y: px(0.0) };
@@ -5954,7 +5951,7 @@ fn value_entry_is_closed_on_a_disabled_row() -> Result<(), String> {
 fn value_entry_return_and_space_open_the_field_in_the_panel() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     for key in ["enter", "space"] {
-        let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+        let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None));
         panel.wait_for(BRIGHTNESS_READOUT)?;
         let before = backend.write_count();
         // Clean → Open → Quit → Mode → brightness thumb → its readout.
@@ -6019,7 +6016,7 @@ fn value_entry_keeps_focus_across_its_write_on_the_modes_page() -> Result<(), St
 #[test]
 fn value_entry_keeps_focus_across_its_write_in_the_panel() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None));
     panel.wait_for(BRIGHTNESS_READOUT)?;
     for _ in 0..6 {
         panel.press_key("tab")?;
@@ -6031,7 +6028,7 @@ fn value_entry_keeps_focus_across_its_write_in_the_panel() -> Result<(), String>
 fn slider_keeps_focus_across_its_write() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     // NSH 0.10 commits on key-up. Only the Linux headless driver delivers raw releases.
-    let mut panel = start_on(Os::Linux, windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let mut panel = start_on(Os::Linux, windowed_root::<TrayPanelPreview>(), en_storage(None));
     panel.wait_for(BRIGHTNESS_READOUT)?;
     let before = backend.write_count();
     // Clean → Open → Quit → Mode → the brightness thumb.
@@ -6054,7 +6051,7 @@ fn slider_keeps_focus_across_its_write() -> Result<(), String> {
 #[test]
 fn switch_keeps_focus_across_its_write() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None), Clock::system());
+    let mut panel = start_with_storage(windowed_root::<TrayPanelPreview>(), en_storage(None));
     panel.wait_for(BRIGHTNESS_READOUT)?;
     let before = backend.write_count();
     let checked =
@@ -6126,7 +6123,7 @@ fn start_preferences_with_login_item(login_item: Option<Arc<FakeLoginItem>>) -> 
     let mut config = EngineConfig {
         viewport: Size::new(px(1100.0), px(900.0)),
         storage: Some(storage),
-        clock: Clock::system(),
+        clock: flow_clock(),
         login_item: login_item.map(|l| l as Arc<dyn nsh_core::desktop::LoginItemBackend>),
         ..EngineConfig::new(windowed_root::<MainPreview>())
     };
@@ -6253,7 +6250,7 @@ fn the_application_menu_is_complete_in_the_apps_language() -> Result<(), String>
         ("zh", ["MonControl", "文件", "编辑", "显示", "前往", "窗口", "帮助"]),
     ] {
         let storage = MemoryStorage::new([("prefs_v1".to_owned(), format!(r#"{{"language":"{language}"}}"#))]);
-        let mut app = start_with_storage(Root::of::<App>(), storage, Clock::system());
+        let mut app = start_with_storage(Root::of::<App>(), storage);
         app.idle(Duration::from_millis(100))?;
         let actions = app_menu_actions(&app);
         let mut titles: Vec<&str> = actions.iter().map(|(m, _)| m.as_str()).collect();
@@ -6276,7 +6273,7 @@ fn the_application_menu_is_complete_in_the_apps_language() -> Result<(), String>
 fn application_menu_commands_open_the_window_on_their_page() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     // Existing preferences: the app starts in the tray, with no window.
-    let mut app = start_with_storage(Root::of::<App>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(Root::of::<App>(), en_storage(None));
     assert!(app.window_ids()?.is_empty());
     // The first read saves User's copy, which enables Back up and rebuilds the menu. NSH gives the
     // rebuilt items new ids and drops a choice of an old one, so choose only after that.
@@ -6325,7 +6322,7 @@ fn application_menu_commands_open_the_window_on_their_page() -> Result<(), Strin
 
 /// Preferences with the diagnostic report just asked for.
 fn open_report() -> Result<Headless, String> {
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("role:button[Preferences]")?;
     app.press("id:diagnostic-report")?;
     app.wait_for("text:/^Nothing is sent/")?;
@@ -6445,7 +6442,7 @@ fn closing_the_diagnostic_report_stops_its_probe() -> Result<(), String> {
 fn a_diagnostic_report_lists_recent_writes_with_their_read_back() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
     *backend.mismatch_once.lock().unwrap() = Some(vec![72]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-modes")?;
     app.wait_for("id:brightness")?;
     let thumb = app.screen().press_target("role:adjustable[Brightness]")?.ok_or("no brightness thumb")?;
@@ -6471,7 +6468,7 @@ fn a_diagnostic_report_lists_recent_writes_with_their_read_back() -> Result<(), 
 #[test]
 fn a_diagnostic_report_lists_panel_protect_and_reminder_replies() -> Result<(), String> {
     let (_guard, backend) = acquire_backend();
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None), Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
     app.press("id:nav-dashboard")?;
     app.on_dialog(|_| DialogAnswer::Press("Cancel".to_owned()));
     backend.push_event(DaemonEvent::ReminderDue(make_pending(7, ReminderEvent::ShortTime)));
@@ -6516,7 +6513,7 @@ fn a_saved_trial_choice_leaves_a_short_command_model_read_only() -> Result<(), S
     *backend.state.lock().unwrap() = (values, Vec::new());
     let prefs = r#"{"language":"en","page":"modes","experimental_models":["mpg271qrx_qd_oled"]}"#;
     let storage = MemoryStorage::new([("prefs_v1".to_owned(), prefs.to_owned())]);
-    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage, Clock::system());
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage);
     app.wait_for("id:brightness >> text:70")?;
     app.wait_for("role:button[Preferences]")?;
     assert_eq!(app.screen().count("role:adjustable")?, 0);

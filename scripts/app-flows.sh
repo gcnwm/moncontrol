@@ -2,9 +2,9 @@
 # Runs the app flows (crates/moncontrol-app/tests/app.rs), each exactly once.
 # Usage: scripts/app-flows.sh        APP_FLOW_SHARDS=<n> sets the number of processes (default 16)
 #
-# The flows share process-wide fakes, so in one process they run one at a time. They mostly wait
-# for the interface to settle and use little CPU, so several processes run them at once, even on a
-# small CI machine. Needs no research/ and never touches the monitor.
+# The flows share process-wide fakes, so in one process they run one at a time. NSH advances
+# frames and timers on a manual clock. External workers still run on real threads.
+# Needs no research/ and never touches the monitor.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
