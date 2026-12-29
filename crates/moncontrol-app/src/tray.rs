@@ -50,7 +50,7 @@ fn open_panel(e: &TrayClickEvent) {
         .default_size(size)
         .content(|| {
             store().track_window("tray-panel", nsh_core::element::desktop::current_window());
-            // NSH 0.11.0 builds content before creating the HWND (element/desktop.rs:866).
+            // NSH 0.11.1 builds content before creating the HWND (element/desktop.rs:881).
             // Queue the first attempt now so it runs on the UI thread after mount,
             // while the popup is hidden pending its first frame (app_window.rs `first_show`).
             #[cfg(windows)]
@@ -83,7 +83,7 @@ fn open_panel(e: &TrayClickEvent) {
     store().refresh();
 }
 
-// NSH 0.11.0 shell.rs:258-284 gives Popup the tool style and Normal (the
+// NSH 0.11.1 shell.rs:258-284 gives Popup the tool style and Normal (the
 // identically titled main window) none. Match the exact title even before show.
 #[cfg(any(windows, test))]
 fn is_panel(tool: bool, title: &[u16]) -> bool {
@@ -130,7 +130,7 @@ fn round_panel() -> bool {
             if !is_panel(tool, &title[..len]) {
                 return true.into();
             }
-            // NSH 0.11.0 shell.rs:955-1024 sets DEFAULT at open and resets it only on
+            // NSH 0.11.1 shell.rs:955-1024 sets DEFAULT at open and resets it only on
             // backdrop, shadow, frame or zoom changes. This popup stays fixed. Ignore unsupported DWM.
             let preference = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
