@@ -4,6 +4,7 @@
 //! preserving macOS `IOHIDManager` run-loop thread affinity and preventing HID contention
 //! between IPC clients, app controls, and opt-in reminder polling.
 
+use crate::local::ModeSource;
 use crate::local::{DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, Request, Response};
 use crate::transport::{AppliedDeviceRead, HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead};
 use crate::{DEFAULT_WATCH_ERROR_MAX_BACKOFF, DaemonConfig};
@@ -11,14 +12,15 @@ use moncontrol_hid::{DeviceInfo, HidError, PROBE_BATCH, ReminderReplyOutcome};
 use moncontrol_ipc::PlanExecResult;
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{Confirmation, Context, ExecutablePlan, Refusal};
+use moncontrol_protocol::profiles::ModeProfile;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply};
 use moncontrol_protocol::short;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
+use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -122,15 +124,26 @@ enum WorkerCmd {
     },
 }
 
+// None until the host finishes loading. A published snapshot is never cleared, even if
+// a later save fails. Only the pointer swap is locked, never disk I/O or planning.
+type SavedProfiles = Arc<RwLock<Option<Arc<[ModeProfile]>>>>;
+
 /// Cloneable channel handle for submitting work to the HID worker thread.
 #[derive(Clone)]
 pub(crate) struct ServiceSender {
+    profiles: SavedProfiles,
     tx: mpsc::Sender<WorkerCmd>,
     poll_active: Arc<AtomicBool>,
     on_event: Arc<dyn Fn(DaemonEvent) + Send + Sync>,
 }
 
 impl ServiceSender {
+    pub(crate) fn publish_profiles(&self, profiles: Vec<ModeProfile>) {
+        let snapshot = Arc::from(profiles);
+        let previous = self.profiles.write().expect("profile snapshot").replace(snapshot);
+        drop(previous);
+    }
+
     pub(crate) fn emit_activate(&self) {
         (self.on_event)(DaemonEvent::Activate);
     }
@@ -256,12 +269,15 @@ impl ServiceWorker {
     {
         let (tx, rx) = mpsc::channel::<WorkerCmd>();
         let poll_active = Arc::new(AtomicBool::new(false));
+        let profiles = SavedProfiles::default();
+        let worker_profiles = profiles.clone();
         let worker_poll_active = Arc::clone(&poll_active);
         let on_event: Arc<dyn Fn(DaemonEvent) + Send + Sync> = Arc::new(on_event);
         let worker_on_event = Arc::clone(&on_event);
         let config = config.clone();
         let handle = thread::Builder::new().name("moncontrol-hid-worker".into()).spawn(move || {
             let mut state = WorkerState {
+                profiles: worker_profiles,
                 transport,
                 on_event: worker_on_event,
                 poll_interval: config.poll_interval.max(Duration::from_millis(1)),
@@ -289,7 +305,7 @@ impl ServiceWorker {
             };
             state.run(rx);
         })?;
-        let sender = ServiceSender { tx, poll_active, on_event };
+        let sender = ServiceSender { tx, poll_active, on_event, profiles };
         Ok((Self { sender: sender.clone(), handle: Some(handle) }, sender))
     }
 
@@ -314,6 +330,7 @@ struct ActivePending<H> {
 }
 
 struct WorkerState<T: HardwareTransport> {
+    profiles: SavedProfiles,
     transport: T,
     on_event: Arc<dyn Fn(DaemonEvent) + Send + Sync>,
     poll_interval: Duration,
@@ -705,6 +722,10 @@ impl<T: HardwareTransport> WorkerState<T> {
                 )
             }
             Request::PlanSwitchMode { path, expected_serial, profile, confirm, reviewed, apply } => {
+                let profiles = self.profiles.clone();
+                if matches!(profile, ModeSource::Saved(_)) && profiles.read().expect("profile snapshot").is_none() {
+                    return Err(DaemonError::Busy { message: "Saved profiles are not ready. Try again shortly. If this persists, check the app logs and restart MonControl.".into() });
+                }
                 let confirmation = confirmation_for(confirm, reviewed.as_ref(), apply)?;
                 self.handle_plan_tx(
                     path.as_deref(),
@@ -714,7 +735,29 @@ impl<T: HardwareTransport> WorkerState<T> {
                     emit_changes,
                     reply,
                     move |model, values, status, hdr| {
-                        model.plan_switch_mode_with(values, status, Context { hdr_active: hdr }, &profile, confirmation)
+                        // Resolve after the stable read, including on apply: the model reported
+                        // by the opened device and the latest saved copy determine the fingerprint.
+                        let snapshot;
+                        let target = match &profile {
+                            ModeSource::Provided(p) => p,
+                            ModeSource::Saved(mode) => {
+                                snapshot =
+                                    profiles.read().expect("profile snapshot").clone().expect("published profiles");
+                                let key = model.resolve_mode_key(mode);
+                                snapshot.iter().find(|p| p.model == model && Some(p.mode) == key).ok_or_else(|| {
+                                    Refusal::NoSavedProfile {
+                                        model,
+                                        mode: mode.clone(),
+                                        saved_modes: snapshot
+                                            .iter()
+                                            .filter(|p| p.model == model)
+                                            .map(|p| p.mode)
+                                            .collect(),
+                                    }
+                                })?
+                            }
+                        };
+                        model.plan_switch_mode_with(values, status, Context { hdr_active: hdr }, target, confirmation)
                     },
                 )
             }

@@ -16,6 +16,25 @@ fn device(d: DaemonDeviceInfo) -> Device {
     Device { path: d.path, serial: d.serial, product: d.product, model: d.identified.then(|| model(d.model)) }
 }
 
+fn mode_key(id: ModelId, mode: &str) -> Result<&'static str, RemoteError> {
+    id.resolve_mode_key(mode).ok_or_else(|| {
+        RemoteError::usage(
+            "unknown_mode",
+            format!(
+                "unknown picture mode {mode:?}; known: {}",
+                id.picture_modes()
+                    .iter()
+                    .map(|key| match id.mode_aliases().iter().find(|(_, k)| k == key) {
+                        Some((alias, _)) => format!("{key} (alias: {alias})"),
+                        None => key.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )
+    })
+}
+
 fn reviewed(w: Option<WireReviewed>) -> Result<Option<Reviewed>, RemoteError> {
     w.map(|w| {
         let fingerprint = w.fingerprint.parse().map_err(|_| RemoteError::usage("usage", "invalid plan fingerprint"))?;
@@ -72,6 +91,12 @@ impl From<DaemonError> for RemoteError {
             }
             DaemonError::Refused(Refusal::UnknownSetting { id }) => {
                 return Self::usage("unknown_setting", format!("unknown setting {id:?}"));
+            }
+            DaemonError::Refused(Refusal::NoSavedProfile { model, mode, saved_modes }) => {
+                if let Err(error) = mode_key(model, &mode) {
+                    return error;
+                }
+                return Self { data: json!({"saved_modes": saved_modes}), ..Self::usage("no_saved_profile", message) };
             }
             DaemonError::Refused(Refusal::WrongModel { expected, got }) => {
                 return Self::usage(
@@ -163,6 +188,14 @@ pub(crate) fn dispatch(
         Request::PlanSet { path, expected_serial, id, value, confirm, reviewed: w, apply } => {
             Job::PlanSet { path, expected_serial, id, value, confirm, reviewed: reviewed(w)?, apply }
         }
+        Request::PlanSavedMode { path, expected_serial, mode, confirm, reviewed: w, apply } => Job::PlanSwitchMode {
+            path,
+            expected_serial,
+            profile: crate::local::ModeSource::Saved(mode),
+            confirm,
+            reviewed: reviewed(w)?,
+            apply,
+        },
         Request::PlanSwitchMode { path, expected_serial, mode, gi, confirm, reviewed: w, apply } => {
             let reviewed = reviewed(w)?;
             let imported = import_gi_export(gi.trim_start_matches('\u{feff}'))
@@ -172,28 +205,20 @@ pub(crate) fn dispatch(
                 .ok_or_else(|| RemoteError::runtime("invalid_gi_export", "empty export"))?
                 .profile
                 .model;
-            let key = id.resolve_mode_key(&mode).ok_or_else(|| {
-                RemoteError::usage(
-                    "unknown_mode",
-                    format!(
-                        "unknown picture mode {mode:?}; known: {}",
-                        id.picture_modes()
-                            .iter()
-                            .map(|key| match id.mode_aliases().iter().find(|(_, k)| k == key) {
-                                Some((alias, _)) => format!("{key} (alias: {alias})"),
-                                None => key.to_string(),
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                )
-            })?;
+            let key = mode_key(id, &mode)?;
             let profile = imported
                 .into_iter()
                 .find(|i| i.profile.mode == key)
                 .ok_or_else(|| RemoteError::usage("missing_mode", format!("export has no profile for mode {key}")))?
                 .profile;
-            Job::PlanSwitchMode { path, expected_serial, profile, confirm, reviewed, apply }
+            Job::PlanSwitchMode {
+                path,
+                expected_serial,
+                profile: crate::local::ModeSource::Provided(profile),
+                confirm,
+                reviewed,
+                apply,
+            }
         }
     };
     Ok(match run(job)? {

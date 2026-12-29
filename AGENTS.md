@@ -271,7 +271,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   v15 added the short-command model keys and their picture modes, and `hdr` may be null: not reported;
   v16 adds 34 more short-command model keys and the `calibration_1`–`calibration_3` picture-mode keys;
   v17 adds the 61 older short-command model keys and the `hdr_mode` picture-mode key.
-  v18 moves catalog lookup, GI import and decoding to the app. Response keys are open strings.
+  v18 moves catalog lookup, GI import and decoding to the app. 0.2.1 adds `PlanSavedMode` alongside the original `PlanSwitchMode` for GI exports. Response keys are open strings.
   Reject unknown request fields before dispatch. Only help works without the app):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never

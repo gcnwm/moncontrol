@@ -2,7 +2,7 @@
   "name": "MonControl",
   "id": "dev.zois.moncontrol",
   "singleInstance": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "build": 1,
   "macos": { "activationPolicy": "accessory" },
   "appearance": "system",

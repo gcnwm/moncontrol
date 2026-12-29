@@ -165,6 +165,7 @@ impl ProfileState {
         let profile_store = resolve_profile_store();
         let legacy = profile_store.is_legacy_nsh_storage();
         let mut migration_pending = false;
+        let mut readable = true;
         let profiles = match profile_store.load() {
             Ok(LoadOutcome::Loaded(profiles)) => {
                 if !legacy {
@@ -177,12 +178,16 @@ impl ProfileState {
                     Ok(LoadOutcome::CorruptSetAside { aside, reason }) => {
                         log::warn!("set corrupt profiles aside at {}: {reason}", aside.display());
                     }
-                    Err(error) => log::warn!("could not load profiles: {error}"),
+                    Err(error) => {
+                        readable = false;
+                        log::warn!("could not load profiles: {error}");
+                    }
                     _ => {}
                 }
                 if !legacy && Storage::get_item(PROFILES_KEY).is_some() {
                     match NshStorageProfileStore.load() {
                         Ok(LoadOutcome::Loaded(profiles)) => {
+                            readable = true;
                             match profile_store.save(&profiles) {
                                 Ok(()) => Storage::remove_item(PROFILES_KEY),
                                 Err(error) => {
@@ -193,6 +198,7 @@ impl ProfileState {
                             profiles
                         }
                         Err(error) => {
+                            readable = false;
                             log::warn!("could not read legacy profiles: {error}");
                             Profiles::new()
                         }
@@ -203,6 +209,10 @@ impl ProfileState {
                 }
             }
         };
+        // An unreadable file does not prove that the model has no saved copies.
+        if readable {
+            backend().publish_profiles(&profiles);
+        }
         Self {
             profiles: signal(profiles),
             profile_store: stored(profile_store),
@@ -238,6 +248,7 @@ impl ProfileState {
             self.migration_pending.set(false);
             Storage::remove_item(PROFILES_KEY);
         }
+        backend().publish_profiles(&profiles);
         self.profiles.set(profiles);
         Ok(())
     }

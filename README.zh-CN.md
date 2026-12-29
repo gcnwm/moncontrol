@@ -133,9 +133,11 @@ moncontrol set gamma 4
 moncontrol set gamma 4 --apply
 
 # 预演带副作用的修改或切换图像模式，审核指纹后再执行写入
-moncontrol mode fps --gi /path/to/current_config.txt --confirm
-moncontrol mode fps --gi /path/to/current_config.txt --confirm-plan <fingerprint> --from-mode <mode> --apply
+moncontrol mode fps --confirm
+moncontrol mode fps --confirm-plan <fingerprint> --from-mode <mode> --apply
 ```
+
+从 0.2.1 起，`mode fps` 默认读取应用为当前显示器型号保存的 FPS 配置。要改用 Gaming Intelligence 导出文件，请在预览和执行时都加上 `--gi <file>`。
 
 面向 AI Agent 与自动化场景的完整调用规范见 [`skills/moncontrol/SKILL.md`](skills/moncontrol/SKILL.md)。
 

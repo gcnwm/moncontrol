@@ -1,4 +1,6 @@
 //! Full app -> embedded daemon -> fake transport regressions. No HID or installed app storage.
+#[path = "support/endpoint.rs"]
+mod endpoint;
 #[path = "../../moncontrol-daemon/tests/support/mod.rs"]
 mod support;
 use moncontrol_app::{
@@ -82,10 +84,14 @@ fn start(fake: Fake, os: Os) -> Session {
 }
 
 fn start_with_clock(fake: Fake, os: Os, clock: Clock) -> Session {
+    start_configured(fake, os, clock, config())
+}
+
+fn start_configured(fake: Fake, os: Os, clock: Clock, daemon: moncontrol_daemon::DaemonConfig) -> Session {
     let guard = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     *SEEN.lock().unwrap() = Seen::default();
     let transport = fake.clone();
-    let backend = Arc::new(DaemonBackend::with_config_and_transport(config(), move || transport.clone()));
+    let backend = Arc::new(DaemonBackend::with_config_and_transport(daemon, move || transport.clone()));
     set_backend(backend.clone());
     let storage = MemoryStorage::new([("prefs_v1".into(), r#"{"language":"en","keep_running":true}"#.into())]);
     let mut config = EngineConfig { storage: Some(storage.clone()), clock, ..EngineConfig::new(Root::of::<Harness>()) };
@@ -269,5 +275,39 @@ fn osd_mode_change_while_confirmation_is_open_refuses_the_stale_write() -> Resul
     assert_eq!(session.fake.edit(|state| state.writes), 0, "a stale reviewed plan must never send");
     // Explicitly stop on the fake; shutdown must not wake an idle watch again.
     session.backend.set_watch_mode(WatchMode::Off).unwrap();
+    Ok(())
+}
+
+#[test]
+fn cli_saved_switch_refreshes_the_app_without_watch_polling() -> Result<(), String> {
+    let endpoint = endpoint::TestEndpoint::new();
+    let mut daemon = endpoint.config();
+    daemon.state_sync_interval = Duration::from_secs(3600);
+    let mut session = start_configured(Fake::single(), Os::MacOs, Clock::system(), daemon);
+    until(&mut session.app, "saved User", |s| s.sync == Some(ModeSync::Synced))?;
+    let initial = seen().value;
+    let from = session.fake.edit(|state| {
+        state.devices[0].values[71] = b'2';
+        state.devices[0].values[72] = 0x30 + 41;
+        MODEL.recognized_mode(&state.devices[0].values).unwrap()
+    });
+    let run = |args: &[&str]| {
+        let args = args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let out = moncontrol_cli::execute_with_endpoint(&args, &endpoint.endpoint);
+        assert_eq!(out.code, 0, "{:?} {:?}", out.stdout, out.stderr);
+        serde_json::from_str::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    run(&["show", "--json"]);
+    until(&mut session.app, "external mode", |s| s.mode == Some(from) && s.value == Some(41))?;
+    let preview = run(&["mode", "user", "--confirm", "--json"]);
+    assert_eq!(preview["from_mode"], from);
+    let fp = preview["fingerprint"].as_str().unwrap();
+    assert_eq!(session.fake.edit(|state| state.writes), 0);
+    let applied = run(&["mode", "user", "--confirm-plan", fp, "--from-mode", from, "--apply", "--json"]);
+    assert_eq!(applied["result"], "verified");
+    until(&mut session.app, "saved mode after CLI apply", |s| {
+        s.mode == Some("user") && s.value == initial && s.sync == Some(ModeSync::Synced)
+    })?;
+    assert_eq!(session.fake.edit(|state| state.writes), 1);
     Ok(())
 }

@@ -75,6 +75,12 @@ pub enum Refusal {
     ModeUnavailable {
         mode: &'static str,
     },
+    /// The opened model has no saved copy for the requested key.
+    NoSavedProfile {
+        model: ModelId,
+        mode: String,
+        saved_modes: Vec<&'static str>,
+    },
     /// A stored profile belongs to a different model than the connected device.
     WrongModel {
         expected: ModelId,
@@ -124,6 +130,10 @@ impl std::fmt::Display for Refusal {
             Refusal::PreliminaryWriteRequired => write!(f, "change needs a two-step write; not supported"),
             Refusal::Codec { message } => write!(f, "encoding error: {message}"),
             Refusal::ModeUnavailable { mode } => write!(f, "picture mode {mode} is not available now"),
+            Refusal::NoSavedProfile { model, mode, saved_modes } => {
+                let saved = if saved_modes.is_empty() { "none".to_owned() } else { saved_modes.join(", ") };
+                write!(f, "no saved profile for {mode:?} on {}. Saved modes: {saved}", model.info().name)
+            }
             Refusal::WrongModel { expected, got } => write!(f, "profile is for {got:?}, device is {expected:?}"),
             Refusal::ReadOnlyModel { model } => {
                 write!(f, "the {} is supported read-only; nothing was planned or sent", model.info().name)

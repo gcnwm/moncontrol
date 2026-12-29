@@ -135,9 +135,11 @@ moncontrol set gamma 4
 moncontrol set gamma 4 --apply
 
 # Preview a change with side effects or a picture-mode switch, then apply the reviewed plan
-moncontrol mode fps --gi /path/to/current_config.txt --confirm
-moncontrol mode fps --gi /path/to/current_config.txt --confirm-plan <fingerprint> --from-mode <mode> --apply
+moncontrol mode fps --confirm
+moncontrol mode fps --confirm-plan <fingerprint> --from-mode <mode> --apply
 ```
+
+Since 0.2.1, `mode fps` uses the FPS profile the app saved for the connected model. To use a Gaming Intelligence export, include `--gi <file>` in both the preview and apply commands.
 
 For AI coding agents and automation workflows, see [`skills/moncontrol/SKILL.md`](skills/moncontrol/SKILL.md).
 
