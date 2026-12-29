@@ -25,7 +25,33 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 jobs:
+  compare:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.workflow == 'CI'
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.merge.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: merge
+        shell: bash
+        run: |
+          # Only a two-parent merge can reuse the PR checks. Keep cache updates on main.
+          if parents=$(git show -s --format=%P HEAD) &&
+             [[ $parents =~ ^[0-9a-f]+\ [0-9a-f]+$ ]] &&
+             git diff --quiet HEAD^2 HEAD &&
+             git diff --quiet HEAD^1 HEAD -- Cargo.lock .github/workflows/ci.yml; then
+            echo "PR tree unchanged and no cache inputs changed. Skipping platform checks."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Running both platform checks."
+          fi
+
   check:
+    needs: compare
+    # A skipped comparison (PR or release), a failure or missing output must run the matrix.
+    if: ${{ !cancelled() && (needs.compare.result != 'success' || needs.compare.outputs.skip != 'true') }}
     name: Check (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -62,8 +88,8 @@ jobs:
             ~/.cargo/registry/cache
             target
             crates/moncontrol-app/target
-          key: cargo-check-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-check-v3-${{ runner.os }}-${{ runner.arch }}-
+          key: cargo-check-v3-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-check-v3-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}-
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       # Only suites that run without private research/ data. App flows use synthetic reports.
       # One selection for the whole workspace: `-p` would build the dependencies again with other features.
