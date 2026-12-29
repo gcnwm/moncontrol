@@ -148,7 +148,23 @@ pub(super) struct Catalog {
     targets: Vec<Target>,
 }
 
+// GI 0.1.4.11 UpdateUI_DisplayHDR. MEG X offers Uniform HDR from firmware 24.
+// We only name reported values here, without assuming a firmware version.
+pub(super) const HDR_1300: &[(i32, &str)] = &[
+    (0, "True Black 500"),
+    (1, "Peak 1300 nits"),
+    (2, "EOTF Boost"),
+    (3, "Cust. (True Black 500)"),
+    (4, "Cust. (Peak 1300)"),
+    (5, "Uniform HDR"),
+];
+
 impl Catalog {
+    pub fn with_options(mut self, id: &str, options: &'static [(i32, &'static str)]) -> Self {
+        self.settings.iter_mut().find(|s| s.id == id).expect("setting in read list").domain = Domain::Enum { options };
+        self
+    }
+
     pub fn new(groups: &[&[&str]], screen_size: Domain, mode: Option<Domain>) -> Self {
         // Preserve the public catalog order, independent of how the model groups its fields.
         let (settings, targets): (Vec<_>, Vec<_>) = settings::SETTINGS

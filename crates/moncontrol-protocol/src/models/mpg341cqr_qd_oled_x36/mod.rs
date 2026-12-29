@@ -38,6 +38,7 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
         SCREEN_SIZE_DOMAIN,
         None,
     )
+    .with_options("display_hdr", &super::combined::HDR_1300[..5])
 });
 
 pub(crate) static READER: Reader = Reader {

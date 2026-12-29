@@ -71,6 +71,9 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
         SCREEN_SIZE_DOMAIN,
         Some(MODE_DOMAIN),
     )
+    .with_options("display_hdr", super::combined::HDR_1300)
+    // GI 0.1.4.11 UpdateUI_MysticLightName
+    .with_options("rgb_led", &[(0, "Off"), (1, "Glow Sync +"), (2, "Echo Vision"), (3, "Mystic Light")])
 });
 
 pub(crate) static READER: Reader = Reader {

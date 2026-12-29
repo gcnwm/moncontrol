@@ -456,7 +456,7 @@ fn catalog_contains_only_read_fields_and_is_blocked() {
     assert_eq!(MPGOLED322URDY24.catalog().len(), 89);
     for s in MPGOLED322URDY24.catalog() {
         let shared = MPG322UR_QD_OLED_X24.catalog().iter().find(|x| x.id == s.id).unwrap();
-        assert_eq!(s.domain != shared.domain, s.id == "screen_size", "{}", s.id);
+        assert_eq!(s.domain != shared.domain, matches!(s.id, "screen_size" | "display_hdr"), "{}", s.id);
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
         assert_eq!(s.evidence, Evidence::UiDomain, "{}", s.id);
         assert!(s.notes.is_empty(), "{}", s.id);

@@ -508,7 +508,12 @@ fn catalog_keeps_the_103_meg_x_fields_in_shared_order_all_blocked() {
         assert_eq!(s.risk, Risk::Blocked, "{}", s.id);
         assert_eq!(s.evidence, Evidence::UiDomain, "{}", s.id);
         assert!(s.notes.is_empty(), "{}", s.id);
-        assert_eq!(s.domain != shared.domain, matches!(s.id, "mode" | "screen_size"), "{}", s.id);
+        assert_eq!(
+            s.domain != shared.domain,
+            matches!(s.id, "mode" | "screen_size" | "display_hdr" | "rgb_led"),
+            "{}",
+            s.id
+        );
     }
 }
 

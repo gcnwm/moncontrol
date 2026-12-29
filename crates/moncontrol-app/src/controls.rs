@@ -137,7 +137,7 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
             move || s.row_error(id).is_some(),
         )
         .into_element(),
-        (_, Domain::Enum { options }) if segmented_fits(id, options) => ui::segmented(
+        (_, Domain::Enum { options }) if id != "display_hdr" && segmented_fits(id, options) => ui::segmented(
             options
                 .iter()
                 .map(|&(v, _)| SegOption {
@@ -163,7 +163,14 @@ pub fn control(id: &'static str, domain: Domain) -> AnyElement {
                     .collect()
             },
             move || value().map(|v| v.to_string().into()),
-            move || value().map(|v| option_label(id, v, i18n::current())).unwrap_or_default().into(),
+            move || {
+                value()
+                    .map(
+                        |v| if id == "display_hdr" { value_label(id, v) } else { option_label(id, v, i18n::current()) },
+                    )
+                    .unwrap_or_default()
+                    .into()
+            },
             a11y,
             Variant::Outline,
             true,
@@ -428,7 +435,7 @@ pub fn value_label(id: &str, v: i32) -> String {
     let s = store();
     // A model with its own option list never borrows a name from another's.
     match s.setting(id) {
-        Some(own) if !s.model().is_some_and(osd::menus_known) => {
+        Some(own) if matches!(id, "display_hdr" | "rgb_led") || !s.model().is_some_and(osd::menus_known) => {
             i18n::reported_label(own.domain, own.ui_value, v, i18n::current())
         }
         _ => option_label(id, v, i18n::current()),
