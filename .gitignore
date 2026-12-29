@@ -1,7 +1,7 @@
 target/
 dist/
 
-# Reverse-engineering artefacts, vendor files, and local research notes (NAS-synced, not in git)
+# Reverse-engineering artefacts, vendor files, and local research notes (private, not in git)
 research/
 
 # Installed skills & local agent tooling

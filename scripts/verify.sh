@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 
 if [[ ! -d research/golden ]]; then
   echo "research/ is missing: the offline tests read its captures and golden vectors." >&2
-  echo "Restore it first (see research/README.md on the NAS copy)." >&2
+  echo "Without it, run the checks CONTRIBUTING.md lists under \"Without research/\"." >&2
   exit 2
 fi
 
