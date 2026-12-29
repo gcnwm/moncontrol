@@ -3,6 +3,12 @@ use moncontrol_ipc::PlanExecResult;
 use moncontrol_protocol::{ModelId, PlanPreview, Refusal, plan::Reviewed, profiles::ModeProfile};
 use std::fmt;
 #[derive(Debug, Clone)]
+pub enum ModeSource {
+    Provided(ModeProfile),
+    Saved(String),
+}
+
+#[derive(Debug, Clone)]
 pub enum Request {
     ListDevices,
     ReadDevice {
@@ -33,7 +39,7 @@ pub enum Request {
     PlanSwitchMode {
         path: Option<String>,
         expected_serial: Option<String>,
-        profile: ModeProfile,
+        profile: ModeSource,
         confirm: bool,
         reviewed: Option<Reviewed>,
         apply: bool,

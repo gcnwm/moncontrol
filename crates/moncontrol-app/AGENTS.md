@@ -157,6 +157,17 @@ write and mode switch the store sends, and `noted_command` Panel Protect and rem
 
 ## Store rules (`src/store.rs`)
 
+- `src/store/preferences.rs` owns `prefs_v1` and applies the language before saving an edit.
+- `src/store/usage.rs` owns `usage_v1` by model. A stable read counts once per minute. Save every
+  fifth tick with a known model, on acknowledged cleaning and on quit. Both modules return storage
+  errors to the store, which shows the failure message.
+- `src/store/reminders.rs` owns polling intent, pending IDs and in-flight replies. Store handles OS
+  notifications and dialogs. Check the toggle generation after each asynchronous enable step.
+- `src/store/reads.rs` handles visibility, probes, reads and bounded recovery. `src/store/writes.rs`
+  owns monitor turns, optimistic tickets, channel ordering and mode-switch execution. The parent
+  store presents confirmations and errors.
+- Publish saved copies to the daemon on load and after successful persistence only. The worker
+  selects the opened model’s copy inside the transaction for both preview and apply.
 - `src/store/profiles.rs` owns profile migration, auto-backup, import, restore and sync status.
   An SDR backup needs both the independent HDR query and the status report to say SDR,
   including after a verified write. Keep the previous copy if either result is missing.

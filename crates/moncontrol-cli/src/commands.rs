@@ -34,7 +34,15 @@ fn request(cmd: Command<'_>) -> Result<Request, RemoteError> {
             reviewed,
             apply,
         },
-        Command::Mode { mode, gi_file, device, confirm, reviewed, apply } => {
+        Command::Mode { mode, gi_file: None, device, confirm, reviewed, apply } => Request::PlanSavedMode {
+            path: device.map(str::to_owned),
+            expected_serial: None,
+            mode: mode.into(),
+            confirm,
+            reviewed,
+            apply,
+        },
+        Command::Mode { mode, gi_file: Some(gi_file), device, confirm, reviewed, apply } => {
             let mut gi = String::new();
             std::fs::File::open(gi_file)
                 .and_then(|f| f.take(MAX_REQUEST_BYTES as u64 + 1).read_to_string(&mut gi))
@@ -71,11 +79,17 @@ pub fn execute_with_endpoint(args: &[OsString], endpoint: &IpcEndpoint) -> Comma
         Ok(r) => r,
         Err(e) => return error(e, json),
     };
-    let apply = matches!(req, Request::PlanSet { apply: true, .. } | Request::PlanSwitchMode { apply: true, .. });
+    let apply = matches!(
+        req,
+        Request::PlanSet { apply: true, .. }
+            | Request::PlanSwitchMode { apply: true, .. }
+            | Request::PlanSavedMode { apply: true, .. }
+    );
     let preview = matches!(
         req,
         Request::PlanSet { confirm: true, reviewed: None, .. }
             | Request::PlanSwitchMode { confirm: true, reviewed: None, .. }
+            | Request::PlanSavedMode { confirm: true, reviewed: None, .. }
     );
     let conn = if matches!(req, Request::ProbeReport { .. }) {
         IpcClient::connect_with_timeout(endpoint, Duration::from_secs(180))

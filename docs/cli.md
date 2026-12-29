@@ -16,7 +16,7 @@ moncontrol get <id> [--device <path>] [--json]
 moncontrol dump [--device <path>] [--json]
 moncontrol probe [--device <path>] [--fast] [--json]
 moncontrol set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]
-moncontrol mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
+moncontrol mode <mode> [--gi <file>] [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
 moncontrol --help [--json]
 ```
 
@@ -31,7 +31,7 @@ moncontrol --help [--json]
 | `dump` | No | Read stable raw `values` and `status` reports as uppercase hex (does not query HDR). |
 | `probe` | No | Read-only probe of any MSI monitor (supported or not) using the fixed read list. Outputs a report for a GitHub issue with no HID path, serial number, or EDID. |
 | `set <id> <value>` | No | Plan (and with `--apply`, send and verify) a single setting change. `<value>` is an integer in protocol units. |
-| `mode <mode> --gi <file>` | No | Plan (and with `--apply`, send and verify) a picture-mode switch using a Gaming Intelligence profile export file. Applies only mode-scoped picture settings. |
+| `mode <mode> [--gi <file>]` | No | Use the saved profile for the current model or supply an export with `--gi`. Only mode-scoped picture settings are applied. |
 | `-h`, `--help` | Yes | Show usage and option summary. |
 
 ### Flags
@@ -40,7 +40,7 @@ moncontrol --help [--json]
 | --- | --- | --- |
 | `--device <path>` | `show`, `get`, `dump`, `probe`, `set`, `mode` | Select a specific monitor by HID path (from `moncontrol list`). Required when more than one supported monitor is connected. |
 | `--model <key>` | `settings` | Model key for the app’s catalog (for example, `mpg322ur_qd_oled_x24`). Defaults to `mpg322ur_qd_oled_x24`. |
-| `--gi <file>` | `mode` | Path to a Gaming Intelligence profile export file (`.txt` or `.json`). Required for `mode`. |
+| `--gi <file>` | `mode` | Path to a Gaming Intelligence profile export file (`.txt` or `.json`). Optional. Overrides the app’s saved copy for this request. |
 | `--confirm` | `set`, `mode` | Preview a confirmed plan (side effects or mode switch) in a dry run and print its fingerprint and re-run command. Refused if combined with `--apply` without `--confirm-plan`. |
 | `--confirm-plan <fingerprint>` | `set`, `mode` | Confirm the exact reviewed plan (16 hex digits). Required to `--apply` a change with side effects or a mode switch. |
 | `--from-mode <mode>` | `set`, `mode` (with `--confirm-plan`) | Picture mode the reviewed plan started from. Required with `--confirm-plan` on `mode`. |
@@ -77,10 +77,12 @@ Check `moncontrol settings --json` (or the human output `set = UI - 1`) before c
    ```
 
 3. **Review a change with side effects or a picture-mode switch:**
+   Since 0.2.1, `mode fps` uses the FPS profile the app saved for the connected model. To use a Gaming Intelligence export, include `--gi <file>` in both the preview and apply commands. If profiles are still loading, retry after `busy`. If an edit to the saved copy changes the reviewed plan, apply returns `plan_changed` without sending.
+
    Running `set` (when interlocks change other settings) or `mode` without confirmation exits `3` with `needs_confirmation`, listing the requested `change`, every `effect`, the starting `from_mode`, and the 16-hex-digit `fingerprint`. You can also preview a confirmed plan in a dry run with `--confirm`:
 
    ```sh
-   moncontrol mode fps --gi /path/to/current_config.txt --confirm
+   moncontrol mode fps --confirm
    ```
 
    The output prints the exact re-run command with `--confirm-plan <fingerprint> --from-mode <mode> --apply`.
@@ -88,7 +90,7 @@ Check `moncontrol settings --json` (or the human output `set = UI - 1`) before c
 4. **Apply the reviewed plan:**
 
    ```sh
-   moncontrol mode fps --gi /path/to/current_config.txt --confirm-plan <fingerprint> --from-mode <mode> --apply
+   moncontrol mode fps --confirm-plan <fingerprint> --from-mode <mode> --apply
    ```
 
    - Passing `--confirm --apply` without `--confirm-plan` is refused with `unreviewed_confirm` (exit `3`, nothing sent).
@@ -330,6 +332,7 @@ Protocol refusal (exit `3`):
 | `usage` | `2` | Invalid command, flag, arity, integer value, fingerprint, or mode key syntax. |
 | `unknown_setting` | `2` | Setting ID does not exist for the connected model. |
 | `unknown_mode` | `2` | Picture mode key is not recognized for the model. |
+| `no_saved_profile` | `2` | No saved copy for this mode on this model. See `error.saved_modes` for available keys. |
 | `missing_mode` | `2` | `--gi` export file does not contain a profile for the requested mode. |
 | `wrong_model` | `2` | `--gi` export file belongs to a different monitor model. |
 | `multiple_devices` | `2` | More than one supported monitor is connected; pass `--device <path>`. |

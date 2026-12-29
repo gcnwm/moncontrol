@@ -168,6 +168,8 @@ impl From<Refusal> for DeviceError {
 }
 
 pub trait DeviceBackend: Send + Sync + 'static {
+    /// Only backends serving the CLI need a snapshot.
+    fn publish_profiles(&self, _profiles: &crate::profile_store::Profiles) {}
     fn claim_instance(&self) -> InstanceClaim {
         InstanceClaim::Primary
     }
@@ -322,6 +324,13 @@ fn outcome_from_daemon(o: DaemonPlanOutcome) -> Result<WriteOutcome, DeviceError
 }
 
 impl DeviceBackend for DaemonBackend {
+    fn publish_profiles(&self, profiles: &crate::profile_store::Profiles) {
+        match self.handle() {
+            Ok(handle) => handle.publish_profiles(profiles.values().map(|copy| copy.profile.clone()).collect()),
+            Err(error) => log::warn!("cannot publish saved profiles: {error:?}"),
+        }
+    }
+
     fn claim_instance(&self) -> InstanceClaim {
         if let Some(claim) = self.state.lock().unwrap_or_else(|p| p.into_inner()).claim() {
             return claim;

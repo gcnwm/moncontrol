@@ -16,7 +16,7 @@ moncontrol get <id> [--device <path>] [--json]
 moncontrol dump [--device <path>] [--json]
 moncontrol probe [--device <path>] [--fast] [--json]
 moncontrol set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]
-moncontrol mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
+moncontrol mode <mode> [--gi <file>] [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
 moncontrol --help [--json]
 ```
 
@@ -31,7 +31,7 @@ moncontrol --help [--json]
 | `dump` | 否 | 稳定读取原始 `values` 与 `status` 报告并输出大写十六进制（不查询 HDR）。 |
 | `probe` | 否 | 使用固定只读列表探测任意 MSI 显示器（无论是否已支持），生成供 GitHub issue 使用的报告，不含 HID 路径、序列号和 EDID。 |
 | `set <id> <value>` | 否 | 规划单个设置项的修改（附加 `--apply` 时发送并回读校验）。`<value>` 为协议单位整数。 |
-| `mode <mode> --gi <file>` | 否 | 基于 Gaming Intelligence 导出的配置文件规划图像模式切换（附加 `--apply` 时发送并回读校验），仅应用画面类设置。 |
+| `mode <mode> [--gi <file>]` | 否 | 使用当前型号的已保存配置，或用 `--gi` 指定导出文件。仅应用模式相关的画面设置。 |
 | `-h`、`--help` | 是 | 显示用法与选项说明。 |
 
 ### 选项
@@ -40,7 +40,7 @@ moncontrol --help [--json]
 | --- | --- | --- |
 | `--device <path>` | `show`、`get`、`dump`、`probe`、`set`、`mode` | 按 HID 路径指定显示器（路径来自 `moncontrol list`）。连接多台受支持显示器时必须指定。 |
 | `--model <key>` | `settings` | 指定应用目录的型号键名（如 `mpg322ur_qd_oled_x24`），默认 `mpg322ur_qd_oled_x24`。 |
-| `--gi <file>` | `mode` | Gaming Intelligence 配置导出文件路径（`.txt` 或 `.json`），`mode` 必填。 |
+| `--gi <file>` | `mode` | Gaming Intelligence 配置导出文件路径（`.txt` 或 `.json`），可选。指定后仅本次请求使用该文件。 |
 | `--confirm` | `set`、`mode` | 在 dry-run 中预演带副作用修改或模式切换的确认计划，并打印指纹与重跑命令。若与 `--apply` 同用但未提供 `--confirm-plan`，会被拒绝。 |
 | `--confirm-plan <fingerprint>` | `set`、`mode` | 确认已审阅的计划指纹（16 位十六进制）。对带副作用修改或模式切换执行 `--apply` 时必须提供。 |
 | `--from-mode <mode>` | `set`、`mode`（配合 `--confirm-plan`） | 审阅计划时的起始图像模式。对 `mode` 使用 `--confirm-plan` 时必须提供。 |
@@ -77,10 +77,12 @@ moncontrol --help [--json]
    ```
 
 3. **审阅带副作用修改或模式切换：**
+   从 0.2.1 起，`mode fps` 默认读取应用为当前显示器型号保存的 FPS 配置。要改用 Gaming Intelligence 导出文件，请在预览和执行时都加上 `--gi <file>`。 配置加载中会返回 `busy`，请稍后重试。预览后若保存的配置改变了写入计划，执行会返回 `plan_changed`，不会发送。
+
    直接运行带副作用的 `set` 或 `mode`（未确认）会以退出码 `3` 返回 `needs_confirmation`，列出本次 `change`、全部联动副作用 `effects`、起始模式 `from_mode` 与 16 位十六进制指纹 `fingerprint`。也可以先用 `--confirm` 预演：
 
    ```sh
-   moncontrol mode fps --gi /path/to/current_config.txt --confirm
+   moncontrol mode fps --confirm
    ```
 
    输出会给出包含 `--confirm-plan <fingerprint> --from-mode <mode> --apply` 的准确重跑命令。
@@ -88,7 +90,7 @@ moncontrol --help [--json]
 4. **应用已审阅的计划：**
 
    ```sh
-   moncontrol mode fps --gi /path/to/current_config.txt --confirm-plan <fingerprint> --from-mode <mode> --apply
+   moncontrol mode fps --confirm-plan <fingerprint> --from-mode <mode> --apply
    ```
 
    - 只传 `--confirm --apply` 而不提供 `--confirm-plan` 会被 `unreviewed_confirm` 拒绝（退出码 `3`，不发送任何数据）。
@@ -330,6 +332,7 @@ moncontrol --help [--json]
 | `usage` | `2` | 命令、参数、数量、整数、指纹或模式名语法错误。 |
 | `unknown_setting` | `2` | 当前型号目录中不存在该设置 ID。 |
 | `unknown_mode` | `2` | 该型号不识别此图像模式键名。 |
+| `no_saved_profile` | `2` | 当前型号没有该模式的配置。`error.saved_modes` 列出已保存的模式。 |
 | `missing_mode` | `2` | `--gi` 导出文件中不包含目标模式的配置。 |
 | `wrong_model` | `2` | `--gi` 导出文件属于另一款显示器型号。 |
 | `multiple_devices` | `2` | 连接了多台受支持显示器，请通过 `--device <path>` 指定。 |

@@ -1033,7 +1033,7 @@ fn argument_errors_exit_2_with_zero_backend_calls() {
         &["show", "--device", "a", "--device", "b", "--json"],
         &["settings", "--model", "unknown_model", "--json"],
         &["settings", "--model", "--json"],
-        &["mode", "fps", "--json"],
+        &["mode", "--json"],
         &["mode", "fps", "--gi", "--json"],
         &["list", "--device", "/dev/x", "--json"],
         &["list", "extra", "--json"],
@@ -1535,6 +1535,60 @@ mod ipc_routing_tests {
 
     fn run_ep(endpoint: &IpcEndpoint, argv: &[&str]) -> CommandOutcome {
         execute_with_endpoint(&argv.iter().map(OsString::from).collect::<Vec<_>>(), endpoint)
+    }
+
+    #[test]
+    fn saved_mode_uses_the_current_copy_and_never_sends_an_unreviewed_change() {
+        let tmp = TempCliEndpoint::new("saved");
+        let backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
+        let host = DaemonHost::start(
+            DaemonConfig { endpoint: Some(tmp.endpoint.clone()), ..Default::default() },
+            CliFakeTransport { backend: backend.clone() },
+            |_| {},
+        )
+        .unwrap();
+        let run = |args: &[&str]| run_ep(&tmp.endpoint, args);
+        let preview = ["mode", "fps", "--confirm", "--json"];
+        assert_eq!(parse_single_json(&run(&preview))["error"]["kind"], "busy");
+        let gi = gi_export_path();
+        let legacy = parse_single_json(&run(&["mode", "fps", "--gi", &gi, "--confirm", "--json"]));
+        assert_eq!(legacy["result"], "dry_run");
+        let imported = moncontrol_protocol::profiles::import_gi_export(&std::fs::read_to_string(gi).unwrap()).unwrap();
+        let mut fps = imported.into_iter().find(|p| p.profile.mode == "fps").unwrap().profile;
+        let mut other = fps.clone();
+        other.model = ModelId::Mpg271qrQdOledX50;
+        let mut user = fps.clone();
+        user.mode = "user";
+        let handle = host.handle();
+        handle.publish_profiles(vec![other, user]);
+        let missing = run(&preview);
+        assert_eq!(missing.code, 2);
+        let err = &parse_single_json(&missing)["error"];
+        assert_eq!(err["kind"], "no_saved_profile");
+        assert_eq!(err["saved_modes"], serde_json::json!(["user"]));
+        assert_eq!(parse_single_json(&run(&["mode", "bogus", "--json"]))["error"]["kind"], "unknown_mode");
+        handle.publish_profiles(vec![fps.clone()]);
+        let unconfirmed = run(&["mode", "fps", "--json"]);
+        assert_eq!(unconfirmed.code, 3);
+        assert_eq!(parse_single_json(&unconfirmed)["error"]["refusal"]["code"], "needs_confirmation");
+        let first = parse_single_json(&run(&preview));
+        assert_eq!(first, legacy);
+        let fp = first["fingerprint"].as_str().unwrap();
+        let apply = |fp: &str| run(&["mode", "fps", "--confirm-plan", fp, "--from-mode", "user", "--apply", "--json"]);
+        handle.publish_profiles(Vec::new());
+        let removed = apply(fp);
+        assert_eq!(removed.code, 2);
+        assert_eq!(parse_single_json(&removed)["error"]["saved_modes"], serde_json::json!([]));
+        fps.data["cmds"]["Image.Brightness"] = serde_json::json!([37, true, true]);
+        handle.publish_profiles(vec![fps]);
+        let changed = parse_single_json(&apply(fp));
+        assert_eq!(changed["error"]["refusal"]["code"], "plan_changed", "{changed}");
+        assert_eq!(backend.calls().5, 0);
+        let next = changed["error"]["fingerprint"].as_str().unwrap();
+        assert_ne!(next, fp);
+        assert_eq!(parse_single_json(&apply(next))["result"], "verified");
+        assert_eq!(backend.calls().5, 1);
+        host.shutdown();
     }
 
     #[test]

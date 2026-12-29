@@ -70,6 +70,7 @@ impl Drop for Environment {
 }
 
 struct FakeMonitor {
+    published: Mutex<Option<Profiles>>,
     read: Mutex<DeviceRead>,
     reads: AtomicUsize,
     backs_up: AtomicBool,
@@ -87,6 +88,7 @@ impl FakeMonitor {
             bytes[1..].to_vec()
         };
         let fake = Arc::new(Self {
+            published: Mutex::new(None),
             read: Mutex::new(DeviceRead {
                 path: "/fake/profile-storage-mpg322ur_qd_oled_x24".to_owned(),
                 serial: Some("PROFILE-TEST".to_owned()),
@@ -126,6 +128,9 @@ impl FakeMonitor {
 }
 
 impl DeviceBackend for FakeMonitor {
+    fn publish_profiles(&self, profiles: &Profiles) {
+        *self.published.lock().unwrap() = Some(profiles.clone());
+    }
     fn probe_candidates(&self) -> Result<Vec<moncontrol_daemon::ProbeCandidate>, DeviceError> {
         Ok(Vec::new())
     }
@@ -335,6 +340,7 @@ fn unwritable_writer_after_quota_acceptance_blocks_synced_and_retries_later() ->
     let storage = memory(None, false);
     let mut app = start(storage.clone(), None);
     assert!(storage.entries().contains_key("quota_accepted"));
+    assert!(fake.published.lock().unwrap().as_ref().unwrap().is_empty());
     assert_eq!(sync(), ModeSync::NotSaved);
     assert!(seen().user.is_none());
     assert!(!writer.file.path().exists());
@@ -351,6 +357,9 @@ fn unwritable_writer_after_quota_acceptance_blocks_synced_and_retries_later() ->
     app.press("id:restore")?;
     assert_eq!(*RESTORED.lock().unwrap(), Some(Ok(1)));
     assert_eq!(loaded(&writer.file)[&(MODEL, "rts")].profile, imported());
+    let published = fake.published.lock().unwrap().clone().unwrap();
+    assert_eq!(published[&(MODEL, "user")].profile, fake.profile());
+    assert_eq!(published[&(MODEL, "rts")].profile, imported());
     // A recovered backup permits a later failure to report an error again.
     let failures_before = app.screen().count(&format!("text:Couldn't save profiles: {DISK_ERROR}"))?;
     writer.fail.store(true, Ordering::Relaxed);
@@ -360,6 +369,10 @@ fn unwritable_writer_after_quota_acceptance_blocks_synced_and_retries_later() ->
     assert_ne!(seen().user.unwrap().profile, fake.profile());
     assert_eq!(app.screen().count(&format!("text:Couldn't save profiles: {DISK_ERROR}"))?, failures_before + 1);
     assert!(writer.attempts.load(Ordering::Relaxed) >= 6);
+    assert_eq!(
+        fake.published.lock().unwrap().as_ref().unwrap()[&(MODEL, "user")].profile,
+        published[&(MODEL, "user")].profile
+    );
     Ok(())
 }
 
@@ -542,6 +555,7 @@ fn unreadable_existing_profile_file_never_overwritten_on_live_read() -> Result<(
     assert_disk_error(&app);
     app.press("id:restore")?;
     assert_eq!(*RESTORED.lock().unwrap(), Some(Err(PersistFailed)));
+    assert!(fake.published.lock().unwrap().is_none());
     drop(permissions);
     refresh(&mut app, &fake)?;
     assert_eq!(sync(), ModeSync::NotSaved, "the preserve-existing latch lasts until restart");

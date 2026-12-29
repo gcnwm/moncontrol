@@ -62,6 +62,16 @@ pub enum Request {
         reviewed: Option<WireReviewed>,
         apply: bool,
     },
+    /// Resolve the app's saved copy for the model opened inside the transaction.
+    PlanSavedMode {
+        path: Option<String>,
+        expected_serial: Option<String>,
+        mode: String,
+        #[serde(default)]
+        confirm: bool,
+        reviewed: Option<WireReviewed>,
+        apply: bool,
+    },
     PlanSwitchMode {
         path: Option<String>,
         expected_serial: Option<String>,

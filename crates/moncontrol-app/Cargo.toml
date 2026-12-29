@@ -1,6 +1,6 @@
 [package]
 name = "moncontrol-app"
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -43,6 +43,7 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [dev-dependencies]
+moncontrol-cli = { path = "../moncontrol-cli" }
 moncontrol-protocol = { path = "../moncontrol-protocol", features = ["test-fixtures"] }
 nsh-engine = { version = "=0.11.1", default-features = false }
 nsh-testing = { version = "=0.11.1", default-features = false }

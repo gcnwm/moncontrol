@@ -4,8 +4,8 @@ use moncontrol_app::cli_install::{self, CliInstallError, CliInstallStatus, CliIn
 use moncontrol_app::device::{self, DaemonBackend, DeviceBackend, InstanceClaim};
 use moncontrol_app::notifications::{self, Notification, NotificationPermission, NotifierBackend};
 use moncontrol_daemon::{
-    DaemonConfig, DaemonHost, DeviceInfo, HardwareTransport, HidError, IpcClient, IpcEndpoint, PlanTxError,
-    PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome, Request, Response,
+    DaemonHost, DeviceInfo, HardwareTransport, HidError, IpcClient, PlanTxError, PlanTxOutcome, RawDeviceRead,
+    RawReportsRead, ReminderReplyOutcome, Request, Response,
 };
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::{ExecutablePlan, Refusal};
@@ -13,45 +13,17 @@ use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use nsh_core::{element::Root, platform::Os};
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, MemoryStorage};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const PROFILES: &str = "mode_profiles_v1";
 
-struct TestEndpoint {
-    dir: PathBuf,
-    endpoint: IpcEndpoint,
-}
-
-impl TestEndpoint {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-        let dir =
-            root.join("target").join(format!("si-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst),));
-        #[cfg(unix)]
-        let endpoint = IpcEndpoint::unix_socket(dir.join("s"));
-        #[cfg(windows)]
-        let endpoint = IpcEndpoint::named_pipe(format!(
-            r"\\.\pipe\moncontrol-si-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst),
-        ));
-        Self { dir, endpoint }
-    }
-
-    fn config(&self) -> DaemonConfig {
-        DaemonConfig { endpoint: Some(self.endpoint.clone()), ..DaemonConfig::default() }
-    }
-}
-
-impl Drop for TestEndpoint {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
+#[path = "support/endpoint.rs"]
+mod endpoint;
+use endpoint::TestEndpoint;
+#[cfg(unix)]
+use moncontrol_daemon::IpcEndpoint;
 
 #[cfg(unix)]
 struct RefusingPrimary {

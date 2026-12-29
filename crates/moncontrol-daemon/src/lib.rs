@@ -189,6 +189,11 @@ pub struct DaemonHandle {
 }
 
 impl DaemonHandle {
+    /// Publish only loaded or successfully persisted copies. No file or UI access on the worker.
+    pub fn publish_profiles(&self, profiles: Vec<ModeProfile>) {
+        self.sender.publish_profiles(profiles);
+    }
+
     /// Control host-visible state watching (independent of reminder polling).
     pub fn set_watch_mode(&self, mode: WatchMode) -> Result<(), DaemonError> {
         self.sender.set_watch_mode(mode)
@@ -294,7 +299,7 @@ impl DaemonHandle {
         match self.sender.send_request(LocalRequest::PlanSwitchMode {
             path: path.map(str::to_owned),
             expected_serial: expected_serial.map(str::to_owned),
-            profile,
+            profile: local::ModeSource::Provided(profile),
             confirm,
             reviewed,
             apply,

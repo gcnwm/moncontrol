@@ -18,12 +18,12 @@ USAGE:
   moncontrol dump [--device <path>] [--json]
   moncontrol probe [--device <path>] [--fast] [--json]
   moncontrol set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]
-  moncontrol mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
+  moncontrol mode <mode> [--gi <file>] [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]
 
 OPTIONS:
   --device <path>   Select a specific monitor by HID path
   --model <key>     Model key for the app’s `settings` catalog
-  --gi <file>       Gaming Intelligence profile export file for `mode`
+  --gi <file>       Use a Gaming Intelligence export instead of the app’s saved mode
   --confirm         Preview the confirmed plan (side effects or mode switch) in a dry run
   --confirm-plan <fingerprint>
                     Confirm exactly the reviewed plan; required to --apply a change with
@@ -83,7 +83,7 @@ pub enum Command<'a> {
     },
     Mode {
         mode: &'a str,
-        gi_file: &'a Path,
+        gi_file: Option<&'a Path>,
         device: Option<&'a str>,
         confirm: bool,
         reviewed: Option<WireReviewed>,
@@ -338,9 +338,9 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                 "mode",
                 &pos,
                 2,
-                "mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]",
+                "mode <mode> [--gi <file>] [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]",
             )?;
-            let gi_file = flags.gi.ok_or_else(|| ParseError::usage("mode: missing required flag --gi <file>"))?;
+            let gi_file = flags.gi;
             let reviewed = reviewed_arg(&flags, true)?;
             Command::Mode {
                 mode: pos[1],

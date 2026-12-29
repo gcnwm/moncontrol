@@ -33,7 +33,7 @@ pub fn render_help(json_mode: bool) -> CommandOutcome {
                 "dump [--device <path>] [--json]",
         "probe [--device <path>] [--fast] [--json]",
                 "set <id> <value> [--device <path>] [--confirm | --confirm-plan <fingerprint> [--from-mode <mode>]] [--apply] [--json]",
-                "mode <mode> --gi <file> [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]",
+                "mode <mode> [--gi <file>] [--device <path>] [--confirm | --confirm-plan <fingerprint> --from-mode <mode>] [--apply] [--json]",
             ],
         }))
     } else {
@@ -299,6 +299,7 @@ pub fn error(e: RemoteError, json: bool) -> CommandOutcome {
                 return plan(o, false, json, Some((&e.kind, &e.message)));
             }
         }
+        "no_saved_profile" => data["saved_modes"] = e.data["saved_modes"].clone(),
         "unknown_setting" => {}
         "usage" => {
             let _ = writeln!(stderr, "{USAGE_LINE}");
