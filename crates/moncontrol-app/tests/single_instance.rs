@@ -128,6 +128,9 @@ impl HardwareTransport for FakeTransport {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(Vec::new())
     }
+    fn identify(&self, _: &DeviceInfo) -> Result<ModelId, HidError> {
+        panic!("no fake device is connected")
+    }
     fn read_device(&self, _: &str) -> Result<RawDeviceRead, HidError> {
         panic!("no fake device is connected")
     }

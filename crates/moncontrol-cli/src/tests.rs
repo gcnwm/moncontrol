@@ -1424,6 +1424,10 @@ mod ipc_routing_tests {
             self.backend.list()
         }
 
+        fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
+            Ok(self.backend.open(&device.path)?.model())
+        }
+
         fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError> {
             let devices = self.backend.list()?;
             let info = devices.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound)?;

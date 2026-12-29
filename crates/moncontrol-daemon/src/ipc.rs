@@ -1887,6 +1887,10 @@ mod tests {
                 Ok(Vec::new())
             }
 
+            fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
+                Ok(device.model)
+            }
+
             fn read_device(&self, _path: &str) -> Result<RawDeviceRead, HidError> {
                 Err(HidError::Unsupported)
             }

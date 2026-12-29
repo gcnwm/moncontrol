@@ -2,7 +2,7 @@ mod support;
 use moncontrol_daemon::{
     DaemonEvent, DaemonHost, HidError, IpcClient, IpcEndpoint, ReminderClearReason, Request, WatchMode,
 };
-use moncontrol_protocol::reminder::ReminderReply;
+use moncontrol_protocol::{model::ModelId, reminder::ReminderReply};
 use std::{sync::mpsc, time::Duration};
 use support::*;
 
@@ -258,6 +258,54 @@ fn unstable_list_order_is_not_a_topology_change_and_multiple_devices_are_not_rea
     wait(|| fake.counts().0 >= 5);
     assert!(rx.try_recv().is_err());
     assert_eq!(fake.counts().1, 0);
+}
+
+/// Two monitors that share a USB ID, listed as the same candidate until each is opened.
+fn two_unidentified(second: Option<ModelId>) -> Fake {
+    let fake = Fake::single();
+    fake.edit(|state| {
+        let mut other = device("two");
+        other.info.path = "/fake/other".into();
+        state.devices.push(other);
+        state.unidentified = [(PATH.into(), Some(ModelId::Mpg271qrQdOledX50)), ("/fake/other".into(), second)].into();
+    });
+    fake
+}
+
+fn listed_models(host: &DaemonHost) -> Vec<ModelId> {
+    host.handle().list().unwrap().into_iter().map(|d| d.model).collect()
+}
+
+#[test]
+fn the_first_list_names_each_monitor_that_shares_a_usb_id() {
+    let fake = two_unidentified(Some(ModelId::Mpg341cqrQdOledX36));
+    let (host, _) = start(&fake);
+    let expected = [ModelId::Mpg271qrQdOledX50, ModelId::Mpg341cqrQdOledX36];
+    assert_eq!(listed_models(&host), expected);
+    assert_eq!(listed_models(&host), expected);
+    assert_eq!(fake.edit(|state| state.identify_opens), 2, "each is opened once");
+}
+
+#[test]
+fn a_monitor_that_cannot_be_opened_stays_listed_and_leaves_the_others_alone() {
+    let fake = two_unidentified(None);
+    fake.edit(|state| state.devices.reverse());
+    let (host, _) = start(&fake);
+    assert_eq!(listed_models(&host), [MODEL, ModelId::Mpg271qrQdOledX50]);
+    // It is tried again on the next request.
+    fake.edit(|state| state.unidentified.insert("/fake/other".into(), Some(ModelId::Mpg341cqrQdOledX36)));
+    assert_eq!(listed_models(&host), [ModelId::Mpg341cqrQdOledX36, ModelId::Mpg271qrQdOledX50]);
+}
+
+#[test]
+fn only_a_list_request_opens_monitors_to_identify_them() {
+    let fake = two_unidentified(Some(ModelId::Mpg341cqrQdOledX36));
+    let (host, _) = start(&fake);
+    host.handle().set_watch_mode(WatchMode::Active).unwrap();
+    host.handle().probe_devices().unwrap();
+    assert!(host.handle().read(None).is_err(), "two monitors: one must be named");
+    wait(|| fake.counts().0 >= 6);
+    assert_eq!(fake.edit(|state| state.identify_opens), 0);
 }
 
 #[test]

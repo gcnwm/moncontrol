@@ -11,7 +11,7 @@ use moncontrol_protocol::{
     reminder::{ReminderEvent, ReminderReply},
 };
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -72,6 +72,9 @@ pub struct State {
     pub writes: usize,
     pub polls: usize,
     pub model_on_open: Option<ModelId>,
+    /// Monitors not opened yet: the model each reports, or `None` if it can't be opened.
+    pub unidentified: HashMap<String, Option<ModelId>>,
+    pub identify_opens: usize,
     pub replies: usize,
     pub reminder: bool,
 }
@@ -105,6 +108,17 @@ impl HardwareTransport for Fake {
                 state.devices.reverse();
             }
             Ok(state.devices.iter().map(|read| read.info.clone()).collect())
+        })
+    }
+
+    fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
+        self.edit(|state| {
+            let Some(&reported) = state.unidentified.get(&device.path) else { return Ok(device.model) };
+            state.identify_opens += 1;
+            let model = reported.ok_or(HidError::Busy)?;
+            state.unidentified.remove(&device.path);
+            state.devices.iter_mut().find(|d| d.info.path == device.path).unwrap().info.model = model;
+            Ok(model)
         })
     }
 

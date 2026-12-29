@@ -209,6 +209,10 @@ impl HardwareTransport for FakeTransport {
         Ok(st.order.iter().map(|p| st.devices[p].info.clone()).collect())
     }
 
+    fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
+        Ok(device.model)
+    }
+
     fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError> {
         let st = self.state.lock().unwrap();
         let dev = st.devices.get(path).ok_or(HidError::NotFound)?;
