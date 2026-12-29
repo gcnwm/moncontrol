@@ -71,8 +71,8 @@ research/                       (gitignored, private) RE artefacts, golden vecto
 | `moncontrol-cli` | Yes | Optional | Parser and IPC tests with simulated transport; live cmds need device. |
 | `moncontrol-app` | Yes | No (via daemon) | Headless flows, reminder/notification, and CLI installer tests (`tests/app.rs`). |
 
-`moncontrol-protocol` is the safety core. Everything else only calls `ModelId` methods: the planners
-and readers (`snapshot`, `plan_set`, `plan_switch_mode`, `verify`, `capture_profile`) and pure model
+`moncontrol-protocol` is the safety core. The CLI depends only on IPC and JSON. The app and daemon use `ModelId` methods: the planners
+and readers (`snapshot`, `plan_set_with`, `plan_switch_mode_with`, `verify`, `capture_profile`) and pure model
 metadata (`catalog`, `picture_modes`, `recognized_mode`, `mode_scoped_settings`, `disabled_in_hdr`,
 `refused_in_hdr`, `parent_gates`, `profile_value_pointer` / `profile_field_pointer`). CLI and app never import
 `models::mpg322ur_qd_oled_x24`.
@@ -107,7 +107,7 @@ loosen a check in passing.
    - Switching to `srgb` (sRGB), Adobe RGB, Display-P3 or Black-White is refused (`ModeNotAvailableInHdr`). In SDR these four are switchable when status allows (`ModeUnavailable` otherwise).
    - Every plan applies `codec::hdr_disables` before the build, so GI's HDR-disabled fields go out as 0xFF. HDR Brightness (180) is sent with 72 as 0xFF. Only after an HDR Brightness write (outside EOTF Boost) does the device copy 180 onto 72, so only then `expected_values[72]` mirrors 180 and `verify` checks 72; every other write expects 72 unchanged (device evidence 2026-11-28: a DisplayHDR write left 72 at 80 with 180 at 100).
    - HDR Brightness needs DisplayHDR enabled and is writable under EOTF Boost too (operator evidence 2026-11-28; GI greys it there); the planner then enables the field for that write, and the snapshot and a plan's `from` read the device's value at 180. DisplayHDR stays unavailable in SDR.
-   - Custom RGB (`color_r/g/b`) is refused (`NotAvailableInHdr`) when the status disables Color Temperature or its Custom option (bytes 57, 98); a mode switch keeps the live RGB bytes byte for byte. `verify` checks the HDR Brightness mirror at 72 (`Plan::verify_mirrored`).
+   - Custom RGB (`color_r/g/b`) is refused (`NotAvailableInHdr`) when the status disables Color Temperature or its Custom option (bytes 57, 98); a mode switch keeps the live RGB bytes byte for byte. `verify` checks the HDR Brightness mirror at 72 (`ExecutablePlan::verify_mirrored`).
    - **Evidenced** under HDR, byte for byte against the GI Frida capture (`tests/hdr.rs`): HDR Brightness and DisplayHDR 0–2 (call 615 is DisplayHDR 0). Calls 50/87/139/615 match exactly; call 13 differs only at offset 30, where we send 0xFF and GI sent the device's own value in its first write after loading.
    - Every other catalogued write, and mode switches, are allowed by the general rule only (`implemented—not witnessed` in `GI_PARITY.md`).
 4. **Interlock review, then byte-level review.** Run `behavior::update_behavior`, then inspect `wire_changes`: a byte in `PROTECTED_OFFSETS` may change only when the plan's own target is that setting (or, for a display swap, the two inputs it swaps) or GI's own interlock for that target changes it, such as PIP turning PBP off, and any side effect requires `confirm_side_effects`. Only `plan_switch_mode` may change offset 71 (from a stored profile, always confirmed). A mode switch starts from the live device state and takes from the profile only the mode-scoped picture settings (`settings::MODE_SCOPED`: brightness, contrast, sharpness, image enhancement, color temperature + custom RGB, low blue light, saturation, six-axis, gamma) plus offset 71; every other byte keeps the device's raw value, and a field the profile stored unobserved (`enabled=false`) keeps the device's value. A confirmed send carries the reviewed plan's fingerprint (`ModelId::plan_fingerprint`; switches and offers also the starting mode), and the daemon/CLI re-plan inside the write transaction and refuse (`PlanChanged` / `ModeChanged`) instead of sending a plan that differs; a bare `confirm` on an apply is refused (`UnreviewedConfirm`; plain `--apply` of a simple write stays valid). Every fingerprint (preview, issued, reviewed) needs a recognized starting mode (`StartingModeUnknown` otherwise), and a reviewed mode switch must name it (CLI: `--confirm-plan <fp> --from-mode <mode> --apply`); `NeedsConfirmation` / `PlanChanged` carry the requested `Change` and the starting mode (since IPC protocol v2; v3 replaced `hdr_active` with `hdr_unknown` / `not_available_in_hdr` / `mode_not_available_in_hdr`).
@@ -181,7 +181,7 @@ Run `scripts/package.sh <macos|linux>` on the target OS. Windows uses the native
 prints operations without requiring target tools or writing output artifacts.
 Outputs and SHA-256 checksums go to `dist/` (`--out DIR` / `-Out DIR` overrides it).
 The scripts build the CLI and use NSH 0.11.1's `nsh package`; their only executable
-smoke test is the offline `settings --json` catalog. They never launch the app,
+smoke test is the offline `--help` command. They never launch the app,
 install anything, or touch monitor hardware.
 
 - macOS: host-architecture `.app` with CLI in `Contents/Helpers/moncontrol`, inside a
@@ -259,7 +259,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Releasing:** bump the version in `nsh.json` and both Cargo manifests in a PR, merge it, then
   push the tag `vX.Y.Z` on `main`.
 
-- **App ownership / IPC v17** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
+- **App ownership / IPC v18** (canonical `srgb` picture-mode key; legacy `hdr` is a load/CLI alias;
   v7 added the read-only MPG 271QR QD-OLED X50 model key and the `read_only_model` refusal;
   v8 added the read-only MPG 341CQR QD-OLED X36 model key;
   v9 added the read-only MAG271KPD7 model key;
@@ -270,7 +270,9 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   v14 added the read-only `ProbeCandidates` / `Probe` requests;
   v15 added the short-command model keys and their picture modes, and `hdr` may be null: not reported;
   v16 adds 34 more short-command model keys and the `calibration_1`–`calibration_3` picture-mode keys;
-  v17 adds the 61 older short-command model keys and the `hdr_mode` picture-mode key):
+  v17 adds the 61 older short-command model keys and the `hdr_mode` picture-mode key.
+  v18 moves catalog lookup, GI import and decoding to the app. Response keys are open strings.
+  Reject unknown request fields before dispatch. Only help works without the app):
   `Activate` / `Activated` focus the primary app without HID work.
   A second launch exits before loading storage or starting the store; IPC contention must never
   start a second daemon without IPC. Only non-contention IPC I/O errors allow degraded startup.

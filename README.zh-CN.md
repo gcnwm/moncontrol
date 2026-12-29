@@ -113,13 +113,13 @@ Linux 安装包需在本地构建（CI 目前仅发布 macOS 与 Windows 安装�
 
 可在桌面应用的 **偏好设置 → 命令行工具（moncontrol）** 中安装 `moncontrol`，或通过 `cargo run -p moncontrol-cli -- ...` 直接运行。完整命令、参数、JSON 格式、退出码与错误类型见[命令行参考](docs/cli.zh-CN.md)。
 
-设备命令需要 MonControl 应用运行。遇到 `app_not_running` 时，请打开应用，已打开则重启。Linux 默认在关闭主窗口时退出应用，常用 CLI 可以打开“关闭窗口后继续运行”。
+从 0.2.0 开始，除帮助外的所有 CLI 命令（包括 `settings`）都需要先打开 MonControl。手动安装的 CLI 要与应用一起更新，应用管理的副本会自动更新。遇到 `app_not_running` 时，请打开应用，已打开则重启。Linux 默认在关闭主窗口时退出应用，常用 CLI 可以打开“关闭窗口后继续运行”。
 
 ```sh
 # 列出已连接的受支持显示器
 moncontrol list --json
 
-# 离线查看全部设置项、取值范围、风险等级与 UI 偏移量
+# 通过应用查看全部设置项、取值范围、风险等级与 UI 偏移量
 moncontrol settings --json
 
 # 读取完整状态或单个设置项

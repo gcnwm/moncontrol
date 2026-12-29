@@ -115,13 +115,13 @@ Linux packages are built locally (CI currently publishes macOS and Windows binar
 
 Install `moncontrol` from **Preferences → Command-line tool (moncontrol)** in the desktop app, or run it from source with `cargo run -p moncontrol-cli -- ...`. See the [CLI Reference](docs/cli.md) for all commands, flags, JSON schemas, exit codes, and error kinds.
 
-Device commands require the MonControl app. If the CLI reports `app_not_running`, open MonControl or restart it if it is already running. On Linux, closing the main window quits the app by default. Enable the preference to keep it running after the window closes to continue using the CLI.
+Starting with 0.2.0, open MonControl before using any CLI command except help, including `settings`. Update manually installed CLI copies alongside the app. MonControl updates copies it manages automatically. If the CLI reports `app_not_running`, open MonControl or restart it if it is already running. On Linux, closing the main window quits the app by default. Enable the preference to keep it running after the window closes to continue using the CLI.
 
 ```sh
 # Discover connected supported monitors
 moncontrol list --json
 
-# Inspect all catalogued settings, value domains, risk tiers, and UI offsets (offline)
+# Inspect all catalogued settings, value domains, risk tiers, and UI offsets (app required)
 moncontrol settings --json
 
 # Read current state or a single setting

@@ -20,7 +20,7 @@ Read the root `AGENTS.md` first. This file covers desktop-app specifics for `cra
   CLI shares the monitor connection and pushes `DeviceUpdated` back to the UI.
 - Never bypass planners or add raw-byte writes from the UI.
 - `nsh.json` enables `singleInstance`; the bare binary also sets a stable app ID and forwards
-  IPC v17 `Activate` before starting the platform (since v6 the canonical `srgb` mode key;
+  IPC v18 `Activate` before starting the platform (since v6 the canonical `srgb` mode key;
   legacy `hdr` is a load/CLI alias). `App()` claims endpoint ownership before any
   storage access, store startup, tray or window work. A secondary exits even if activation fails;
   only non-contention IPC I/O errors permit a daemon without IPC/reminder polling.
@@ -88,7 +88,7 @@ From the repo root, `scripts/package.sh <macos|linux>` builds native-host releas
 packages with the bundled CLI. Windows uses native `scripts/package.ps1`, compatible
 with Windows PowerShell 5.1 and PowerShell 7+; `scripts/package.sh windows` delegates
 to it from Git Bash. `--dry-run` / `-DryRun` prints operations without building or installing.
-The scripts run only the offline CLI catalog smoke test, never the GUI or hardware.
+The scripts run only the offline CLI help smoke test, never the GUI or hardware.
 Default output is ignored `dist/` with `SHA256SUMS`:
 
 - macOS DMG (`--format zip|both`), host architecture; ad-hoc signed unless
