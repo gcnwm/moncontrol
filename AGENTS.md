@@ -225,9 +225,12 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
 - **Package managers:** after either channel publishes, the `sync` job tells `gcnwm/scoop-bucket` and
   `gcnwm/homebrew-tap` to refresh (`sync-moncontrol` for stable, `sync-moncontrol-dev` for dev). They read the public
   release themselves. If it fails, rerun only that job.
-- **CI (`ci.yml`):** pull requests targeting `main` and pushes to `main` automatically run
-  `.github/workflows/ci.yml` on `macos-15` and `windows-latest` (superseded PR runs cancel;
-  `main` push runs always finish). Because CI has no `research/`, it runs
+- **CI (`ci.yml`):** pull requests targeting `main` and release checks run on `macos-15` and
+  `windows-latest`. Superseded PR runs cancel. On a push to `main`, skip both platforms only
+  for a two-parent merge whose tree matches the PR head (second parent) and whose `Cargo.lock`
+  and `.github/workflows/ci.yml` match the previous main (first parent). If the comparison
+  fails, run both platforms. Cargo cache restores stay within the same Rust toolchain version.
+  Because CI has no `research/`, it runs
   `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `nsh check`, and the
   research-free offline test suites (`--workspace --lib`, `moncontrol-app`'s `app`,
   `single_instance`, and `packaging`, and `moncontrol-protocol`'s `repo_rules`, read-only model
