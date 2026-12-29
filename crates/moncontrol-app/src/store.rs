@@ -6,7 +6,20 @@
 //! flight a refresh is only remembered (`pending_refresh`) and a write is refused with a toast;
 //! a mode switch (one at a time) waits for it instead and then goes first (`end_busy`).
 
+mod preferences;
 mod profiles;
+mod reads;
+mod reminders;
+mod usage;
+mod writes;
+use reads::{Recovery, RecoveryOwner, reconnect_class};
+pub use reads::{display_topology_signature, should_watch_actively};
+use writes::Turn;
+
+pub use preferences::PREFS_KEY;
+use preferences::Preferences;
+use reminders::ReminderState;
+use usage::UsageState;
 
 use profiles::ProfileState;
 pub use profiles::{ApplyOffer, ModeSync, PersistFailed, SavedCopies};
@@ -18,7 +31,7 @@ use crate::notifications::{self, Notification, NotificationPermission};
 use crate::prefs::Prefs;
 pub use crate::profile_store::{Profiles, Source, StoredProfile};
 use crate::ui::{self, ChoiceDialog, Tone};
-use crate::usage::{self, Usage};
+use crate::usage::Usage;
 use moncontrol_daemon::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 use moncontrol_protocol::catalog::Risk;
 use moncontrol_protocol::model::{ModelId, Snapshot};
@@ -31,70 +44,17 @@ use nsh_core::element::DialogCloser;
 use nsh_core::element::desktop::{WindowRef, displays};
 use nsh_core::platform::{Lifecycle, Os};
 use nsh_core::prelude::*;
-use nsh_core::storage::Storage;
+use nsh_core::storage::{Storage, StorageFull};
 use nsh_core::time::unix_ms;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::task::{Context as TaskContext, Poll, Waker};
 
-pub const PREFS_KEY: &str = "prefs_v1";
-const USAGE_KEY: &str = "usage_v1";
 const REMINDER_NOTIF_PREFIX: &str = "panel-reminder:";
-/// Delays between the reads of a recovery (reads at about 1, 3, 7 and 15 s after its trigger).
-const RECOVERY_BACKOFF: [std::time::Duration; 4] = [
-    std::time::Duration::from_secs(1),
-    std::time::Duration::from_secs(2),
-    std::time::Duration::from_secs(4),
-    std::time::Duration::from_secs(8),
-];
-/// A failed read this soon after a write or switch settled starts a recovery.
-const RECENT_WRITE_MS: u64 = 15_000;
-
-/// Linux does not reliably report desktop app lifecycle; window visibility is authoritative.
-pub fn should_watch_actively(any_window_visible: bool, lifecycle: Lifecycle, os: Os) -> bool {
-    any_window_visible && (os == Os::Linux || lifecycle != Lifecycle::Background)
-}
-
-/// Ignore work-area changes (Dock/taskbar auto-hide) and enumeration order.
-pub fn display_topology_signature(list: &[Display]) -> Vec<Display> {
-    let mut list = list.to_vec();
-    for display in &mut list {
-        display.visible_bounds = display.bounds;
-        display.cutouts.clear();
-    }
-    list.sort_by_key(|display| display.id.0);
-    list
-}
-
-/// What a recovery resolves when it ends.
-#[derive(Clone, Debug, PartialEq)]
-enum RecoveryOwner {
-    /// A setting write whose outcome is deferred: the asked value stays on the row meanwhile.
-    Row { id: &'static str, ticket: u64, value: i32, text: String },
-    /// A mode switch to `target` from `from`, applying `profile`; `error` is what the call failed with.
-    Mode { target: &'static str, from: &'static str, profile: ModeProfile, error: DeviceError },
-}
-
-/// The one bounded schedule of reads after a write or switch left the monitor unreadable (it
-/// re-enumerates on USB) or its read-back unverified. It reads only; it never writes.
-#[derive(Clone, Debug, PartialEq)]
-struct Recovery {
-    generation: u64,
-    attempt: usize,
-    /// The values on screen are from the last good read, not the current device.
-    stale: bool,
-    owner: Option<RecoveryOwner>,
-}
-
-/// Errors a monitor that is re-enumerating produces.
-fn reconnect_class(e: &DeviceError) -> bool {
-    matches!(e, DeviceError::NotFound | DeviceError::Unverified(_) | DeviceError::Hid(_) | DeviceError::Timeout)
-}
-
 #[cfg(test)]
 mod watch_tests {
     use super::*;
@@ -188,23 +148,17 @@ pub struct Store {
     /// commit's channels not yet sent are dropped once a newer one exists.
     color_commits: Stored<BTreeMap<&'static str, u64>>,
     color_commit_seq: Stored<u64>,
-    prefs: Signal<Prefs>,
-    usage: Signal<BTreeMap<String, Usage>>,
+    prefs: Preferences,
+    usage: UsageState,
     now_ms: Signal<u64>,
-    pending_reminders: Signal<Vec<PendingReminder>>,
+    reminders: ReminderState,
     reminder_dialog_open: Stored<Option<OpenReminderDialog>>,
-    reminder_reply_in_flight: Stored<HashSet<u64>>,
-    desired_reminders: Stored<bool>,
-    reminder_toggle_gen: Stored<u64>,
     read_revision: Stored<u64>,
     pending_refresh: Stored<bool>,
     recovery: Signal<Option<Recovery>>,
     recovery_seq: Stored<u64>,
     /// When the last write or switch outcome settled.
     last_settled_ms: Stored<Option<u64>>,
-    /// A stable read succeeded since the last minute tick.
-    ok_this_minute: Stored<bool>,
-    ticks: Stored<u32>,
     #[cfg(target_os = "macos")]
     pub(crate) main_open: Signal<bool>,
     visible_windows: Signal<BTreeSet<&'static str>>,
@@ -218,8 +172,8 @@ pub struct Store {
 impl Store {
     fn new() -> Self {
         Storage::remove_item("exposure_v1");
-        let prefs = load::<Prefs>(PREFS_KEY).unwrap_or_default();
-        let initial_reminders = prefs.panel_reminders;
+        let prefs = Preferences::load();
+        let initial_reminders = prefs.reminders_untracked();
         let copies = ProfileState::load();
         Store {
             read: signal(None),
@@ -239,21 +193,16 @@ impl Store {
             turn_waiters: stored(VecDeque::new()),
             color_commits: stored(BTreeMap::new()),
             color_commit_seq: stored(0),
-            prefs: signal(prefs),
-            usage: signal(load(USAGE_KEY).unwrap_or_default()),
+            prefs,
+            usage: UsageState::load(),
             now_ms: signal(unix_ms() as u64),
-            pending_reminders: signal(Vec::new()),
+            reminders: ReminderState::new(initial_reminders),
             reminder_dialog_open: stored(None),
-            reminder_reply_in_flight: stored(HashSet::new()),
-            desired_reminders: stored(initial_reminders),
-            reminder_toggle_gen: stored(0),
             read_revision: stored(0),
             pending_refresh: stored(false),
             recovery: signal(None),
             recovery_seq: stored(0),
             last_settled_ms: stored(None),
-            ok_this_minute: stored(false),
-            ticks: stored(0),
             #[cfg(target_os = "macos")]
             main_open: signal(false),
             visible_windows: signal(BTreeSet::new()),
@@ -293,21 +242,15 @@ fn load<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
 
 /// Whether NSH accepted preferences or usage (not an acknowledgement of a native disk write).
 /// Profiles must use `Store::persist_profiles`, which waits for the file writer.
-fn save_quiet<T: serde::Serialize>(key: &str, value: &T) -> bool {
+fn save<T: serde::Serialize>(key: &str, value: &T) -> Result<(), StorageFull> {
     let text = serde_json::to_string(value).expect("serializable state");
-    Storage::set_item(key, text).is_ok()
+    Storage::set_item(key, text).inspect_err(|error| log::warn!("saving {key}: {error:?}"))
 }
 
-fn try_save<T: serde::Serialize>(key: &str, value: &T) -> bool {
-    if !save_quiet(key, value) {
+fn report_save(result: Result<(), StorageFull>) {
+    if result.is_err() {
         ui::toast(Tone::Danger, t(Key::SaveFailed));
-        return false;
     }
-    true
-}
-
-fn save<T: serde::Serialize>(key: &str, value: &T) {
-    let _ = try_save(key, value);
 }
 
 /// Per-launch tag scoping OS notification IDs to this process session so a surviving
@@ -444,37 +387,6 @@ fn has_risky_effects(model: ModelId, effects: &[Effect]) -> bool {
     effects.iter().any(|effect| model.catalog().iter().find(|s| s.id == effect.id).is_none_or(|s| s.risk != Risk::Safe))
 }
 
-/// The monitor handed from the busy call that just ended to the waiting switch.
-#[derive(Default)]
-struct Turn {
-    given: Cell<bool>,
-    waker: RefCell<Option<Waker>>,
-}
-
-impl Turn {
-    fn give(&self) {
-        self.given.set(true);
-        if let Some(w) = self.waker.borrow_mut().take() {
-            w.wake();
-        }
-    }
-}
-
-/// Resolves once the turn is given. (The switch tasks are detached and run to completion; a
-/// task dropped while waiting, at app exit, takes the monitor with it.)
-struct WaitTurn(Rc<Turn>);
-
-impl Future for WaitTurn {
-    type Output = ();
-    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<()> {
-        if self.0.given.get() {
-            return Poll::Ready(());
-        }
-        *self.0.waker.borrow_mut() = Some(cx.waker().clone());
-        Poll::Pending
-    }
-}
-
 /// The plan a write needs confirmed: what the dialog lists, the picture mode the monitor was in
 /// when it was planned, and the fingerprint the confirmed send must carry.
 struct Review {
@@ -535,147 +447,8 @@ enum SwitchRequest {
 }
 
 impl Store {
-    /// Owned by the window content, not the process-wide store: closing removes its vote.
-    pub fn track_window(&self, id: &'static str, win: WindowRef) {
-        let visible = self.visible_windows;
-        effect(move || {
-            let shown = win.state().is_none_or(|state| state.visible);
-            // Only the window state drives this effect, not the shared visibility set.
-            untracked(|| {
-                visible.update(|windows| {
-                    if shown {
-                        windows.insert(id);
-                    } else {
-                        windows.remove(id);
-                    }
-                })
-            });
-        });
-        cleanup(move || {
-            // NSH 0.11.1 keeps Signal::is_live private; try_get is its public liveness guard.
-            if let Some(mut windows) = visible.try_get() {
-                windows.remove(id);
-                visible.try_set(windows);
-            }
-        });
-    }
-
-    fn sync_watch_mode(&self, mode: WatchMode) {
-        self.desired_watch_mode.replace(mode);
-        if self.watch_mode_syncing.replace(true) {
-            return;
-        }
-        let this = *self;
-        Owner::detached().run(move || {
-            spawn(async move {
-                loop {
-                    let wanted = this.desired_watch_mode.with(|mode| *mode);
-                    let previous = this.sent_watch_mode.with(|mode| *mode);
-                    if wanted == previous {
-                        break;
-                    }
-                    match blocking(move || backend().set_watch_mode(wanted)).await {
-                        Ok(Ok(())) => {
-                            this.sent_watch_mode.replace(wanted);
-                            if previous == WatchMode::Background && wanted == WatchMode::Active {
-                                this.refresh_if_idle();
-                            }
-                        }
-                        result => {
-                            log::debug!("could not synchronize daemon watch mode: {result:?}");
-                            // Don't spin on an unavailable backend; a later transition retries.
-                            if this.desired_watch_mode.with(|mode| *mode) == wanted {
-                                break;
-                            }
-                        }
-                    }
-                }
-                this.watch_mode_syncing.replace(false);
-            })
-        });
-    }
-
-    fn trigger_probe(&self) {
-        self.probe_pending.replace(true);
-        if self.probe_in_flight.replace(true) {
-            return;
-        }
-        let this = *self;
-        Owner::detached().run(move || {
-            spawn(async move {
-                while this.probe_pending.replace(false) {
-                    let result = blocking(|| backend().probe_devices()).await;
-                    if !matches!(result, Ok(Ok(()))) {
-                        log::debug!("could not probe devices: {result:?}");
-                    }
-                }
-                this.probe_in_flight.replace(false);
-            })
-        });
-    }
-
-    fn refresh_if_idle(&self) {
-        if !self.busy.get_untracked() {
-            self.refresh();
-        }
-    }
-
-    // ---- readsimpl Store {
     // ---- reads -------------------------------------------------------------------------
 
-    pub fn read(&self) -> Option<DeviceRead> {
-        self.read.get()
-    }
-    pub fn snapshot(&self) -> Option<Snapshot> {
-        self.snapshot.get()
-    }
-    pub fn loaded(&self) -> bool {
-        self.loaded.get()
-    }
-    pub fn busy(&self) -> bool {
-        self.busy.get()
-    }
-    pub fn writing(&self) -> Option<&'static str> {
-        self.writing.get()
-    }
-    /// What a control of `id` shows: the value the user asked for while its write is under way,
-    /// else the monitor's. Availability and gates keep reading [`Store::value`].
-    pub fn shown_value(&self, id: &str) -> Option<i32> {
-        self.optimistic.with(|m| m.get(id).copied()).or_else(|| self.value(id))
-    }
-    /// A write of `id` is requested or in flight.
-    pub fn row_writing(&self, id: &str) -> bool {
-        self.optimistic.with(|m| m.contains_key(id))
-    }
-    /// Why the last write of `id` failed.
-    pub fn row_error(&self, id: &str) -> Option<String> {
-        self.row_errors.with(|m| m.get(id).cloned())
-    }
-    pub fn error(&self) -> Option<DeviceError> {
-        self.error.get()
-    }
-    pub fn model(&self) -> Option<ModelId> {
-        self.read.with(|r| r.as_ref().map(|r| r.model))
-    }
-    pub fn info(&self) -> Option<&'static ModelInfo> {
-        self.model().map(ModelId::info)
-    }
-    /// A connected model MonControl only reads: every write and mode switch is refused.
-    pub fn read_only_model(&self) -> bool {
-        self.info().is_some_and(|i| !i.writable)
-    }
-    pub fn hdr(&self) -> bool {
-        self.read.with(|r| r.as_ref().is_some_and(|r| r.hdr == Some(true)))
-    }
-    pub fn setting(&self, id: &str) -> Option<SettingView> {
-        self.snapshot.with(|s| s.as_ref().and_then(|s| s.settings.iter().find(|x| x.id == id).cloned()))
-    }
-    pub fn value(&self, id: &str) -> Option<i32> {
-        self.snapshot.with(|s| s.as_ref().and_then(|s| s.settings.iter().find(|x| x.id == id).map(|x| x.value)))
-    }
-    pub fn mode(&self) -> Option<&'static str> {
-        self.snapshot.with(|s| s.as_ref().map(|s| s.mode))
-    }
     pub fn prefs(&self) -> Prefs {
         self.prefs.get()
     }
@@ -687,23 +460,19 @@ impl Store {
     /// Whether the app keeps running in the tray after its window closes (the user's choice, else
     /// the platform default).
     pub fn keep_running(&self) -> bool {
-        self.prefs.with(|p| p.keep_running).unwrap_or_else(|| crate::prefs::keep_running_default(os()))
+        self.prefs.keep_running()
     }
     pub fn panel_reminders_enabled(&self) -> bool {
-        self.prefs.with(|p| p.panel_reminders)
+        self.prefs.reminders()
     }
     pub fn pending_reminders(&self) -> Vec<PendingReminder> {
-        self.pending_reminders.get()
-    }
-    fn pending_reminder_by_id(&self, id: u64) -> Option<PendingReminder> {
-        self.pending_reminders.with_untracked(|list| list.iter().find(|p| p.id == id).cloned())
+        self.reminders.pending()
     }
     pub fn current_target(&self) -> Option<DeviceTarget> {
         self.read.with_untracked(|r| r.as_ref().map(DeviceRead::target))
     }
     pub fn usage(&self) -> Option<Usage> {
-        let key = self.info()?.key;
-        Some(self.usage.with(|u| u.get(key).copied().unwrap_or_default()))
+        Some(self.usage.get(self.info()?.key))
     }
     pub fn now_ms(&self) -> u64 {
         self.now_ms.get()
@@ -749,18 +518,15 @@ impl Store {
     // ---- preferences -------------------------------------------------------------------
 
     pub fn update_prefs(&self, f: impl FnOnce(&mut Prefs)) {
-        self.prefs.update(f);
-        self.apply_language();
-        self.save_prefs();
+        report_save(self.prefs.update(f));
     }
 
     pub(crate) fn save_prefs(&self) {
-        self.prefs.with_untracked(|p| save(PREFS_KEY, p));
+        report_save(self.prefs.save());
     }
 
     pub fn apply_language(&self) {
-        let p = self.prefs.get_untracked();
-        i18n::set_current(i18n::resolve(&p.language, Some(locale().as_str())));
+        self.prefs.apply_language();
     }
 
     // ---- Panel Protect reminders -------------------------------------------------------
@@ -769,12 +535,7 @@ impl Store {
     /// `pending_reminders`. Setting `suppressed` before calling `closer.close()` guarantees
     /// the dialog's await continuation treats the close as already handled (zero sends).
     fn clear_reminder_ui(&self, id: u64) {
-        if self.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id)) {
-            self.pending_reminders.update(|list| list.retain(|p| p.id != id));
-        }
-        self.reminder_reply_in_flight.with(|set| {
-            set.remove(&id);
-        });
+        self.reminders.clear(id);
         notifications::close(reminder_notification_id(id));
         let closer = self.reminder_dialog_open.with(|open| {
             if open.as_ref().is_some_and(|d| d.id == id) {
@@ -792,8 +553,7 @@ impl Store {
     }
 
     fn clear_all_reminder_ui(&self) {
-        let ids: Vec<u64> = self.pending_reminders.with_untracked(|list| list.iter().map(|p| p.id).collect());
-        for id in ids {
+        for id in self.reminders.ids() {
             self.clear_reminder_ui(id);
         }
         if let Some(d) = self.reminder_dialog_open.replace(None) {
@@ -811,15 +571,11 @@ impl Store {
     /// Opt in or out of Panel Protect reminder polling & OS notification delivery.
     ///
     /// Disabling is never dropped: it immediately advances the generation counter, records
-    /// `desired_reminders = false`, persists `panel_reminders = false`, clears reminder UI,
+    /// the new intent, persists `panel_reminders = false`, clears reminder UI,
     /// and disables daemon polling. Any in-flight enable re-checks the generation counter and
-    /// `desired_reminders` before and after awaiting permission and enabling the daemon.
+    /// the current intent before and after awaiting permission and enabling the daemon.
     pub fn set_panel_reminders(&self, enabled: bool) {
-        let toggle_gen = self.reminder_toggle_gen.with(|g| {
-            *g = g.wrapping_add(1);
-            *g
-        });
-        self.desired_reminders.replace(enabled);
+        let toggle_gen = self.reminders.toggle(enabled);
         let this = *self;
 
         if !enabled {
@@ -828,7 +584,7 @@ impl Store {
             Owner::detached().run(move || {
                 spawn(async move {
                     let res = blocking(|| backend().set_reminders_enabled(false)).await;
-                    if this.reminder_toggle_gen.with(|g| *g) != toggle_gen {
+                    if this.reminders.generation() != toggle_gen {
                         return;
                     }
                     match res {
@@ -844,18 +600,18 @@ impl Store {
         Owner::detached().run(move || {
             spawn(async move {
                 let is_owner = blocking(|| backend().is_ipc_owner()).await.unwrap_or(false);
-                if this.reminder_toggle_gen.with(|g| *g) != toggle_gen || !this.desired_reminders.with(|d| *d) {
+                if !this.reminders.still_enabling(toggle_gen) {
                     return;
                 }
                 if !is_owner {
-                    this.desired_reminders.replace(false);
+                    this.reminders.enable_failed();
                     this.update_prefs(|p| p.panel_reminders = false);
                     ui::toast(Tone::Info, t(Key::ReminderNeedsExclusiveOwner));
                     return;
                 }
 
                 let perm = notifications::request_permission().await;
-                if this.reminder_toggle_gen.with(|g| *g) != toggle_gen || !this.desired_reminders.with(|d| *d) {
+                if !this.reminders.still_enabling(toggle_gen) {
                     return;
                 }
                 match perm {
@@ -864,8 +620,8 @@ impl Store {
                         let res = blocking(|| backend().set_reminders_enabled(true)).await;
                         // If the user turned reminders off while `set_reminders_enabled(true)` was
                         // in flight, force-disable again so Off wins regardless of worker ordering.
-                        if this.reminder_toggle_gen.with(|g| *g) != toggle_gen || !this.desired_reminders.with(|d| *d) {
-                            if !this.desired_reminders.with(|d| *d) {
+                        if !this.reminders.still_enabling(toggle_gen) {
+                            if !this.reminders.desired() {
                                 let _ = blocking(|| backend().set_reminders_enabled(false)).await;
                             }
                             return;
@@ -873,24 +629,24 @@ impl Store {
                         match res {
                             Ok(Ok(())) => {}
                             Ok(Err(e)) => {
-                                this.desired_reminders.replace(false);
+                                this.reminders.enable_failed();
                                 this.update_prefs(|p| p.panel_reminders = false);
                                 ui::toast(Tone::Danger, error_text(&e));
                             }
                             Err(e) => {
-                                this.desired_reminders.replace(false);
+                                this.reminders.enable_failed();
                                 this.update_prefs(|p| p.panel_reminders = false);
                                 ui::toast(Tone::Danger, e.to_string());
                             }
                         }
                     }
                     NotificationPermission::Denied => {
-                        this.desired_reminders.replace(false);
+                        this.reminders.enable_failed();
                         this.update_prefs(|p| p.panel_reminders = false);
                         ui::toast(Tone::Info, t(Key::ReminderPermissionDenied));
                     }
                     NotificationPermission::Unavailable | NotificationPermission::Default => {
-                        this.desired_reminders.replace(false);
+                        this.reminders.enable_failed();
                         this.update_prefs(|p| p.panel_reminders = false);
                         ui::toast(Tone::Info, t(Key::ReminderPermissionUnavailable));
                     }
@@ -905,10 +661,10 @@ impl Store {
     /// regular `.action(...)` buttons and binds the native `.cancel` role (Escape) to a dedicated
     /// `"dismiss"` action that dismisses locally with ZERO HID sends.
     pub fn open_reminder_dialog(&self, id: u64) {
-        let Some(pending) = self.pending_reminder_by_id(id) else {
+        let Some(pending) = self.reminders.find(id) else {
             return;
         };
-        if self.reminder_reply_in_flight.with(|set| set.contains(&id)) {
+        if self.reminders.replying(id) {
             return;
         }
         if self.reminder_dialog_open.with(|open| open.as_ref().is_some_and(|d| d.id == id)) {
@@ -967,7 +723,7 @@ impl Store {
                 }
 
                 // Re-verify the reminder is still active before taking any action (disconnect/disable/expiry safe).
-                let Some(still_pending) = this.pending_reminder_by_id(id) else {
+                let Some(still_pending) = this.reminders.find(id) else {
                     notifications::close(reminder_notification_id(id));
                     return;
                 };
@@ -991,7 +747,7 @@ impl Store {
 
                 // Guard against double-submit WITHOUT clearing `pending_reminders` before
                 // `reply_reminder` returns so a pre-send transient error keeps it reviewable.
-                if !this.reminder_reply_in_flight.with(|set| set.insert(id)) {
+                if !this.reminders.begin_reply(id) {
                     return;
                 }
 
@@ -1008,9 +764,7 @@ impl Store {
                     )
                 })
                 .await;
-                this.reminder_reply_in_flight.with(|set| {
-                    set.remove(&id);
-                });
+                this.reminders.finish_reply(id);
 
                 match res {
                     Ok(Ok(accepted)) => {
@@ -1020,7 +774,7 @@ impl Store {
                                 if accepted {
                                     let now = unix_ms() as u64;
                                     this.now_ms.set(now);
-                                    this.update_usage_for_model(model, |u| usage::mark_cleaned(u, now));
+                                    report_save(this.usage.mark_cleaned(model, now));
                                     ui::toast(Tone::Success, t(Key::ReminderExecuteSent));
                                 } else {
                                     ui::toast(Tone::Info, t(Key::ReminderExecuteSentNoAck));
@@ -1089,14 +843,13 @@ impl Store {
             }
             DaemonEvent::ReminderDue(pending) => {
                 let id = pending.id;
-                if self.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id)) {
-                    return;
-                }
                 let (title, body) = reminder_copy(pending.event, i18n::current());
                 let product = self.reminder_product_for_path(&pending.device_path);
                 let monitor_label = reminder_monitor_label(&pending, product.as_deref());
                 let full_body = format!("{monitor_label}\n{body}");
-                self.pending_reminders.update(|list| list.push(pending));
+                if !self.reminders.enqueue(pending) {
+                    return;
+                }
 
                 let this = *self;
                 Owner::detached().run(move || {
@@ -1104,8 +857,7 @@ impl Store {
                         let notif = Notification::new(reminder_notification_id(id), title, full_body);
                         let shown = notifications::show(notif).await;
                         log::info!("panel protect OS notification: id={id}, shown={shown}");
-                        let still_active =
-                            this.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id));
+                        let still_active = this.reminders.contains(id);
                         if shown {
                             if !still_active {
                                 notifications::close(reminder_notification_id(id));
@@ -1114,16 +866,12 @@ impl Store {
                         }
                         // OS notification delivery failed at runtime:
                         // 1. Stop future polling immediately so subsequent reminders return to the monitor's OSD.
-                        this.reminder_toggle_gen.with(|g| {
-                            *g = g.wrapping_add(1);
-                        });
-                        this.desired_reminders.replace(false);
+                        this.reminders.toggle(false);
                         this.update_prefs(|p| p.panel_reminders = false);
                         let _ = blocking(|| backend().pause_reminder_polling()).await;
                         ui::toast(Tone::Danger, t(Key::ReminderDeliveryFailed));
                         // 2. Open the native decision dialog immediately so this already-consumed event is not lost.
-                        let still_active_now =
-                            this.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id));
+                        let still_active_now = this.reminders.contains(id);
                         if still_active_now {
                             crate::show_main_window();
                             this.open_reminder_dialog(id);
@@ -1134,7 +882,7 @@ impl Store {
             DaemonEvent::ReminderCleared { id, reason } => {
                 let displayed_path = self.read.with_untracked(|r| r.as_ref().map(|r| r.path.clone()));
                 let gone = reason == ReminderClearReason::Disconnected
-                    && self.pending_reminder_by_id(id).is_some_and(|p| Some(&p.device_path) == displayed_path.as_ref());
+                    && self.reminders.find(id).is_some_and(|p| Some(&p.device_path) == displayed_path.as_ref());
                 if gone {
                     self.lose_target();
                 }
@@ -1144,32 +892,6 @@ impl Store {
     }
 
     // ---- device ------------------------------------------------------------------------
-
-    fn accept(&self, r: DeviceRead) {
-        match r.model.snapshot(&r.values, &r.status) {
-            Ok(snap) => {
-                self.copies.observe(&r, &snap);
-                self.established.replace(true);
-                self.snapshot.set(Some(snap));
-                self.read.set(Some(r));
-                self.read_revision.with(|rev| {
-                    *rev = rev.wrapping_add(1);
-                });
-                self.error.set(None);
-                self.ok_this_minute.replace(true);
-            }
-            Err(e) => self.error.set(Some(DeviceError::Hid(e.to_string()))),
-        }
-    }
-
-    /// A good read that is not a mismatch's: take it in and end any recovery.
-    fn accept_good(&self, r: DeviceRead) {
-        self.accept(r);
-        if let Some(rec) = self.recovery.with_untracked(Clone::clone) {
-            self.recovery.set(None);
-            self.resolve_owner(rec.owner, None);
-        }
-    }
 
     /// A recovery ended: the owner row shows the device's value (and says so when it isn't the
     /// asked one), or fails when `gave_up` carries the error text.
@@ -1198,194 +920,23 @@ impl Store {
         }
     }
 
-    /// Start the recovery schedule, or fold the trigger into the one running: it turns stale for
-    /// an error-class trigger and takes the owner only if it has none. Never a second timer.
-    fn start_recovery(&self, stale: bool, owner: Option<RecoveryOwner>) {
-        if self.recovery.with_untracked(|r| r.is_some()) {
-            self.recovery.update(|r| {
-                if let Some(r) = r {
-                    r.stale |= stale;
-                    if r.owner.is_none() {
-                        r.owner = owner;
-                    }
-                }
-            });
-            return;
-        }
-        let generation = self.recovery_seq.with(|n| {
-            *n += 1;
-            *n
-        });
-        self.recovery.set(Some(Recovery { generation, attempt: 0, stale, owner }));
-        self.schedule_recovery(generation, 0);
-    }
-
-    fn schedule_recovery(&self, generation: u64, attempt: usize) {
-        let this = *self;
-        Owner::detached().run(move || {
-            set_timeout(RECOVERY_BACKOFF[attempt], move || this.recovery_attempt(generation));
-        });
-    }
-
-    fn recovering(&self, generation: u64) -> Option<usize> {
-        self.recovery.with_untracked(|r| r.as_ref().filter(|r| r.generation == generation).map(|r| r.attempt))
-    }
-
-    /// One read of the recovery: nothing else is ever sent.
-    fn recovery_attempt(&self, generation: u64) {
-        if self.recovering(generation).is_none() {
-            return;
-        }
-        let this = *self;
-        Owner::detached().run(move || {
-            spawn(async move {
-                this.take_turn().await;
-                let Some(attempt) = this.recovering(generation) else {
-                    this.end_busy();
-                    return;
-                };
-                let result = blocking(|| backend().read()).await;
-                this.loaded.set(true);
-                let error = match result {
-                    Ok(Ok(r)) => {
-                        this.accept_good(r);
-                        None
-                    }
-                    Ok(Err(e)) => Some(e),
-                    Err(e) => Some(DeviceError::Hid(e.to_string())),
-                };
-                if let (Some(e), Some(_)) = (error, this.recovering(generation)) {
-                    if attempt + 1 < RECOVERY_BACKOFF.len() {
-                        this.recovery.update(|r| {
-                            if let Some(r) = r {
-                                r.attempt = attempt + 1;
-                            }
-                        });
-                        this.schedule_recovery(generation, attempt + 1);
-                    } else {
-                        this.give_up_recovery(e);
-                    }
-                }
-                this.end_busy();
-            });
-        });
-    }
-
-    /// The last attempt failed: the owner fails, and the error shows as a normal read's does.
-    fn give_up_recovery(&self, e: DeviceError) {
-        let owner = self.recovery.with_untracked(|r| r.as_ref().and_then(|r| r.owner.clone()));
-        self.recovery.set(None);
-        let text = error_text(&e);
-        self.resolve_owner(owner, Some(&text));
-        if e == DeviceError::NotFound {
-            self.read.set(None);
-            self.snapshot.set(None);
-        }
-        self.note_error(&e);
-        self.error.set(Some(e));
-    }
-
-    /// The connected model and the recognized mode on screen, while established.
-    pub fn current_key(&self) -> Option<(ModelId, &'static str)> {
-        if !self.established.with(|e| *e) {
-            return None;
-        }
-        self.read.with_untracked(|r| r.as_ref().and_then(|r| r.model.recognized_mode(&r.values).map(|m| (r.model, m))))
-    }
-
-    /// The displayed monitor is gone, ambiguous, or in a state no read has confirmed: nothing is
-    /// on screen any more for offers, and there are no live settings to compare with. Saved
-    /// copies stay; the next successful read establishes the monitor again.
-    fn lose_target(&self) {
-        self.established.replace(false);
-        self.copies.forget_live();
-    }
-
-    /// What a failed device call says about the displayed monitor.
-    fn note_error(&self, e: &DeviceError) {
-        match e {
-            DeviceError::NotFound | DeviceError::MultipleDevices(_) | DeviceError::Unverified(_) => self.lose_target(),
-            // Wait for both HDR checks to confirm SDR again.
-            DeviceError::Refused(Refusal::HdrUnknown) => self.copies.forget_live(),
-            _ => {}
-        }
-    }
-
-    /// The one end of every call that set `busy` (reads, writes, a switch's steps, Panel
-    /// Protect). A waiting switch gets the monitor next, without it going idle in between, so a
-    /// stream of refreshes can't starve it; otherwise the monitor is free and a refresh asked
-    /// for meanwhile runs.
-    fn end_busy(&self) {
-        if let Some(turn) = self.turn_waiters.with(|w| w.pop_front()) {
-            turn.give();
-            return;
-        }
-        self.busy.set(false);
-        if self.pending_refresh.replace(false) {
-            self.refresh();
-        }
-    }
-
-    /// Wait until the monitor is free, then hold it (`busy`). Waiters are served in order.
-    async fn take_turn(self) {
-        if !self.busy.get_untracked() {
-            self.busy.set(true);
-            return;
-        }
-        let turn = Rc::new(Turn::default());
-        self.turn_waiters.with(|w| w.push_back(turn.clone()));
-        WaitTurn(turn).await;
-    }
-
-    pub fn refresh(&self) {
-        if self.busy.get_untracked() {
-            self.pending_refresh.replace(true);
-            return;
-        }
-        self.busy.set(true);
-        let this = *self;
-        Owner::detached().run(move || {
-            spawn(async move {
-                let result = blocking(|| backend().read()).await;
-                this.loaded.set(true);
-                match result {
-                    Ok(Ok(r)) => this.accept_good(r),
-                    Ok(Err(e)) if this.recovery.with_untracked(|r| r.is_some()) => this.note_error(&e),
-                    Ok(Err(e)) if reconnect_class(&e) && this.settled_recently() => {
-                        this.note_error(&e);
-                        this.start_recovery(true, None);
-                    }
-                    Ok(Err(e)) => {
-                        if e == DeviceError::NotFound {
-                            this.read.set(None);
-                            this.snapshot.set(None);
-                        }
-                        this.note_error(&e);
-                        this.error.set(Some(e));
-                    }
-                    Err(e) => this.error.set(Some(DeviceError::Hid(e.to_string()))),
-                }
-                this.end_busy();
-            });
-        });
-    }
-
-    fn settled_recently(&self) -> bool {
-        let now = unix_ms() as u64;
-        self.last_settled_ms.with(|t| t.is_some_and(|t| now.saturating_sub(t) < RECENT_WRITE_MS))
-    }
-
     /// Hold the monitor for a write now, or tell the user it is busy (Panel Protect doesn't wait).
     fn try_begin_write(&self) -> bool {
         if self.busy.get_untracked() {
             ui::toast(Tone::Info, t(Key::Communicating));
             return false;
         }
+        if !self.check_write_allowed() {
+            return false;
+        }
+        self.try_hold_monitor()
+    }
+
+    fn check_write_allowed(&self) -> bool {
         if let Some(reason) = untracked(|| self.write_block()) {
             ui::toast(Tone::Danger, reason);
             return false;
         }
-        self.busy.set(true);
         true
     }
 
@@ -1405,50 +956,6 @@ impl Store {
         true
     }
 
-    fn finish_write(
-        &self,
-        result: Result<Result<WriteOutcome, DeviceError>, String>,
-        row: Option<(&'static str, u64)>,
-        pinned: Option<&'static str>,
-    ) -> Option<Review> {
-        let needs = self.settle(result, row, pinned, None);
-        self.end_busy();
-        needs
-    }
-
-    /// `value` is asked for `id`: the controls show it from now on, and a failure shown on the
-    /// row is forgotten. The ticket marks the flow that owns it.
-    fn expect(&self, id: &'static str, value: i32) -> u64 {
-        let ticket = self.ticket_seq.with(|n| {
-            *n += 1;
-            *n
-        });
-        batch(|| {
-            self.row_errors.update(|m| {
-                m.remove(id);
-            });
-            self.optimistic_owner.with(|m| m.insert(id, ticket));
-            self.optimistic.update(|m| {
-                m.insert(id, value);
-            });
-        });
-        ticket
-    }
-
-    /// What a write of `id` asked for, as the app shows it now.
-    fn aim(&self, id: &str) -> WriteAim {
-        let pinned = self.current_key().map(|(_, mode)| mode);
-        let scoped =
-            self.read.with_untracked(|r| r.as_ref().is_some_and(|r| r.model.mode_scoped_settings().contains(&id)));
-        let model = self.read.with_untracked(|r| r.as_ref().map(|r| r.model));
-        WriteAim { target: self.current_target(), model, mode: pinned.filter(|_| scoped), scoped, pinned }
-    }
-
-    /// `ticket` is still the request that owns `id`'s asked value.
-    fn owns(&self, id: &str, ticket: u64) -> bool {
-        self.optimistic_owner.with(|m| m.get(id) == Some(&ticket))
-    }
-
     /// May request `ticket` of `id`, aimed at `aim`, still be sent now (the monitor is held)? A
     /// newer request owns it silently; a changed monitor or picture mode drops it with a toast.
     fn still_wanted(&self, id: &'static str, ticket: u64, aim: &WriteAim) -> Result<(), Gone> {
@@ -1462,42 +969,6 @@ impl Store {
             return Err(Gone::Retargeted);
         }
         Ok(())
-    }
-
-    /// The flow `ticket` ends for `id`: the controls show the monitor's value again, unless a
-    /// newer request owns it.
-    fn unexpect(&self, id: &'static str, ticket: u64) {
-        if self.optimistic_owner.with(|m| m.get(id) == Some(&ticket)) {
-            self.optimistic_owner.with(|m| m.remove(id));
-            self.optimistic.update(|m| {
-                m.remove(id);
-            });
-        }
-    }
-
-    /// The end of a write flow: `unexpect`, except for a row whose outcome a recovery still defers.
-    fn release(&self, id: &'static str, ticket: u64) {
-        let deferred = self.recovery.with_untracked(|r| {
-            r.as_ref().is_some_and(
-                |r| matches!(&r.owner, Some(RecoveryOwner::Row { id: i, ticket: t, .. }) if *i == id && *t == ticket),
-            )
-        });
-        if !deferred {
-            self.unexpect(id, ticket);
-        }
-    }
-
-    /// The write flow `ticket` of `id` failed with `text`: the row says so in the same update
-    /// that takes the asked value back.
-    fn fail_row(&self, id: &'static str, ticket: u64, text: String) {
-        batch(|| {
-            if self.optimistic_owner.with(|m| m.get(id) == Some(&ticket)) {
-                self.row_errors.update(|m| {
-                    m.insert(id, text);
-                });
-            }
-            self.unexpect(id, ticket);
-        });
     }
 
     /// Take in a write call's outcome (read-back, error toast, the row's value and error); the
@@ -1514,8 +985,7 @@ impl Store {
         pinned: Option<&'static str>,
         switch: Option<&ModeProfile>,
     ) -> Option<Review> {
-        self.writing.set(None);
-        self.last_settled_ms.replace(Some(unix_ms() as u64));
+        self.write_settled();
         let mut needs = None;
         let failed = |text: String| {
             if let Some((id, ticket)) = row {
@@ -1616,16 +1086,6 @@ impl Store {
             ui::toast(Tone::Danger, text);
         }
     }
-
-    /// A write (or a mode switch) is under way or queued.
-    fn write_in_flight(&self) -> bool {
-        self.writing.get_untracked().is_some() || self.switching.with(|s| *s) || self.write_flows.with(|n| *n > 0)
-    }
-
-    fn end_flow(&self) {
-        self.write_flows.with(|n| *n = n.saturating_sub(1));
-    }
-
     /// Write one setting. Asks first when the change has side effects, pinning the displayed
     /// monitor identity and re-prompting if a concurrent update changed the side effects. The
     /// controls show `value` from now until the flow ends. A second request while a write (or a
@@ -1642,7 +1102,7 @@ impl Store {
         }
         let aim = self.aim(id);
         let ticket = self.expect(id, value);
-        self.write_flows.with(|n| *n += 1);
+        self.start_flow();
         let this = *self;
         // Detached from the triggering view so a concurrent DeviceUpdated or page switch
         // never cancels an in-flight write or open confirmation dialog.
@@ -1655,149 +1115,6 @@ impl Store {
                 this.end_flow();
             });
         });
-    }
-
-    /// Several settings, one after another (a color's changed channels): each is planned,
-    /// confirmed if it has side effects, sent and verified on its own, exactly as `set_setting`.
-    /// Each waits for the monitor rather than giving up when it is busy: the daemon reports
-    /// every write (`DeviceUpdated`), and the read that starts makes the monitor busy right as
-    /// the next channel is due. Stops at the first that does not complete (writes off, refused,
-    /// canceled or failed).
-    pub fn set_settings(&self, writes: Vec<(&'static str, i32)>) {
-        self.run_settings(writes, None);
-    }
-
-    /// Commit only the axes edited since opening, X then Y. Ownership stays per setting:
-    /// a later X-only edit must not discard an earlier diagonal edit's pending Y.
-    pub fn set_position(&self, ids: [&'static str; 2], from: [i32; 2], to: [i32; 2]) {
-        let writes = (0..2).filter(|&i| from[i] != to[i]).map(|i| (ids[i], to[i])).collect::<Vec<_>>();
-        if !writes.is_empty() {
-            self.run_settings(writes, None);
-        }
-    }
-
-    /// Commit a color (an RGB triple `ids`) chosen from `from`, the color the user started from:
-    /// only the channels that differ between the two are written, decided now, so a read that
-    /// lands before the writes run can't add a channel the user didn't touch. A newer commit for
-    /// the same control drops this one's channels not yet sent; the newest color wins.
-    pub fn set_color(&self, ids: [&'static str; 3], from: [i32; 3], to: [i32; 3]) {
-        let writes: Vec<(&'static str, i32)> = (0..3).filter(|&i| from[i] != to[i]).map(|i| (ids[i], to[i])).collect();
-        if writes.is_empty() {
-            return;
-        }
-        let seq = self.color_commit_seq.with(|n| {
-            *n += 1;
-            *n
-        });
-        self.color_commits.with(|m| m.insert(ids[0], seq));
-        self.run_settings(writes, Some((ids[0], seq)));
-    }
-
-    /// `set_settings`, optionally as commit `seq` of color control `key` (dropped once a newer
-    /// commit of that control exists). Every channel's asked value shows from the request.
-    fn run_settings(&self, writes: Vec<(&'static str, i32)>, commit: Option<(&'static str, u64)>) {
-        let this = *self;
-        let writes: Vec<(&'static str, i32, u64, WriteAim)> = writes
-            .into_iter()
-            .map(|(id, value)| {
-                let aim = this.aim(id);
-                (id, value, this.expect(id, value), aim)
-            })
-            .collect();
-        this.write_flows.with(|n| *n += 1);
-        Owner::detached().run(move || {
-            spawn(async move {
-                let superseded =
-                    || commit.is_some_and(|(key, seq)| this.color_commits.with(|m| m.get(key) != Some(&seq)));
-                for (id, value, ticket, aim) in &writes {
-                    let (id, value, ticket) = (*id, *value, *ticket);
-                    if superseded() {
-                        break;
-                    }
-                    if !this.owns(id, ticket) {
-                        continue;
-                    }
-                    this.take_turn().await;
-                    if superseded() {
-                        this.end_busy();
-                        break;
-                    }
-                    if let Some(reason) = untracked(|| this.write_block()) {
-                        ui::toast(Tone::Danger, reason);
-                        this.end_busy();
-                        break;
-                    }
-                    match this.write_after_begin(id, value, ticket, aim.clone()).await {
-                        WriteEnd::Done(true) | WriteEnd::Superseded => {}
-                        WriteEnd::Done(false) | WriteEnd::Stopped => break,
-                    }
-                }
-                for &(id, _, ticket, _) in &writes {
-                    this.release(id, ticket);
-                }
-                this.end_flow();
-            });
-        });
-    }
-
-    /// The body of one write once the monitor is held: it sends only if the request still
-    /// stands (before the first send, and again once the confirmation's turn is held), to the
-    /// monitor it was asked of. The turn is kept from the effects' recheck through the confirmed
-    /// send, so no read changes the effects in between.
-    async fn write_after_begin(self, id: &'static str, value: i32, ticket: u64, aim: WriteAim) -> WriteEnd {
-        if let Err(gone) = self.still_wanted(id, ticket, &aim) {
-            self.end_busy();
-            return gone.into();
-        }
-        let target = aim.target.clone();
-        self.writing.set(Some(id));
-        let this = self;
-        let t1 = target.clone();
-        let row = Some((id, ticket));
-        let first = blocking(move || noted(format!("set {id} = {value}"), backend().set(t1.as_ref(), id, value, None)))
-            .await
-            .map_err(|e| e.to_string());
-        let ok = matches!(first, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-        let Some(mut review) = this.finish_write(first, row, aim.pinned) else {
-            return WriteEnd::Done(ok);
-        };
-
-        loop {
-            let lang = i18n::current();
-            let answer = ui::ask(ui::Confirm {
-                title: tf(Key::ConfirmSetTitle, &[("label", &setting_label(id, lang))]),
-                body: review_body(&review),
-                confirm: ("apply", t(Key::Apply).into()),
-                destructive: false,
-                cancel: ("cancel", t(Key::Cancel).into()),
-            })
-            .await;
-            if answer.as_deref() != Some("apply") || !this.begin_write().await {
-                this.unexpect(id, ticket);
-                this.refresh();
-                return WriteEnd::Stopped;
-            }
-            if let Err(gone) = this.still_wanted(id, ticket, &aim) {
-                this.end_busy();
-                return gone.into();
-            }
-            this.writing.set(Some(id));
-
-            // The daemon sends only the reviewed plan: if the monitor changed since, it sends
-            // nothing and returns the new plan, which is asked again.
-            let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(review.from_mode) };
-            let t2 = target.clone();
-            let second = blocking(move || {
-                noted(format!("set {id} = {value}"), backend().set(t2.as_ref(), id, value, Some(&reviewed)))
-            })
-            .await
-            .map_err(|e| e.to_string());
-            let ok = matches!(second, Ok(Ok(WriteOutcome::Applied(_) | WriteOutcome::NoChange(_))));
-            match this.finish_write(second, row, aim.pinned) {
-                Some(new_review) => review = new_review,
-                None => return WriteEnd::Done(ok),
-            }
-        }
     }
 
     /// Switch picture mode, restoring its stored profile. Always confirmed, pinning the
@@ -1824,22 +1141,58 @@ impl Store {
         self.start_switch(SwitchRequest::Offer(offer));
     }
 
-    /// One switch at a time: it owns the flow from here to its end. Another request meanwhile is
-    /// refused with a toast.
     fn start_switch(&self, req: SwitchRequest) {
-        if self.switching.replace(true) {
+        if !self.try_start_switch(req) {
             ui::toast(Tone::Info, t(Key::AlreadySwitching));
-            return;
         }
-        let this = *self;
-        Owner::detached().run(move || {
-            spawn(async move {
-                this.run_switch(req).await;
-                this.switching.replace(false);
-            });
-        });
     }
+    async fn confirm_setting(id: &'static str, review: &Review) -> bool {
+        let lang = i18n::current();
+        let answer = ui::ask(ui::Confirm {
+            title: tf(Key::ConfirmSetTitle, &[("label", &setting_label(id, lang))]),
+            body: review_body(review),
+            confirm: ("apply", t(Key::Apply).into()),
+            destructive: false,
+            cancel: ("cancel", t(Key::Cancel).into()),
+        })
+        .await;
 
+        answer.as_deref() == Some("apply")
+    }
+    async fn confirm_switch(&self, mode: &'static str, review: &Review, allow_remember: bool) -> bool {
+        let lang = i18n::current();
+        let title = tf(
+            if review.effects.is_empty() { Key::ConfirmModeTitleOnly } else { Key::ConfirmModeTitle },
+            &[("mode", &i18n::mode_label(mode, lang)), ("n", &review.effects.len().to_string())],
+        );
+        let answer = if allow_remember {
+            let (answer, _) = ui::show_choices(ChoiceDialog {
+                title,
+                body: review_body(review),
+                actions: vec![("apply", t(Key::Apply).into()), ("apply_always", t(Key::ApplyDontAskAgain).into())],
+                cancel: ("cancel", t(Key::Cancel).into()),
+            });
+            answer.await.ok().and_then(|r| r.action)
+        } else {
+            ui::ask(ui::Confirm {
+                title,
+                body: review_body(review),
+                confirm: ("apply", t(Key::Apply).into()),
+                destructive: false,
+                cancel: ("cancel", t(Key::Cancel).into()),
+            })
+            .await
+        };
+        match answer.as_deref() {
+            Some("apply_always") if allow_remember => self.update_prefs(|p| p.confirm_mode_switch = false),
+            Some("apply") => {}
+            _ => {
+                return false;
+            }
+        }
+
+        true
+    }
     /// The profile and pinned monitor a switch request applies now, or `None` (with a toast)
     /// when it can't: writes are off (no monitor, a read-only model), the saved copy is gone, or an
     /// offer no longer matches the monitor and mode it was made for.
@@ -1873,112 +1226,6 @@ impl Store {
                 }
                 Some((o.profile.clone(), Some(o.target.clone())))
             }
-        }
-    }
-
-    /// A switch: plan, confirm, send. It waits for the monitor whenever it is busy (when asked
-    /// and after the confirmation) instead of giving up, then checks again what it applies and
-    /// to which monitor; changed effects are asked again. Every step ends through `end_busy`.
-    async fn run_switch(self, req: SwitchRequest) {
-        self.take_turn().await;
-        let Some((mut profile, mut target)) = self.switch_preconditions(&req) else {
-            self.end_busy();
-            return;
-        };
-        let mode = profile.mode;
-        let from_mode = self.starting_mode(&req);
-        self.writing.set(Some("mode"));
-        let (p1, t1) = (profile.clone(), target.clone());
-        let first =
-            blocking(move || noted(format!("switch to mode {mode}"), backend().switch_mode(t1.as_ref(), &p1, None)))
-                .await
-                .map_err(|e| e.to_string());
-        let reviewed = self.settle(first, None, Some(from_mode), Some(&profile));
-        self.end_busy();
-        let Some(mut review) = reviewed else { return };
-        let mut prompt_required = matches!(req, SwitchRequest::Offer(_))
-            || self.prefs.with_untracked(|p| p.confirm_mode_switch)
-            || has_risky_effects(profile.model, &review.effects);
-        let mut retry = false;
-
-        loop {
-            if prompt_required {
-                let allow_remember = !retry
-                    && matches!(req, SwitchRequest::Saved(..))
-                    && !has_risky_effects(profile.model, &review.effects)
-                    && self.prefs.with_untracked(|p| p.confirm_mode_switch);
-                let lang = i18n::current();
-                let title = tf(
-                    if review.effects.is_empty() { Key::ConfirmModeTitleOnly } else { Key::ConfirmModeTitle },
-                    &[("mode", &i18n::mode_label(mode, lang)), ("n", &review.effects.len().to_string())],
-                );
-                let answer = if allow_remember {
-                    let (answer, _) = ui::show_choices(ChoiceDialog {
-                        title,
-                        body: review_body(&review),
-                        actions: vec![
-                            ("apply", t(Key::Apply).into()),
-                            ("apply_always", t(Key::ApplyDontAskAgain).into()),
-                        ],
-                        cancel: ("cancel", t(Key::Cancel).into()),
-                    });
-                    answer.await.ok().and_then(|r| r.action)
-                } else {
-                    ui::ask(ui::Confirm {
-                        title,
-                        body: review_body(&review),
-                        confirm: ("apply", t(Key::Apply).into()),
-                        destructive: false,
-                        cancel: ("cancel", t(Key::Cancel).into()),
-                    })
-                    .await
-                };
-                match answer.as_deref() {
-                    Some("apply_always") if allow_remember => self.update_prefs(|p| p.confirm_mode_switch = false),
-                    Some("apply") => {}
-                    _ => {
-                        self.refresh();
-                        return;
-                    }
-                }
-            }
-            // Wait for any call in flight (a focus refresh, say), then check again.
-            self.take_turn().await;
-            let Some((now_profile, now_target)) = self.switch_preconditions(&req) else {
-                self.end_busy();
-                return;
-            };
-            self.writing.set(Some("mode"));
-            (profile, target) = (now_profile, now_target);
-            // The daemon sends only the reviewed plan, from the mode it was reviewed in: if the
-            // monitor or the copy changed meanwhile it sends nothing and the new plan is asked.
-            let reviewed = Reviewed { fingerprint: review.fingerprint, from_mode: Some(from_mode) };
-            let (p2, t2) = (profile.clone(), target.clone());
-            let second = blocking(move || {
-                noted(format!("switch to mode {mode}"), backend().switch_mode(t2.as_ref(), &p2, Some(&reviewed)))
-            })
-            .await
-            .map_err(|e| e.to_string());
-            let again = self.settle(second, None, Some(from_mode), Some(&profile));
-            self.end_busy();
-            match again {
-                Some(new_review) => {
-                    review = new_review;
-                    prompt_required = true;
-                    retry = true;
-                }
-                None => return,
-            }
-        }
-    }
-
-    /// The picture mode a switch request starts from: the offer's own mode (it applies in
-    /// place), or the mode on screen when a saved copy was asked for. Fixed at the request, never
-    /// recomputed from later reads.
-    fn starting_mode(&self, req: &SwitchRequest) -> &'static str {
-        match req {
-            SwitchRequest::Offer(o) => o.mode,
-            SwitchRequest::Saved(_, _, from_mode) => from_mode,
         }
     }
 
@@ -2033,7 +1280,9 @@ impl Store {
         match result {
             Ok(Ok(())) => {
                 let now = unix_ms() as u64;
-                self.update_usage(|u| usage::mark_cleaned(u, now));
+                if let Some(model) = untracked(|| self.model()) {
+                    report_save(self.usage.mark_cleaned(model, now));
+                }
                 ui::toast(Tone::Success, t(Key::CleanStarted));
             }
             Ok(Err(e)) => {
@@ -2047,34 +1296,14 @@ impl Store {
 
     // ---- usage -------------------------------------------------------------------------
 
-    fn update_usage(&self, f: impl FnOnce(&mut Usage)) {
-        let Some(model) = untracked(|| self.model()) else { return };
-        self.update_usage_for_model(model, f);
-    }
-
-    fn update_usage_for_model(&self, model: ModelId, f: impl FnOnce(&mut Usage)) {
-        self.usage.update(|u| f(u.entry(model.info().key.to_string()).or_default()));
-        save(USAGE_KEY, &self.usage.get_untracked());
-    }
-
     pub fn persist_all(&self) {
-        save(USAGE_KEY, &self.usage.get_untracked());
+        report_save(self.usage.save());
     }
 
     /// Once a minute: count usage and refresh even while hidden.
     pub fn minute(&self) {
         self.now_ms.set(unix_ms() as u64);
-        let ok = self.ok_this_minute.replace(false);
-        if let Some(info) = untracked(|| self.info()) {
-            self.usage.update(|u| usage::tick(u.entry(info.key.to_string()).or_default(), ok, 60));
-            let n = self.ticks.with(|t| {
-                *t += 1;
-                *t
-            });
-            if n.is_multiple_of(5) {
-                save(USAGE_KEY, &self.usage.get_untracked());
-            }
-        }
+        report_save(self.usage.minute(untracked(|| self.info())));
         self.refresh();
     }
 }
@@ -2105,30 +1334,7 @@ pub(crate) fn start_preview() {
         s.refresh();
     });
 
-    effect(move || {
-        let visible = s.visible_windows.with(|windows| !windows.is_empty());
-        let mode =
-            if should_watch_actively(visible, lifecycle(), os()) { WatchMode::Active } else { WatchMode::Background };
-        s.sync_watch_mode(mode);
-    });
-    let topology = stored(None);
-    effect(move || {
-        let signature = display_topology_signature(&displays());
-        let previous = topology.replace(Some(signature.clone()));
-        if previous.is_some_and(|previous| previous != signature) {
-            s.trigger_probe();
-        }
-    });
-    let wake = stored(None);
-    effect(move || {
-        let count = wake_count();
-        if wake.replace(Some(count)).is_some_and(|previous| previous != count) {
-            s.trigger_probe();
-            if s.desired_watch_mode.with(|mode| *mode) == WatchMode::Active {
-                s.refresh_if_idle();
-            }
-        }
-    });
+    s.watch();
 
     // Daemon event pump (CLI writes -> instant UI refresh; reminder due/cleared events).
     let event_dev = backend();
@@ -2150,7 +1356,7 @@ pub(crate) fn start_preview() {
             let Some(id) = parse_reminder_notification_id(&pressed_id) else {
                 continue;
             };
-            if s.pending_reminders.with_untracked(|list| list.iter().any(|p| p.id == id)) {
+            if s.reminders.contains(id) {
                 crate::show_main_window();
                 s.open_reminder_dialog(id);
             }
@@ -2160,41 +1366,41 @@ pub(crate) fn start_preview() {
     // If the user previously opted in, silently check IPC ownership and notification permission
     // without prompting. Only enable polling if still owner + Granted + user hasn't toggled off;
     // otherwise reset persisted preference to false.
-    if s.prefs.with_untracked(|p| p.panel_reminders) {
-        let startup_gen = s.reminder_toggle_gen.with(|g| *g);
+    if s.prefs.reminders_untracked() {
+        let startup_gen = s.reminders.generation();
         let init_dev = backend();
         spawn(async move {
             let dev_owner = init_dev.clone();
             let is_owner = blocking(move || dev_owner.is_ipc_owner()).await.unwrap_or(false);
-            if s.reminder_toggle_gen.with(|g| *g) != startup_gen || !s.desired_reminders.with(|d| *d) {
+            if !s.reminders.still_enabling(startup_gen) {
                 return;
             }
             if !is_owner {
-                s.desired_reminders.replace(false);
+                s.reminders.enable_failed();
                 s.update_prefs(|p| p.panel_reminders = false);
                 return;
             }
 
             let perm = notifications::permission().await;
-            if s.reminder_toggle_gen.with(|g| *g) != startup_gen || !s.desired_reminders.with(|d| *d) {
+            if !s.reminders.still_enabling(startup_gen) {
                 return;
             }
             if perm == NotificationPermission::Granted {
                 let dev_enable = init_dev.clone();
                 let res = blocking(move || dev_enable.set_reminders_enabled(true)).await;
-                if s.reminder_toggle_gen.with(|g| *g) != startup_gen || !s.desired_reminders.with(|d| *d) {
-                    if !s.desired_reminders.with(|d| *d) {
+                if !s.reminders.still_enabling(startup_gen) {
+                    if !s.reminders.desired() {
                         let dev_disable = init_dev.clone();
                         let _ = blocking(move || dev_disable.set_reminders_enabled(false)).await;
                     }
                     return;
                 }
                 if !matches!(res, Ok(Ok(()))) {
-                    s.desired_reminders.replace(false);
+                    s.reminders.enable_failed();
                     s.update_prefs(|p| p.panel_reminders = false);
                 }
             } else {
-                s.desired_reminders.replace(false);
+                s.reminders.enable_failed();
                 s.update_prefs(|p| p.panel_reminders = false);
             }
         });

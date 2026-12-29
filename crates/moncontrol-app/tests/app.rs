@@ -91,6 +91,7 @@ struct FakeBackend {
     enable_true_gate: Mutex<Option<Arc<Gate>>>,
     enable_calls: Mutex<Vec<bool>>,
     pause_calls: AtomicUsize,
+    reply_gate: Mutex<Option<Arc<Gate>>>,
     reply_error_once: Mutex<Option<DeviceError>>,
     replies: Mutex<Vec<(u64, String, ReminderEvent, ReminderReply)>>,
     dismissals: Mutex<Vec<u64>>,
@@ -159,6 +160,7 @@ impl FakeBackend {
             enable_true_gate: Mutex::new(None),
             enable_calls: Mutex::new(Vec::new()),
             pause_calls: AtomicUsize::new(0),
+            reply_gate: Mutex::new(None),
             reply_error_once: Mutex::new(None),
             replies: Mutex::new(Vec::new()),
             dismissals: Mutex::new(Vec::new()),
@@ -460,6 +462,10 @@ impl DeviceBackend for FakeBackend {
         event: ReminderEvent,
         reply: ReminderReply,
     ) -> Result<bool, DeviceError> {
+        let gate = self.reply_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.wait_inside();
+        }
         if let Some(err) = self.reply_error_once.lock().unwrap().take() {
             return Err(err);
         }
@@ -797,6 +803,45 @@ fn flows() -> Result<(), String> {
         "{}",
         shot(&app)
     );
+    Ok(())
+}
+
+#[test]
+fn malformed_preferences_recover_defaults_on_the_next_edit() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let storage = MemoryStorage::new([("prefs_v1".into(), "{".into())]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
+    app.wait_for("text:Total use")?;
+    app.press("label:Preferences")?;
+    app.wait_for("text:Quick controls")?;
+    let saved = stored_prefs(&storage);
+    assert_eq!(saved["language"], "system");
+    assert_eq!(saved["confirm_mode_switch"], true);
+    assert_eq!(saved["panel_reminders"], false);
+    Ok(())
+}
+
+#[test]
+fn usage_saves_on_the_fifth_minute_without_changing_another_model() -> Result<(), String> {
+    let (_guard, _) = acquire_backend();
+    let other = serde_json::json!({"total_seconds": 420, "since_clean_seconds": 60, "last_clean_unix_ms": 123});
+    let seed = serde_json::json!({"mpg271qr_qd_oled_x50": other}).to_string();
+    let storage =
+        MemoryStorage::new([("prefs_v1".into(), r#"{"language":"en"}"#.into()), ("usage_v1".into(), seed.clone())]);
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
+    app.wait_for("text:Total use")?;
+    app.wait_for("text:0h 00min")?;
+    for minute in 1..=5 {
+        app.fast_forward(Duration::from_secs(60))?;
+        app.wait_for(&format!("text:0h {minute:02}min"))?;
+        app.idle(Duration::from_millis(100))?;
+        if minute < 5 {
+            assert_eq!(storage.entries()["usage_v1"], seed);
+        }
+    }
+    let saved: serde_json::Value = serde_json::from_str(&storage.entries()["usage_v1"]).unwrap();
+    assert_eq!(saved["mpg322ur_qd_oled_x24"]["total_seconds"], 300);
+    assert_eq!(saved["mpg271qr_qd_oled_x50"], other);
     Ok(())
 }
 
@@ -1246,7 +1291,13 @@ fn restore_persistence_failure_leaves_memory_and_storage_untouched() -> Result<(
         ("filler".to_owned(), filler),
     ]);
     let mut app = start_with_storage(windowed_root::<MainPreview>(), storage.clone());
+    app.wait_for("text:Total use")?;
+    assert!(!app.shows(SAVE_FAILED));
     app.press("label:Modes")?;
+    // Navigation saves the page preference. Its failure must not mask the later restore failure.
+    app.wait_for(&format!("text:{SAVE_FAILED}"))?;
+    assert_eq!(stored_prefs(&storage), serde_json::json!({"language":"en"}));
+    app.wait_for_gone("id:main-toasts >> id:toast", Duration::from_secs(12))?;
     wait_hint(&mut app, "user", "Synced")?;
     wait_hint(
         &mut app,
@@ -1560,6 +1611,32 @@ fn startup_with_revoked_permission_resets_persisted_opt_in() -> Result<(), Strin
     );
     let prefs_json: serde_json::Value = serde_json::from_str(&storage.entries()["prefs_v1"]).unwrap();
     assert_eq!(prefs_json["panel_reminders"], false);
+    Ok(())
+}
+
+#[test]
+fn reminder_review_cannot_reopen_while_the_reply_is_in_flight() -> Result<(), String> {
+    let (_guard, backend, _) = acquire_env();
+    let mut app = start_with_storage(windowed_root::<MainPreview>(), en_storage(None));
+    app.press("id:nav-oled_care")?;
+    app.answer_dialogs_myself();
+    backend.push_event(DaemonEvent::ReminderDue(make_pending(10, ReminderEvent::ShortTime)));
+    let review = "id:pending-reminder-banner >> text:Review reminder";
+    app.wait_for(review)?;
+    app.press(review)?;
+    let gate = Arc::new(Gate::new());
+    *backend.reply_gate.lock().unwrap() = Some(gate.clone());
+    app.answer_dialog(DialogAnswer::Press("Cancel".into()))?;
+    let entered = gate.wait_until_entered(Duration::from_secs(3));
+    let second_press = app.press(review);
+    let reopened = app.pending_dialog().is_some();
+    gate.release();
+    assert!(entered, "the first reply must still be pending during the second click");
+    second_press?;
+    assert!(!reopened);
+    app.wait_for("text:Panel Protect reminder canceled")?;
+    assert_eq!(backend.replies().len(), 1);
+    assert!(backend.dismissals().is_empty());
     Ok(())
 }
 
@@ -2894,6 +2971,8 @@ const OFFER_STALE: &str =
 
 type CopiesResult = Result<moncontrol_app::store::SavedCopies, moncontrol_app::store::PersistFailed>;
 
+static COLOR_FAILED: Mutex<bool> = Mutex::new(false);
+
 /// `mode_sync` and `mode_block` for every picture mode, as the probe last saw them (each in its
 /// own effect, so one's subscriptions can't stand in for the other's).
 static MODE_SYNC_SEEN: Mutex<Vec<(&'static str, moncontrol_app::store::ModeSync)>> = Mutex::new(Vec::new());
@@ -2914,6 +2993,9 @@ fn ModeSyncProbe() -> impl nsh_core::prelude::IntoElement {
     use nsh_core::prelude::*;
     moncontrol_app::store::start();
     let s = moncontrol_app::store::store();
+    effect(move || {
+        *COLOR_FAILED.lock().unwrap() = s.row_error("crosshair_g").is_some() && !s.row_writing("crosshair_b");
+    });
     effect(move || {
         *MODE_SYNC_SEEN.lock().unwrap() = MODEL.picture_modes().iter().map(|&m| (m, s.mode_sync(m))).collect();
     });
@@ -4009,6 +4091,26 @@ fn synced_compares_only_the_modes_own_settings() -> Result<(), String> {
         serde_json::json!([{ "profile": picture_differs.to_json(), "source": "imported" }]),
     )));
     wait_sync(&mut app, "user", ModeSync::Saved)?;
+    Ok(())
+}
+
+#[test]
+fn second_color_channel_failure_keeps_red_and_skips_blue() -> Result<(), String> {
+    let (_guard, backend) = acquire_backend();
+    let mut app = start_probe(en_storage(None));
+    wait_sync(&mut app, "user", moncontrol_app::store::ModeSync::Synced)?;
+    let gate = Arc::new(Gate::new());
+    *backend.set_gate.lock().unwrap() = Some(gate.clone());
+    app.press("id:probe-color-first")?;
+    let red_started = gate.wait_until_entered(Duration::from_secs(3));
+    *backend.set_error_once.lock().unwrap() = Some(DeviceError::Busy);
+    gate.release();
+    assert!(red_started);
+    wait_device(&mut app, "green failed and blue released", || *COLOR_FAILED.lock().unwrap())?;
+    assert_eq!(backend.write_count(), 1);
+    assert_eq!(device_value(&backend, "crosshair_r"), 10);
+    assert_eq!(device_value(&backend, "crosshair_g"), 255);
+    assert_eq!(device_value(&backend, "crosshair_b"), 255);
     Ok(())
 }
 
