@@ -208,8 +208,8 @@ try {
     Invoke-PackageStep "Copy-Item -Force: $cli -> $stagedCli" {
         Copy-Item -LiteralPath $cli -Destination $stagedCli -Force
     }
-    Invoke-PackageStep "& '$stagedCli' settings --json | Out-Null (offline catalog only)" {
-        & $stagedCli settings --json | Out-Null
+    Invoke-PackageStep "& '$stagedCli' --help | Out-Null (offline help only)" {
+        & $stagedCli --help | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Offline CLI smoke test failed with exit code $LASTEXITCODE." }
     }
     Sign-Artifact $stagedCli

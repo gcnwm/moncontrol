@@ -1,13 +1,13 @@
+#[cfg(unix)]
+use moncontrol_daemon::ResponseEnvelope;
 use moncontrol_daemon::{
-    AppliedDeviceRead, DaemonConfig, DaemonDeviceInfo, DaemonError, DaemonEvent, DaemonHost, HardwareTransport,
-    IpcClient, IpcClientError, IpcEndpoint, IpcStartError, PROTOCOL_VERSION, PlanExecResult, PlanTxError,
+    AppliedDeviceRead, DaemonConfig, DaemonError, DaemonEvent, DaemonHost, HardwareTransport, IpcClient,
+    IpcClientError, IpcEndpoint, IpcStartError, MAX_REQUEST_BYTES, PROTOCOL_VERSION, PlanExecResult, PlanTxError,
     PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderClearReason, ReminderReplyOutcome, Request, Response,
 };
-#[cfg(unix)]
-use moncontrol_daemon::{MAX_FRAME_BYTES, ResponseEnvelope};
 use moncontrol_hid::{DeviceInfo, HidError, PROBE_BATCH};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
+use moncontrol_protocol::plan::{Change, Effect, ExecutablePlan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::import_gi_export;
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use std::collections::{HashMap, VecDeque};
@@ -242,7 +242,7 @@ impl HardwareTransport for FakeTransport {
         plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
     {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(PlanTxError::DeadlineExceeded);
@@ -269,10 +269,10 @@ impl HardwareTransport for FakeTransport {
         let plan = plan_fn(model, &pre_read.values, &pre_read.status, hdr).map_err(PlanTxError::Refused)?;
 
         if plan.wire_changes.is_empty() {
-            return Ok(PlanTxOutcome::NoChange { plan, read: pre_read });
+            return Ok(PlanTxOutcome::NoChange { plan: plan.into_preview(), read: pre_read });
         }
         if !apply {
-            return Ok(PlanTxOutcome::DryRun { plan, read: pre_read });
+            return Ok(PlanTxOutcome::DryRun { plan: plan.into_preview(), read: pre_read });
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(PlanTxError::DeadlineExceeded);
@@ -283,11 +283,11 @@ impl HardwareTransport for FakeTransport {
         if dev.fail_post_write_read {
             return Err(PlanTxError::PostWriteRead {
                 model,
-                plan: Box::new(plan),
+                plan: Box::new(plan.into_preview()),
                 error: HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" })),
             });
         }
-        let mut after_values = plan.expected_values.clone();
+        let mut after_values = plan.expected_values().to_vec();
         for &off in &dev.mismatch_offsets {
             if let Some(old) = dev.values.get(off).copied() {
                 after_values[off] = old;
@@ -298,7 +298,7 @@ impl HardwareTransport for FakeTransport {
             dev.values = after_values.clone();
         }
         Ok(PlanTxOutcome::Applied {
-            plan,
+            plan: plan.into_preview(),
             read: AppliedDeviceRead {
                 info: dev.info.clone(),
                 values: after_values,
@@ -451,29 +451,25 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
     assert!(matches!(second, Err(IpcStartError::AlreadyRunning)));
 
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect ipc client");
-    assert!(matches!(client.request(Request::Ping).unwrap(), Response::Pong));
+    assert!(matches!(client.request(Request::Ping {}).unwrap(), Response::Pong));
 
-    let devices = match client.request(Request::ListDevices).unwrap() {
+    let devices = match client.request(Request::ListDevices {}).unwrap() {
         Response::Devices { devices } => devices,
         other => panic!("unexpected response: {other:?}"),
     };
-    assert_eq!(
-        devices,
-        vec![DaemonDeviceInfo {
-            path: "/fake/mpg322ur_qd_oled_x24-0".into(),
-            serial: Some("SN001".into()),
-            product: Some("MPG 322UR X24".into()),
-            model: ModelId::Mpg322urQdOledX24,
-        }]
-    );
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].path, "/fake/mpg322ur_qd_oled_x24-0");
+    assert_eq!(devices[0].serial.as_deref(), Some("SN001"));
+    assert_eq!(devices[0].product.as_deref(), Some("MPG 322UR X24"));
+    assert_eq!(devices[0].model.as_ref().unwrap().key, "mpg322ur_qd_oled_x24");
 
     let read = match client.request(Request::ReadDevice { path: None }).unwrap() {
         Response::DeviceRead { read } => read,
         other => panic!("unexpected response: {other:?}"),
     };
-    assert_eq!(read.model, ModelId::Mpg322urQdOledX24);
+    assert_eq!(read.device.model.unwrap().key, "mpg322ur_qd_oled_x24");
     assert_eq!(read.hdr, Some(false));
-    assert_eq!(read.values.len(), 256);
+    assert!(!read.settings.is_empty());
 
     // Dry-run does zero writes and emits no DeviceUpdated.
     let dry = match client
@@ -492,7 +488,7 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
         other => panic!("unexpected response: {other:?}"),
     };
     assert_eq!(dry.result, PlanExecResult::DryRun);
-    assert_eq!(dry.plan.wire_changes.len(), 1);
+    assert_eq!(dry.plan["wire_changes"].as_array().unwrap().len(), 1);
     assert_eq!(transport.apply_calls(), 0);
     assert!(ev_rx.try_recv().is_err());
 
@@ -507,9 +503,9 @@ fn ipc_roundtrip_ping_list_read_set_apply_events_and_single_instance_guard() {
         apply: true,
     });
     assert!(matches!(
-        refused,
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation { id: "mprt", .. })))
-    ));
+            refused,
+    Err(IpcClientError::Daemon(e)) if e.data["code"]=="needs_confirmation" && e.data["id"]=="mprt"
+        ));
     assert_eq!(transport.apply_calls(), 0);
 
     // Confirmed apply succeeds and pushes DaemonEvent::DeviceUpdated to host.
@@ -575,7 +571,7 @@ fn ipc_recovers_stale_socket_and_refuses_regular_file() {
     )
     .expect("daemon should recover stale socket");
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect recovered socket");
-    assert!(matches!(client.request(Request::Ping).unwrap(), Response::Pong));
+    assert!(matches!(client.request(Request::Ping {}).unwrap(), Response::Pong));
     host.shutdown();
 
     // Regular file at socket path: must be refused and NOT deleted.
@@ -654,11 +650,12 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
         apply: true,
     });
     match pwr {
-        Err(IpcClientError::Daemon(DaemonError::PostWriteRead { model, plan, message })) => {
-            assert_eq!(model, ModelId::Mpg322urQdOledX24);
-            assert_eq!(plan.id, "brightness");
-            assert_eq!(plan.wire_changes.len(), 1);
-            assert!(message.contains("post-write read-back failed"));
+        Err(IpcClientError::Daemon(e)) => {
+            assert_eq!(e.kind, "verification_read_failed");
+            assert_eq!(e.data["model"], "mpg322ur_qd_oled_x24");
+            assert_eq!(e.data["plan"]["id"], "brightness");
+            assert_eq!(e.data["plan"]["wire_changes"].as_array().unwrap().len(), 1);
+            assert!(e.message.contains("post-write read-back failed"));
         }
         other => panic!("expected PostWriteRead, got {other:?}"),
     }
@@ -666,21 +663,20 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
 
     // PlanSwitchMode requires confirm, dry-runs with confirm, and applies cleanly.
     transport.set_fail_post_write_read("/fake/mpg322ur_qd_oled_x24-0", false);
-    let fps = load_fps_profile();
+    let gi = std::fs::read_to_string(research().join("backup/current_config.txt")).unwrap();
     let unconfirmed = client.request(Request::PlanSwitchMode {
         path: None,
         expected_serial: None,
-        profile: fps.clone(),
+        mode: "fps".into(),
+        gi: gi.clone(),
         confirm: false,
         reviewed: None,
         apply: true,
     });
     let mode_fp = match unconfirmed {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation {
-            id: "mode",
-            fingerprint: Some(fp),
-            ..
-        }))) => fp,
+        Err(IpcClientError::Daemon(e)) if e.data["code"] == "needs_confirmation" && e.data["id"] == "mode" => {
+            e.data["fingerprint"].as_str().unwrap().to_owned()
+        }
         other => panic!("expected NeedsConfirmation with a fingerprint, got {other:?}"),
     };
     assert_eq!(transport.apply_calls(), 2);
@@ -689,19 +685,21 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
     let bare = client.request(Request::PlanSwitchMode {
         path: None,
         expected_serial: None,
-        profile: fps.clone(),
+        mode: "fps".into(),
+        gi: gi.clone(),
         confirm: true,
         reviewed: None,
         apply: true,
     });
-    assert!(matches!(bare, Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::UnreviewedConfirm)))), "{bare:?}");
+    assert!(matches!(bare,Err(IpcClientError::Daemon(ref e)) if e.data["code"]=="unreviewed_confirm"), "{bare:?}");
     assert_eq!(transport.apply_calls(), 2);
 
     let dry_mode = match client
         .request(Request::PlanSwitchMode {
             path: None,
             expected_serial: None,
-            profile: fps.clone(),
+            mode: "fps".into(),
+            gi: gi.clone(),
             confirm: true,
             reviewed: None,
             apply: false,
@@ -712,16 +710,17 @@ fn ipc_mismatch_post_write_read_and_switch_mode() {
         other => panic!("unexpected response: {other:?}"),
     };
     assert_eq!(dry_mode.result, PlanExecResult::DryRun);
-    assert_eq!(dry_mode.plan.id, "mode");
+    assert_eq!(dry_mode.plan["id"], "mode");
     assert_eq!(transport.apply_calls(), 2);
 
     let applied_mode = match client
         .request(Request::PlanSwitchMode {
             path: None,
             expected_serial: None,
-            profile: fps,
+            mode: "fps".into(),
+            gi: gi.clone(),
             confirm: true,
-            reviewed: Some(Reviewed { fingerprint: mode_fp, from_mode: Some("user") }.into()),
+            reviewed: Some(moncontrol_daemon::WireReviewed { fingerprint: mode_fp, from_mode: Some("user".into()) }),
             apply: true,
         })
         .unwrap()
@@ -758,40 +757,52 @@ fn ipc_version_mismatch_oversized_frame_and_multiple_devices() {
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
 
     // Version mismatch returns structured VersionMismatch error.
-    let vm = client.request_with_version(99, Request::Ping);
+    let vm = client.request_with_version(17, Request::Ping {});
     assert!(matches!(
-        vm,
-        Err(IpcClientError::Daemon(DaemonError::VersionMismatch { daemon: PROTOCOL_VERSION, client: 99 }))
-    ));
+            vm,
+    Err(IpcClientError::Daemon(e)) if e.kind=="daemon_version_mismatch" && e.data["daemon"]==PROTOCOL_VERSION && e.data["client"]==17
+        ));
 
+    let oversized = Request::PlanSwitchMode {
+        path: None,
+        expected_serial: None,
+        mode: "fps".into(),
+        gi: "\"".repeat(MAX_REQUEST_BYTES / 2),
+        confirm: false,
+        reviewed: None,
+        apply: false,
+    };
+    assert!(matches!(client.request(oversized),Err(IpcClientError::Protocol(e)) if e.contains("request exceeds")));
+    // The same connection must still be usable after local rejection.
     // Multiple devices selection rules.
     let multi = client.request(Request::ReadDevice { path: None });
     match multi {
-        Err(IpcClientError::Daemon(DaemonError::MultipleDevices { devices })) => {
+        Err(IpcClientError::Daemon(e)) if e.kind == "multiple_devices" => {
+            let devices = e.data.as_array().unwrap();
             assert_eq!(devices.len(), 2);
-            assert_eq!(devices[0].path, "/fake/mon-a");
-            assert_eq!(devices[1].path, "/fake/mon-b");
+            assert_eq!(devices[0]["path"], "/fake/mon-a");
+            assert_eq!(devices[1]["path"], "/fake/mon-b");
         }
         other => panic!("expected MultipleDevices, got {other:?}"),
     }
     assert!(matches!(
-        client.request(Request::ReadDevice { path: Some("/fake/nope".into()) }),
-        Err(IpcClientError::Daemon(DaemonError::NotFound { .. }))
-    ));
+            client.request(Request::ReadDevice { path: Some("/fake/nope".into()) }),
+    Err(IpcClientError::Daemon(e)) if e.kind=="not_found"
+        ));
     let selected = match client.request(Request::ReadDevice { path: Some("/fake/mon-b".into()) }).unwrap() {
         Response::DeviceRead { read } => read,
         other => panic!("unexpected response: {other:?}"),
     };
-    assert_eq!(selected.path, "/fake/mon-b");
+    assert_eq!(selected.device.path, "/fake/mon-b");
 
-    // Oversized frame (> 256 KiB) is rejected cleanly without harming the daemon.
+    // Oversized frame (> 2 MiB) is rejected cleanly without harming the daemon.
     #[cfg(unix)]
     {
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::UnixStream;
         let IpcEndpoint::UnixSocket(ref sock_path) = tmp.endpoint;
         let mut raw = UnixStream::connect(sock_path).expect("raw connect");
-        let mut huge = vec![b'x'; MAX_FRAME_BYTES + 1024];
+        let mut huge = vec![b'x'; MAX_REQUEST_BYTES + 1024];
         huge.push(b'\n');
         let _ = raw.write_all(&huge);
         let _ = raw.flush();
@@ -800,12 +811,12 @@ fn ipc_version_mismatch_oversized_frame_and_multiple_devices() {
         let n = reader.read_line(&mut line).expect("read error response");
         assert!(n > 0);
         let env: ResponseEnvelope = serde_json::from_str(&line).expect("valid error envelope");
-        assert!(matches!(env, ResponseEnvelope::Err { error: DaemonError::InvalidRequest { .. }, .. }));
+        assert!(matches!(env,ResponseEnvelope::Err{error,..} if error.kind=="daemon_error"));
     }
 
     // Daemon still serves normal clients cleanly after oversized frame rejection.
     let mut fresh = IpcClient::connect(&tmp.endpoint).expect("reconnect");
-    assert!(matches!(fresh.request(Request::Ping).unwrap(), Response::Pong));
+    assert!(matches!(fresh.request(Request::Ping {}).unwrap(), Response::Pong));
 
     host.shutdown();
 }
@@ -859,7 +870,34 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         .expect("in-process manual panel protect");
     assert_eq!(transport.panel_protect_calls(), 1);
 
-    // Over IPC wire, `panel_protect_manual` is rejected as InvalidRequest with 0 calls.
+    // A new constraint must never be silently ignored by an older service.
+    #[cfg(unix)]
+    {
+        use serde_json::json;
+        use std::io::{BufRead, BufReader, Write};
+        let before = (transport.plan_tx_calls(), transport.apply_calls());
+        let IpcEndpoint::UnixSocket(ref path) = tmp.endpoint;
+        for (pointer, value) in [
+            ("/extra", json!(true)),
+            ("/request/extra", json!(true)),
+            ("/request/reviewed", json!({"fingerprint":"invalid","extra":true})),
+            ("/request/op", json!("future_write")),
+        ] {
+            let mut env = json!({"protocol_version":PROTOCOL_VERSION,"request":{"op":"plan_set","id":"brightness","value":51,"apply":true}});
+            let (parent, key) = pointer.rsplit_once('/').unwrap();
+            env.pointer_mut(parent).unwrap()[key] = value;
+            let mut stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+            writeln!(stream, "{env}").unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&line).unwrap()["error"]["kind"],
+                "unsupported_request"
+            );
+        }
+        assert_eq!((transport.plan_tx_calls(), transport.apply_calls()), before);
+    }
+    // Manual panel protection is in-process only.
     #[cfg(unix)]
     {
         use std::io::{BufRead, BufReader, Write};
@@ -878,7 +916,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
         let mut line = String::new();
         BufReader::new(raw).read_line(&mut line).unwrap();
         let env: ResponseEnvelope = serde_json::from_str(&line).expect("error envelope");
-        assert!(matches!(env, ResponseEnvelope::Err { error: DaemonError::InvalidRequest { .. }, .. }));
+        assert!(matches!(env,ResponseEnvelope::Err{error,..} if error.kind=="unsupported_request"));
         assert_eq!(transport.panel_protect_calls(), 1);
     }
 
@@ -886,12 +924,12 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
     transport.set_fail_hdr("/fake/mpg322ur_qd_oled_x24-0", true);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     assert!(matches!(
-        client.request(Request::ReadDevice { path: None }),
-        Err(IpcClientError::Daemon(DaemonError::Timeout { .. }))
-    ));
+            client.request(Request::ReadDevice { path: None }),
+    Err(IpcClientError::Daemon(e)) if e.kind=="timeout"
+        ));
     match client.request(Request::ReadReports { path: None }).unwrap() {
         Response::Reports { model, values, status } => {
-            assert_eq!(model, ModelId::Mpg322urQdOledX24);
+            assert_eq!(model, "mpg322ur_qd_oled_x24");
             assert_eq!(values.len(), 256);
             assert_eq!(status.len(), 256);
         }
@@ -910,8 +948,7 @@ fn atomic_plan_tx_serial_pinning_read_reports_without_hdr_and_manual_maintenance
     ] {
         let path = "/fake/mpg322ur_qd_oled_x24-0".to_owned();
         match client.request(Request::Probe { path, ids: ids.clone(), pause: true }) {
-            Err(IpcClientError::Daemon(DaemonError::Unsupported { .. })) if valid => {}
-            Err(IpcClientError::Daemon(DaemonError::InvalidRequest { .. })) if !valid => {}
+            Err(IpcClientError::Daemon(e)) if e.kind == if valid { "unsupported" } else { "daemon_error" } => {}
             other => panic!("{ids:?}: {other:?}"),
         }
     }
@@ -961,7 +998,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
     assert!(!resp.contains("pong"), "unterminated frame must never dispatch Ping: {resp:?}");
     if !resp.is_empty() {
         let env: ResponseEnvelope = serde_json::from_str(&resp).expect("valid error envelope");
-        assert!(matches!(env, ResponseEnvelope::Err { error: DaemonError::InvalidRequest { .. }, .. }));
+        assert!(matches!(env,ResponseEnvelope::Err{error,..} if error.kind=="daemon_error"));
     }
     host.shutdown();
 
@@ -976,7 +1013,7 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
         let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
         let env = ResponseEnvelope::Err {
             protocol_version: 99,
-            error: DaemonError::Busy { message: "some other error from v99 daemon".into() },
+            error: moncontrol_daemon::RemoteError::runtime("busy", "some other error from v99 daemon"),
         };
         let mut out = serde_json::to_vec(&env).unwrap();
         out.push(b'\n');
@@ -985,13 +1022,13 @@ fn ipc_rejects_unterminated_frame_and_authoritative_version_mismatch() {
     });
 
     let mut client = IpcClient::connect(&tmp_ver.endpoint).expect("connect mock");
-    let err = client.request(Request::Ping);
+    let err = client.request(Request::Ping {});
     server.join().unwrap();
     assert!(
         matches!(
-            err,
-            Err(IpcClientError::Daemon(DaemonError::VersionMismatch { daemon: 99, client: PROTOCOL_VERSION }))
-        ),
+                    err,
+        Err(IpcClientError::Daemon(ref e)) if e.kind=="daemon_version_mismatch" && e.data["daemon"]==99 && e.data["client"]==PROTOCOL_VERSION
+                ),
         "mismatched protocol_version header must always yield VersionMismatch, got {err:?}"
     );
 }
@@ -1043,7 +1080,7 @@ fn ipc_unix_override_parent_preserves_safe_mode_rejects_writable_and_locks_insta
         "live socket inode must be untouched after refused second start"
     );
     let mut client = IpcClient::connect(&tmp_safe.endpoint).expect("connect still works");
-    assert!(matches!(client.request(Request::Ping).unwrap(), Response::Pong));
+    assert!(matches!(client.request(Request::Ping {}).unwrap(), Response::Pong));
 
     // Inode-checked cleanup: if the path was externally replaced, shutdown must not unlink the other inode.
     let backup = tmp_safe.dir.join("other.sock");
@@ -1403,7 +1440,7 @@ fn ipc_activate_emits_event_without_blocking_behind_hid() {
     entered_rx.recv_timeout(Duration::from_secs(1)).expect("worker is blocked in HID");
 
     let mut client = IpcClient::connect_with_timeout(&tmp.endpoint, Duration::from_millis(500)).unwrap();
-    let result = client.request(Request::Activate);
+    let result = client.request(Request::Activate {});
     let event = event_rx.recv_timeout(Duration::from_millis(500));
     // Release even if the assertions fail, so teardown never waits on the fake.
     release_tx.send(()).unwrap();
@@ -1429,9 +1466,9 @@ fn ipc_activate_version_mismatch_is_rejected() {
     .unwrap();
     let mut client = IpcClient::connect(&tmp.endpoint).unwrap();
     assert!(matches!(
-        client.request_with_version(PROTOCOL_VERSION - 1, Request::Activate),
-        Err(IpcClientError::Daemon(DaemonError::VersionMismatch { .. }))
-    ));
+            client.request_with_version(PROTOCOL_VERSION - 1, Request::Activate {}),
+    Err(IpcClientError::Daemon(e)) if e.kind=="daemon_version_mismatch"
+        ));
     assert!(event_rx.recv_timeout(Duration::from_millis(100)).is_err());
     assert_eq!(transport.apply_calls(), 0);
     host.shutdown();
@@ -1457,7 +1494,7 @@ fn ipc_client_custom_timeout_bounds_a_silent_peer() {
     });
     let mut client = IpcClient::connect_with_timeout(&tmp.endpoint, Duration::from_millis(50)).unwrap();
     let start = Instant::now();
-    let result = client.request(Request::Activate);
+    let result = client.request(Request::Activate {});
     let elapsed = start.elapsed();
     release_tx.send(()).unwrap();
     peer.join().unwrap();
@@ -1943,7 +1980,7 @@ fn ipc_bare_confirm_on_an_apply_is_refused_without_touching_the_device() {
     let (tmp, host) = ipc_daemon("bareconfirm", &transport);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     match client.request(plan_set_request(true, None, true)) {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::UnreviewedConfirm))) => {}
+        Err(IpcClientError::Daemon(e)) if e.data["code"] == "unreviewed_confirm" => {}
         other => panic!("expected UnreviewedConfirm, got {other:?}"),
     }
     assert_eq!(transport.apply_calls(), 0);
@@ -1957,7 +1994,7 @@ fn ipc_unknown_hdr_refuses_a_write_without_touching_the_device() {
     let (tmp, host) = ipc_daemon("unknownhdr", &transport);
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
     match client.request(plan_set_request(false, None, true)) {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::HdrUnknown))) => {}
+        Err(IpcClientError::Daemon(e)) if e.data["code"] == "hdr_unknown" => {}
         other => panic!("expected HdrUnknown, got {other:?}"),
     }
     assert_eq!(transport.apply_calls(), 0);
@@ -1972,14 +2009,10 @@ fn ipc_refusals_carry_the_change_and_starting_mode() {
     let mut client = IpcClient::connect(&tmp.endpoint).expect("connect");
 
     let fp = match client.request(plan_set_request(false, None, true)) {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation {
-            change: Some(change),
-            from_mode: Some("user"),
-            fingerprint: Some(fp),
-            ..
-        }))) => {
-            assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
-            fp
+        Err(IpcClientError::Daemon(e)) if e.data["code"] == "needs_confirmation" => {
+            assert_eq!(e.data["from_mode"], "user");
+            assert_eq!(e.data["change"], serde_json::json!(Change::Setting { id: "mprt", from: 0, to: 1 }));
+            e.data["fingerprint"].as_str().unwrap().to_owned()
         }
         other => panic!("expected NeedsConfirmation with change and mode, got {other:?}"),
     };
@@ -1987,15 +2020,10 @@ fn ipc_refusals_carry_the_change_and_starting_mode() {
     transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 40, b'0');
     let reviewed = WireReviewed { fingerprint: fp.to_string(), from_mode: None };
     match client.request(plan_set_request(true, Some(reviewed), true)) {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged {
-            change,
-            from_mode,
-            fingerprint,
-            ..
-        }))) => {
-            assert_eq!(change, Change::Setting { id: "mprt", from: 0, to: 1 });
-            assert_eq!(from_mode, "user");
-            assert_ne!(fingerprint, fp);
+        Err(IpcClientError::Daemon(e)) if e.data["code"] == "plan_changed" => {
+            assert_eq!(e.data["change"], serde_json::json!(Change::Setting { id: "mprt", from: 0, to: 1 }));
+            assert_eq!(e.data["from_mode"], "user");
+            assert_ne!(e.data["fingerprint"], fp);
         }
         other => panic!("expected PlanChanged, got {other:?}"),
     }
@@ -2020,20 +2048,18 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
         id: id.into(),
         value: if id == "adaptive_dim" { 0 } else { 1 },
         confirm: reviewed.is_some(),
-        reviewed: reviewed.map(Into::into),
+        reviewed: reviewed.map(|r| moncontrol_daemon::WireReviewed {
+            fingerprint: r.fingerprint.to_string(),
+            from_mode: r.from_mode.map(str::to_owned),
+        }),
         apply: true,
     };
     let fp = match client.request(request("ai_brightness", None)) {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::NeedsConfirmation {
-            effects,
-            change: Some(change),
-            from_mode: Some("user"),
-            fingerprint: Some(fp),
-            ..
-        }))) => {
-            assert_eq!(effects, vec![Effect { id: "adaptive_dim", from: 1, to: 0 }]);
-            assert_eq!(change, Change::Setting { id: "ai_brightness", from: 0, to: 1 });
-            fp
+        Err(IpcClientError::Daemon(e)) if e.data["code"] == "needs_confirmation" => {
+            assert_eq!(e.data["from_mode"], "user");
+            assert_eq!(e.data["effects"], serde_json::json!([Effect { id: "adaptive_dim", from: 1, to: 0 }]));
+            assert_eq!(e.data["change"], serde_json::json!(Change::Setting { id: "ai_brightness", from: 0, to: 1 }));
+            e.data["fingerprint"].as_str().unwrap().parse().unwrap()
         }
         other => panic!("expected Adaptive Dim confirmation, got {other:?}"),
     };
@@ -2043,9 +2069,9 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
     // An unseen monitor edit invalidates the review, even though it removes the side effect.
     transport.set_value_byte(MPG322UR_QD_OLED_X24_PATH, 28, b'0');
     match client.request(request("ai_brightness", reviewed)) {
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::PlanChanged { effects, fingerprint, .. }))) => {
-            assert!(effects.is_empty());
-            assert_ne!(fingerprint, fp);
+        Err(IpcClientError::Daemon(e)) if e.data["code"] == "plan_changed" => {
+            assert_eq!(e.data["effects"], serde_json::json!([]));
+            assert_ne!(e.data["fingerprint"], fp.to_string());
         }
         other => panic!("expected PlanChanged, got {other:?}"),
     }
@@ -2057,19 +2083,25 @@ fn ipc_adaptive_dim_effect_must_be_reviewed_and_is_verified() {
         Response::PlanOutcome { outcome } => {
             assert_eq!(outcome.result, PlanExecResult::Verified);
             assert!(outcome.mismatched.is_empty());
-            assert_eq!(outcome.plan.effects, vec![Effect { id: "adaptive_dim", from: 1, to: 0 }]);
-            let offsets: Vec<_> = outcome.plan.wire_changes.iter().map(|ch| ch.offset).collect();
+            assert_eq!(outcome.plan["effects"], serde_json::json!([Effect { id: "adaptive_dim", from: 1, to: 0 }]));
+            let offsets: Vec<_> = outcome.plan["wire_changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|ch| ch["offset"].as_u64().unwrap())
+                .collect();
             assert_eq!(offsets, vec![28, 29]);
-            let read = outcome.read.unwrap();
+            let state = transport.state.lock().unwrap();
+            let read = &state.devices[MPG322UR_QD_OLED_X24_PATH];
             assert_eq!((read.values[28], read.values[29]), (b'0', b'1'));
         }
         other => panic!("expected verified plan, got {other:?}"),
     }
     assert_eq!(transport.apply_calls(), 1);
     assert!(matches!(
-        client.request(request("adaptive_dim", None)),
-        Err(IpcClientError::Daemon(DaemonError::Refused(Refusal::Blocked { id: "adaptive_dim", .. })))
-    ));
+            client.request(request("adaptive_dim", None)),
+    Err(IpcClientError::Daemon(e)) if e.data["code"]=="blocked" && e.data["id"]=="adaptive_dim"
+        ));
     assert_eq!(transport.apply_calls(), 1);
     host.shutdown();
 }
@@ -2138,7 +2170,7 @@ fn invalid_reviewed_is_an_invalid_request() {
         WireReviewed { fingerprint: "not-a-fingerprint".into(), from_mode: None },
         WireReviewed { fingerprint: "00000000000000ab".into(), from_mode: Some("nope".into()) },
     ] {
-        assert!(matches!(send(bad), Err(IpcClientError::Daemon(DaemonError::InvalidRequest { .. }))));
+        assert!(matches!(send(bad),Err(IpcClientError::Daemon(e)) if e.kind=="usage"));
     }
     assert_eq!(transport.apply_calls(), 0);
     host.shutdown();

@@ -1,3 +1,15 @@
+//! ```compile_fail
+//! fn send(m:&moncontrol_hid::Monitor,p:&moncontrol_protocol::PlanPreview){let _=m.apply(p);}
+//! ```
+//! ```
+//! fn send(m:&moncontrol_hid::Monitor,p:&moncontrol_protocol::ExecutablePlan){let _=m.apply(p);}
+//! ```
+//! ```compile_fail
+//! fn send(m:&moncontrol_hid::MonitorTx<'_>,p:&[u8]){let _=m.apply(p);}
+//! ```
+//! ```
+//! fn send(m:&moncontrol_hid::MonitorTx<'_>,p:&moncontrol_protocol::ExecutablePlan){let _=m.apply(p);}
+//! ```
 //! HID transport for supported MSI monitors (the USB IDs in the model registry).
 //!
 //! Devices are discovered through the protocol crate's model registry
@@ -22,10 +34,8 @@
 use moncontrol_protocol::model::{self, ModelId};
 // The combined-report framing (queries, headers, length, report ID) is shared by every
 // registered model; report validation is per model (`ModelId::check_*`).
-use moncontrol_protocol::Plan;
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{
-    PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
-};
+use moncontrol_protocol::ExecutablePlan;
+use moncontrol_protocol::framing::{PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use std::time::{Duration, Instant};
 
@@ -276,7 +286,6 @@ fn model_for(vid: u16, pid: u16, interface: i32, index: u8) -> Result<ModelId, H
         .ok_or(HidError::UnknownModel { index })
 }
 
-const POST_WRITE_SETTLE: Duration = Duration::from_millis(500);
 /// Waits before each post-write read retry. With the settle and each failed read's 2 s timeout
 /// the last read starts about 13 s after the write (the blank lasts 6-10 s), and the whole apply
 /// stays under the IPC client's 20 s reply timeout.
@@ -295,7 +304,7 @@ const POST_WRITE_RETRIES: &[Duration] = &[Duration::from_secs(1), Duration::from
 ///   answering for several seconds after it accepted the write.
 fn apply_plan_with<W, R, S>(
     model: ModelId,
-    plan: &Plan,
+    plan: &ExecutablePlan,
     mut write_and_wait_ack: W,
     mut read_stable: R,
     mut wait_settle: S,
@@ -318,8 +327,11 @@ where
     // Any Err here happened BEFORE or DURING `send_feature_report`; nothing was applied.
     // Both `WriteAck::Acked` and `WriteAck::TimedOut` mean `send_feature_report` succeeded
     // and MUST proceed to settle + stable read-back + verify without resending.
-    let _ack = write_and_wait_ack(&plan.payload)?;
-    wait_settle(POST_WRITE_SETTLE);
+    if !plan.authorized() || plan.steps.len() != 1 {
+        return Err(HidError::Unsupported);
+    }
+    let _ack = write_and_wait_ack(plan.payload())?;
+    wait_settle(Duration::from_millis(plan.steps[0].wait_ms));
     let mut read = read_stable();
     for &wait in POST_WRITE_RETRIES {
         if !matches!(read, Err(HidError::Timeout { .. } | HidError::BadResponse { .. })) {
@@ -398,11 +410,7 @@ impl MonitorTx<'_> {
         self.monitor.read_hdr_locked()
     }
 
-    pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
-        self.monitor.write_values_locked(payload)
-    }
-
-    pub fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
+    pub fn apply(&self, plan: &ExecutablePlan) -> Result<Applied, HidError> {
         self.monitor.apply_locked(plan)
     }
 
@@ -625,14 +633,7 @@ impl Monitor {
         }
     }
 
-    fn write_values_locked(&self, payload: &[u8]) -> Result<(), HidError> {
-        match self.write_values_inner_locked(payload)? {
-            WriteAck::Acked => Ok(()),
-            WriteAck::TimedOut => Err(HidError::Timeout { what: "write acknowledgement" }),
-        }
-    }
-
-    fn apply_locked(&self, plan: &Plan) -> Result<Applied, HidError> {
+    fn apply_locked(&self, plan: &ExecutablePlan) -> Result<Applied, HidError> {
         apply_plan_with(
             self.model,
             plan,
@@ -716,21 +717,8 @@ impl Monitor {
         self.transaction(|tx| tx.read_hdr())
     }
 
-    /// Send a combined write payload produced by a planner of this crate's protocol model.
-    ///
-    /// Mirrors `MSILedDll._LongCMD` + `Nuvoton.LongCMD`: SetFeature, then GetFeature for up to
-    /// 2 s; the app treats `5600+\r` as accepted. On no ACK the app sleeps 2 s and resends once;
-    /// we never resend automatically — the caller re-reads and verifies instead.
-    /// GI combined-report channel; verified on the MPG 322UR QD-OLED X24.
-    pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
-        if self.model.check_write_payload(payload).is_err() {
-            return Err(HidError::BadResponse { what: "outgoing payload", raw: payload.to_vec() });
-        }
-        self.transaction(|tx| tx.write_values(payload))
-    }
-
     /// Send a plan made for this monitor's model, wait for the scaler, re-read stably and verify.
-    pub fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
+    pub fn apply(&self, plan: &ExecutablePlan) -> Result<Applied, HidError> {
         if plan.model != self.model {
             return Err(HidError::ModelMismatch);
         }
@@ -1076,16 +1064,21 @@ mod tests {
         HidError, Report, WriteAck, apply_plan_with, model_for, parse_hdr_response, parse_model_response,
         poll_reminder_with,
     };
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
-    use moncontrol_protocol::plan::ByteChange;
-    use moncontrol_protocol::{ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
+    use moncontrol_protocol::framing::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
+    use moncontrol_protocol::framing::{STATUS_CR, STATUS_HEADER};
+    use moncontrol_protocol::{
+        ExecutablePlan, ModelId, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError,
+    };
     use std::collections::VecDeque;
     use std::time::Duration;
 
     fn make_valid_report(brightness: u8) -> Report {
         let mut r = [0u8; PAYLOAD_LEN];
         r[..6].copy_from_slice(VALUES_HEADER);
+        r[6..VALUES_CR].fill(b'0');
+        r[71] = b'0' + moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::Mode::User.index() as u8;
         r[72] = brightness;
+        r[152..161].fill(b'0');
         r[VALUES_CR] = b'\r';
         r
     }
@@ -1095,32 +1088,30 @@ mod tests {
         for index in [0, 14, 53, 80, 43, 71, 107, 130, 132, 110, 111, 117, 124, 125, 126, 127, 128] {
             for pid in [0x3fa3, 0x3fa4] {
                 let model = model_for(0x1462, pid, 0, index).unwrap();
-                let mut plan = make_plan(b'1', b'2');
-                plan.model = model;
+                let plan = make_plan(b'1', b'2');
                 let result = apply_plan_with(model, &plan, |_| panic!("sent"), || panic!("read"), |_| panic!("wait"));
                 assert!(matches!(result, Err(HidError::Unsupported)));
             }
         }
     }
 
-    fn make_plan(from_byte: u8, to_byte: u8) -> Plan {
-        let payload = make_valid_report(to_byte);
-        let expected_values = payload;
-        Plan {
-            model: ModelId::Mpg322urQdOledX24,
-            id: "brightness",
-            value: (to_byte - 0x30) as i32,
-            change: moncontrol_protocol::plan::Change::Setting {
-                id: "brightness",
-                from: 0,
-                to: (to_byte - 0x30) as i32,
-            },
-            payload: payload.to_vec(),
-            expected_values: expected_values.to_vec(),
-            verify_mirrored: Vec::new(),
-            effects: Vec::new(),
-            wire_changes: vec![ByteChange { offset: 72, from: from_byte, to: to_byte }],
-        }
+    fn make_plan(from_byte: u8, to_byte: u8) -> ExecutablePlan {
+        let mut status = [0; PAYLOAD_LEN];
+        status[..6].copy_from_slice(STATUS_HEADER);
+        status[6..STATUS_CR].fill(b'1');
+        status[STATUS_CR] = b'\r';
+        status[26] = b'0';
+        status[115] = b'0';
+        ModelId::Mpg322urQdOledX24
+            .plan_set_with(
+                &make_valid_report(from_byte),
+                &status,
+                moncontrol_protocol::Context { hdr_active: Some(false) },
+                "brightness",
+                i32::from(to_byte - b'0'),
+                moncontrol_protocol::plan::Confirmation::None,
+            )
+            .unwrap()
     }
 
     #[test]

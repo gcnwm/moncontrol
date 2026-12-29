@@ -8,7 +8,7 @@ use moncontrol_daemon::{
     PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome, Request, Response,
 };
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Plan, Refusal};
+use moncontrol_protocol::plan::{ExecutablePlan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use nsh_core::{element::Root, platform::Os};
 use nsh_engine::EngineConfig;
@@ -96,8 +96,16 @@ impl RefusingPrimary {
                 let mut line = String::new();
                 let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
                 let mut response = serde_json::to_vec(&ResponseEnvelope::Err {
-                    protocol_version: PROTOCOL_VERSION,
-                    error: error.clone(),
+                    protocol_version: if matches!(error, moncontrol_daemon::DaemonError::VersionMismatch { .. }) {
+                        17
+                    } else {
+                        PROTOCOL_VERSION
+                    },
+                    error: if matches!(error, moncontrol_daemon::DaemonError::InvalidRequest { .. }) {
+                        moncontrol_daemon::RemoteError::unsupported()
+                    } else {
+                        error.clone().into()
+                    },
                 })
                 .unwrap();
                 response.push(b'\n');
@@ -149,7 +157,7 @@ impl HardwareTransport for FakeTransport {
         _: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
     {
         panic!("startup must never write")
     }
@@ -411,7 +419,7 @@ fn an_older_primary_also_prevents_a_second_store() {
     let mut guard = TestGuard::new();
     for error in [
         DaemonError::InvalidRequest { message: "unknown operation activate".into() },
-        DaemonError::VersionMismatch { daemon: 3, client: 4 },
+        DaemonError::VersionMismatch { daemon: 17, client: moncontrol_daemon::PROTOCOL_VERSION },
     ] {
         let _owner = RefusingPrimary::new(&endpoint, error);
         assert_eq!(device::try_activate_endpoint(&endpoint.endpoint), ActivateOutcome::RunningOtherVersion);
@@ -612,5 +620,5 @@ fn activation_still_answers_after_a_secondary_exits() {
     assert_eq!(secondary.claim_instance(), InstanceClaim::Secondary { activated: true });
     secondary.shutdown();
     let mut client = IpcClient::connect(&endpoint.endpoint).unwrap();
-    assert!(matches!(client.request(Request::Ping).unwrap(), Response::Pong));
+    assert!(matches!(client.request(Request::Ping {}).unwrap(), Response::Pong));
 }

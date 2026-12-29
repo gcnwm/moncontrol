@@ -63,9 +63,11 @@ fn activate_endpoint_with_timeout(endpoint: &IpcEndpoint, timeout: Duration) -> 
             return ActivateOutcome::Failed;
         }
     };
-    match client.request(Request::Activate) {
+    match client.request(Request::Activate {}) {
         Ok(Response::Activated) => ActivateOutcome::Activated,
-        Err(IpcClientError::Daemon(DaemonError::VersionMismatch { .. } | DaemonError::InvalidRequest { .. })) => {
+        Err(IpcClientError::Daemon(error))
+            if matches!(error.kind.as_str(), "daemon_version_mismatch" | "unsupported_request") =>
+        {
             ActivateOutcome::RunningOtherVersion
         }
         other => {
@@ -312,6 +314,9 @@ fn outcome_from_daemon(o: DaemonPlanOutcome) -> Result<WriteOutcome, DeviceError
         PlanExecResult::Verified => Ok(WriteOutcome::Applied(read)),
         PlanExecResult::NoChange => Ok(WriteOutcome::NoChange(read)),
         PlanExecResult::Mismatch => Ok(WriteOutcome::Mismatch { read, offsets: o.mismatched }),
+        PlanExecResult::Unverifiable | PlanExecResult::Unknown => {
+            Err(DeviceError::Unverified("write could not be verified".into()))
+        }
         PlanExecResult::DryRun => Err(DeviceError::Hid("unexpected dry-run outcome for applied write".into())),
     }
 }
@@ -687,11 +692,11 @@ mod demo {
             Context { hdr_active: self.model.info().writable.then_some(self.hdr) }
         }
 
-        /// Plan from the current state, compare, update and build the returned read under one
+        /// ExecutablePlan from the current state, compare, update and build the returned read under one
         /// lock, so a concurrent write can't land in between and be overwritten.
         fn plan_and_apply(
             &self,
-            plan: impl FnOnce(&[u8], &[u8], Context) -> Result<moncontrol_protocol::Plan, Refusal>,
+            plan: impl FnOnce(&[u8], &[u8], Context) -> Result<moncontrol_protocol::ExecutablePlan, Refusal>,
         ) -> Result<WriteOutcome, DeviceError> {
             self.write_gate()?;
             let mut state = self.state.lock().expect("demo state");
@@ -699,7 +704,7 @@ mod demo {
             if plan.wire_changes.is_empty() {
                 return Ok(WriteOutcome::NoChange(self.read_of(&state)));
             }
-            state.0 = plan.expected_values;
+            state.0 = plan.expected_values().to_vec();
             Ok(WriteOutcome::Applied(self.read_of(&state)))
         }
     }

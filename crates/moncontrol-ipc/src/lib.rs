@@ -1,6 +1,6 @@
 //! Local-only owner-private IPC framing and client (Unix domain socket / Windows Named Pipe).
 //!
-//! Uses newline-delimited JSON (NDJSON) capped at [`MAX_FRAME_BYTES`] with explicit
+//! Uses newline-delimited JSON (NDJSON) with 2 MiB requests and 256 KiB responses with explicit
 //! protocol version negotiation so mismatched CLI/app builds fail loudly instead of
 //! silently bypassing the running daemon.
 
@@ -114,7 +114,7 @@ impl std::error::Error for IpcConnectError {}
 /// Error returned by an [`IpcClient`] request roundtrip.
 #[derive(Debug)]
 pub enum IpcClientError {
-    Daemon(DaemonError),
+    Daemon(RemoteError),
     Io(io::Error),
     Protocol(String),
 }
@@ -253,6 +253,9 @@ fn encode_frame(env: &impl serde::Serialize) -> serde_json::Result<Vec<u8>> {
 /// Write one complete NDJSON envelope, including the line terminator.
 pub fn write_envelope<W: Write>(writer: &mut W, env: &impl serde::Serialize) -> io::Result<()> {
     let line = encode_frame(env).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if line.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "IPC response exceeds frame limit"));
+    }
     writer.write_all(&line)?;
     writer.flush()
 }
@@ -310,41 +313,58 @@ impl IpcClient {
         let env = RequestEnvelope { protocol_version, request };
         let line =
             encode_frame(&env).map_err(|e| IpcClientError::Protocol(format!("failed to encode IPC request: {e}")))?;
+        if line.len() > MAX_REQUEST_BYTES {
+            return Err(IpcClientError::Protocol(format!("request exceeds {MAX_REQUEST_BYTES} bytes")));
+        }
+        // A v17 peer can close a large GI request before reading its version.
+        // Check the version on this connection before sending any oversized body.
+        if line.len() > MAX_FRAME_BYTES && !matches!(self.request(Request::Ping {})?, Response::Pong) {
+            return Err(IpcClientError::Protocol("unexpected response to version check".into()));
+        }
         self.writer.write_all(&line).map_err(IpcClientError::Io)?;
         self.writer.flush().map_err(IpcClientError::Io)?;
 
-        let frame = self.reader.read_frame(MAX_FRAME_BYTES, None, self.timeout, None).map_err(IpcClientError::Io)?;
+        let mut timeout = self.timeout;
+        let mut received_budget = false;
+        loop {
+            let frame = self.reader.read_frame(MAX_FRAME_BYTES, None, timeout, None).map_err(IpcClientError::Io)?;
 
-        let raw = match frame {
-            ReadFrame::Eof => {
-                return Err(IpcClientError::Io(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "daemon closed IPC connection before responding",
-                )));
+            let raw = match frame {
+                ReadFrame::Eof => {
+                    return Err(IpcClientError::Io(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "daemon closed IPC connection before responding",
+                    )));
+                }
+                ReadFrame::TooLarge => {
+                    return Err(IpcClientError::Protocol(format!("daemon response exceeded {MAX_FRAME_BYTES} bytes")));
+                }
+                ReadFrame::Line(buf) => buf,
+            };
+
+            let header: VersionHeader = serde_json::from_slice(&raw)
+                .map_err(|e| IpcClientError::Protocol(format!("malformed daemon response: {e}")))?;
+
+            // Authoritative version check: if the daemon's protocol version differs from ours,
+            // ALWAYS surface VersionMismatch rather than decoding a potentially incompatible error body.
+            if header.protocol_version != PROTOCOL_VERSION {
+                return Err(IpcClientError::Daemon(RemoteError::mismatch(header.protocol_version, PROTOCOL_VERSION)));
             }
-            ReadFrame::TooLarge => {
-                return Err(IpcClientError::Protocol(format!("daemon response exceeded {MAX_FRAME_BYTES} bytes")));
+
+            let response: ResponseEnvelope = serde_json::from_slice(&raw)
+                .map_err(|e| IpcClientError::Protocol(format!("malformed daemon response: {e}")))?;
+            match response {
+                ResponseEnvelope::Budget { timeout_ms, .. } => {
+                    if received_budget || timeout_ms == 0 {
+                        return Err(IpcClientError::Protocol("invalid write budget".into()));
+                    }
+                    received_budget = true;
+                    timeout = Duration::from_millis(timeout_ms);
+                    continue;
+                }
+                ResponseEnvelope::Ok { response, .. } => return Ok(response),
+                ResponseEnvelope::Err { error, .. } => return Err(IpcClientError::Daemon(error)),
             }
-            ReadFrame::Line(buf) => buf,
-        };
-
-        let header: VersionHeader = serde_json::from_slice(&raw)
-            .map_err(|e| IpcClientError::Protocol(format!("malformed daemon response: {e}")))?;
-
-        // Authoritative version check: if the daemon's protocol version differs from ours,
-        // ALWAYS surface VersionMismatch rather than decoding a potentially incompatible error body.
-        if header.protocol_version != PROTOCOL_VERSION {
-            return Err(IpcClientError::Daemon(DaemonError::VersionMismatch {
-                daemon: header.protocol_version,
-                client: PROTOCOL_VERSION,
-            }));
-        }
-
-        let response: ResponseEnvelope = serde_json::from_slice(&raw)
-            .map_err(|e| IpcClientError::Protocol(format!("malformed daemon response: {e}")))?;
-        match response {
-            ResponseEnvelope::Ok { response, .. } => Ok(response),
-            ResponseEnvelope::Err { error, .. } => Err(IpcClientError::Daemon(error)),
         }
     }
 }

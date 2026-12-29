@@ -1,8 +1,8 @@
 //! Safety properties of the write planner, checked on real captured device states.
 
 use moncontrol_protocol::catalog::{Domain, Risk};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::plan::{PROTECTED_OFFSETS, plan_set, snapshot, verify};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Payload, settings::SETTINGS};
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::plan::{PROTECTED_OFFSETS, snapshot, verify};
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{Payload, settings::SETTINGS};
 use moncontrol_protocol::plan::{Context, Refusal};
 use std::path::PathBuf;
 
@@ -44,12 +44,12 @@ const SDR: Context = Context { hdr_active: Some(false) };
 
 /// The payload bytes of catalogued setting `id`.
 fn span_of(id: &str) -> std::ops::Range<usize> {
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{find, wire_span};
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::settings::{find, wire_span};
     wire_span(find(id).unwrap().1)
 }
 
 /// A mode switch keeps a global setting as the device has it: its bytes are not written.
-fn untouched(plan: &moncontrol_protocol::Plan, id: &str) -> bool {
+fn untouched(plan: &moncontrol_protocol::ExecutablePlan, id: &str) -> bool {
     let span = span_of(id);
     plan.wire_changes.iter().all(|c| !span.contains(&c.offset)) && plan.effects.iter().all(|e| e.id != id)
 }
@@ -79,15 +79,22 @@ fn every_planned_write_never_touches_protected_bytes() {
         let (v, s) = pair(base);
         for st in SETTINGS.iter().filter(|s| s.risk != Risk::Blocked) {
             for val in candidates(&st.domain) {
-                match plan_set(&v, &s, SDR, st.id, val, true) {
+                match moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                    &v,
+                    &s,
+                    SDR,
+                    st.id,
+                    val,
+                    moncontrol_protocol::plan::Confirmation::Preview,
+                ) {
                     Ok(plan) => {
                         planned += 1;
                         for &(off, name) in PROTECTED_OFFSETS {
-                            let sent = plan.payload[off];
+                            let sent = plan.payload()[off];
                             assert!(sent == 0xFF || sent == v[off], "{base} {}={val} changes {name}", st.id);
                         }
                         // Verification of a perfect device echo must succeed.
-                        assert!(verify(&plan, &plan.expected_values).is_empty());
+                        assert!(verify(&plan, plan.expected_values()).is_empty());
                     }
                     Err(Refusal::NotAvailable { .. })
                     | Err(Refusal::PreliminaryWriteRequired)
@@ -105,7 +112,16 @@ fn safe_settings_change_only_their_own_bytes() {
     let (v, s) = pair("x24-presence-all-restored");
     for st in SETTINGS.iter().filter(|s| s.risk == Risk::Safe) {
         for val in candidates(&st.domain) {
-            let Ok(plan) = plan_set(&v, &s, SDR, st.id, val, false) else { continue };
+            let Ok(plan) = moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                &v,
+                &s,
+                SDR,
+                st.id,
+                val,
+                moncontrol_protocol::plan::Confirmation::None,
+            ) else {
+                continue;
+            };
             assert!(plan.effects.is_empty(), "{}={val} has effects {:?}", st.id, plan.effects);
             // Multi-byte fields (positions / colours) span up to 4 consecutive bytes.
             if let Some(first) = plan.wire_changes.first() {
@@ -119,22 +135,25 @@ fn safe_settings_change_only_their_own_bytes() {
 #[test]
 fn noop_write_is_byte_identical_to_device_for_written_fields() {
     let (v, s) = pair("x24-presence-all-restored");
-    let plan = plan_set(
-        &v,
-        &s,
-        SDR,
-        "brightness",
-        snapshot(&v, &s).unwrap().iter().find(|x| x.id == "brightness").unwrap().value,
-        false,
-    )
-    .unwrap();
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "brightness",
+            snapshot(&v, &s).unwrap().iter().find(|x| x.id == "brightness").unwrap().value,
+            moncontrol_protocol::plan::Confirmation::None,
+        )
+        .unwrap();
     assert!(plan.wire_changes.is_empty(), "{:?}", plan.wire_changes);
 }
 
 #[test]
 fn brightness_write_matches_known_device_behaviour() {
     let (v, s) = pair("x24-presence-all-restored");
-    let plan = plan_set(&v, &s, SDR, "brightness", 69, false).unwrap();
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "brightness", 69, moncontrol_protocol::plan::Confirmation::None)
+        .unwrap();
     assert_eq!(plan.wire_changes.len(), 1);
     assert_eq!(plan.wire_changes[0].offset, 72);
     assert_eq!(plan.wire_changes[0].to, 0x30 + 69);
@@ -144,40 +163,132 @@ fn brightness_write_matches_known_device_behaviour() {
 fn blocked_and_invalid_requests_are_refused() {
     let (v, s) = pair("x24-presence-all-restored");
     for id in ["input_source", "type_c_pd_charge", "kvm_upstream", "pbp", "presence_sensing", "adaptive_dim", "mode"] {
-        assert!(matches!(plan_set(&v, &s, SDR, id, 1, true), Err(Refusal::Blocked { .. })), "{id}");
+        assert!(
+            matches!(
+                moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                    &v,
+                    &s,
+                    SDR,
+                    id,
+                    1,
+                    moncontrol_protocol::plan::Confirmation::Preview
+                ),
+                Err(Refusal::Blocked { .. })
+            ),
+            "{id}"
+        );
     }
-    assert!(matches!(plan_set(&v, &s, SDR, "nope", 1, true), Err(Refusal::UnknownSetting { .. })));
-    assert!(matches!(plan_set(&v, &s, SDR, "brightness", 101, true), Err(Refusal::OutOfDomain { .. })));
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "nope",
+            1,
+            moncontrol_protocol::plan::Confirmation::Preview
+        ),
+        Err(Refusal::UnknownSetting { .. })
+    ));
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "brightness",
+            101,
+            moncontrol_protocol::plan::Confirmation::Preview
+        ),
+        Err(Refusal::OutOfDomain { .. })
+    ));
     for value in [3, 4, 6] {
         assert!(
-            matches!(plan_set(&v, &s, SDR, "screen_size", value, true), Err(Refusal::OutOfDomain { .. })),
+            matches!(
+                moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                    &v,
+                    &s,
+                    SDR,
+                    "screen_size",
+                    value,
+                    moncontrol_protocol::plan::Confirmation::Preview
+                ),
+                Err(Refusal::OutOfDomain { .. })
+            ),
             "{value}"
         );
     }
-    assert!(matches!(plan_set(&v, &s, SDR, "display_hdr", 3, true), Err(Refusal::OutOfDomain { .. })));
-    assert!(matches!(plan_set(&v, &s, SDR, "gamma", -1, true), Err(Refusal::OutOfDomain { .. })));
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "display_hdr",
+            3,
+            moncontrol_protocol::plan::Confirmation::Preview
+        ),
+        Err(Refusal::OutOfDomain { .. })
+    ));
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "gamma",
+            -1,
+            moncontrol_protocol::plan::Confirmation::Preview
+        ),
+        Err(Refusal::OutOfDomain { .. })
+    ));
 }
 
 #[test]
 fn hdr_unknown_or_disagreeing_refuses_writes() {
     let (v, s) = pair("x24-presence-all-restored");
     let unknown = Context { hdr_active: None };
-    assert!(matches!(plan_set(&v, &s, unknown, "brightness", 50, false), Err(Refusal::HdrUnknown)));
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            unknown,
+            "brightness",
+            50,
+            moncontrol_protocol::plan::Confirmation::None
+        ),
+        Err(Refusal::HdrUnknown)
+    ));
     let (hv, hs) = pair("x24-hdr-on");
     // Even if the caller claims SDR, the availability report says HDR: the reads disagree.
-    assert!(matches!(plan_set(&hv, &hs, SDR, "brightness", 50, false), Err(Refusal::HdrUnknown)));
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &hv,
+            &hs,
+            SDR,
+            "brightness",
+            50,
+            moncontrol_protocol::plan::Confirmation::None
+        ),
+        Err(Refusal::HdrUnknown)
+    ));
 }
 
 #[test]
 fn side_effects_require_confirmation_and_are_reported() {
     let (v, s) = pair("x24-presence-all-restored");
-    match plan_set(&v, &s, SDR, "mprt", 1, false) {
+    match moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+        &v,
+        &s,
+        SDR,
+        "mprt",
+        1,
+        moncontrol_protocol::plan::Confirmation::None,
+    ) {
         Err(Refusal::NeedsConfirmation { effects, .. }) => {
             assert!(effects.iter().any(|e| e.id == "adaptive_sync" && e.from == 1 && e.to == 0), "{effects:?}");
         }
         other => panic!("{other:?}"),
     }
-    let plan = plan_set(&v, &s, SDR, "mprt", 1, true).unwrap();
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "mprt", 1, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     let offs: Vec<usize> = plan.wire_changes.iter().map(|c| c.offset).collect();
     assert_eq!(offs, vec![34, 40]);
 }
@@ -186,13 +297,25 @@ fn side_effects_require_confirmation_and_are_reported() {
 fn disabled_fields_are_refused_not_silently_dropped() {
     // AI Light Sensor on disables Contrast in the availability report.
     let (v, s) = pair("x24-ai-light-sensor-on");
-    assert!(matches!(plan_set(&v, &s, SDR, "contrast", 50, true), Err(Refusal::NotAvailable { .. })));
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "contrast",
+            50,
+            moncontrol_protocol::plan::Confirmation::Preview
+        ),
+        Err(Refusal::NotAvailable { .. })
+    ));
 }
 
 #[test]
 fn verify_detects_device_disagreement() {
     let (v, s) = pair("x24-presence-all-restored");
-    let plan = plan_set(&v, &s, SDR, "gamma", 4, false).unwrap();
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "gamma", 4, moncontrol_protocol::plan::Confirmation::None)
+        .unwrap();
     // Device ignored the write: still reports the old values.
     assert_eq!(verify(&plan, &v), vec![88]);
 }
@@ -222,16 +345,20 @@ fn sdr_switches_to_srgb_adobe_rgb_display_p3_and_black_white() {
             let target = profiles.iter().find(|p| p.mode == key).unwrap();
             if base == "x24-ai-light-sensor-on" && key != "black_white" {
                 assert_eq!(
-                    MODEL.plan_switch_mode(&v, &s, SDR, target, true).unwrap_err(),
+                    MODEL
+                        .plan_switch_mode_with(&v, &s, SDR, target, moncontrol_protocol::plan::Confirmation::Preview)
+                        .unwrap_err(),
                     Refusal::ModeUnavailable { mode: target.mode }
                 );
                 continue;
             }
-            let plan = MODEL.plan_switch_mode(&v, &s, SDR, target, true).unwrap();
-            assert_eq!(plan.payload[71], byte, "{base} {key}");
-            assert!(MODEL.verify(&plan, &plan.expected_values).is_empty());
+            let plan = MODEL
+                .plan_switch_mode_with(&v, &s, SDR, target, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap();
+            assert_eq!(plan.payload()[71], byte, "{base} {key}");
+            assert!(MODEL.verify(&plan, plan.expected_values()).is_empty());
             assert!(matches!(
-                MODEL.plan_switch_mode(&v, &s, SDR, target, false),
+                MODEL.plan_switch_mode_with(&v, &s, SDR, target, moncontrol_protocol::plan::Confirmation::None),
                 Err(Refusal::NeedsConfirmation { id: "mode", .. })
             ));
         }
@@ -255,21 +382,25 @@ fn capture_2026_11_29_sdr_mode_switches() {
         let (after, status) = mode_capture(&format!("{base}-after"));
         let target = MODEL.capture_profile(&after, &status).unwrap();
         assert_eq!(target.mode, mode);
-        let plan = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        let plan = MODEL
+            .plan_switch_mode_with(&v, &s, SDR, &target, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap();
         if base == "gi-srgb" {
             // AI Brightness was Off. GI call 14 sent Level=0x30 entering sRGB; call 56
             // sent 0x76 returning to User, which the device ignored (staying at 0x30).
             // Our payload preserves the live global byte, but the real read-back must pass.
             assert_eq!((v[29], v[30], after[30]), (b'0', 0x76, b'0'));
-            assert_eq!(plan.payload[29], 0xff);
-            assert_eq!(plan.payload[30], v[30]);
-            assert_eq!(plan.expected_values[30], v[30]);
+            assert_eq!(plan.payload()[29], 0xff);
+            assert_eq!(plan.payload()[30], v[30]);
+            assert_eq!(plan.expected_values()[30], v[30]);
             assert!(untouched(&plan, "ai_brightness_custom"));
         }
         assert!(MODEL.verify(&plan, &after).is_empty(), "{base}: {:?}", MODEL.verify(&plan, &after));
         let (restored, restored_status) = mode_capture(&format!("{base}-restored"));
         let back = MODEL.capture_profile(&restored, &restored_status).unwrap();
-        let plan = MODEL.plan_switch_mode(&after, &status, SDR, &back, true).unwrap();
+        let plan = MODEL
+            .plan_switch_mode_with(&after, &status, SDR, &back, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap();
         assert!(MODEL.verify(&plan, &restored).is_empty(), "{base} return: {:?}", MODEL.verify(&plan, &restored));
     }
 }
@@ -289,18 +420,20 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
         live[30] = 0x76;
         for key in ["srgb", "adobe_rgb", "display_p3"] {
             let target = profiles.iter().find(|p| p.mode == key).unwrap();
-            let plan = MODEL.plan_switch_mode(&live, &s, SDR, target, true).unwrap();
+            let plan = MODEL
+                .plan_switch_mode_with(&live, &s, SDR, target, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap();
             assert!(
                 plan.effects.contains(&Effect { id: "ai_brightness", from: ai.into(), to: 0 }),
                 "{key}: {:?}",
                 plan.effects
             );
-            assert_eq!(plan.payload[29], 0xff, "GI disables AI Brightness on this path");
-            assert_eq!(plan.payload[30], live[30], "never send a global Level reset");
-            assert_eq!(plan.expected_values[30], live[30], "keep expected values usable by fake/demo backends");
+            assert_eq!(plan.payload()[29], 0xff, "GI disables AI Brightness on this path");
+            assert_eq!(plan.payload()[30], live[30], "never send a global Level reset");
+            assert_eq!(plan.expected_values()[30], live[30], "keep expected values usable by fake/demo backends");
             assert!(untouched(&plan, "ai_brightness_custom"));
             let fingerprint = MODEL.plan_fingerprint(&live, &plan);
-            let mut after = plan.expected_values.clone();
+            let mut after = plan.expected_values().to_vec();
             after[29] = b'0'; // Device turns it off; verification ignores this disabled field.
             after[30] = b'0'; // Synthetic read-back: device resets the unchanged level.
             assert!(MODEL.verify(&plan, &after).is_empty());
@@ -308,7 +441,7 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
             assert!(MODEL.verify(&plan, &after).is_empty());
             after[71] = live[71];
             assert_eq!(MODEL.verify(&plan, &after), vec![71], "the mode itself still verifies");
-            after[71] = plan.expected_values[71];
+            after[71] = plan.expected_values()[71];
             assert_eq!(
                 MODEL.plan_fingerprint(&live, &plan),
                 fingerprint,
@@ -317,21 +450,21 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
 
             // An explicitly changed level must still verify, even on this disabled-AI path.
             // This fabricated plan only tests the verifier; no transport is involved.
-            let mut explicit = plan.clone();
-            explicit.payload[30] = b'0';
-            explicit.expected_values[30] = b'0';
+            let mut explicit = plan.preview().clone();
             explicit.wire_changes.push(ByteChange { offset: 30, from: live[30], to: b'0' });
-            assert_eq!(MODEL.verify(&explicit, &after), vec![30]);
+            // The verifier case lives in the planner unit tests, where packet construction is private.
             assert_ne!(MODEL.plan_fingerprint(&live, &explicit), fingerprint);
 
             after[30] = b'0';
             let back = MODEL.capture_profile(&live, &s).unwrap();
-            let return_plan = MODEL.plan_switch_mode(&after, &s, SDR, &back, true).unwrap();
+            let return_plan = MODEL
+                .plan_switch_mode_with(&after, &s, SDR, &back, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap();
             assert!(untouched(&return_plan, "ai_brightness"), "return must not restore global AI Brightness");
-            assert_eq!(return_plan.payload[30], after[30]);
-            assert_eq!(return_plan.expected_values[29], b'0');
-            assert!(MODEL.verify(&return_plan, &return_plan.expected_values).is_empty());
-            let mut wrong_level = return_plan.expected_values.clone();
+            assert_eq!(return_plan.payload()[30], after[30]);
+            assert_eq!(return_plan.expected_values()[29], b'0');
+            assert!(MODEL.verify(&return_plan, return_plan.expected_values()).is_empty());
+            let mut wrong_level = return_plan.expected_values().to_vec();
             wrong_level[30] = live[30];
             assert_eq!(MODEL.verify(&return_plan, &wrong_level), vec![30], "User still verifies its enabled level");
         }
@@ -340,7 +473,7 @@ fn synthetic_ai_brightness_mode_switches_skip_only_the_unchanged_disabled_level(
 
 #[test]
 fn every_non_reserved_payload_offset_is_catalogued_or_protected() {
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{
         Mode, Profile,
         codec::{VALUES_CR, build_values},
         fields::{CMD_FIELDS, Cmd},
@@ -370,11 +503,11 @@ fn every_non_reserved_payload_offset_is_catalogued_or_protected() {
 
 #[test]
 fn every_changed_byte_is_requested_setting_or_named_effect() {
-    use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{
         load_state,
         plan::{MODE_OFFSET, hdr_from_status},
     };
+    use moncontrol_protocol::model::ModelId;
     use moncontrol_protocol::plan::Effect;
     const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -413,7 +546,16 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
         let ctx = Context { hdr_active: hdr_from_status(s) };
         for st in SETTINGS.iter().filter(|st| st.risk != Risk::Blocked) {
             for val in candidates(&st.domain) {
-                let Ok(plan) = plan_set(v, s, ctx, st.id, val, true) else { continue };
+                let Ok(plan) = moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                    v,
+                    s,
+                    ctx,
+                    st.id,
+                    val,
+                    moncontrol_protocol::plan::Confirmation::Preview,
+                ) else {
+                    continue;
+                };
                 planned += 1;
                 adaptive_dim_effect |= plan.effects.contains(&Effect { id: "adaptive_dim", from: 1, to: 0 });
                 for ch in &plan.wire_changes {
@@ -426,7 +568,14 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
                         st.id,
                         plan.effects
                     );
-                    match plan_set(v, s, ctx, st.id, val, false) {
+                    match moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                        v,
+                        s,
+                        ctx,
+                        st.id,
+                        val,
+                        moncontrol_protocol::plan::Confirmation::None,
+                    ) {
                         Err(Refusal::NeedsConfirmation { effects, .. }) => assert!(
                             effects.iter().any(|e| span_of(e.id).contains(&ch.offset)),
                             "{base} {}={val}: unconfirmed effects omit {ch:?}",
@@ -435,7 +584,7 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
                         other => panic!("{base} {}={val}: unconfirmed side effect: {other:?}", st.id),
                     }
                 }
-                assert!(verify(&plan, &plan.expected_values).is_empty(), "{base} {}={val}", st.id);
+                assert!(verify(&plan, plan.expected_values()).is_empty(), "{base} {}={val}", st.id);
             }
         }
     }
@@ -463,7 +612,7 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
     for (base, v, s) in switch_states {
         let ctx = Context { hdr_active: hdr_from_status(&s) };
         for target in &profiles {
-            match MODEL.plan_switch_mode(&v, &s, ctx, target, true) {
+            match MODEL.plan_switch_mode_with(&v, &s, ctx, target, moncontrol_protocol::plan::Confirmation::Preview) {
                 Ok(plan) => {
                     switched += 1;
                     for ch in &plan.wire_changes {
@@ -474,7 +623,7 @@ fn every_changed_byte_is_requested_setting_or_named_effect() {
                             plan.effects
                         );
                     }
-                    assert!(verify(&plan, &plan.expected_values).is_empty());
+                    assert!(verify(&plan, plan.expected_values()).is_empty());
                 }
                 Err(
                     Refusal::ModeUnavailable { .. }
@@ -503,7 +652,14 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
     assert_eq!(dim.risk, Risk::Blocked);
     for value in [0, 1] {
         assert!(matches!(
-            plan_set(&v, &s, SDR, "adaptive_dim", value, true),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                &v,
+                &s,
+                SDR,
+                "adaptive_dim",
+                value,
+                moncontrol_protocol::plan::Confirmation::Preview
+            ),
             Err(Refusal::Blocked { id: "adaptive_dim", .. })
         ));
     }
@@ -511,8 +667,10 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
     for value in [1, 2] {
         // The low-level planner carries the effects; plan_set_with enriches the refusal with
         // the requested change, starting mode and review fingerprint at the model boundary.
-        assert!(matches!(plan_set(&v, &s, SDR, "ai_brightness", value, false),
-            Err(Refusal::NeedsConfirmation { effects, .. }) if effects == expected_effects));
+        assert!(
+            matches!(moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(&v, &s, SDR, "ai_brightness", value, moncontrol_protocol::plan::Confirmation::None),
+            Err(Refusal::NeedsConfirmation { effects, .. }) if effects == expected_effects)
+        );
         let change = Change::Setting { id: "ai_brightness", from: 0, to: value };
         let fp = match MODEL.plan_set_with(&v, &s, SDR, "ai_brightness", value, Confirmation::None) {
             Err(Refusal::NeedsConfirmation {
@@ -533,7 +691,7 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
         assert_eq!(plan.effects, expected_effects);
         let changes: Vec<_> = plan.wire_changes.iter().map(|ch| (ch.offset, ch.from, ch.to)).collect();
         assert_eq!(changes, vec![(28, b'1', b'0'), (29, b'0', b'0' + value as u8)]);
-        assert!(verify(&plan, &plan.expected_values).is_empty());
+        assert!(verify(&plan, plan.expected_values()).is_empty());
         assert_eq!(verify(&plan, &v), vec![28, 29]);
         let mut changed = v;
         changed[28] = b'0';
@@ -547,15 +705,18 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
         }
     }
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
-    let switch = MODEL.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
-    assert_eq!(switch.payload[28], b'1');
+    let switch =
+        MODEL.plan_switch_mode_with(&v, &s, SDR, &fps, moncontrol_protocol::plan::Confirmation::Preview).unwrap();
+    assert_eq!(switch.payload()[28], b'1');
     assert!(untouched(&switch, "adaptive_dim"));
 
     let (mut v, s) = pair("x24-presence-all-restored");
     v[28] = b'1'; // Stale cached value while the status disables Adaptive Dim.
     assert_eq!(s[19], b'0');
-    let plan = plan_set(&v, &s, SDR, "ai_brightness", 1, true).unwrap();
-    assert_eq!(plan.payload[28], 0xFF);
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "ai_brightness", 1, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(plan.payload()[28], 0xFF);
     assert!(untouched(&plan, "adaptive_dim"));
 
     v[28] = b'0';
@@ -563,7 +724,14 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
     let mut refused = 0;
     for st in SETTINGS.iter().filter(|st| st.risk != Risk::Blocked) {
         for value in candidates(&st.domain) {
-            match plan_set(&v, &s, SDR, st.id, value, true) {
+            match moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                &v,
+                &s,
+                SDR,
+                st.id,
+                value,
+                moncontrol_protocol::plan::Confirmation::Preview,
+            ) {
                 Err(Refusal::ProtectedFieldTouched { offset: 93, name: "pip_source" }) => refused += 1,
                 Err(Refusal::NotAvailable { .. } | Refusal::PreliminaryWriteRequired) => {}
                 other => panic!("{}={value} bypassed pip_source protection: {other:?}", st.id),
@@ -575,8 +743,8 @@ fn ai_brightness_clearing_adaptive_dim_is_reported_and_confirmed() {
 
 #[test]
 fn mode_switch_only_touches_catalogued_bytes_and_mode() {
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{Mode, load_state, plan::MODE_OFFSET};
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, load_state, plan::MODE_OFFSET};
     use std::collections::BTreeSet;
     const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -585,7 +753,14 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
     let mut allowed: BTreeSet<usize> = BTreeSet::from([MODE_OFFSET]);
     for st in SETTINGS.iter().filter(|s| s.risk != Risk::Blocked) {
         for val in candidates(&st.domain) {
-            if let Ok(plan) = plan_set(&v, &s, SDR, st.id, val, true) {
+            if let Ok(plan) = moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                &v,
+                &s,
+                SDR,
+                st.id,
+                val,
+                moncontrol_protocol::plan::Confirmation::Preview,
+            ) {
                 allowed.extend(plan.wire_changes.iter().map(|c| c.offset));
             }
         }
@@ -598,7 +773,13 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
         if !modes.get(mode) {
             assert!(
                 matches!(
-                    MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &target, true),
+                    MPG322UR_QD_OLED_X24.plan_switch_mode_with(
+                        &v,
+                        &s,
+                        SDR,
+                        &target,
+                        moncontrol_protocol::plan::Confirmation::Preview
+                    ),
                     Err(Refusal::ModeUnavailable { .. })
                 ),
                 "{}",
@@ -606,10 +787,16 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
             );
             continue;
         }
-        match MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &target, true) {
+        match MPG322UR_QD_OLED_X24.plan_switch_mode_with(
+            &v,
+            &s,
+            SDR,
+            &target,
+            moncontrol_protocol::plan::Confirmation::Preview,
+        ) {
             Ok(plan) => {
                 switched += 1;
-                assert_eq!(plan.payload[MODE_OFFSET], 0x30 + mode.index() as u8, "{}", target.mode);
+                assert_eq!(plan.payload()[MODE_OFFSET], 0x30 + mode.index() as u8, "{}", target.mode);
                 for ch in &plan.wire_changes {
                     assert!(
                         ch.offset == MODE_OFFSET || PROTECTED_OFFSETS.iter().all(|(o, _)| *o != ch.offset),
@@ -619,12 +806,18 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
                     );
                     assert!(allowed.contains(&ch.offset), "{} touches uncatalogued offset {}", target.mode, ch.offset);
                 }
-                assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
+                assert!(MPG322UR_QD_OLED_X24.verify(&plan, plan.expected_values()).is_empty());
             }
             Err(Refusal::PreliminaryWriteRequired) => {}
             Err(e) => panic!("{}: unexpected refusal {e}", target.mode),
         }
-        match MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &target, false) {
+        match MPG322UR_QD_OLED_X24.plan_switch_mode_with(
+            &v,
+            &s,
+            SDR,
+            &target,
+            moncontrol_protocol::plan::Confirmation::None,
+        ) {
             Err(Refusal::NeedsConfirmation { id: "mode", .. }) | Err(Refusal::PreliminaryWriteRequired) => {}
             other => panic!("{}: switching without confirmation must be refused, got {other:?}", target.mode),
         }
@@ -633,7 +826,16 @@ fn mode_switch_only_touches_catalogued_bytes_and_mode() {
 
     let (hv, hs) = pair("x24-hdr-on");
     let user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
-    assert!(matches!(MPG322UR_QD_OLED_X24.plan_switch_mode(&hv, &hs, SDR, &user, true), Err(Refusal::HdrUnknown)));
+    assert!(matches!(
+        MPG322UR_QD_OLED_X24.plan_switch_mode_with(
+            &hv,
+            &hs,
+            SDR,
+            &user,
+            moncontrol_protocol::plan::Confirmation::Preview
+        ),
+        Err(Refusal::HdrUnknown)
+    ));
 }
 
 #[test]
@@ -647,11 +849,19 @@ fn mode_switch_enforces_catalog_domains() {
     assert_eq!(fps.data["cmds"]["Image.SixAxisColorG"][0], 90);
 
     // 1. Real FPS preset (SixAxisG = 90) switches cleanly; 90 is allowed and 91 is refused.
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
-    assert_eq!(plan.payload[83], 0x30 + 90);
-    assert!(plan_set(&v, &s, SDR, "six_axis_g", 90, false).is_ok());
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &fps, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(plan.payload()[83], 0x30 + 90);
+    assert!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "six_axis_g", 90, moncontrol_protocol::plan::Confirmation::None)
+            .is_ok()
+    );
     assert_eq!(
-        plan_set(&v, &s, SDR, "six_axis_g", 91, false).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "six_axis_g", 91, moncontrol_protocol::plan::Confirmation::None)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "six_axis_g", value: 91 }
     );
 
@@ -660,32 +870,42 @@ fn mode_switch_enforces_catalog_domains() {
     let mut tampered = fps.clone();
     tampered.data["cmds"]["Image.Brightness"] = json!([101, true, true]);
     assert_eq!(
-        MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap_err(),
+        MPG322UR_QD_OLED_X24
+            .plan_switch_mode_with(&v, &s, SDR, &tampered, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "brightness", value: 101 }
     );
     let mut tampered = fps.clone();
     tampered.data["cmds"]["Image.ScreenSize"] = json!([3, true, true]);
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &tampered, true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &tampered, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(untouched(&plan, "screen_size"), "{:?}", plan.wire_changes);
     let mut user_bad_contrast = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
     user_bad_contrast.data["cmds"]["Image.Contrast"] = json!([101, true, true]);
     assert_eq!(
-        MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &user_bad_contrast, true).unwrap_err(),
+        MPG322UR_QD_OLED_X24
+            .plan_switch_mode_with(&v, &s, SDR, &user_bad_contrast, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "contrast", value: 101 }
     );
     // With AI Light Sensor on, Contrast is disabled. The light sensor is global, so the stored
     // profile (sensor off) no longer turns it off: Contrast stays disabled and is sent as 0xFF,
     // so its out-of-domain stored value never reaches the wire.
     let (av, as_) = pair("x24-ai-light-sensor-on");
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&av, &as_, SDR, &user_bad_contrast, true).unwrap();
-    assert!(span_of("contrast").all(|i| plan.payload[i] == 0xFF), "{:?}", &plan.payload[span_of("contrast")]);
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&av, &as_, SDR, &user_bad_contrast, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert!(span_of("contrast").all(|i| plan.payload()[i] == 0xFF), "{:?}", &plan.payload()[span_of("contrast")]);
     assert!(untouched(&plan, "contrast") && untouched(&plan, "ai_light_sensor"), "{:?}", plan.wire_changes);
 
     // 3. Disabled DisplayHDR = [3, false, true] in SDR mode switches cleanly without touching offset 37.
     let mut disabled_hdr = fps.clone();
     disabled_hdr.data["cmds"]["Image.DisplayHDR"] = json!([3, false, true]);
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &disabled_hdr, true).unwrap();
-    assert_eq!(plan.payload[37], 0xFF);
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &disabled_hdr, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(plan.payload()[37], 0xFF);
     assert!(plan.wire_changes.iter().all(|c| c.offset != 37), "{:?}", plan.wire_changes);
 }
 
@@ -700,32 +920,40 @@ fn multi_icon_detection_write_and_parent_gating() {
     assert_eq!(v[179], 0x30, "fixture starts with multi_icon_level=0");
 
     // 1. Direct writes to multi_icon_detection (0 and 1) touch only offset 178 with zero effects.
-    let plan_off = plan_set(&v, &s, SDR, "multi_icon_detection", 0, false).unwrap();
+    let plan_off = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "multi_icon_detection", 0, moncontrol_protocol::plan::Confirmation::None)
+        .unwrap();
     assert!(plan_off.effects.is_empty());
     assert_eq!(plan_off.wire_changes.len(), 1);
     assert_eq!(plan_off.wire_changes[0].offset, 178);
     assert_eq!(plan_off.wire_changes[0].from, 0x31);
     assert_eq!(plan_off.wire_changes[0].to, 0x30);
-    assert!(verify(&plan_off, &plan_off.expected_values).is_empty());
+    assert!(verify(&plan_off, plan_off.expected_values()).is_empty());
     assert_eq!(verify(&plan_off, &v), vec![178]);
 
     let mut v_off = v;
     v_off[178] = 0x30;
-    let plan_on = plan_set(&v_off, &s, SDR, "multi_icon_detection", 1, false).unwrap();
+    let plan_on = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v_off, &s, SDR, "multi_icon_detection", 1, moncontrol_protocol::plan::Confirmation::None)
+        .unwrap();
     assert!(plan_on.effects.is_empty());
     assert_eq!(plan_on.wire_changes.len(), 1);
     assert_eq!(plan_on.wire_changes[0].offset, 178);
     assert_eq!(plan_on.wire_changes[0].from, 0x30);
     assert_eq!(plan_on.wire_changes[0].to, 0x31);
-    assert!(verify(&plan_on, &plan_on.expected_values).is_empty());
+    assert!(verify(&plan_on, plan_on.expected_values()).is_empty());
     assert_eq!(verify(&plan_on, &v_off), vec![178]);
 
     assert_eq!(
-        plan_set(&v, &s, SDR, "multi_icon_detection", -1, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "multi_icon_detection", -1, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "multi_icon_detection", value: -1 }
     );
     assert_eq!(
-        plan_set(&v, &s, SDR, "multi_icon_detection", 2, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "multi_icon_detection", 2, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "multi_icon_detection", value: 2 }
     );
 
@@ -737,11 +965,15 @@ fn multi_icon_detection_write_and_parent_gating() {
     assert!(!child.available && !child.writable);
 
     assert_eq!(
-        plan_set(&v_off, &s, SDR, "multi_icon_level", 1, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v_off, &s, SDR, "multi_icon_level", 1, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::NotAvailable { id: "multi_icon_level" }
     );
     assert_eq!(
-        plan_set(&v_off, &s, SDR, "multi_icon_level", 99, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v_off, &s, SDR, "multi_icon_level", 99, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "multi_icon_level", value: 99 }
     );
 
@@ -755,15 +987,23 @@ fn multi_icon_detection_write_and_parent_gating() {
         p
     };
     for (values, det, lvl) in [(v_off, 0, 2), (v, 0, 2), (v_off, 0, 99), (v_off, 0, 0), (v_off, 1, 2)] {
-        let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&values, &s, SDR, &with_multi_icon(det, lvl), true).unwrap();
-        assert_eq!(plan.payload[178], values[178], "({det}, {lvl})");
-        assert_eq!(plan.payload[179], values[179], "({det}, {lvl})");
+        let plan = MPG322UR_QD_OLED_X24
+            .plan_switch_mode_with(
+                &values,
+                &s,
+                SDR,
+                &with_multi_icon(det, lvl),
+                moncontrol_protocol::plan::Confirmation::Preview,
+            )
+            .unwrap();
+        assert_eq!(plan.payload()[178], values[178], "({det}, {lvl})");
+        assert_eq!(plan.payload()[179], values[179], "({det}, {lvl})");
         assert!(
             untouched(&plan, "multi_icon_detection") && untouched(&plan, "multi_icon_level"),
             "({det}, {lvl}): {:?}",
             plan.wire_changes
         );
-        assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
+        assert!(MPG322UR_QD_OLED_X24.verify(&plan, plan.expected_values()).is_empty());
     }
 }
 
@@ -780,7 +1020,13 @@ fn oled_care_and_pip_parent_gates_enforced() {
     for id in ["pip_size", "pip_ratio", "pip_position"] {
         let view = snap_off.iter().find(|x| x.id == id).unwrap();
         assert!(!view.available && !view.writable, "{id} should be unavailable when pip == 0");
-        assert_eq!(plan_set(&v, &s, SDR, id, 1, true).unwrap_err(), Refusal::NotAvailable { id }, "{id}");
+        assert_eq!(
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, id, 1, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
+            Refusal::NotAvailable { id },
+            "{id}"
+        );
     }
 
     // Mode switch with adaptive_sync=1, pip=1, pip_size=2: interlock clears pip to 0, so
@@ -789,16 +1035,20 @@ fn oled_care_and_pip_parent_gates_enforced() {
     fps_pip.data["cmds"]["Gaming.AdaptiveSync"] = json!([1, true, true]);
     fps_pip.data["cmds"]["PIPPBP.PIPSwitch"] = json!([1, true, true]);
     fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([2, true, true]);
-    let pip_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
-    assert_eq!(pip_plan.payload[94], v[94]);
+    let pip_plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &fps_pip, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(pip_plan.payload()[94], v[94]);
     assert!(pip_plan.wire_changes.iter().all(|c| c.offset != 94), "{:?}", pip_plan.wire_changes);
     assert!(pip_plan.effects.iter().all(|e| e.id != "pip_size"), "{:?}", pip_plan.effects);
-    assert!(MPG322UR_QD_OLED_X24.verify(&pip_plan, &pip_plan.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&pip_plan, pip_plan.expected_values()).is_empty());
 
     // PIP is global: none of it is applied by a switch, so even an out-of-domain stored
     // pip_size is ignored (not refused), and Adaptive-Sync / PIP keep the device's values.
     fps_pip.data["cmds"]["PIPPBP.PIPSize"] = json!([99, true, true]);
-    let pip_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_pip, true).unwrap();
+    let pip_plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &fps_pip, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     for id in ["adaptive_sync", "pip", "pip_size"] {
         assert!(untouched(&pip_plan, id), "{id}: {:?}", pip_plan.wire_changes);
     }
@@ -813,14 +1063,20 @@ fn oled_care_and_pip_parent_gates_enforced() {
         let view = snap_on.iter().find(|x| x.id == id).unwrap();
         assert!(view.available && view.writable, "{id} should be available when pip == 1");
         assert_eq!(
-            plan_set(&pv, &ps, SDR, id, val, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&pv, &ps, SDR, id, val, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
             Refusal::PreliminaryWriteRequired,
             "{id}={val} should pass parent gate on x24-pip-on"
         );
     }
 
     // 3. With static_screen_detection == 1: static_screen_level is available and plan_set succeeds.
-    assert!(plan_set(&v, &s, SDR, "static_screen_level", 3, false).is_ok());
+    assert!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "static_screen_level", 3, moncontrol_protocol::plan::Confirmation::None)
+            .is_ok()
+    );
 
     // 4. With static_screen_detection == 0 (offset 115 = 0x30): static_screen_level is unavailable
     // for direct writes, and mode-switch blocks applying it while preserving cur's byte.
@@ -830,29 +1086,42 @@ fn oled_care_and_pip_parent_gates_enforced() {
     let static_lvl = snap_static.iter().find(|x| x.id == "static_screen_level").unwrap();
     assert!(!static_lvl.available && !static_lvl.writable);
     assert_eq!(
-        plan_set(&v_static_off, &s, SDR, "static_screen_level", 3, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(
+                &v_static_off,
+                &s,
+                SDR,
+                "static_screen_level",
+                3,
+                moncontrol_protocol::plan::Confirmation::Preview
+            )
+            .unwrap_err(),
         Refusal::NotAvailable { id: "static_screen_level" }
     );
     let mut fps_static = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([0, true, true]);
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
-    let static_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
-    assert_eq!(static_plan.payload[118], v_static_off[118]);
+    let static_plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v_static_off, &s, SDR, &fps_static, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(static_plan.payload()[118], v_static_off[118]);
     assert!(static_plan.wire_changes.iter().all(|c| c.offset != 118), "{:?}", static_plan.wire_changes);
     assert!(static_plan.effects.iter().all(|e| e.id != "static_screen_level"), "{:?}", static_plan.effects);
-    assert!(MPG322UR_QD_OLED_X24.verify(&static_plan, &static_plan.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&static_plan, static_plan.expected_values()).is_empty());
 
     // Static Screen Detection is global: a profile that has it on doesn't turn it on.
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetection"] = json!([1, true, true]);
     fps_static.data["cmds"]["MSIOLEDCare.StaticScreenDetectionReducingLevel"] = json!([3, true, true]);
-    let static_enable = MPG322UR_QD_OLED_X24.plan_switch_mode(&v_static_off, &s, SDR, &fps_static, true).unwrap();
+    let static_enable = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v_static_off, &s, SDR, &fps_static, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(
         untouched(&static_enable, "static_screen_detection") && untouched(&static_enable, "static_screen_level"),
         "{:?}",
         static_enable.wire_changes
     );
-    assert_eq!(static_enable.payload[115], v_static_off[115]);
-    assert!(MPG322UR_QD_OLED_X24.verify(&static_enable, &static_enable.expected_values).is_empty());
+    assert_eq!(static_enable.payload()[115], v_static_off[115]);
+    assert!(MPG322UR_QD_OLED_X24.verify(&static_enable, static_enable.expected_values()).is_empty());
 }
 
 #[test]
@@ -873,16 +1142,29 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         let view = snap.iter().find(|x| x.id == "ai_brightness_custom").unwrap();
         assert!(!view.available && !view.writable, "mode byte {mode_byte:#x}");
         assert_eq!(
-            plan_set(&vx, &s, SDR, "ai_brightness_custom", 50, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(
+                    &vx,
+                    &s,
+                    SDR,
+                    "ai_brightness_custom",
+                    50,
+                    moncontrol_protocol::plan::Confirmation::Preview
+                )
+                .unwrap_err(),
             Refusal::NotAvailable { id: "ai_brightness_custom" }
         );
     }
     assert_eq!(
-        plan_set(&v, &s, SDR, "ai_brightness_custom", 101, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "ai_brightness_custom", 101, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "ai_brightness_custom", value: 101 }
     );
     assert_eq!(
-        plan_set(&v, &s, SDR, "ai_brightness_custom", -1, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "ai_brightness_custom", -1, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "ai_brightness_custom", value: -1 }
     );
 
@@ -892,21 +1174,32 @@ fn phase_6_2_settings_domains_and_parent_gates() {
     let ai_view = snap_ai.iter().find(|x| x.id == "ai_brightness_custom").unwrap();
     assert!(ai_view.available && ai_view.writable);
     for val in [0, 50, 100] {
-        let plan = plan_set(&v_ai_custom, &s, SDR, "ai_brightness_custom", val, false).unwrap();
+        let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(
+                &v_ai_custom,
+                &s,
+                SDR,
+                "ai_brightness_custom",
+                val,
+                moncontrol_protocol::plan::Confirmation::None,
+            )
+            .unwrap();
         assert!(plan.effects.is_empty());
         assert_eq!(plan.wire_changes.len(), 1);
         assert_eq!(plan.wire_changes[0].offset, 30);
         assert_eq!(plan.wire_changes[0].to, 0x30 + val as u8);
-        assert!(verify(&plan, &plan.expected_values).is_empty());
+        assert!(verify(&plan, plan.expected_values()).is_empty());
     }
 
     // Real User -> FPS mode switch preserves cur's ai_brightness_custom (70) without writing offset 30.
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
-    let fps_plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
-    assert_eq!(fps_plan.payload[30], 0x30 + 70);
+    let fps_plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &fps, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(fps_plan.payload()[30], 0x30 + 70);
     assert!(fps_plan.wire_changes.iter().all(|c| c.offset != 30), "{:?}", fps_plan.wire_changes);
     assert!(fps_plan.effects.iter().all(|e| e.id != "ai_brightness_custom"), "{:?}", fps_plan.effects);
-    assert!(MPG322UR_QD_OLED_X24.verify(&fps_plan, &fps_plan.expected_values).is_empty());
+    assert!(MPG322UR_QD_OLED_X24.verify(&fps_plan, fps_plan.expected_values()).is_empty());
 
     // AI Brightness is global: a stored profile's AI Brightness / custom level, in or out of
     // domain, is never applied by a switch (offsets 29 and 30 keep the device's values).
@@ -914,13 +1207,15 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         let mut fps_ai = fps.clone();
         fps_ai.data["cmds"]["Gaming.AIBrightness"] = json!([mode, true, true]);
         fps_ai.data["cmds"]["Gaming.AIBrightnessCustom"] = json!([custom, true, true]);
-        let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_ai, true).unwrap();
+        let plan = MPG322UR_QD_OLED_X24
+            .plan_switch_mode_with(&v, &s, SDR, &fps_ai, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap();
         assert!(
             untouched(&plan, "ai_brightness") && untouched(&plan, "ai_brightness_custom"),
             "{:?}",
             plan.wire_changes
         );
-        assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
+        assert!(MPG322UR_QD_OLED_X24.verify(&plan, plan.expected_values()).is_empty());
     }
 
     // 2. alarm_clock_min_1..4 / alarm_clock_sec_1..4 (offsets 42..=49), ungated.
@@ -935,17 +1230,26 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         ("alarm_clock_sec_4", 49, 59),
     ] {
         for val in [0, max_val] {
-            let plan = plan_set(&v, &s, SDR, id, val, false).unwrap();
+            let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, id, val, moncontrol_protocol::plan::Confirmation::None)
+                .unwrap();
             assert!(plan.effects.is_empty(), "{id}={val}");
             assert!(plan.wire_changes.iter().all(|c| c.offset == off), "{id}={val} touched {:?}", plan.wire_changes);
-            assert_eq!(plan.payload[off], 0x30 + val as u8);
-            assert!(verify(&plan, &plan.expected_values).is_empty());
+            assert_eq!(plan.payload()[off], 0x30 + val as u8);
+            assert!(verify(&plan, plan.expected_values()).is_empty());
         }
         assert_eq!(
-            plan_set(&v, &s, SDR, id, max_val + 1, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, id, max_val + 1, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
             Refusal::OutOfDomain { id, value: max_val + 1 }
         );
-        assert_eq!(plan_set(&v, &s, SDR, id, -1, true).unwrap_err(), Refusal::OutOfDomain { id, value: -1 });
+        assert_eq!(
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, id, -1, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
+            Refusal::OutOfDomain { id, value: -1 }
+        );
     }
 
     // 3. Multi-predicate gated coordinates: alarm_clock_x/y, refresh_rate_x/y, pip_x/y.
@@ -955,11 +1259,15 @@ fn phase_6_2_settings_domains_and_parent_gates() {
     ] {
         // Out-of-domain bounds enforced regardless of parent state.
         assert_eq!(
-            plan_set(&v, &s, SDR, x_id, x_max + 1, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, x_id, x_max + 1, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
             Refusal::OutOfDomain { id: x_id, value: x_max + 1 }
         );
         assert_eq!(
-            plan_set(&v, &s, SDR, y_id, y_max + 1, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, y_id, y_max + 1, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
             Refusal::OutOfDomain { id: y_id, value: y_max + 1 }
         );
 
@@ -972,7 +1280,12 @@ fn phase_6_2_settings_domains_and_parent_gates() {
             for id in [x_id, y_id] {
                 let view = snap.iter().find(|x| x.id == id).unwrap();
                 assert!(!view.available && !view.writable, "{id} with sw={sw:#x} pos={pos:#x}");
-                assert_eq!(plan_set(&vx, &s, SDR, id, 10, true).unwrap_err(), Refusal::NotAvailable { id });
+                assert_eq!(
+                    moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                        .plan_set_with(&vx, &s, SDR, id, 10, moncontrol_protocol::plan::Confirmation::Preview)
+                        .unwrap_err(),
+                    Refusal::NotAvailable { id }
+                );
             }
         }
 
@@ -984,7 +1297,9 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         for (id, span_start, val) in [(x_id, x_off, x_max), (y_id, y_off, y_max)] {
             let view = snap.iter().find(|x| x.id == id).unwrap();
             assert!(view.available && view.writable, "{id} should be writable");
-            let plan = plan_set(&v_active, &s, SDR, id, val, false).unwrap();
+            let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v_active, &s, SDR, id, val, moncontrol_protocol::plan::Confirmation::None)
+                .unwrap();
             assert!(plan.effects.is_empty(), "{id}={val}");
             assert!(!plan.wire_changes.is_empty());
             assert!(
@@ -993,18 +1308,22 @@ fn phase_6_2_settings_domains_and_parent_gates() {
                 plan.wire_changes
             );
             let expected_ascii = format!("{val:04}");
-            assert_eq!(&plan.payload[span_start..span_start + 4], expected_ascii.as_bytes());
-            assert!(verify(&plan, &plan.expected_values).is_empty());
+            assert_eq!(&plan.payload()[span_start..span_start + 4], expected_ascii.as_bytes());
+            assert!(verify(&plan, plan.expected_values()).is_empty());
         }
     }
 
     // pip_x/y (offsets 97..104): gated on pip == 1 && pip_position == 4.
     assert_eq!(
-        plan_set(&v, &s, SDR, "pip_x", 101, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "pip_x", 101, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "pip_x", value: 101 }
     );
     assert_eq!(
-        plan_set(&v, &s, SDR, "pip_y", 101, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "pip_y", 101, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "pip_y", value: 101 }
     );
     let (pv, ps) = pair("x24-pip-on");
@@ -1016,7 +1335,12 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         for id in ["pip_x", "pip_y"] {
             let view = snap.iter().find(|x| x.id == id).unwrap();
             assert!(!view.available && !view.writable, "{id} with sw={sw:#x} pos={pos:#x}");
-            assert_eq!(plan_set(&vx, base_s, SDR, id, 50, true).unwrap_err(), Refusal::NotAvailable { id });
+            assert_eq!(
+                moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                    .plan_set_with(&vx, base_s, SDR, id, 50, moncontrol_protocol::plan::Confirmation::Preview)
+                    .unwrap_err(),
+                Refusal::NotAvailable { id }
+            );
         }
     }
     let mut pv_custom = pv;
@@ -1026,7 +1350,9 @@ fn phase_6_2_settings_domains_and_parent_gates() {
         let view = snap_pip_custom.iter().find(|x| x.id == id).unwrap();
         assert!(view.available && view.writable, "{id} should be writable on pip=1, pip_position=4");
         assert_eq!(
-            plan_set(&pv_custom, &ps, SDR, id, 100, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&pv_custom, &ps, SDR, id, 100, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
             Refusal::PreliminaryWriteRequired,
             "{id} should pass parent gate on x24-pip-on"
         );
@@ -1034,32 +1360,42 @@ fn phase_6_2_settings_domains_and_parent_gates() {
 
     // 4. rgb_led (132, 0/1; 2 Glow Sync excluded) and rgb_brightness (133, {20,40,60,80,100}, gated on rgb_led == 1).
     assert_eq!(
-        plan_set(&v, &s, SDR, "rgb_led", 2, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "rgb_led", 2, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "rgb_led", value: 2 }
     );
     assert_eq!(
-        plan_set(&v, &s, SDR, "rgb_led", -1, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "rgb_led", -1, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "rgb_led", value: -1 }
     );
     assert_eq!(
-        plan_set(&v, &s, SDR, "rgb_brightness", 50, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "rgb_brightness", 50, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "rgb_brightness", value: 50 }
     );
 
     let mut v_rgb_off = v;
     v_rgb_off[132] = 0x30;
-    let plan_rgb_on = plan_set(&v_rgb_off, &s, SDR, "rgb_led", 1, false).unwrap();
+    let plan_rgb_on = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v_rgb_off, &s, SDR, "rgb_led", 1, moncontrol_protocol::plan::Confirmation::None)
+        .unwrap();
     assert!(plan_rgb_on.effects.is_empty());
     assert_eq!(plan_rgb_on.wire_changes.len(), 1);
     assert_eq!(plan_rgb_on.wire_changes[0].offset, 132);
     assert_eq!(plan_rgb_on.wire_changes[0].to, 0x31);
-    assert!(verify(&plan_rgb_on, &plan_rgb_on.expected_values).is_empty());
+    assert!(verify(&plan_rgb_on, plan_rgb_on.expected_values()).is_empty());
 
     let snap_rgb_off = snapshot(&v_rgb_off, &s).unwrap();
     let rb_off = snap_rgb_off.iter().find(|x| x.id == "rgb_brightness").unwrap();
     assert!(!rb_off.available && !rb_off.writable);
     assert_eq!(
-        plan_set(&v_rgb_off, &s, SDR, "rgb_brightness", 60, true).unwrap_err(),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v_rgb_off, &s, SDR, "rgb_brightness", 60, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::NotAvailable { id: "rgb_brightness" }
     );
 
@@ -1068,29 +1404,33 @@ fn phase_6_2_settings_domains_and_parent_gates() {
     let snap_rgb_on = snapshot(&v_rgb_on, &s).unwrap();
     let rb_on = snap_rgb_on.iter().find(|x| x.id == "rgb_brightness").unwrap();
     assert!(rb_on.available && rb_on.writable);
-    let plan_rgb_off = plan_set(&v_rgb_on, &s, SDR, "rgb_led", 0, false).unwrap();
+    let plan_rgb_off = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v_rgb_on, &s, SDR, "rgb_led", 0, moncontrol_protocol::plan::Confirmation::None)
+        .unwrap();
     assert_eq!(plan_rgb_off.wire_changes.len(), 1);
     assert_eq!(plan_rgb_off.wire_changes[0].offset, 132);
     assert_eq!(plan_rgb_off.wire_changes[0].to, 0x30);
     for val in [20, 40, 60, 80, 100] {
-        let plan = plan_set(&v_rgb_on, &s, SDR, "rgb_brightness", val, false).unwrap();
+        let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v_rgb_on, &s, SDR, "rgb_brightness", val, moncontrol_protocol::plan::Confirmation::None)
+            .unwrap();
         assert!(plan.effects.is_empty());
         assert!(
             plan.wire_changes.iter().all(|c| c.offset == 133),
             "rgb_brightness={val} touched {:?}",
             plan.wire_changes
         );
-        assert_eq!(plan.payload[133], 0x30 + val as u8);
-        assert!(verify(&plan, &plan.expected_values).is_empty());
+        assert_eq!(plan.payload()[133], 0x30 + val as u8);
+        assert!(verify(&plan, plan.expected_values()).is_empty());
     }
 }
 
 #[test]
 fn wire_span_matches_codec_for_every_catalog_target() {
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{PAYLOAD_LEN, build_values};
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::fields::cmd::CUR_MODE;
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{TARGETS, Target, raw_wire_value, wire_span};
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Profile};
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::codec::{PAYLOAD_LEN, build_values};
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::fields::cmd::CUR_MODE;
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::settings::{TARGETS, Target, raw_wire_value, wire_span};
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{Mode, Profile};
 
     for (s, &t) in SETTINGS.iter().zip(TARGETS) {
         let span = wire_span(t);
@@ -1137,7 +1477,14 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
     // confirmation and report alarm_clock_sec_2: 60 -> 59.
     let mut v_clamped = v;
     v_clamped[45] = 0x6c;
-    match plan_set(&v_clamped, &s, SDR, "alarm_clock_min_1", 16, false) {
+    match moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+        &v_clamped,
+        &s,
+        SDR,
+        "alarm_clock_min_1",
+        16,
+        moncontrol_protocol::plan::Confirmation::None,
+    ) {
         Err(Refusal::NeedsConfirmation { id: "alarm_clock_min_1", effects, .. }) => {
             assert!(
                 effects.contains(&Effect { id: "alarm_clock_sec_2", from: 60, to: 59 }),
@@ -1146,7 +1493,9 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
         }
         other => panic!("expected NeedsConfirmation for clamped wire side effect, got {other:?}"),
     }
-    let clamped_plan = plan_set(&v_clamped, &s, SDR, "alarm_clock_min_1", 16, true).unwrap();
+    let clamped_plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v_clamped, &s, SDR, "alarm_clock_min_1", 16, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(
         clamped_plan.effects.contains(&Effect { id: "alarm_clock_sec_2", from: 60, to: 59 }),
         "{:?}",
@@ -1161,7 +1510,9 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
     v_ai[29] = 0x32;
     s_ai[53] = 0x30;
     v_ai[72] = 0x76;
-    let ai_plan = plan_set(&v_ai, &s_ai, SDR, "ai_brightness", 0, true).unwrap();
+    let ai_plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v_ai, &s_ai, SDR, "ai_brightness", 0, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(
         ai_plan.effects.contains(&Effect { id: "brightness", from: 70, to: 80 }),
         "expected brightness: 70 -> 80 in {:?}",
@@ -1178,9 +1529,9 @@ fn wire_clamped_and_reenabled_side_effects_require_confirmation() {
 /// decoder clamps (offset 45 = 0x6c, a 60 s timer) goes out unchanged.
 #[test]
 fn mode_switch_changes_only_mode_scoped_settings() {
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::settings::MODE_SCOPED;
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{Mode, load_state, plan::MODE_OFFSET};
     use moncontrol_protocol::model::ModelId;
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::MODE_SCOPED;
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, load_state, plan::MODE_OFFSET};
     use std::collections::BTreeSet;
     const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -1222,7 +1573,13 @@ fn mode_switch_changes_only_mode_scoped_settings() {
                     *other_globals.data.pointer_mut(&ptr).unwrap() = serde_json::json!(other);
                 }
             }
-            let plan = match MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &other_globals, true) {
+            let plan = match MPG322UR_QD_OLED_X24.plan_switch_mode_with(
+                &v,
+                &s,
+                SDR,
+                &other_globals,
+                moncontrol_protocol::plan::Confirmation::Preview,
+            ) {
                 Ok(plan) => plan,
                 Err(Refusal::PreliminaryWriteRequired) => continue,
                 Err(e) => panic!("{base} -> {}: {e}", target.mode),
@@ -1244,7 +1601,7 @@ fn mode_switch_changes_only_mode_scoped_settings() {
                     e.id
                 );
             }
-            assert!(MPG322UR_QD_OLED_X24.verify(&plan, &plan.expected_values).is_empty());
+            assert!(MPG322UR_QD_OLED_X24.verify(&plan, plan.expected_values()).is_empty());
         }
     }
     assert!(checked > 20, "{checked}");
@@ -1253,8 +1610,10 @@ fn mode_switch_changes_only_mode_scoped_settings() {
     let mut v45 = v;
     v45[45] = 0x6c;
     let fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v45, &s, SDR, &fps, true).unwrap();
-    assert_eq!(plan.payload[45], 0x6c);
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v45, &s, SDR, &fps, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(plan.payload()[45], 0x6c);
     assert!(untouched(&plan, "alarm_clock_sec_2"), "{:?} {:?}", plan.wire_changes, plan.effects);
 }
 
@@ -1270,13 +1629,17 @@ fn mode_switch_never_applies_an_unobserved_value() {
     let mut fps = imported_profiles().into_iter().find(|p| p.mode == "fps").unwrap();
     // Captured under AI Brightness: decoded as the default 80, marked disabled.
     fps.data["cmds"]["Image.Brightness"] = json!([80, false, true]);
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
-    assert_eq!(plan.payload[72], v[72]);
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &fps, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(plan.payload()[72], v[72]);
     assert!(untouched(&plan, "brightness"), "{:?}", plan.effects);
     // Observed, the same value is applied.
     fps.data["cmds"]["Image.Brightness"] = json!([80, true, true]);
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps, true).unwrap();
-    assert_eq!(plan.payload[72], 0x30 + 80);
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &fps, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
+    assert_eq!(plan.payload()[72], 0x30 + 80);
 }
 
 #[test]
@@ -1296,28 +1659,34 @@ fn mode_switch_preserves_live_bytes_when_source_and_target_contrast_are_unobserv
     let span = span_of("contrast");
     assert_eq!(span, 73..74);
     for mut target in [user, black_white] {
-        let plan = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
-        assert_eq!(&plan.payload[span.clone()], &v[span.clone()], "{}", target.mode);
-        assert_eq!(&plan.expected_values[span.clone()], &v[span.clone()], "{}", target.mode);
+        let plan = MODEL
+            .plan_switch_mode_with(&v, &s, SDR, &target, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap();
+        assert_eq!(&plan.payload()[span.clone()], &v[span.clone()], "{}", target.mode);
+        assert_eq!(&plan.expected_values()[span.clone()], &v[span.clone()], "{}", target.mode);
         assert!(plan.wire_changes.iter().all(|change| change.offset != 73), "{}", target.mode);
         assert!(untouched(&plan, "contrast"), "{}: {:?}", target.mode, plan.effects);
-        assert!(MODEL.verify(&plan, &plan.expected_values).is_empty());
-        let mut changed = plan.expected_values.clone();
+        assert!(MODEL.verify(&plan, plan.expected_values()).is_empty());
+        let mut changed = plan.expected_values().to_vec();
         changed[73] = 0x80;
         assert_eq!(MODEL.verify(&plan, &changed), vec![73], "preserved Contrast still verifies");
 
         // An unobserved saved value must not influence the reviewed plan or its effects.
         let fingerprint = MODEL.plan_fingerprint(&v, &plan);
         target.data["cmds"]["Image.Contrast"][0] = json!(30);
-        let other = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
+        let other = MODEL
+            .plan_switch_mode_with(&v, &s, SDR, &target, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap();
         assert_eq!(MODEL.plan_fingerprint(&v, &other), fingerprint);
         assert_eq!(other.effects, plan.effects);
 
         // Positive control: an observed target value still writes Contrast normally.
         target.data["cmds"]["Image.Contrast"] = json!([80, true, true]);
-        let observed = MODEL.plan_switch_mode(&v, &s, SDR, &target, true).unwrap();
-        assert_eq!(observed.payload[73], 0x80);
-        assert_eq!(observed.expected_values[73], 0x80);
+        let observed = MODEL
+            .plan_switch_mode_with(&v, &s, SDR, &target, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap();
+        assert_eq!(observed.payload()[73], 0x80);
+        assert_eq!(observed.expected_values()[73], 0x80);
         assert!(
             observed.wire_changes.iter().any(|change| change.offset == 73 && change.from == 0x76 && change.to == 0x80)
         );
@@ -1341,7 +1710,9 @@ fn mode_switch_checks_fields_it_enables() {
     let mut user = imported_profiles().into_iter().find(|p| p.mode == "user").unwrap();
     user.data["cmds"]["Image.Saturation"] = json!([101, true, true]);
     assert_eq!(
-        MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &user, true).unwrap_err(),
+        MPG322UR_QD_OLED_X24
+            .plan_switch_mode_with(&v, &s, SDR, &user, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap_err(),
         Refusal::OutOfDomain { id: "saturation", value: 101 }
     );
 }
@@ -1351,14 +1722,23 @@ fn mode_switch_checks_fields_it_enables() {
 #[test]
 fn saturation_spans_the_osd_range() {
     let (v, s) = pair("x24-presence-all-restored");
-    let plan = plan_set(&v, &s, SDR, "saturation", 100, true).expect("100 is in the OSD's range");
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "saturation", 100, moncontrol_protocol::plan::Confirmation::Preview)
+        .expect("100 is in the OSD's range");
     let offsets: Vec<usize> = plan.wire_changes.iter().map(|c| c.offset).collect();
     assert_eq!(offsets, vec![81], "only Saturation's byte changes");
-    let echoed: Payload = plan.expected_values.as_slice().try_into().unwrap();
+    let echoed: Payload = plan.expected_values().try_into().unwrap();
     let snap = snapshot(&echoed, &s).unwrap();
     assert_eq!(snap.iter().find(|x| x.id == "saturation").unwrap().value, 100);
     assert!(matches!(
-        plan_set(&v, &s, SDR, "saturation", 101, true),
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "saturation",
+            101,
+            moncontrol_protocol::plan::Confirmation::Preview
+        ),
         Err(Refusal::OutOfDomain { id: "saturation", value: 101 })
     ));
 }

@@ -11,7 +11,7 @@ use crate::models::{
     mag271kpd7, mag322urd16, mag401qr20, meg_x, mpg271qr_qd_oled_x50, mpg322ur_qd_oled_x24, mpg341cqr_qd_oled_x36,
     mpgoled322urdy24,
 };
-use crate::plan::{Change, Confirmation, Context, Plan, PlanFingerprint, Refusal};
+use crate::plan::{Change, Confirmation, Context, ExecutablePlan, PlanFingerprint, Refusal};
 use crate::profiles::{ImportError, ModeProfile};
 use crate::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use crate::short_models::{self, ShortModel};
@@ -202,7 +202,7 @@ impl ModelId {
         }
     }
 
-    pub fn plan_set(
+    fn plan_set(
         self,
         values: &[u8],
         status: &[u8],
@@ -210,7 +210,7 @@ impl ModelId {
         id: &str,
         value: i32,
         confirm: bool,
-    ) -> Result<Plan, Refusal> {
+    ) -> Result<ExecutablePlan, Refusal> {
         self.check_writable()?;
         match self.protocol() {
             Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::plan::plan_set(
@@ -226,14 +226,14 @@ impl ModelId {
     }
 
     /// Switch picture mode and restore `target`'s stored settings. Always needs `confirm`.
-    pub fn plan_switch_mode(
+    fn plan_switch_mode(
         self,
         values: &[u8],
         status: &[u8],
         ctx: Context,
         target: &ModeProfile,
         confirm: bool,
-    ) -> Result<Plan, Refusal> {
+    ) -> Result<ExecutablePlan, Refusal> {
         self.check_writable()?;
         if target.model != self {
             return Err(Refusal::WrongModel { expected: self, got: target.model });
@@ -270,11 +270,11 @@ impl ModelId {
         id: &str,
         value: i32,
         c: Confirmation,
-    ) -> Result<Plan, Refusal> {
+    ) -> Result<ExecutablePlan, Refusal> {
         self.plan_with(values, c, false, |confirm| self.plan_set(values, status, ctx, id, value, confirm))
     }
 
-    /// Like [`ModelId::plan_switch_mode`] under `c`.
+    /// Switch picture modes under `c`.
     pub fn plan_switch_mode_with(
         self,
         values: &[u8],
@@ -282,7 +282,7 @@ impl ModelId {
         ctx: Context,
         target: &ModeProfile,
         c: Confirmation,
-    ) -> Result<Plan, Refusal> {
+    ) -> Result<ExecutablePlan, Refusal> {
         self.plan_with(values, c, true, |confirm| self.plan_switch_mode(values, status, ctx, target, confirm))
     }
 
@@ -291,8 +291,8 @@ impl ModelId {
         values: &[u8],
         c: Confirmation,
         is_switch: bool,
-        mut plan: impl FnMut(bool) -> Result<Plan, Refusal>,
-    ) -> Result<Plan, Refusal> {
+        mut plan: impl FnMut(bool) -> Result<ExecutablePlan, Refusal>,
+    ) -> Result<ExecutablePlan, Refusal> {
         self.check_writable()?;
         match c {
             Confirmation::Preview => {
@@ -306,13 +306,13 @@ impl ModelId {
                     let fingerprint = Some(self.plan_fingerprint(values, &p));
                     Err(Refusal::NeedsConfirmation {
                         id: p.id,
-                        effects: p.effects,
-                        change: Some(p.change),
+                        effects: p.effects.clone(),
+                        change: Some(p.change.clone()),
                         from_mode: Some(from_mode),
                         fingerprint,
                     })
                 }
-                other => other,
+                other => other.map(ExecutablePlan::authorize),
             },
             Confirmation::Reviewed(r) => {
                 if let Some(expected) = r.from_mode {
@@ -326,19 +326,19 @@ impl ModelId {
                 let from_mode = self.recognized_mode(values).ok_or(Refusal::StartingModeUnknown)?;
                 let p = plan(true)?;
                 if p.wire_changes.is_empty() {
-                    return Ok(p);
+                    return Ok(p.authorize());
                 }
                 let fingerprint = self.plan_fingerprint(values, &p);
                 if fingerprint != r.fingerprint {
                     return Err(Refusal::PlanChanged {
                         id: p.id,
-                        effects: p.effects,
-                        change: p.change,
+                        effects: p.effects.clone(),
+                        change: p.change.clone(),
                         from_mode,
                         fingerprint,
                     });
                 }
-                Ok(p)
+                Ok(p.authorize())
             }
         }
     }
@@ -346,7 +346,7 @@ impl ModelId {
     /// FNV-1a digest of what `plan` changes on a device reporting `values`: the model, the
     /// recognized picture mode, the request, its effects and the changed bytes. Unchanged
     /// payload bytes are left out so unrelated activity does not invalidate a review.
-    pub fn plan_fingerprint(self, values: &[u8], plan: &Plan) -> PlanFingerprint {
+    pub fn plan_fingerprint(self, values: &[u8], plan: &crate::PlanPreview) -> PlanFingerprint {
         let mut h = Fnv1a::new();
         h.bytes(b"moncontrol-plan-v1\0");
         h.bytes(self.info().key.as_bytes());
@@ -388,7 +388,7 @@ impl ModelId {
     }
 
     /// Offsets of `after_values` that disagree with the plan (empty = verified).
-    pub fn verify(self, plan: &Plan, after_values: &[u8]) -> Vec<usize> {
+    pub fn verify(self, plan: &ExecutablePlan, after_values: &[u8]) -> Vec<usize> {
         match self.protocol() {
             Protocol::Mpg322urQdOledX24 => mpg322ur_qd_oled_x24::plan::verify(plan, after_values),
             // Nothing is ever applied to a read-only model, so nothing can verify.

@@ -1,6 +1,6 @@
 [package]
 name = "moncontrol-hid"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,3 +16,6 @@ libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Security"] }
+
+[dev-dependencies]
+moncontrol-protocol = { path = "../moncontrol-protocol", features = ["test-fixtures"] }

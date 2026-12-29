@@ -1,7 +1,7 @@
 //! Model-independent write-planning types.
 //!
-//! A [`Plan`] is computed purely from a fresh device snapshot plus the requested change by
-//! the model's planner (see [`crate::model::ModelId::plan_set`]). Nothing is sent here.
+//! An [`ExecutablePlan`] is computed purely from a fresh device snapshot plus the requested change by
+//! the model's planner (see [`crate::model::ModelId::plan_set_with`]). Nothing is sent here.
 
 use crate::error::CodecError;
 use crate::model::ModelId;
@@ -163,27 +163,105 @@ pub struct ByteChange {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Plan {
-    /// Model the plan was computed for; transports refuse plans for other models.
+pub struct PlanPreview {
     pub model: ModelId,
     pub id: &'static str,
     pub value: i32,
     pub change: Change,
-    /// Exact payload to send (the report ID is added by the transport).
-    #[serde(skip)]
-    pub payload: Vec<u8>,
-    /// Payload the device is expected to report after the write, for verification:
-    /// the current values report with every non-0xFF byte of `payload` applied.
-    #[serde(skip)]
-    pub expected_values: Vec<u8>,
-    /// Offsets verified even though sent as 0xFF, because the device copies another byte onto
-    /// them (HDR Brightness 180 → 72).
-    #[serde(skip)]
-    pub verify_mirrored: Vec<usize>,
     pub effects: Vec<Effect>,
-    /// Bytes that differ between the current values report and what is written
-    /// (ignoring bytes written as 0xFF = "not applied").
     pub wire_changes: Vec<ByteChange>,
+    #[serde(skip)]
+    pub from_mode: Option<&'static str>,
+    #[serde(skip)]
+    pub fingerprint: Option<PlanFingerprint>,
+    #[serde(skip)]
+    pub steps: Vec<PlanStep>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PlanStep {
+    pub wait_ms: u64,
+    pub verify: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Packet {
+    step: PlanStep,
+    payload: Vec<u8>,
+    expected_values: Vec<u8>,
+    verify_mirrored: Vec<usize>,
+}
+
+/// Only the planner can build a sendable packet. The public preview has no conversion back.
+///
+/// ```compile_fail
+/// use moncontrol_protocol::{ExecutablePlan,PlanPreview};
+/// fn forge(preview:PlanPreview)->ExecutablePlan { ExecutablePlan { preview, packets: vec![], authorized:true } }
+/// ```
+/// ```
+/// use moncontrol_protocol::{ExecutablePlan,PlanPreview};
+/// fn inspect(plan:ExecutablePlan)->PlanPreview { plan.into_preview() }
+/// ```
+/// ```compile_fail
+/// fn decode<T:serde::de::DeserializeOwned>() {}
+/// decode::<moncontrol_protocol::ExecutablePlan>();
+/// ```
+/// ```
+/// fn decode<T:serde::de::DeserializeOwned>() {}
+/// decode::<moncontrol_protocol::ModelId>();
+/// ```
+#[derive(Debug, Clone)]
+pub struct ExecutablePlan {
+    preview: PlanPreview,
+    packets: Vec<Packet>,
+    authorized: bool,
+}
+
+impl std::ops::Deref for ExecutablePlan {
+    type Target = PlanPreview;
+    fn deref(&self) -> &PlanPreview {
+        &self.preview
+    }
+}
+
+impl ExecutablePlan {
+    pub(crate) fn combined(
+        mut preview: PlanPreview,
+        values: &[u8],
+        payload: Vec<u8>,
+        expected_values: Vec<u8>,
+        verify_mirrored: Vec<usize>,
+    ) -> Self {
+        let model = preview.model;
+        preview.from_mode = model.recognized_mode(values);
+        preview.fingerprint = preview.from_mode.map(|_| model.plan_fingerprint(values, &preview));
+        let packets =
+            vec![Packet { step: PlanStep { wait_ms: 500, verify: true }, payload, expected_values, verify_mirrored }];
+        preview.steps = packets.iter().map(|packet| packet.step).collect();
+        Self { preview, packets, authorized: false }
+    }
+    pub(crate) fn authorize(mut self) -> Self {
+        self.authorized = true;
+        self
+    }
+    pub fn authorized(&self) -> bool {
+        self.authorized
+    }
+    pub fn into_preview(self) -> PlanPreview {
+        self.preview
+    }
+    pub fn preview(&self) -> &PlanPreview {
+        &self.preview
+    }
+    pub fn payload(&self) -> &[u8] {
+        &self.packets[0].payload
+    }
+    pub fn expected_values(&self) -> &[u8] {
+        &self.packets[0].expected_values
+    }
+    pub fn verify_mirrored(&self) -> &[usize] {
+        &self.packets[0].verify_mirrored
+    }
 }
 
 /// Device state the planner needs besides the two reports.
@@ -259,5 +337,35 @@ impl Confirmation {
             None if confirm => Ok(Confirmation::Preview),
             None => Ok(Confirmation::None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_explicit_ai_level_change_still_verifies_on_the_disabled_path() {
+        let model = ModelId::Mpg322urQdOledX24;
+        let mut payload = vec![0xff; 256];
+        payload[30] = b'0';
+        let plan = ExecutablePlan::combined(
+            PlanPreview {
+                model,
+                id: "mode",
+                value: 8,
+                change: Change::Mode { from: "user", to: "srgb" },
+                effects: vec![],
+                wire_changes: vec![ByteChange { offset: 30, from: b'1', to: b'0' }],
+                from_mode: None,
+                fingerprint: None,
+                steps: vec![],
+            },
+            &payload,
+            payload.clone(),
+            payload.clone(),
+            vec![],
+        );
+        payload[30] = b'1';
+        assert_eq!(model.verify(&plan, &payload), vec![30]);
     }
 }

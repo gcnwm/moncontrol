@@ -1,9 +1,9 @@
-//! Translate HID transport data at the v17 message boundary.
+//! Translate HID transport data at the local message boundary.
+use crate::local::{DaemonDeviceInfo, DaemonError, DaemonProbeBatch, DaemonProbeCandidate};
 use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply};
-use moncontrol_ipc::{DaemonDeviceInfo, DaemonError, DaemonProbeBatch, DaemonProbeCandidate};
 
 pub(crate) fn device_info(d: DeviceInfo) -> DaemonDeviceInfo {
-    DaemonDeviceInfo { path: d.path, serial: d.serial, product: d.product, model: d.model }
+    DaemonDeviceInfo { identified: false, path: d.path, serial: d.serial, product: d.product, model: d.model }
 }
 
 pub(crate) fn encode_candidate(c: ProbeCandidate) -> DaemonProbeCandidate {

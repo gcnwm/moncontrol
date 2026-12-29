@@ -1,13 +1,12 @@
-use crate::commands::load_mode_profile;
-use crate::output::CommandOutcome;
+use moncontrol_cli::CommandOutcome;
 use moncontrol_daemon::{Applied, DeviceInfo, HidError, PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::Plan;
+use moncontrol_protocol::plan::ExecutablePlan;
 use moncontrol_protocol::short::READS;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -264,7 +263,7 @@ impl FakeCliMonitor {
         Ok(dev.hdr)
     }
 
-    fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
+    fn apply(&self, plan: &ExecutablePlan) -> Result<Applied, HidError> {
         let mut st = self.state.lock().unwrap();
         st.calls.apply_calls += 1;
         let dev = st.devices.get_mut(&self.path).ok_or(HidError::NotFound)?;
@@ -274,7 +273,7 @@ impl FakeCliMonitor {
         if dev.fail_apply_post_write_read {
             return Err(HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" })));
         }
-        let mut after_values = plan.expected_values.clone();
+        let mut after_values = plan.expected_values().to_vec();
         for &off in &dev.mismatch_offsets {
             if let Some(old) = dev.values.get(off).copied() {
                 after_values[off] = old;
@@ -987,7 +986,8 @@ fn list_uses_opened_model_and_keeps_unavailable_devices() {
     assert_eq!(out.code, 0);
     let json = parse_single_json(&out);
     assert_eq!(json["devices"][0]["model_key"], learned.info().key);
-    assert_eq!(json["devices"][1]["model_key"], ModelId::Mpg322urQdOledX24.info().key);
+    assert!(json["devices"][1]["model_key"].is_null());
+    assert!(json["devices"][1]["model"].is_null());
     assert_eq!(backend.calls().2, ["one", "two"]);
 }
 
@@ -1125,8 +1125,11 @@ fn mode_errors_and_bom_stripping() {
 
     let raw = std::fs::read_to_string(&gi).unwrap();
     let with_bom = format!("\u{feff}{raw}");
-    let loaded = load_mode_profile(&with_bom, Path::new("bom.txt"), ModelId::Mpg322urQdOledX24, "fps");
-    assert!(loaded.is_ok(), "BOM-prefixed GI export should load cleanly");
+    let path = std::env::temp_dir().join(format!("mc-bom-{}.txt", std::process::id()));
+    std::fs::write(&path, with_bom).unwrap();
+    let out = run(&backend, &["mode", "fps", "--gi", path.to_str().unwrap(), "--confirm", "--json"]);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(out.code, 0, "{}", out.stdout);
 }
 
 #[test]
@@ -1334,13 +1337,13 @@ fn phase_6_2_settings_catalog_gating_and_rgb() {
 
 mod ipc_routing_tests {
     use super::*;
-    use crate::commands::execute_with_endpoint;
+    use moncontrol_cli::execute_with_endpoint;
     use moncontrol_daemon::{
         AppliedDeviceRead, DaemonConfig, DaemonEvent, DaemonHost, HardwareTransport, IpcEndpoint, PlanTxError,
         PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
     };
     #[cfg(unix)]
-    use moncontrol_daemon::{DaemonError, PROTOCOL_VERSION, ResponseEnvelope};
+    use moncontrol_daemon::{PROTOCOL_VERSION, RemoteError, ResponseEnvelope};
     use moncontrol_protocol::plan::Refusal;
     use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1435,7 +1438,7 @@ mod ipc_routing_tests {
             plan_fn: F,
         ) -> Result<PlanTxOutcome, PlanTxError>
         where
-            F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+            F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
         {
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 return Err(PlanTxError::DeadlineExceeded);
@@ -1461,10 +1464,10 @@ mod ipc_routing_tests {
                 };
                 let pre_read = RawDeviceRead { info: info.clone(), values, status, hdr };
                 if plan.wire_changes.is_empty() {
-                    return Ok(Ok(PlanTxOutcome::NoChange { plan, read: pre_read }));
+                    return Ok(Ok(PlanTxOutcome::NoChange { plan: plan.into_preview(), read: pre_read }));
                 }
                 if !apply {
-                    return Ok(Ok(PlanTxOutcome::DryRun { plan, read: pre_read }));
+                    return Ok(Ok(PlanTxOutcome::DryRun { plan: plan.into_preview(), read: pre_read }));
                 }
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     return Ok(Err(PlanTxError::DeadlineExceeded));
@@ -1474,7 +1477,7 @@ mod ipc_routing_tests {
                     Err(err @ HidError::PostWriteRead(_)) => {
                         return Ok(Err(PlanTxError::PostWriteRead {
                             model: tx.model(),
-                            plan: Box::new(plan),
+                            plan: Box::new(plan.into_preview()),
                             error: err,
                         }));
                     }
@@ -1482,7 +1485,7 @@ mod ipc_routing_tests {
                 };
                 let post_hdr = tx.read_hdr().ok();
                 Ok(Ok(PlanTxOutcome::Applied {
-                    plan,
+                    plan: plan.into_preview(),
                     read: AppliedDeviceRead {
                         info,
                         values: applied.values,
@@ -1601,12 +1604,13 @@ mod ipc_routing_tests {
         .expect("start daemon");
 
         // Keep raw HID captures out of the public v17 output samples.
-        let samples: Vec<Value> = serde_json::from_str(include_str!("../tests/ipc-v17.json")).unwrap();
+        let samples: Vec<Value> =
+            serde_json::from_str(include_str!("../../moncontrol-cli/tests/ipc-v17.json")).unwrap();
         let gi = gi_export_path();
         let (values, status) = {
             let state = daemon_backend.state.lock().unwrap();
             let device = &state.devices[&state.order[0]];
-            use crate::commands::hex_upper as hex;
+            use moncontrol_cli::hex_upper as hex;
             (hex(&device.values), hex(&device.status))
         };
         for sample in samples {
@@ -1779,6 +1783,38 @@ mod ipc_routing_tests {
 
     #[cfg(unix)]
     #[test]
+    fn two_step_budget_keeps_cli_waiting_for_final_verification() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        let tmp = TempCliEndpoint::new("budget");
+        std::fs::create_dir_all(&tmp.dir).unwrap();
+        let IpcEndpoint::UnixSocket(ref socket) = tmp.endpoint;
+        let listener = UnixListener::bind(socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(req["request"]["apply"], true);
+            let waits = [10500, 10500];
+            let budget = moncontrol_ipc::write_budget(waits.into_iter());
+            assert_eq!(budget.as_secs(), 53);
+            writeln!(stream,"{}",serde_json::json!({"status":"budget","protocol_version":PROTOCOL_VERSION,"timeout_ms":budget.as_millis()})).unwrap();
+            let mut steps = vec![];
+            for wait in waits {
+                steps.push(serde_json::json!({"wait_ms":wait,"verify":true}));
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+            }
+            writeln!(stream,"{}",serde_json::json!({"status":"ok","protocol_version":PROTOCOL_VERSION,"response":{"op":"plan_outcome","outcome":{"model":"future_model","plan":{},"labels":{},"result":"verified","mismatched":[],"steps":steps}}})).unwrap();
+        });
+        let out = run_ep(&tmp.endpoint, &["set", "brightness", "50", "--apply", "--json"]);
+        server.join().unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(parse_single_json(&out)["result"], "verified");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn ipc_version_mismatch_fails_loudly_with_no_hid_fallback() {
         use std::io::{BufRead, BufReader, Write};
         use std::os::unix::net::UnixListener;
@@ -1793,10 +1829,8 @@ mod ipc_routing_tests {
             let mut line = String::new();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let _ = reader.read_line(&mut line);
-            let env = ResponseEnvelope::Err {
-                protocol_version: 99,
-                error: DaemonError::VersionMismatch { daemon: 99, client: PROTOCOL_VERSION },
-            };
+            let env =
+                ResponseEnvelope::Err { protocol_version: 17, error: RemoteError::mismatch(17, PROTOCOL_VERSION) };
             let mut out = serde_json::to_vec(&env).unwrap();
             out.push(b'\n');
             stream.write_all(&out).unwrap();
@@ -1827,12 +1861,14 @@ mod ipc_routing_tests {
     #[test]
     fn missing_app_only_blocks_device_commands() {
         let tmp = TempCliEndpoint::new("absent");
-        for argv in [&["--help"][..], &["settings"]] {
+        {
+            let argv = &["--help"][..];
             assert_eq!(run_ep(&tmp.endpoint, argv).code, 0);
         }
         let gi = gi_export_path();
         for argv in [
             &["list"][..],
+            &["settings"],
             &["show"],
             &["dump"],
             &["probe"],
@@ -1964,8 +2000,8 @@ mod ipc_routing_tests {
             let mut line = String::new();
             let _ = BufReader::new(stream.try_clone().unwrap()).read_line(&mut line);
             let env = ResponseEnvelope::Err {
-                protocol_version: 99,
-                error: DaemonError::Busy { message: "different error from incompatible daemon".into() },
+                protocol_version: 17,
+                error: RemoteError::runtime("busy", "different error from incompatible daemon"),
             };
             let mut out = serde_json::to_vec(&env).unwrap();
             out.push(b'\n');
@@ -2215,4 +2251,32 @@ mod human_formatting_tests {
         assert!(changed_human.stderr.contains("  MPRT: Off (0) -> On (1)\n"), "{}", changed_human.stderr);
         assert!(!changed_human.stderr.contains("  byte "), "{}", changed_human.stderr);
     }
+}
+#[test]
+fn ipc_settings_json() {
+    let out = run(&FakeCliBackend::empty(), &["settings", "--model", "mpg322ur_qd_oled_x24", "--json"]);
+    assert_eq!(out.code, 0);
+    assert!(out.stderr.is_empty());
+    let v: Value = serde_json::from_str(&out.stdout).expect("valid json");
+    assert_eq!(v["model"], "mpg322ur_qd_oled_x24");
+    assert!(v["settings"].as_array().unwrap().iter().any(|s| s["id"] == "brightness"));
+    let mode = v["settings"].as_array().unwrap().iter().find(|s| s["id"] == "mode").unwrap();
+    assert!(mode["domain"]["options"].as_array().unwrap().contains(&serde_json::json!([8, "sRGB"])), "{mode}");
+}
+
+#[test]
+fn ipc_settings_human_is_plain_language_without_debug_tokens() {
+    let out = run(&FakeCliBackend::empty(), &["settings", "--model", "mpg322ur_qd_oled_x24"]);
+    assert_eq!(out.code, 0);
+    assert!(out.stderr.is_empty());
+    let stdout = out.stdout;
+    for forbidden in ["Enum {", "Range {", "Position {", "SideEffects"] {
+        assert!(!stdout.contains(forbidden), "leaked Debug token {forbidden:?}:\n{stdout}");
+    }
+    assert!(stdout.contains("safe"), "{stdout}");
+    assert!(stdout.contains("side effects"), "{stdout}");
+    assert!(stdout.contains("blocked"), "{stdout}");
+    assert!(stdout.contains("on/off (0=Off, 1=On)"), "{stdout}");
+    assert!(stdout.contains("0=5000K, 1=6500K"), "{stdout}");
+    assert!(stdout.contains("0..6 (UI 1..7, set = UI - 1)"), "{stdout}");
 }

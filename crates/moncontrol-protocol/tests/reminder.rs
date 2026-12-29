@@ -4,7 +4,7 @@
 //! (`research/panel-reminder-live-2026-11-26-retry/event-sequence.jsonl`) and verifies strict
 //! framing, event-code classification, ACK validation, and reply enforcement.
 
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::reminder;
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::reminder;
 use moncontrol_protocol::{ModelId, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 
 const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;

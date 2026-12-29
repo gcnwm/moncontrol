@@ -1,17 +1,18 @@
 //! Local-only owner-private IPC server (Unix domain socket / Windows Named Pipe).
 //!
-//! Uses newline-delimited JSON (NDJSON) capped at [`MAX_FRAME_BYTES`] with explicit
+//! Uses newline-delimited JSON (NDJSON) with 2 MiB requests and 256 KiB responses with explicit
 //! protocol version negotiation so mismatched CLI/app builds fail loudly instead of
 //! silently bypassing the running daemon.
 
 use crate::service::ServiceSender;
-use crate::wire::{
-    DaemonError, MAX_FRAME_BYTES, PROTOCOL_VERSION, Request, RequestEnvelope, Response, ResponseEnvelope, VersionHeader,
-};
 pub use moncontrol_ipc::{
     ENV_IPC_ENDPOINT, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, default_endpoint, installed_endpoint,
 };
 use moncontrol_ipc::{LineReader, READ_SLICE_TIMEOUT, ReadFrame, write_envelope};
+use moncontrol_ipc::{
+    MAX_REQUEST_BYTES, PROTOCOL_VERSION, RemoteError, Request, RequestEnvelope, Response, ResponseEnvelope,
+    VersionHeader,
+};
 #[cfg(unix)]
 use moncontrol_runtime::MAX_UNIX_SOCKET_PATH_BYTES;
 use std::fmt;
@@ -56,13 +57,13 @@ impl From<io::Error> for IpcStartError {
         IpcStartError::Io(e)
     }
 }
-fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope {
+fn process_request_line(line: &[u8], sender: &ServiceSender, budget: impl FnMut(Duration)) -> ResponseEnvelope {
     let header: VersionHeader = match serde_json::from_slice(line) {
         Ok(h) => h,
         Err(err) => {
             return ResponseEnvelope::Err {
                 protocol_version: PROTOCOL_VERSION,
-                error: DaemonError::InvalidRequest { message: format!("invalid IPC request frame: {err}") },
+                error: RemoteError::runtime("daemon_error", format!("invalid IPC request frame: {err}")),
             };
         }
     };
@@ -70,24 +71,22 @@ fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope
     if header.protocol_version != PROTOCOL_VERSION {
         return ResponseEnvelope::Err {
             protocol_version: PROTOCOL_VERSION,
-            error: DaemonError::VersionMismatch { daemon: PROTOCOL_VERSION, client: header.protocol_version },
+            error: RemoteError::mismatch(PROTOCOL_VERSION, header.protocol_version),
         };
     }
 
     let envelope: RequestEnvelope = match serde_json::from_slice(line) {
         Ok(e) => e,
         Err(err) => {
-            return ResponseEnvelope::Err {
-                protocol_version: PROTOCOL_VERSION,
-                error: DaemonError::InvalidRequest { message: format!("invalid IPC request payload: {err}") },
-            };
+            log::debug!("unsupported IPC request at line {} column {}", err.line(), err.column());
+            return ResponseEnvelope::Err { protocol_version: PROTOCOL_VERSION, error: RemoteError::unsupported() };
         }
     };
 
     // UI-only activation and liveness must not wait behind active HID work.
     // Framing, peer authentication and version checks still precede dispatch.
-    if matches!(envelope.request, Request::Ping | Request::Activate) {
-        let response = if matches!(envelope.request, Request::Activate) {
+    if matches!(envelope.request, Request::Ping {} | Request::Activate {}) {
+        let response = if matches!(envelope.request, Request::Activate {}) {
             sender.emit_activate();
             Response::Activated
         } else {
@@ -96,8 +95,7 @@ fn process_request_line(line: &[u8], sender: &ServiceSender) -> ResponseEnvelope
         return ResponseEnvelope::Ok { protocol_version: PROTOCOL_VERSION, response };
     }
 
-    let deadline = Instant::now() + REQUEST_EXEC_DEADLINE;
-    match sender.send_request_with_deadline(envelope.request, Some(deadline)) {
+    match crate::boundary::dispatch(envelope.request, sender, REQUEST_EXEC_DEADLINE, budget) {
         Ok(response) => ResponseEnvelope::Ok { protocol_version: PROTOCOL_VERSION, response },
         Err(error) => ResponseEnvelope::Err { protocol_version: PROTOCOL_VERSION, error },
     }
@@ -111,28 +109,38 @@ fn handle_connection<R: Read, W: Write>(
 ) {
     let mut reader = LineReader::new(reader_stream);
     loop {
-        match reader.read_frame(MAX_FRAME_BYTES, Some(shutdown), REQUEST_READ_DEADLINE, Some(IDLE_CONN_DEADLINE)) {
+        match reader.read_frame(MAX_REQUEST_BYTES, Some(shutdown), REQUEST_READ_DEADLINE, Some(IDLE_CONN_DEADLINE)) {
             Ok(ReadFrame::Eof) => break,
             Ok(ReadFrame::TooLarge) => {
                 let err_env = ResponseEnvelope::Err {
                     protocol_version: PROTOCOL_VERSION,
-                    error: DaemonError::InvalidRequest {
-                        message: format!("IPC request exceeds maximum frame size of {MAX_FRAME_BYTES} bytes"),
-                    },
+                    error: RemoteError::runtime(
+                        "daemon_error",
+                        format!("IPC request exceeds maximum frame size of {MAX_REQUEST_BYTES} bytes"),
+                    ),
                 };
                 let _ = write_envelope(&mut writer_stream, &err_env);
                 break;
             }
             Ok(ReadFrame::Line(line)) => {
-                let response = process_request_line(&line, sender);
-                if write_envelope(&mut writer_stream, &response).is_err() {
+                let response = process_request_line(&line, sender, |duration| {
+                    let budget = ResponseEnvelope::Budget {
+                        protocol_version: PROTOCOL_VERSION,
+                        timeout_ms: duration.as_millis() as u64,
+                    };
+                    if let Err(err) = write_envelope(&mut writer_stream, &budget) {
+                        log::debug!("IPC client disconnected before write result: {err}");
+                    }
+                });
+                if let Err(err) = write_envelope(&mut writer_stream, &response) {
+                    log::debug!("IPC response write failed: {err}");
                     break;
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::InvalidData => {
                 let err_env = ResponseEnvelope::Err {
                     protocol_version: PROTOCOL_VERSION,
-                    error: DaemonError::InvalidRequest { message: err.to_string() },
+                    error: RemoteError::runtime("daemon_error", err.to_string()),
                 };
                 let _ = write_envelope(&mut writer_stream, &err_env);
                 break;
@@ -389,12 +397,13 @@ mod unix_impl {
                 let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
                 if let Ok(mut writer) = stream.try_clone() {
-                    let env = RequestEnvelope { protocol_version: PROTOCOL_VERSION, request: Request::Ping };
+                    let env = RequestEnvelope { protocol_version: PROTOCOL_VERSION, request: Request::Ping {} };
                     // A successful connection already proves the socket is live, even
                     // if this best-effort ping fails or the other version cannot reply.
                     if write_envelope(&mut writer, &env).is_ok() {
                         let mut reader = LineReader::new(stream);
-                        let _ = reader.read_frame(MAX_FRAME_BYTES, None, Duration::from_millis(500), None);
+                        let _ =
+                            reader.read_frame(moncontrol_ipc::MAX_FRAME_BYTES, None, Duration::from_millis(500), None);
                     }
                 }
                 Ok(true)
@@ -588,7 +597,7 @@ mod unix_impl {
                         let mut writer = stream;
                         let busy = ResponseEnvelope::Err {
                             protocol_version: PROTOCOL_VERSION,
-                            error: DaemonError::Busy { message: "too many concurrent IPC clients".into() },
+                            error: RemoteError::runtime("busy", "too many concurrent IPC clients"),
                         };
                         let _ = write_envelope(&mut writer, &busy);
                         continue;
@@ -880,7 +889,7 @@ mod windows_impl {
                     };
                     let busy = ResponseEnvelope::Err {
                         protocol_version: PROTOCOL_VERSION,
-                        error: DaemonError::Busy { message: "too many concurrent IPC clients".into() },
+                        error: RemoteError::runtime("busy", "too many concurrent IPC clients"),
                     };
                     let _ = write_envelope(&mut writer, &busy);
                     continue;
@@ -974,7 +983,7 @@ mod tests {
         use crate::transport::{HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead};
         use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
         use moncontrol_protocol::model::ModelId;
-        use moncontrol_protocol::plan::{Plan, Refusal};
+        use moncontrol_protocol::plan::{ExecutablePlan, Refusal};
         use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
         use std::os::unix::fs::MetadataExt;
 
@@ -1008,7 +1017,7 @@ mod tests {
                 _plan_fn: F,
             ) -> Result<PlanTxOutcome, PlanTxError>
             where
-                F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+                F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
             {
                 Err(PlanTxError::Hid(HidError::Unsupported))
             }
@@ -1055,7 +1064,7 @@ mod tests {
         assert_eq!(dir_meta.uid(), uid);
 
         let mut client = IpcClient::connect(&endpoint).expect("connect to fallback sock");
-        let resp = client.request(Request::Ping).expect("ping roundtrip");
+        let resp = client.request(Request::Ping {}).expect("ping roundtrip");
         assert!(matches!(resp, Response::Pong), "expected Pong, got {resp:?}");
 
         drop(client);
@@ -1069,7 +1078,7 @@ mod tests {
         let partial = br#"{"protocol_version":1,"request":{"op":"ping"}}"#;
         let mut reader = LineReader::new(&partial[..]);
         let err = reader
-            .read_frame(MAX_FRAME_BYTES, None, Duration::from_secs(1), None)
+            .read_frame(moncontrol_ipc::MAX_FRAME_BYTES, None, Duration::from_secs(1), None)
             .err()
             .expect("unterminated frame at EOF must error");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);

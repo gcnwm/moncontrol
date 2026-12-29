@@ -1,6 +1,6 @@
 [package]
 name = "moncontrol-daemon"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -28,3 +28,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+moncontrol-protocol = { path = "../moncontrol-protocol", features = ["test-fixtures"] }
+moncontrol-cli = { path = "../moncontrol-cli" }

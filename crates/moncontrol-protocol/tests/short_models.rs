@@ -92,8 +92,39 @@ fn fixed_reads_and_refusals() {
         let profile = ModeProfile { model, mode: "user", data: serde_json::json!({}) };
         for confirm in [true, false] {
             let err = Some(Refusal::ReadOnlyModel { model });
-            assert_eq!(model.plan_set(&[], &[], ctx, "brightness", 1, confirm).err(), err);
-            assert_eq!(model.plan_switch_mode(&[], &[], ctx, &profile, confirm).err(), err);
+            assert_eq!(
+                model
+                    .plan_set_with(
+                        &[],
+                        &[],
+                        ctx,
+                        "brightness",
+                        1,
+                        if confirm {
+                            moncontrol_protocol::plan::Confirmation::Preview
+                        } else {
+                            moncontrol_protocol::plan::Confirmation::None
+                        }
+                    )
+                    .err(),
+                err
+            );
+            assert_eq!(
+                model
+                    .plan_switch_mode_with(
+                        &[],
+                        &[],
+                        ctx,
+                        &profile,
+                        if confirm {
+                            moncontrol_protocol::plan::Confirmation::Preview
+                        } else {
+                            moncontrol_protocol::plan::Confirmation::None
+                        }
+                    )
+                    .err(),
+                err
+            );
         }
         for u in 0..=99 {
             let ids = m.reads(Some(u));
@@ -243,7 +274,7 @@ fn shared_ids_keep_the_same_meaning_and_ui_units() {
 
 #[test]
 fn each_shared_setting_reads_its_own_command() {
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
+    use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{
         fields::CMD_FIELDS,
         settings::{self, Target},
     };

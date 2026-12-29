@@ -4,14 +4,13 @@
 //! preserving macOS `IOHIDManager` run-loop thread affinity and preventing HID contention
 //! between IPC clients, app controls, and opt-in reminder polling.
 
+use crate::local::{DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, Request, Response};
 use crate::transport::{AppliedDeviceRead, HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead};
-use crate::wire::{
-    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, PlanExecResult, Request, Response, WireReviewed,
-};
 use crate::{DEFAULT_WATCH_ERROR_MAX_BACKOFF, DaemonConfig};
 use moncontrol_hid::{DeviceInfo, HidError, PROBE_BATCH, ReminderReplyOutcome};
+use moncontrol_ipc::PlanExecResult;
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Confirmation, Context, Plan, Refusal};
+use moncontrol_protocol::plan::{Confirmation, Context, ExecutablePlan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply};
 use moncontrol_protocol::short;
 use serde::{Deserialize, Serialize};
@@ -75,12 +74,17 @@ pub enum DaemonEvent {
     DevicesChanged(Vec<DaemonDeviceInfo>),
 }
 
+enum WorkerReply {
+    Budget(Duration),
+    Complete(Box<Result<Response, DaemonError>>),
+}
+
 enum WorkerCmd {
     Request {
         req: Request,
         deadline: Option<Instant>,
         origin: RequestOrigin,
-        reply: mpsc::SyncSender<Result<Response, DaemonError>>,
+        reply: mpsc::SyncSender<WorkerReply>,
     },
     SetWatchMode {
         mode: WatchMode,
@@ -136,24 +140,36 @@ impl ServiceSender {
     }
 
     pub(crate) fn send_request(&self, req: Request) -> Result<Response, DaemonError> {
-        self.request(req, None, RequestOrigin::InProcess)
+        self.request(req, None, RequestOrigin::InProcess, |_| {})
     }
 
     pub(crate) fn send_request_with_deadline(
         &self,
         req: Request,
         deadline: Option<Instant>,
+        budget: impl FnMut(Duration),
     ) -> Result<Response, DaemonError> {
-        self.request(req, deadline, RequestOrigin::Ipc)
+        self.request(req, deadline, RequestOrigin::Ipc, budget)
     }
 
-    fn request(&self, req: Request, deadline: Option<Instant>, origin: RequestOrigin) -> Result<Response, DaemonError> {
-        if !matches!(req, Request::Ping | Request::Activate) && deadline.is_some_and(|d| Instant::now() >= d) {
+    fn request(
+        &self,
+        req: Request,
+        deadline: Option<Instant>,
+        origin: RequestOrigin,
+        mut budget: impl FnMut(Duration),
+    ) -> Result<Response, DaemonError> {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(DaemonError::Timeout { message: "request deadline expired before dispatch".into() });
         }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.tx.send(WorkerCmd::Request { req, deadline, origin, reply: reply_tx }).map_err(|_| Self::stopped_err())?;
-        reply_rx.recv().map_err(|_| Self::stopped_err())?
+        loop {
+            match reply_rx.recv().map_err(|_| Self::stopped_err())? {
+                WorkerReply::Budget(duration) => budget(duration),
+                WorkerReply::Complete(result) => return *result,
+            }
+        }
     }
 
     pub(crate) fn set_watch_mode(&self, mode: WatchMode) -> Result<(), DaemonError> {
@@ -415,8 +431,8 @@ impl<T: HardwareTransport> WorkerState<T> {
     fn handle_cmd(&mut self, cmd: WorkerCmd) -> bool {
         match cmd {
             WorkerCmd::Request { req, deadline, origin, reply } => {
-                let res = self.handle_request(req, deadline, origin);
-                let _ = reply.send(res);
+                let res = self.handle_request(req, deadline, origin, &reply);
+                let _ = reply.send(WorkerReply::Complete(Box::new(res)));
                 false
             }
             WorkerCmd::SetWatchMode { mode, reply } => {
@@ -554,18 +570,27 @@ impl<T: HardwareTransport> WorkerState<T> {
 
     /// Replace each USB candidate with the model the monitor reports. One that can't be opened
     /// keeps its candidate and doesn't affect the others.
-    fn identify(&self, devices: &mut [DeviceInfo], deadline: Option<Instant>) {
+    fn identify(&self, devices: &mut [DeviceInfo], deadline: Option<Instant>) -> Vec<DaemonDeviceInfo> {
+        let mut listed = Vec::with_capacity(devices.len());
         for device in devices {
+            let mut entry = crate::conversion::device_info(device.clone());
             // An unresponsive monitor takes seconds; the client must still get its answer.
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 log::warn!("no time left to identify the monitor at {}", device.path);
+                listed.push(entry);
                 continue;
             }
             match self.transport.identify(device) {
-                Ok(model) => device.model = model,
+                Ok(model) => {
+                    device.model = model;
+                    entry.model = model;
+                    entry.identified = true;
+                }
                 Err(err) => log::warn!("could not identify the monitor at {}: {err}", device.path),
             }
+            listed.push(entry);
         }
+        listed
     }
 
     fn select_device(
@@ -624,25 +649,18 @@ impl<T: HardwareTransport> WorkerState<T> {
         req: Request,
         deadline: Option<Instant>,
         origin: RequestOrigin,
+        reply: &mpsc::SyncSender<WorkerReply>,
     ) -> Result<Response, DaemonError> {
-        if matches!(req, Request::Ping) {
-            return Ok(Response::Pong);
-        }
-        if matches!(req, Request::Activate) {
-            self.emit(DaemonEvent::Activate);
-            return Ok(Response::Activated);
-        }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(DaemonError::Timeout { message: "request deadline expired while queued in daemon".into() });
         }
         let emit_changes = origin == RequestOrigin::Ipc && self.watch_mode != WatchMode::Off;
         match req {
-            Request::Ping | Request::Activate => unreachable!("handled above"),
             Request::ListDevices => {
                 let mut devices = self.transport.list().map_err(crate::conversion::from_hid)?;
-                self.identify(&mut devices, deadline);
+                let listed = self.identify(&mut devices, deadline);
                 self.reconcile_topology(&devices, emit_changes);
-                let devices = devices.into_iter().map(crate::conversion::device_info).collect();
+                let devices = listed;
                 Ok(Response::Devices { devices })
             }
             Request::ReadDevice { path } => {
@@ -680,6 +698,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                     apply,
                     deadline,
                     emit_changes,
+                    reply,
                     move |model, values, status, hdr| {
                         model.plan_set_with(values, status, Context { hdr_active: hdr }, &id, value, confirmation)
                     },
@@ -693,6 +712,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                     apply,
                     deadline,
                     emit_changes,
+                    reply,
                     move |model, values, status, hdr| {
                         model.plan_switch_mode_with(values, status, Context { hdr_active: hdr }, &profile, confirmation)
                     },
@@ -701,6 +721,7 @@ impl<T: HardwareTransport> WorkerState<T> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_plan_tx<F>(
         &mut self,
         path: Option<&str>,
@@ -708,13 +729,34 @@ impl<T: HardwareTransport> WorkerState<T> {
         apply: bool,
         deadline: Option<Instant>,
         emit_changes: bool,
+        reply: &mpsc::SyncSender<WorkerReply>,
         plan_fn: F,
     ) -> Result<Response, DaemonError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
     {
         let selected = self.select_device(path, expected_serial, emit_changes)?;
-        match self.transport.execute_plan_tx(&selected.path, expected_serial, apply, deadline, plan_fn) {
+        let mut actual = selected.model;
+        let result = self.transport.execute_plan_tx(
+            &selected.path,
+            expected_serial,
+            apply,
+            deadline,
+            |model, values, status, hdr| {
+                actual = model;
+                let plan = plan_fn(model, values, status, hdr)?;
+                // The queue deadline guards the first send only. Once a packet leaves the
+                // host, wait for verification even if the client disappears.
+                if apply && !plan.wire_changes.is_empty() && deadline.is_some() {
+                    let duration = moncontrol_ipc::write_budget(plan.steps.iter().map(|s| s.wait_ms));
+                    if reply.send(WorkerReply::Budget(duration)).is_err() {
+                        return Err(Refusal::Codec { message: "request cancelled before sending".into() });
+                    }
+                }
+                Ok(plan)
+            },
+        );
+        match result {
             Ok(PlanTxOutcome::NoChange { plan, read }) => {
                 let model = read.info.model;
                 let pre_read = device_read_from_raw(read);
@@ -762,6 +804,9 @@ impl<T: HardwareTransport> WorkerState<T> {
                 Ok(Response::PlanOutcome {
                     outcome: Box::new(DaemonPlanOutcome { model, plan, result, read: Some(post_read), mismatched }),
                 })
+            }
+            Err(PlanTxError::Refused(Refusal::UnknownSetting { id })) if deadline.is_some() => {
+                Err(DaemonError::UnknownSetting { model: actual, id })
             }
             Err(PlanTxError::Refused(refusal)) => Err(DaemonError::Refused(refusal)),
             Err(PlanTxError::PostWriteRead { model, plan, error }) => {
@@ -1111,9 +1156,12 @@ impl<T: HardwareTransport> WorkerState<T> {
     }
 }
 
-fn confirmation_for(confirm: bool, reviewed: Option<&WireReviewed>, apply: bool) -> Result<Confirmation, DaemonError> {
-    let reviewed =
-        reviewed.map(WireReviewed::decode).transpose().map_err(|message| DaemonError::InvalidRequest { message })?;
+fn confirmation_for(
+    confirm: bool,
+    reviewed: Option<&moncontrol_protocol::plan::Reviewed>,
+    apply: bool,
+) -> Result<Confirmation, DaemonError> {
+    let reviewed = reviewed.copied();
     Ok(Confirmation::for_request(confirm, reviewed, apply)?)
 }
 
@@ -1211,7 +1259,7 @@ mod tests {
             _plan_fn: F,
         ) -> Result<PlanTxOutcome, PlanTxError>
         where
-            F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+            F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
         {
             self.plan_calls.fetch_add(1, Ordering::SeqCst);
             Err(PlanTxError::Hid(HidError::Unsupported))
@@ -1275,6 +1323,7 @@ mod tests {
                     apply: true,
                 },
                 Some(Instant::now() + Duration::from_millis(30)),
+                |_| {},
             )
         });
 

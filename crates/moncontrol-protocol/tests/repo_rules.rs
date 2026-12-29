@@ -389,23 +389,41 @@ fn shipped_skill_names_every_refusal_and_error_kind() {
         refusals.iter().filter(|r| !GENERIC.contains(&r.as_str()) && !skill.contains(&format!("`{r}`"))).collect();
     assert!(missing.is_empty(), "skills/moncontrol/SKILL.md doesn't say how to handle refusal codes {missing:?}");
 
-    let output = read(&crate_dir("moncontrol-cli").join("src/output.rs"));
-    let mut kinds: Vec<&str> = output
-        .match_indices("\"")
-        .filter_map(|(i, _)| {
-            let rest = &output[i + 1..];
-            let s = &rest[..rest.find('"')?];
-            (s.len() > 2
-                && s.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-                && output[..i].trim_end().ends_with(['(', ':', ',']))
-            .then_some(s)
-        })
-        .filter(|s| {
-            output.contains(&format!("kind: \"{s}\""))
-                || output.contains(&format!(", \"{s}\")"))
-                || output.contains(&format!("\"kind\": \"{s}\""))
-        })
-        .collect();
+    let output = [
+        ("moncontrol-cli", "args"),
+        ("moncontrol-cli", "commands"),
+        ("moncontrol-cli", "output"),
+        ("moncontrol-ipc", "wire"),
+        ("moncontrol-daemon", "boundary"),
+        ("moncontrol-daemon", "probe"),
+    ]
+    .map(|(krate, module)| {
+        read(&crate_dir(krate).join(format!("src/{module}.rs"))).split("#[cfg(test)]").next().unwrap().to_owned()
+    })
+    .join("\n");
+    let mut kinds = Vec::new();
+    for marker in [
+        "::runtime(",
+        "::usage(",
+        "kind: ",
+        "DaemonError::",
+        "PlanExecResult::Mismatch => (",
+        "PlanExecResult::Unverifiable => (",
+    ] {
+        for rest in output.split(marker).skip(1) {
+            let rest = if marker == "DaemonError::" {
+                let Some((_, rhs)) = rest.lines().next().unwrap().split_once("=>") else { continue };
+                rhs
+            } else {
+                rest
+            };
+            if let Some(kind) = rest.trim_start().strip_prefix('"').and_then(|r| r.split('"').next())
+                && kind.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+            {
+                kinds.push(kind);
+            }
+        }
+    }
     kinds.sort();
     kinds.dedup();
     assert!(kinds.len() >= 8, "parsed too few CLI error kinds: {kinds:?}");
@@ -414,4 +432,14 @@ fn shipped_skill_names_every_refusal_and_error_kind() {
         .filter(|k| **k != "refusal" && !skill.contains(&format!("`{k}`")) && !skill.contains(&format!("\"{k}\"")))
         .collect();
     assert!(missing.is_empty(), "skills/moncontrol/SKILL.md doesn't name CLI error kinds {missing:?}");
+}
+
+#[test]
+fn cli_dependency_tree_stays_free_of_device_code() {
+    for name in ["moncontrol-cli", "moncontrol-ipc", "moncontrol-runtime"] {
+        let manifest = read(&crate_dir(name).join("Cargo.toml"));
+        for forbidden in ["moncontrol-hid", "moncontrol-daemon", "moncontrol-protocol", "hidapi"] {
+            assert!(!manifest.contains(forbidden), "{name} depends on {forbidden}");
+        }
+    }
 }

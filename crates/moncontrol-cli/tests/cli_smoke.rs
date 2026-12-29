@@ -23,39 +23,6 @@ fn device_command_requires_a_listening_app() {
 }
 
 #[test]
-fn offline_settings_json() {
-    let out = Command::new(bin())
-        .args(["settings", "--model", "mpg322ur_qd_oled_x24", "--json"])
-        .output()
-        .expect("spawn moncontrol");
-    assert_eq!(out.status.code(), Some(0));
-    assert!(out.stderr.is_empty());
-    let v: Value = serde_json::from_slice(&out.stdout).expect("valid json");
-    assert_eq!(v["model"], "mpg322ur_qd_oled_x24");
-    assert!(v["settings"].as_array().unwrap().iter().any(|s| s["id"] == "brightness"));
-    let mode = v["settings"].as_array().unwrap().iter().find(|s| s["id"] == "mode").unwrap();
-    assert!(mode["domain"]["options"].as_array().unwrap().contains(&serde_json::json!([8, "sRGB"])), "{mode}");
-}
-
-#[test]
-fn offline_settings_human_is_plain_language_without_debug_tokens() {
-    let out =
-        Command::new(bin()).args(["settings", "--model", "mpg322ur_qd_oled_x24"]).output().expect("spawn moncontrol");
-    assert_eq!(out.status.code(), Some(0));
-    assert!(out.stderr.is_empty());
-    let stdout = String::from_utf8(out.stdout).expect("valid utf-8");
-    for forbidden in ["Enum {", "Range {", "Position {", "SideEffects"] {
-        assert!(!stdout.contains(forbidden), "leaked Debug token {forbidden:?}:\n{stdout}");
-    }
-    assert!(stdout.contains("safe"), "{stdout}");
-    assert!(stdout.contains("side effects"), "{stdout}");
-    assert!(stdout.contains("blocked"), "{stdout}");
-    assert!(stdout.contains("on/off (0=Off, 1=On)"), "{stdout}");
-    assert!(stdout.contains("0=5000K, 1=6500K"), "{stdout}");
-    assert!(stdout.contains("0..6 (UI 1..7, set = UI - 1)"), "{stdout}");
-}
-
-#[test]
 fn typo_flag_exits_2_with_single_json_object() {
     let out =
         Command::new(bin()).args(["set", "brightness", "69", "--aply", "--json"]).output().expect("spawn moncontrol");

@@ -1,8 +1,8 @@
 //! The model registry identifies the MPG 322UR QD-OLED X24 and its dispatch matches the mpg322ur_qd_oled_x24 module.
 
 use moncontrol_protocol::error::CodecError;
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24;
 use moncontrol_protocol::model::{ModelId, by_gi_index, by_usb};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24;
 use std::path::PathBuf;
 
 fn report(name: &str) -> Vec<u8> {
@@ -188,10 +188,10 @@ mod reviewed_plans {
         let plan = MPG322UR_QD_OLED_X24.plan_set_with(&v, &s, SDR, "mprt", 1, Confirmation::Preview).unwrap();
         assert_eq!(MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan), MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan));
         assert_eq!(fingerprint_of(&v, &s), MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan));
-        let mut other = plan.clone();
+        let mut other = plan.preview().clone();
         other.effects[0].from += 1;
         assert_ne!(MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan), MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &other));
-        let mut other = plan.clone();
+        let mut other = plan.preview().clone();
         other.wire_changes[0].to ^= 1;
         assert_ne!(MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan), MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &other));
         let mut moved = v.clone();
@@ -387,7 +387,7 @@ mod reviewed_plans {
             MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan)
         };
         let moved = MPG322UR_QD_OLED_X24.plan_set_with(&v, &s, SDR, "brightness", 20, Confirmation::Preview).unwrap();
-        let moved_values = moved.expected_values.clone();
+        let moved_values = moved.expected_values().to_vec();
         assert_eq!(brightness(&moved_values, &s), 20);
         let reviewed = Confirmation::Reviewed(Reviewed { fingerprint: fp, from_mode: Some("user") });
         match MPG322UR_QD_OLED_X24.plan_set_with(&moved_values, &s, SDR, "brightness", new, reviewed) {
@@ -404,11 +404,11 @@ mod reviewed_plans {
     fn the_fingerprint_covers_the_change() {
         let (v, s) = pair();
         let plan = MPG322UR_QD_OLED_X24.plan_set_with(&v, &s, SDR, "mprt", 1, Confirmation::Preview).unwrap();
-        let mut other = plan.clone();
+        let mut other = plan.preview().clone();
         let Change::Setting { from, .. } = &mut other.change else { panic!("{:?}", other.change) };
         *from += 1;
         assert_ne!(MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan), MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &other));
-        let mut mode = plan.clone();
+        let mut mode = plan.preview().clone();
         mode.change = Change::Mode { from: "user", to: "fps" };
         assert_ne!(MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &plan), MPG322UR_QD_OLED_X24.plan_fingerprint(&v, &mode));
     }

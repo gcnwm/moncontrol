@@ -111,9 +111,17 @@ impl FakeMonitor {
     fn brightness(&self, value: i32) {
         let mut read = self.read.lock().unwrap();
         read.values = MODEL
-            .plan_set(&read.values, &read.status, Context { hdr_active: Some(false) }, "brightness", value, true)
+            .plan_set_with(
+                &read.values,
+                &read.status,
+                Context { hdr_active: Some(false) },
+                "brightness",
+                value,
+                moncontrol_protocol::plan::Confirmation::Preview,
+            )
             .unwrap()
-            .expected_values;
+            .expected_values()
+            .to_vec();
     }
 }
 

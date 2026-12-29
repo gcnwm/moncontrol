@@ -295,14 +295,14 @@ impl FakeBackend {
             hdr: Some(self.hdr.load(Ordering::SeqCst)),
         }
     }
-    fn apply(&self, plan: moncontrol_protocol::Plan) -> WriteOutcome {
+    fn apply(&self, plan: moncontrol_protocol::ExecutablePlan) -> WriteOutcome {
         if plan.wire_changes.is_empty() {
             return WriteOutcome::NoChange(self.snapshot());
         }
         let offsets: Vec<usize> = plan.wire_changes.iter().map(|c| c.offset).collect();
         self.written_offsets.lock().unwrap().push(offsets);
         self.writes.fetch_add(1, Ordering::SeqCst);
-        self.state.lock().unwrap().0 = plan.expected_values.clone();
+        self.state.lock().unwrap().0 = plan.expected_values().to_vec();
         if self.emit_updates.load(Ordering::SeqCst) {
             self.push_event(DaemonEvent::DeviceUpdated(self.daemon_read()));
         }
@@ -319,7 +319,7 @@ impl FakeBackend {
         }
         WriteOutcome::Applied(read)
     }
-    fn apply_checked(&self, plan: moncontrol_protocol::Plan) -> Result<WriteOutcome, DeviceError> {
+    fn apply_checked(&self, plan: moncontrol_protocol::ExecutablePlan) -> Result<WriteOutcome, DeviceError> {
         let outcome = self.apply(plan);
         if self.unverified_once.swap(false, Ordering::SeqCst) {
             return Err(DeviceError::Unverified("read-back failed".into()));
@@ -763,7 +763,7 @@ fn flows() -> Result<(), String> {
     // What applying it sends, as the planner plans it from the device's current state.
     let expected = {
         let (v, st) = backend.state.lock().unwrap().clone();
-        MODEL.plan_switch_mode(&v, &st, SDR, &gi_user, true).unwrap()
+        MODEL.plan_switch_mode_with(&v, &st, SDR, &gi_user, moncontrol_protocol::plan::Confirmation::Preview).unwrap()
     };
     assert_eq!(
         expected.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>(),
@@ -789,7 +789,7 @@ fn flows() -> Result<(), String> {
     app.wait_until("the import's User was applied", Duration::from_secs(3), |_| backend.write_count() > writes_before)?;
     app.idle(Duration::from_millis(200))?;
     assert_eq!(backend.write_count(), writes_before + 1, "exactly one write");
-    assert_eq!(backend.snapshot().values, expected.expected_values, "the device holds the import's User");
+    assert_eq!(backend.snapshot().values, expected.expected_values(), "the device holds the import's User");
     wait_hint(&mut app, "user", "已同步")?;
     assert_eq!(
         app.screen().count("text:请先在显示器上选择一次该模式，或导入、恢复备份。MonControl 随后会自动保存。")?,
@@ -3049,7 +3049,11 @@ fn user_copy_with_brightness(backend: &FakeBackend, brightness: i32) -> ModeProf
 /// monitor's OSD), planned by the protocol like any write.
 fn values_with_brightness(backend: &FakeBackend, brightness: i32) -> Vec<u8> {
     let (v, s) = backend.state.lock().unwrap().clone();
-    MODEL.plan_set(&v, &s, SDR, "brightness", brightness, true).unwrap().expected_values
+    MODEL
+        .plan_set_with(&v, &s, SDR, "brightness", brightness, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap()
+        .expected_values()
+        .to_vec()
 }
 
 fn en_storage(profiles: Option<serde_json::Value>) -> Arc<MemoryStorage> {
@@ -3471,8 +3475,10 @@ fn unavailable_settings_keep_the_saved_value_instead_of_a_decoder_default() -> R
     let saved = ModeProfile::from_json(&stored_copy(&storage, mode).unwrap()["profile"]).map_err(|e| e.to_string())?;
     let (v, st) = fixtures::sdr();
     assert_eq!(v[72], 0x30 + 70);
-    let plan = MODEL.plan_switch_mode(&v, &st, SDR, &saved, true).map_err(|e| e.to_string())?;
-    assert_eq!(plan.payload[72], v[72], "the unobserved 80 is never applied");
+    let plan = MODEL
+        .plan_switch_mode_with(&v, &st, SDR, &saved, moncontrol_protocol::plan::Confirmation::Preview)
+        .map_err(|e| e.to_string())?;
+    assert_eq!(plan.payload()[72], v[72], "the unobserved 80 is never applied");
     assert!(backend.write_targets().is_empty());
     Ok(())
 }
@@ -4161,8 +4167,16 @@ fn phase1_color_field_writes_only_changed_channels() -> Result<(), String> {
     assert_eq!(backend.write_count(), before + 1, "only the changed channel is written");
     // The bytes of that one write are exactly the planner's for red alone.
     let fresh = FakeBackend::new().snapshot();
-    let red_only =
-        MODEL.plan_set(&fresh.values, &fresh.status, SDR, "crosshair_r", 200, false).map_err(|e| format!("{e:?}"))?;
+    let red_only = MODEL
+        .plan_set_with(
+            &fresh.values,
+            &fresh.status,
+            SDR,
+            "crosshair_r",
+            200,
+            moncontrol_protocol::plan::Confirmation::None,
+        )
+        .map_err(|e| format!("{e:?}"))?;
     let expected: Vec<usize> = red_only.wire_changes.iter().map(|c| c.offset).collect();
     assert_eq!(backend.written_offsets().last().cloned().unwrap_or_default(), expected, "red alone");
     app.wait_for("label:/^Crosshair color, #C8/")?;
@@ -4182,7 +4196,7 @@ fn phase1_color_field_writes_only_changed_channels() -> Result<(), String> {
     let offsets = backend.written_offsets();
     let plan = |id: &str, v: i32| {
         MODEL
-            .plan_set(&fresh.values, &fresh.status, SDR, id, v, false)
+            .plan_set_with(&fresh.values, &fresh.status, SDR, id, v, moncontrol_protocol::plan::Confirmation::None)
             .map(|p| p.wire_changes.iter().map(|c| c.offset).collect::<Vec<_>>())
     };
     assert_eq!(offsets[offsets.len() - 2], plan("crosshair_g", 10).map_err(|e| format!("{e:?}"))?, "green first");
@@ -5682,8 +5696,16 @@ fn modes_page() -> Result<Headless, String> {
 
 fn brightness_offsets(value: i32) -> Result<Vec<usize>, String> {
     let fresh = FakeBackend::new().snapshot();
-    let plan =
-        MODEL.plan_set(&fresh.values, &fresh.status, SDR, "brightness", value, false).map_err(|e| format!("{e:?}"))?;
+    let plan = MODEL
+        .plan_set_with(
+            &fresh.values,
+            &fresh.status,
+            SDR,
+            "brightness",
+            value,
+            moncontrol_protocol::plan::Confirmation::None,
+        )
+        .map_err(|e| format!("{e:?}"))?;
     Ok(plan.wire_changes.iter().map(|c| c.offset).collect())
 }
 
