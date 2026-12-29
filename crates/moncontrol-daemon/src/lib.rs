@@ -7,32 +7,40 @@
 //! * The opt-in Panel Protect reminder state machine (disabled by default; zero polling
 //!   until explicitly enabled; bound to the opened device handle; bounded freshness TTL;
 //!   atomic single-use reply dispatch).
-//! * A local, owner-private NDJSON IPC server and client ([`ipc`]) with explicit protocol
+//! * A local, owner-private NDJSON IPC server ([`ipc`]) with explicit protocol
 //!   version checking, peer credential verification, and zero raw-byte write paths.
 
+mod conversion;
 pub mod ipc;
 pub mod service;
 pub mod transport;
-pub mod wire;
+pub use conversion::{decode_batch, decode_candidate};
+mod boundary;
+mod local;
+mod probe;
 
 pub use ipc::{
     ENV_IPC_ENDPOINT, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError, default_endpoint,
 };
+pub use local::{
+    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, DaemonProbeBatch, DaemonProbeCandidate,
+};
 pub use moncontrol_hid::{
-    DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport, ReminderReplyOutcome,
+    Applied, DeviceInfo, HidError, PROBE_BATCH, ProbeAnswer, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport,
+    ReminderReplyOutcome,
 };
 pub use service::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 pub use transport::{
     AppliedDeviceRead, HardwareTransport, HidReminderHandle, HidTransport, PlanTxError, PlanTxOutcome, RawDeviceRead,
     RawReportsRead,
 };
-pub use wire::{
-    DaemonDeviceInfo, DaemonDeviceRead, DaemonError, DaemonPlanOutcome, DaemonProbeBatch, DaemonProbeCandidate,
-    MAX_FRAME_BYTES, PROTOCOL_VERSION, PlanExecResult, Request, RequestEnvelope, Response, ResponseEnvelope,
-    WireReviewed,
-};
 
 use ipc::IpcServer;
+use local::{Request as LocalRequest, Response as LocalResponse};
+pub use moncontrol_ipc::{
+    MAX_FRAME_BYTES, MAX_REQUEST_BYTES, PROTOCOL_VERSION, PlanExecResult, RemoteError, Request, RequestEnvelope,
+    Response, ResponseEnvelope, WireReviewed,
+};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Reviewed;
 use moncontrol_protocol::profiles::ModeProfile;
@@ -201,8 +209,8 @@ impl DaemonHandle {
     }
 
     pub fn list(&self) -> Result<Vec<DaemonDeviceInfo>, DaemonError> {
-        match self.sender.send_request(Request::ListDevices)? {
-            Response::Devices { devices } => Ok(devices),
+        match self.sender.send_request(LocalRequest::ListDevices)? {
+            LocalResponse::Devices { devices } => Ok(devices),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ListDevices: {other:?}"),
             }),
@@ -210,8 +218,8 @@ impl DaemonHandle {
     }
 
     pub fn read(&self, path: Option<&str>) -> Result<DaemonDeviceRead, DaemonError> {
-        match self.sender.send_request(Request::ReadDevice { path: path.map(str::to_owned) })? {
-            Response::DeviceRead { read } => Ok(read),
+        match self.sender.send_request(LocalRequest::ReadDevice { path: path.map(str::to_owned) })? {
+            LocalResponse::DeviceRead { read } => Ok(read),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ReadDevice: {other:?}"),
             }),
@@ -219,8 +227,8 @@ impl DaemonHandle {
     }
 
     pub fn read_reports(&self, path: Option<&str>) -> Result<(ModelId, Vec<u8>, Vec<u8>), DaemonError> {
-        match self.sender.send_request(Request::ReadReports { path: path.map(str::to_owned) })? {
-            Response::Reports { model, values, status } => Ok((model, values, status)),
+        match self.sender.send_request(LocalRequest::ReadReports { path: path.map(str::to_owned) })? {
+            LocalResponse::Reports { model, values, status } => Ok((model, values, status)),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ReadReports: {other:?}"),
             }),
@@ -229,8 +237,8 @@ impl DaemonHandle {
 
     /// Devices [`probe`](Self::probe) accepts, including monitors no model supports.
     pub fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, DaemonError> {
-        match self.sender.send_request(Request::ProbeCandidates)? {
-            Response::ProbeCandidates { candidates } => Ok(candidates.into_iter().map(Into::into).collect()),
+        match self.sender.send_request(LocalRequest::ProbeCandidates)? {
+            LocalResponse::ProbeCandidates { candidates } => Ok(candidates.into_iter().map(decode_candidate).collect()),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ProbeCandidates: {other:?}"),
             }),
@@ -239,8 +247,8 @@ impl DaemonHandle {
 
     /// Read one batch of a probe ([`ProbeReport::next_batch`]).
     pub fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, DaemonError> {
-        match self.sender.send_request(Request::Probe { path: path.to_owned(), ids: ids.to_vec(), pause })? {
-            Response::Probed { batch } => Ok(batch.into()),
+        match self.sender.send_request(LocalRequest::Probe { path: path.to_owned(), ids: ids.to_vec(), pause })? {
+            LocalResponse::Probed { batch } => Ok(decode_batch(batch)),
             other => {
                 Err(DaemonError::BadResponse { message: format!("unexpected daemon response to Probe: {other:?}") })
             }
@@ -258,16 +266,16 @@ impl DaemonHandle {
         reviewed: Option<Reviewed>,
         apply: bool,
     ) -> Result<DaemonPlanOutcome, DaemonError> {
-        match self.sender.send_request(Request::PlanSet {
+        match self.sender.send_request(LocalRequest::PlanSet {
             path: path.map(str::to_owned),
             expected_serial: expected_serial.map(str::to_owned),
             id: id.to_owned(),
             value,
             confirm,
-            reviewed: reviewed.map(WireReviewed::from),
+            reviewed,
             apply,
         })? {
-            Response::PlanOutcome { outcome } => Ok(*outcome),
+            LocalResponse::PlanOutcome { outcome } => Ok(*outcome),
             other => {
                 Err(DaemonError::BadResponse { message: format!("unexpected daemon response to PlanSet: {other:?}") })
             }
@@ -283,15 +291,15 @@ impl DaemonHandle {
         reviewed: Option<Reviewed>,
         apply: bool,
     ) -> Result<DaemonPlanOutcome, DaemonError> {
-        match self.sender.send_request(Request::PlanSwitchMode {
+        match self.sender.send_request(LocalRequest::PlanSwitchMode {
             path: path.map(str::to_owned),
             expected_serial: expected_serial.map(str::to_owned),
             profile,
             confirm,
-            reviewed: reviewed.map(WireReviewed::from),
+            reviewed,
             apply,
         })? {
-            Response::PlanOutcome { outcome } => Ok(*outcome),
+            LocalResponse::PlanOutcome { outcome } => Ok(*outcome),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to PlanSwitchMode: {other:?}"),
             }),

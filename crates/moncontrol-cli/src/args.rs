@@ -3,8 +3,7 @@
 //! No HID, filesystem, or environment I/O happens here. Any usage, flag, or
 //! model-selection error is detected before touching a device.
 
-use moncontrol_protocol::model::{MODELS, ModelId, by_key};
-use moncontrol_protocol::plan::PlanFingerprint;
+use moncontrol_ipc::WireReviewed;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
@@ -23,7 +22,7 @@ USAGE:
 
 OPTIONS:
   --device <path>   Select a specific monitor by HID path
-  --model <key>     Model key for offline `settings` catalog
+  --model <key>     Model key for the app’s `settings` catalog
   --gi <file>       Gaming Intelligence profile export file for `mode`
   --confirm         Preview the confirmed plan (side effects or mode switch) in a dry run
   --confirm-plan <fingerprint>
@@ -39,19 +38,13 @@ OPTIONS:
   -h, --help        Show this help message
 
 NOTES:
+  Open MonControl before running device commands. Only help works offline.
   `probe` reads any MSI monitor, supported or not, and prints a report to paste into a
   GitHub issue. It changes nothing and leaves out serial numbers.
   Writes default to dry-run; --apply is required to send changes to the monitor.";
 
 pub const USAGE_LINE: &str =
     "usage: moncontrol <list | settings | show | get | dump | probe | set | mode> [options] (try --help)";
-
-/// A reviewed plan named on the command line: its fingerprint and the picture mode it started from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReviewedArg {
-    pub fingerprint: PlanFingerprint,
-    pub from_mode: Option<&'static str>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedCli<'a> {
@@ -64,7 +57,7 @@ pub enum Command<'a> {
     Help,
     List,
     Settings {
-        model: ModelId,
+        model: Option<&'a str>,
     },
     Show {
         device: Option<&'a str>,
@@ -85,7 +78,7 @@ pub enum Command<'a> {
         value: i32,
         device: Option<&'a str>,
         confirm: bool,
-        reviewed: Option<ReviewedArg>,
+        reviewed: Option<WireReviewed>,
         apply: bool,
     },
     Mode {
@@ -93,7 +86,7 @@ pub enum Command<'a> {
         gi_file: &'a Path,
         device: Option<&'a str>,
         confirm: bool,
-        reviewed: Option<ReviewedArg>,
+        reviewed: Option<WireReviewed>,
         apply: bool,
     },
 }
@@ -115,8 +108,8 @@ struct RawFlags<'a> {
     model: Option<&'a str>,
     gi: Option<&'a Path>,
     confirm: bool,
-    confirm_plan: Option<PlanFingerprint>,
-    from_mode: Option<&'static str>,
+    confirm_plan: Option<&'a str>,
+    from_mode: Option<&'a str>,
     apply: bool,
     fast: bool,
 }
@@ -161,7 +154,7 @@ fn reject_disallowed(
     Ok(())
 }
 
-fn reviewed_arg(f: &RawFlags<'_>, need_mode: bool) -> Result<Option<ReviewedArg>, ParseError> {
+fn reviewed_arg(f: &RawFlags<'_>, need_mode: bool) -> Result<Option<WireReviewed>, ParseError> {
     match f.confirm_plan {
         Some(fingerprint) => {
             if need_mode && f.from_mode.is_none() {
@@ -169,7 +162,7 @@ fn reviewed_arg(f: &RawFlags<'_>, need_mode: bool) -> Result<Option<ReviewedArg>
                     "--confirm-plan needs --from-mode <mode> (the picture mode the reviewed plan started from)",
                 ));
             }
-            Ok(Some(ReviewedArg { fingerprint, from_mode: f.from_mode }))
+            Ok(Some(WireReviewed { fingerprint: fingerprint.into(), from_mode: f.from_mode.map(str::to_owned) }))
         }
         None if f.from_mode.is_some() => {
             Err(ParseError::usage("--from-mode is only valid together with --confirm-plan"))
@@ -233,8 +226,10 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                         if flags.confirm_plan.is_some() {
                             return Err(ParseError::usage(format!("duplicate flag {a}")));
                         }
-                        let fingerprint =
-                            raw.to_str().and_then(|s| s.parse::<PlanFingerprint>().ok()).ok_or_else(|| {
+                        let fingerprint = raw
+                            .to_str()
+                            .filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                            .ok_or_else(|| {
                                 ParseError::usage("--confirm-plan expects a 16 hex digit plan fingerprint")
                             })?;
                         flags.confirm_plan = Some(fingerprint);
@@ -245,7 +240,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
                         }
                         let key = raw
                             .to_str()
-                            .and_then(|k| MODELS.iter().find_map(|m| m.id.resolve_mode_key(k)))
+                            .filter(|k| !k.is_empty())
                             .ok_or_else(|| ParseError::usage("--from-mode expects a known picture mode key"))?;
                         flags.from_mode = Some(key);
                     }
@@ -294,21 +289,7 @@ pub fn parse_args(args: &[OsString]) -> Result<ParsedCli<'_>, ParseError> {
         "settings" => {
             reject_disallowed("settings", &flags, false, true, false, false)?;
             expect_arity("settings", &pos, 1, "settings [--model <key>] [--json]")?;
-            let model = match flags.model {
-                None => MODELS[0].id,
-                Some(key) => {
-                    by_key(key)
-                        .ok_or_else(|| ParseError {
-                            kind: "unknown_model",
-                            message: format!(
-                                "unknown model {key:?}; known: {}",
-                                MODELS.iter().map(|m| m.key).collect::<Vec<_>>().join(", ")
-                            ),
-                        })?
-                        .id
-                }
-            };
-            Command::Settings { model }
+            Command::Settings { model: flags.model }
         }
         "show" => {
             reject_disallowed("show", &flags, true, false, false, false)?;

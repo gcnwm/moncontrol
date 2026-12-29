@@ -555,6 +555,15 @@ const OPTION_ZH: &[(&str, &str)] = &[
     ("27\"", "27 英寸"),
     ("19\"", "19 英寸"),
     ("24\"", "24 英寸"),
+    ("Peak 1300 nits", "峰值 1300 尼特"),
+    ("Peak 1500 nits", "峰值 1500 尼特"),
+    ("Cust. (True Black 500)", "自定义（True Black 500）"),
+    ("Cust. (Peak 1000)", "自定义（峰值 1000）"),
+    ("Cust. (Peak 1300)", "自定义（峰值 1300）"),
+    ("Uniform HDR", "均匀 HDR"),
+    ("Glow Sync +", "Glow Sync +"),
+    ("Echo Vision", "Echo Vision"),
+    ("Mystic Light", "Mystic Light"),
     ("Peak 1000 nits", "峰值 1000 尼特"),
 ];
 
@@ -897,6 +906,42 @@ mod tests {
         assert_eq!(reported_label(options, 0, 0, Lang::Zh), "阅读");
         assert_eq!(reported_label(options, 1, 1, Lang::Zh), "关");
         assert_eq!(reported_label(options, 9, 9, Lang::En), "9");
+    }
+
+    #[test]
+    fn model_specific_options_use_the_reported_domain() {
+        let hdr = [
+            ("True Black 500", "True Black 500"),
+            ("Peak 1300 nits", "峰值 1300 尼特"),
+            ("EOTF Boost", "EOTF Boost"),
+            ("Cust. (True Black 500)", "自定义（True Black 500）"),
+            ("Cust. (Peak 1300)", "自定义（峰值 1300）"),
+            ("Uniform HDR", "均匀 HDR"),
+        ];
+        for (key, id, expected) in [
+            ("meg_x", "display_hdr", &hdr[..]),
+            ("mpg341cqr_qd_oled_x36", "display_hdr", &hdr[..5]),
+            ("mpgoled322urdy24", "display_hdr", &[hdr[0], ("Peak 1500 nits", "峰值 1500 尼特"), hdr[2], hdr[5]][..]),
+            (
+                "meg_x",
+                "rgb_led",
+                &[
+                    ("Off", "关"),
+                    ("Glow Sync +", "Glow Sync +"),
+                    ("Echo Vision", "Echo Vision"),
+                    ("Mystic Light", "Mystic Light"),
+                ][..],
+            ),
+        ] {
+            let model = MODELS.iter().find(|m| m.key == key).unwrap();
+            let domain = model.id.catalog().iter().find(|s| s.id == id).unwrap().domain;
+            for (v, &(en, zh)) in expected.iter().enumerate() {
+                let v = v as i32;
+                assert_eq!(reported_label(domain, v, v, Lang::En), en);
+                assert_eq!(reported_label(domain, v, v, Lang::Zh), zh);
+            }
+            assert!(!domain.contains(expected.len() as i32));
+        }
     }
 
     #[test]

@@ -3,10 +3,10 @@
 
 use moncontrol_protocol::catalog::{Evidence, Risk};
 use moncontrol_protocol::error::CodecError;
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::settings::{SETTINGS, TARGETS, wire_span};
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
+use moncontrol_protocol::fixtures::mpg341cqr_qd_oled_x36::{codec, load_state};
 use moncontrol_protocol::model::{MODELS, ModelId, UsbId, by_gi_index, by_usb};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{SETTINGS, TARGETS, wire_span};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
-use moncontrol_protocol::models::mpg341cqr_qd_oled_x36::{codec, load_state};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportError, ModeProfile, import_gi_export};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply, ReminderReplyError};
@@ -444,11 +444,23 @@ fn every_write_path_refuses() {
     let ctx = Context { hdr_active: Some(false) };
     let id = MPG341CQR_QD_OLED_X36;
     let read_only = Some(Refusal::ReadOnlyModel { model: id });
-    assert_eq!(id.plan_set(&v, &s, ctx, "brightness", 50, false).err(), read_only);
-    assert_eq!(id.plan_set(&v, &s, ctx, "brightness", 50, true).err(), read_only);
-    assert_eq!(id.plan_set(&v, &s, ctx, "nope", 1, true).err(), read_only);
+    assert_eq!(
+        id.plan_set_with(&v, &s, ctx, "brightness", 50, moncontrol_protocol::plan::Confirmation::None).err(),
+        read_only
+    );
+    assert_eq!(
+        id.plan_set_with(&v, &s, ctx, "brightness", 50, moncontrol_protocol::plan::Confirmation::Preview).err(),
+        read_only
+    );
+    assert_eq!(
+        id.plan_set_with(&v, &s, ctx, "nope", 1, moncontrol_protocol::plan::Confirmation::Preview).err(),
+        read_only
+    );
     let profile = ModeProfile { model: id, mode: "user", data: serde_json::json!({}) };
-    assert_eq!(id.plan_switch_mode(&v, &s, ctx, &profile, true).err(), read_only);
+    assert_eq!(
+        id.plan_switch_mode_with(&v, &s, ctx, &profile, moncontrol_protocol::plan::Confirmation::Preview).err(),
+        read_only
+    );
     let reviewed = Reviewed { fingerprint: PlanFingerprint(1), from_mode: Some("eco") };
     for c in [Confirmation::None, Confirmation::Preview, Confirmation::Reviewed(reviewed)] {
         assert_eq!(id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
@@ -456,12 +468,16 @@ fn every_write_path_refuses() {
     }
     // A profile of another model is refused as read-only first, not as a mismatch.
     let mpg322ur_profile = ModeProfile { model: ModelId::Mpg322urQdOledX24, ..profile.clone() };
-    assert_eq!(id.plan_switch_mode(&v, &s, ctx, &mpg322ur_profile, true).err(), read_only);
+    assert_eq!(
+        id.plan_switch_mode_with(&v, &s, ctx, &mpg322ur_profile, moncontrol_protocol::plan::Confirmation::Preview)
+            .err(),
+        read_only
+    );
     assert!(id.protected_offsets().is_empty());
 
     // The transport's last check refuses any payload, even a well-formed one.
     let plan = moncontrol_plan_stub();
-    for payload in [v.as_slice(), &plan.payload, &[]] {
+    for payload in [v.as_slice(), plan.payload(), &[]] {
         assert_eq!(id.check_write_payload(payload), Err(CodecError::Unsupported { what: "writing" }));
     }
     assert_eq!(id.verify(&plan, &v), (0..v.len()).collect::<Vec<_>>());
@@ -475,7 +491,7 @@ fn every_write_path_refuses() {
 }
 
 /// A plan for the MPG 322UR QD-OLED X24 to hand to the MPG 341CQR QD-OLED X36's `verify`.
-fn moncontrol_plan_stub() -> moncontrol_protocol::Plan {
+fn moncontrol_plan_stub() -> moncontrol_protocol::ExecutablePlan {
     let mpg322ur = ModelId::Mpg322urQdOledX24;
     let mut v = [0u8; 256];
     v[..6].copy_from_slice(b"5b001q");
@@ -486,6 +502,13 @@ fn moncontrol_plan_stub() -> moncontrol_protocol::Plan {
     s[115] = b'0';
     s[26] = b'0';
     mpg322ur
-        .plan_set(&v, &s, Context { hdr_active: Some(false) }, "sharpness", 2, true)
+        .plan_set_with(
+            &v,
+            &s,
+            Context { hdr_active: Some(false) },
+            "sharpness",
+            2,
+            moncontrol_protocol::plan::Confirmation::Preview,
+        )
         .expect("the MPG 322UR QD-OLED X24 plans")
 }

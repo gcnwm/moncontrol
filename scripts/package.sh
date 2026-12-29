@@ -218,8 +218,8 @@ run_in() {
     if [[ $DRY_RUN == 1 ]]; then run "$@"; else (cd -- "$dir"; run "$@"); fi
 }
 smoke_cli() {
-    printf '+ %q settings --json >/dev/null (offline catalog only)\n' "$STAGED_CLI"
-    if [[ $DRY_RUN == 0 ]]; then "$STAGED_CLI" settings --json >/dev/null; fi
+    printf '+ %q --help >/dev/null (offline help only)\n' "$STAGED_CLI"
+    if [[ $DRY_RUN == 0 ]]; then "$STAGED_CLI" --help >/dev/null; fi
 }
 ARTIFACTS=()
 BASE="$NAME-$VERSION-$BUILD-$TARGET-$ARCH"

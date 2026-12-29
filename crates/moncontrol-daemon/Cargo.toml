@@ -1,12 +1,13 @@
 [package]
 name = "moncontrol-daemon"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Embedded HID daemon, Panel Protect reminder state machine, and local IPC for MonControl"
 
 [dependencies]
+moncontrol-ipc = { path = "../moncontrol-ipc" }
 moncontrol-protocol = { path = "../moncontrol-protocol" }
 moncontrol-hid = { path = "../moncontrol-hid" }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -14,6 +15,7 @@ serde_json = "=1.0.154"
 log = "=0.4.35"
 
 [target.'cfg(unix)'.dependencies]
+moncontrol-runtime = { path = "../moncontrol-runtime" }
 libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
@@ -26,3 +28,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+moncontrol-protocol = { path = "../moncontrol-protocol", features = ["test-fixtures"] }
+moncontrol-cli = { path = "../moncontrol-cli" }

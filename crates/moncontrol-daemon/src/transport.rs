@@ -5,7 +5,7 @@
 
 use moncontrol_hid::{Applied, DeviceInfo, HidError, Monitor, ProbeBatch, ProbeCandidate, ReminderReplyOutcome};
 use moncontrol_protocol::model::ModelId;
-use moncontrol_protocol::plan::{Plan, Refusal};
+use moncontrol_protocol::plan::{ExecutablePlan, Refusal};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
 use std::collections::HashMap;
 use std::fmt;
@@ -30,7 +30,7 @@ pub struct RawReportsRead {
     pub status: Vec<u8>,
 }
 
-/// Result of applying a [`Plan`] and reading back the post-write state.
+/// Result of applying a [`ExecutablePlan`] and reading back the post-write state.
 #[derive(Debug, Clone)]
 pub struct AppliedDeviceRead {
     pub info: DeviceInfo,
@@ -53,21 +53,21 @@ impl AppliedDeviceRead {
 /// Outcome of an atomic [`HardwareTransport::execute_plan_tx`] transaction.
 #[derive(Debug, Clone)]
 pub enum PlanTxOutcome {
-    /// Plan had zero wire changes (no HID write sent).
-    NoChange { plan: Plan, read: RawDeviceRead },
+    /// ExecutablePlan had zero wire changes (no HID write sent).
+    NoChange { plan: moncontrol_protocol::PlanPreview, read: RawDeviceRead },
     /// `apply == false` (no HID write sent).
-    DryRun { plan: Plan, read: RawDeviceRead },
+    DryRun { plan: moncontrol_protocol::PlanPreview, read: RawDeviceRead },
     /// `apply == true`: payload was sent once, waited, re-read stably, and verified.
-    Applied { plan: Plan, read: AppliedDeviceRead },
+    Applied { plan: moncontrol_protocol::PlanPreview, read: AppliedDeviceRead },
 }
 
-/// Error returned by [`HardwareTransport::execute_plan_tx`], preserving the active [`Plan`]
+/// Error returned by [`HardwareTransport::execute_plan_tx`], preserving the active [`ExecutablePlan`]
 /// if a write was sent and post-write verification read-back failed.
 #[derive(Debug)]
 pub enum PlanTxError {
     Hid(HidError),
     Refused(Refusal),
-    PostWriteRead { model: ModelId, plan: Box<Plan>, error: HidError },
+    PostWriteRead { model: ModelId, plan: Box<moncontrol_protocol::PlanPreview>, error: HidError },
     DeadlineExceeded,
 }
 
@@ -111,7 +111,7 @@ pub trait HardwareTransport: Send + 'static {
         plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>;
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>;
 
     fn panel_protect_short(&self, path: &str, expected_serial: Option<&str>) -> Result<Option<Vec<u8>>, HidError>;
 
@@ -421,7 +421,7 @@ impl HardwareTransport for HidTransport {
         plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
     {
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(PlanTxError::DeadlineExceeded);
@@ -459,11 +459,11 @@ impl HardwareTransport for HidTransport {
                             RawDeviceRead { info: tx.info().clone(), values: values_vec, status: status_vec, hdr };
 
                         if plan.wire_changes.is_empty() {
-                            return Ok(Ok(PlanTxOutcome::NoChange { plan, read: pre_read }));
+                            return Ok(Ok(PlanTxOutcome::NoChange { plan: plan.into_preview(), read: pre_read }));
                         }
 
                         if !apply {
-                            return Ok(Ok(PlanTxOutcome::DryRun { plan, read: pre_read }));
+                            return Ok(Ok(PlanTxOutcome::DryRun { plan: plan.into_preview(), read: pre_read }));
                         }
 
                         // Re-check deadline right before transmitting so expired queued/slow requests
@@ -477,7 +477,7 @@ impl HardwareTransport for HidTransport {
                             Err(err @ HidError::PostWriteRead(_)) => {
                                 return Ok(Err(PlanTxError::PostWriteRead {
                                     model: tx.model(),
-                                    plan: Box::new(plan),
+                                    plan: Box::new(plan.into_preview()),
                                     error: err,
                                 }));
                             }
@@ -485,7 +485,7 @@ impl HardwareTransport for HidTransport {
                         };
 
                         Ok(Ok(PlanTxOutcome::Applied {
-                            plan,
+                            plan: plan.into_preview(),
                             read: AppliedDeviceRead::from_readback(tx.info().clone(), applied, tx.read_hdr()),
                         }))
                     })

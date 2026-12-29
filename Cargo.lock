@@ -1867,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "moncontrol-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "env_logger",
  "log",
@@ -1888,22 +1888,23 @@ dependencies = [
 
 [[package]]
 name = "moncontrol-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
- "moncontrol-daemon",
- "moncontrol-hid",
- "moncontrol-protocol",
+ "moncontrol-ipc",
  "serde_json",
 ]
 
 [[package]]
 name = "moncontrol-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "log",
+ "moncontrol-cli",
  "moncontrol-hid",
+ "moncontrol-ipc",
  "moncontrol-protocol",
+ "moncontrol-runtime",
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
@@ -1911,20 +1912,40 @@ dependencies = [
 
 [[package]]
 name = "moncontrol-hid"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hidapi",
  "libc",
  "moncontrol-protocol",
+ "moncontrol-runtime",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moncontrol-ipc"
+version = "0.2.0"
+dependencies = [
+ "libc",
+ "moncontrol-runtime",
+ "serde",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "moncontrol-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "moncontrol-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "moncontrol-runtime"
+version = "0.2.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

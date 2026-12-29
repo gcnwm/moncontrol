@@ -25,7 +25,7 @@ moncontrol --help [--json]
 | 命令 | 是否离线 | 说明 |
 | --- | --- | --- |
 | `list` | 否 | 列出已连接的受支持 MSI 显示器，包括 HID 路径、型号名称、USB 产品字符串与序列号。 |
-| `settings` | 是 | 输出 `--model <key>`（默认 `mpg322ur_qd_oled_x24`）的设置目录，包括风险等级、合法取值域、`ui_offset` 与备注。 |
+| `settings` | 否 | 输出 `--model <key>`（默认 `mpg322ur_qd_oled_x24`）的设置目录，包括风险等级、合法取值域、`ui_offset` 与备注。 |
 | `show` | 否 | 稳定读取完整快照：型号、HDR 状态、图像模式与所有收录设置（短命令型号同时输出 UART 版本）。 |
 | `get <id>` | 否 | 按 ID 读取单个设置项，并输出型号、HDR 状态与当前图像模式。 |
 | `dump` | 否 | 稳定读取原始 `values` 与 `status` 报告并输出大写十六进制（不查询 HDR）。 |
@@ -39,7 +39,7 @@ moncontrol --help [--json]
 | 选项 | 适用命令 | 说明 |
 | --- | --- | --- |
 | `--device <path>` | `show`、`get`、`dump`、`probe`、`set`、`mode` | 按 HID 路径指定显示器（路径来自 `moncontrol list`）。连接多台受支持显示器时必须指定。 |
-| `--model <key>` | `settings` | 指定离线目录的型号键名（如 `mpg322ur_qd_oled_x24`），默认 `mpg322ur_qd_oled_x24`。 |
+| `--model <key>` | `settings` | 指定应用目录的型号键名（如 `mpg322ur_qd_oled_x24`），默认 `mpg322ur_qd_oled_x24`。 |
 | `--gi <file>` | `mode` | Gaming Intelligence 配置导出文件路径（`.txt` 或 `.json`），`mode` 必填。 |
 | `--confirm` | `set`、`mode` | 在 dry-run 中预演带副作用修改或模式切换的确认计划，并打印指纹与重跑命令。若与 `--apply` 同用但未提供 `--confirm-plan`，会被拒绝。 |
 | `--confirm-plan <fingerprint>` | `set`、`mode` | 确认已审阅的计划指纹（16 位十六进制）。对带副作用修改或模式切换执行 `--apply` 时必须提供。 |
@@ -96,13 +96,15 @@ moncontrol --help [--json]
 
 ## 通过桌面应用转发
 
-`settings` 与 `--help` 始终完全离线运行，不触碰 IPC 或 HID。`mode` 会在连接 IPC 或 HID 之前先在本地校验 `--gi` 文件和模式名。
+从 0.2.0 开始，除帮助外的所有 CLI 命令（包括 `settings`）都需要先打开 MonControl。手动安装的 CLI 要与应用一起更新，应用管理的副本会自动更新。
+
+查询目录无需连接显示器。CLI 读取 `--gi` 文件，将内容发给应用解析，路径留在本地。编码后的请求上限为 2 MiB，响应上限为 256 KiB。未识别设备的 `model` 为 `null`。
 
 对于设备命令：
 
-1. `moncontrol` 会优先连接正在运行的桌面应用内置的本地 IPC 服务（协议 v17，仅限当前用户访问的 NDJSON Unix 域套接字或 Windows 命名管道）。需要时可通过环境变量 `MONCONTROL_IPC_ENDPOINT` 覆盖端点。
+1. `moncontrol` 会优先连接正在运行的桌面应用内置的本地 IPC 服务（协议 v18，仅限当前用户访问的 NDJSON Unix 域套接字或 Windows 命名管道）。需要时可通过环境变量 `MONCONTROL_IPC_ENDPOINT` 覆盖端点。
 2. 经由应用转发时，请求由应用唯一的 HID 工作线程执行，避免设备争用，并在写入后立即刷新应用界面。
-3. 仅当未检测到运行中的守护进程时，`moncontrol` 才会回退到带跨进程锁的直连 HID 模式（Windows 使用 `Local\MonControl_HID` 与 `USB_HID` 互斥锁；macOS 和 Linux 使用 `hid.lock`）。
+3. 设备命令需要 MonControl 应用运行。遇到 `app_not_running` 时，请打开应用，已打开则重启。Linux 默认在关闭主窗口时退出应用，常用 CLI 可以打开“关闭窗口后继续运行”。
 4. 如果正在运行的桌面应用使用不同的 IPC 协议版本，`moncontrol` 会报 `daemon_version_mismatch` 而不是绕过应用直连。请在桌面应用的**偏好设置 → 命令行工具（moncontrol）**中更新 CLI。
 
 ## JSON 输出格式
@@ -312,7 +314,10 @@ moncontrol --help [--json]
 | `timeout` | `1` | 等待显示器回复超时。 |
 | `bad_response` | `1` | 收到异常或格式错误的 HID 回复。 |
 | `model_mismatch` | `1` | 连接的显示器型号不符（通过守护进程检测到未注册型号编号时也返回此项）。 |
-| `unknown_model` | `1` / `2` | 退出码 `1`：直连 HID 检测到尚未支持的型号编号；退出码 `2`：`settings --model` 指定了未知型号键名。 |
+| `unknown_model` | `2` | `settings --model` 指定了未知型号键名。 |
+| `unsupported_request` | `1` | 请升级应用。应用拒绝了未知操作或字段，未发送写入。 |
+| `unknown`、`unverifiable` | `4` | 无法确认写入结果，停止操作，不要重发。 |
+| `app_not_running` | `1` | 端点没有服务，请打开或重启 MonControl。 |
 | `unsupported` | `1` | 当前型号不支持该操作。 |
 | `hid_error` | `1` | 底层 `hidapi` 错误。 |
 | `codec_error` | `1` | 报告解码错误。 |

@@ -25,7 +25,7 @@ moncontrol --help [--json]
 | Command | Offline? | Description |
 | --- | --- | --- |
 | `list` | No | Discover connected supported MSI monitors, showing HID path, model name, USB product string, and serial number. |
-| `settings` | Yes | Print the setting catalog for `--model <key>` (defaults to `mpg322ur_qd_oled_x24`), including risk tier, value domain, `ui_offset`, and notes. |
+| `settings` | No | Print the setting catalog for `--model <key>` (defaults to `mpg322ur_qd_oled_x24`), including risk tier, value domain, `ui_offset`, and notes. |
 | `show` | No | Read a stable snapshot of the monitor: model, HDR state, picture mode, and every catalogued setting (plus UART version on short-command models). |
 | `get <id>` | No | Read one catalogued setting by ID along with model, HDR state, and current picture mode. |
 | `dump` | No | Read stable raw `values` and `status` reports as uppercase hex (does not query HDR). |
@@ -39,7 +39,7 @@ moncontrol --help [--json]
 | Flag | Valid on | Description |
 | --- | --- | --- |
 | `--device <path>` | `show`, `get`, `dump`, `probe`, `set`, `mode` | Select a specific monitor by HID path (from `moncontrol list`). Required when more than one supported monitor is connected. |
-| `--model <key>` | `settings` | Model key for the offline catalog (for example, `mpg322ur_qd_oled_x24`). Defaults to `mpg322ur_qd_oled_x24`. |
+| `--model <key>` | `settings` | Model key for the app’s catalog (for example, `mpg322ur_qd_oled_x24`). Defaults to `mpg322ur_qd_oled_x24`. |
 | `--gi <file>` | `mode` | Path to a Gaming Intelligence profile export file (`.txt` or `.json`). Required for `mode`. |
 | `--confirm` | `set`, `mode` | Preview a confirmed plan (side effects or mode switch) in a dry run and print its fingerprint and re-run command. Refused if combined with `--apply` without `--confirm-plan`. |
 | `--confirm-plan <fingerprint>` | `set`, `mode` | Confirm the exact reviewed plan (16 hex digits). Required to `--apply` a change with side effects or a mode switch. |
@@ -96,13 +96,15 @@ Check `moncontrol settings --json` (or the human output `set = UI - 1`) before c
 
 ## Routing Through the Desktop App
 
-`settings` and `--help` always run offline without touching IPC or HID. For `mode`, the `--gi` file and mode key are validated locally before connecting.
+Starting with 0.2.0, open MonControl before using any CLI command except help, including `settings`. Update manually installed CLI copies alongside the app. MonControl updates copies it manages automatically.
+
+Catalog queries need no connected monitor. The CLI sends the contents of the `--gi` file to the app for parsing and keeps the path local. Encoded requests are limited to 2 MiB and responses to 256 KiB. Unidentified devices have a null `model`.
 
 For device commands:
 
-1. `moncontrol` first connects to the running desktop app's local IPC server (protocol v17, owner-private NDJSON over a Unix domain socket or Windows Named Pipe). Override the endpoint with `MONCONTROL_IPC_ENDPOINT` if needed.
+1. `moncontrol` first connects to the running desktop app's local IPC server (protocol v18, owner-private NDJSON over a Unix domain socket or Windows Named Pipe). Override the endpoint with `MONCONTROL_IPC_ENDPOINT` if needed.
 2. When routed through the app, the app's single HID worker thread handles the request so HID access is never contested and the UI updates immediately after writes.
-3. Only when no daemon is running does `moncontrol` fall back to direct HID access under a cross-process lock (`Local\MonControl_HID` + `USB_HID` on Windows; `hid.lock` on macOS and Linux).
+3. Device commands require the MonControl app. If the CLI reports `app_not_running`, open MonControl or restart it if it is already running. On Linux, closing the main window quits the app by default. Enable the preference to keep it running after the window closes to continue using the CLI.
 4. If the running app uses a different IPC protocol version, `moncontrol` fails with `daemon_version_mismatch` rather than bypassing the app. Update the CLI from **Preferences → Command-line tool (moncontrol)**.
 
 ## JSON Output Shapes
@@ -312,7 +314,10 @@ Protocol refusal (exit `3`):
 | `timeout` | `1` | Timed out waiting for a monitor reply. |
 | `bad_response` | `1` | Unexpected or malformed HID reply. |
 | `model_mismatch` | `1` | Connected monitor does not match the expected model (also returned by the daemon when a monitor reports an unregistered model index). |
-| `unknown_model` | `1` / `2` | Exit `1`: direct HID opened a monitor whose reported model index is not supported yet. Exit `2`: unknown `--model` key on `settings`. |
+| `unknown_model` | `2` | Unknown model key for `settings --model`. |
+| `unsupported_request` | `1` | Update the app. It rejected an unknown operation or field before any write. |
+| `unknown`, `unverifiable` | `4` | The result could not be confirmed. Stop without resending. |
+| `app_not_running` | `1` | No service is listening. Open or restart MonControl. |
 | `unsupported` | `1` | Connected model does not support the requested operation. |
 | `hid_error` | `1` | Low-level `hidapi` error. |
 | `codec_error` | `1` | Report decoding error. |

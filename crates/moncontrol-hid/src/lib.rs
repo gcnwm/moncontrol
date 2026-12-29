@@ -1,3 +1,15 @@
+//! ```compile_fail
+//! fn send(m:&moncontrol_hid::Monitor,p:&moncontrol_protocol::PlanPreview){let _=m.apply(p);}
+//! ```
+//! ```
+//! fn send(m:&moncontrol_hid::Monitor,p:&moncontrol_protocol::ExecutablePlan){let _=m.apply(p);}
+//! ```
+//! ```compile_fail
+//! fn send(m:&moncontrol_hid::MonitorTx<'_>,p:&[u8]){let _=m.apply(p);}
+//! ```
+//! ```
+//! fn send(m:&moncontrol_hid::MonitorTx<'_>,p:&moncontrol_protocol::ExecutablePlan){let _=m.apply(p);}
+//! ```
 //! HID transport for supported MSI monitors (the USB IDs in the model registry).
 //!
 //! Devices are discovered through the protocol crate's model registry
@@ -22,10 +34,8 @@
 use moncontrol_protocol::model::{self, ModelId};
 // The combined-report framing (queries, headers, length, report ID) is shared by every
 // registered model; report validation is per model (`ModelId::check_*`).
-use moncontrol_protocol::Plan;
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{
-    PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY,
-};
+use moncontrol_protocol::ExecutablePlan;
+use moncontrol_protocol::framing::{PAYLOAD_LEN, REPORT_ID, STATUS_HEADER, STATUS_QUERY, VALUES_HEADER, VALUES_QUERY};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
 use std::time::{Duration, Instant};
 
@@ -276,7 +286,6 @@ fn model_for(vid: u16, pid: u16, interface: i32, index: u8) -> Result<ModelId, H
         .ok_or(HidError::UnknownModel { index })
 }
 
-const POST_WRITE_SETTLE: Duration = Duration::from_millis(500);
 /// Waits before each post-write read retry. With the settle and each failed read's 2 s timeout
 /// the last read starts about 13 s after the write (the blank lasts 6-10 s), and the whole apply
 /// stays under the IPC client's 20 s reply timeout.
@@ -295,7 +304,7 @@ const POST_WRITE_RETRIES: &[Duration] = &[Duration::from_secs(1), Duration::from
 ///   answering for several seconds after it accepted the write.
 fn apply_plan_with<W, R, S>(
     model: ModelId,
-    plan: &Plan,
+    plan: &ExecutablePlan,
     mut write_and_wait_ack: W,
     mut read_stable: R,
     mut wait_settle: S,
@@ -318,8 +327,11 @@ where
     // Any Err here happened BEFORE or DURING `send_feature_report`; nothing was applied.
     // Both `WriteAck::Acked` and `WriteAck::TimedOut` mean `send_feature_report` succeeded
     // and MUST proceed to settle + stable read-back + verify without resending.
-    let _ack = write_and_wait_ack(&plan.payload)?;
-    wait_settle(POST_WRITE_SETTLE);
+    if !plan.authorized() || plan.steps.len() != 1 {
+        return Err(HidError::Unsupported);
+    }
+    let _ack = write_and_wait_ack(plan.payload())?;
+    wait_settle(Duration::from_millis(plan.steps[0].wait_ms));
     let mut read = read_stable();
     for &wait in POST_WRITE_RETRIES {
         if !matches!(read, Err(HidError::Timeout { .. } | HidError::BadResponse { .. })) {
@@ -398,11 +410,7 @@ impl MonitorTx<'_> {
         self.monitor.read_hdr_locked()
     }
 
-    pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
-        self.monitor.write_values_locked(payload)
-    }
-
-    pub fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
+    pub fn apply(&self, plan: &ExecutablePlan) -> Result<Applied, HidError> {
         self.monitor.apply_locked(plan)
     }
 
@@ -625,14 +633,7 @@ impl Monitor {
         }
     }
 
-    fn write_values_locked(&self, payload: &[u8]) -> Result<(), HidError> {
-        match self.write_values_inner_locked(payload)? {
-            WriteAck::Acked => Ok(()),
-            WriteAck::TimedOut => Err(HidError::Timeout { what: "write acknowledgement" }),
-        }
-    }
-
-    fn apply_locked(&self, plan: &Plan) -> Result<Applied, HidError> {
+    fn apply_locked(&self, plan: &ExecutablePlan) -> Result<Applied, HidError> {
         apply_plan_with(
             self.model,
             plan,
@@ -716,21 +717,8 @@ impl Monitor {
         self.transaction(|tx| tx.read_hdr())
     }
 
-    /// Send a combined write payload produced by a planner of this crate's protocol model.
-    ///
-    /// Mirrors `MSILedDll._LongCMD` + `Nuvoton.LongCMD`: SetFeature, then GetFeature for up to
-    /// 2 s; the app treats `5600+\r` as accepted. On no ACK the app sleeps 2 s and resends once;
-    /// we never resend automatically — the caller re-reads and verifies instead.
-    /// GI combined-report channel; verified on the MPG 322UR QD-OLED X24.
-    pub fn write_values(&self, payload: &[u8]) -> Result<(), HidError> {
-        if self.model.check_write_payload(payload).is_err() {
-            return Err(HidError::BadResponse { what: "outgoing payload", raw: payload.to_vec() });
-        }
-        self.transaction(|tx| tx.write_values(payload))
-    }
-
     /// Send a plan made for this monitor's model, wait for the scaler, re-read stably and verify.
-    pub fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
+    pub fn apply(&self, plan: &ExecutablePlan) -> Result<Applied, HidError> {
         if plan.model != self.model {
             return Err(HidError::ModelMismatch);
         }
@@ -881,24 +869,19 @@ mod lock {
     mod unix_impl {
         use super::HidError;
         use std::collections::HashMap;
-        use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
+        use std::fs::{File, OpenOptions, Permissions, TryLockError};
         use std::io;
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
         use std::path::{Path, PathBuf};
         use std::sync::{Arc, LazyLock, Mutex, MutexGuard, TryLockError as MutexTryLockError, Weak};
         use std::time::{Duration, Instant};
 
-        /// Keep `<runtime_dir>/daemon.sock` comfortably inside macOS `sun_path` (104 bytes).
-        const MAX_UNIX_SOCKET_PATH_BYTES: usize = 100;
-
+        #[cfg(test)]
+        pub(crate) use moncontrol_runtime::home_dir_from_passwd;
+        use moncontrol_runtime::{current_uid, prepare_directory};
+        pub use moncontrol_runtime::{default_runtime_dir, resolve_runtime_dir};
         static PROCESS_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
             LazyLock::new(|| Mutex::new(HashMap::new()));
-
-        fn current_uid() -> u32 {
-            // SAFETY: `geteuid` is always safe to call and has no preconditions.
-            unsafe { libc::geteuid() }
-        }
 
         fn process_lock_for(key: PathBuf) -> Arc<Mutex<()>> {
             let mut map = PROCESS_LOCKS.lock().unwrap_or_else(|p| p.into_inner());
@@ -911,159 +894,6 @@ mod lock {
             lock
         }
 
-        fn is_valid_owned_dir(path: &Path, uid: u32) -> bool {
-            path.is_absolute()
-                && std::fs::symlink_metadata(path)
-                    .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid)
-        }
-
-        fn is_absent_or_valid_owned_dir(path: &Path, uid: u32) -> bool {
-            match std::fs::symlink_metadata(path) {
-                Ok(meta) => !meta.file_type().is_symlink() && meta.file_type().is_dir() && meta.uid() == uid,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => true,
-                Err(_) => false,
-            }
-        }
-
-        fn fits_unix_socket_limit(runtime_dir: &Path) -> bool {
-            runtime_dir.join("daemon.sock").as_os_str().as_bytes().len() < MAX_UNIX_SOCKET_PATH_BYTES
-        }
-
-        pub(crate) fn home_dir_from_passwd(uid: u32) -> Option<PathBuf> {
-            use std::ffi::{CStr, OsStr};
-
-            // SAFETY: `sysconf(_SC_GETPW_R_SIZE_MAX)` has no preconditions.
-            let initial_size = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
-                n if n > 0 => (n as usize).clamp(1024, 16 * 1024),
-                _ => 1024,
-            };
-            let mut buf_len = initial_size;
-            const MAX_BUF_LEN: usize = 1024 * 1024;
-
-            loop {
-                let mut buf = vec![0u8; buf_len];
-                let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
-                let mut result: *mut libc::passwd = std::ptr::null_mut();
-                // SAFETY: `pwd` and `result` are valid out-pointers and `buf` is valid for `buf.len()` bytes.
-                let rc = unsafe {
-                    libc::getpwuid_r(
-                        uid,
-                        pwd.as_mut_ptr(),
-                        buf.as_mut_ptr().cast::<libc::c_char>(),
-                        buf.len(),
-                        &mut result,
-                    )
-                };
-                if rc == 0 {
-                    if result.is_null() {
-                        return None;
-                    }
-                    // SAFETY: `getpwuid_r` succeeded with non-null `result`; `pwd` is initialized
-                    // and any non-null string pointers reference `buf`.
-                    let pwd = unsafe { pwd.assume_init() };
-                    if pwd.pw_dir.is_null() {
-                        return None;
-                    }
-                    // SAFETY: `pw_dir` is a valid NUL-terminated C string inside `buf`.
-                    let bytes = unsafe { CStr::from_ptr(pwd.pw_dir) }.to_bytes();
-                    if bytes.is_empty() {
-                        return None;
-                    }
-                    return Some(PathBuf::from(OsStr::from_bytes(bytes)));
-                }
-                if rc == libc::ERANGE && buf_len < MAX_BUF_LEN {
-                    buf_len = (buf_len * 2).min(MAX_BUF_LEN);
-                    continue;
-                }
-                return None;
-            }
-        }
-
-        fn resolve_home_dir(uid: u32) -> Option<PathBuf> {
-            std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| home_dir_from_passwd(uid))
-        }
-
-        /// Resolve the stable per-user runtime directory shared by `moncontrol-hid` (`hid.lock`)
-        /// and `moncontrol-daemon` (`daemon.sock`).
-        ///
-        /// Resolution order:
-        /// 1. `$XDG_RUNTIME_DIR/moncontrol` when `$XDG_RUNTIME_DIR` is set, absolute, points to a
-        ///    non-symlink directory owned by `uid`, and keeps `daemon.sock` within `sun_path` limits.
-        /// 2. Under a validated user-owned `$HOME` (absolute, non-symlink directory owned by `uid`):
-        ///    - On macOS: `$HOME/Library/Caches/moncontrol`.
-        ///    - On other Unix platforms: `$HOME/.cache/moncontrol`.
-        ///    - If the preferred cache directory cannot be used or overflows `sun_path`,
-        ///      `$HOME/.moncontrol` when it fits `sun_path`.
-        /// 3. Last resort: `/tmp/moncontrol-<uid>`.
-        ///
-        /// Deliberately ignores `$TMPDIR` (macOS LaunchServices GUI apps and Terminal shells
-        /// receive different ones) and `$XDG_CACHE_HOME` (often set only in shell rc files, not
-        /// in the desktop session), so the app and the CLI always pick the same directory.
-        pub fn resolve_runtime_dir(
-            xdg_runtime_dir: Option<&std::ffi::OsStr>,
-            home: Option<&std::ffi::OsStr>,
-            uid: u32,
-        ) -> PathBuf {
-            if let Some(xdg) = xdg_runtime_dir
-                && !xdg.is_empty()
-            {
-                let xdg_dir = PathBuf::from(xdg);
-                if is_valid_owned_dir(&xdg_dir, uid) {
-                    let runtime_dir = xdg_dir.join("moncontrol");
-                    if fits_unix_socket_limit(&runtime_dir) {
-                        return runtime_dir;
-                    }
-                }
-            }
-
-            if let Some(home_raw) = home
-                && !home_raw.is_empty()
-            {
-                let home_dir = PathBuf::from(home_raw);
-                if is_valid_owned_dir(&home_dir, uid) {
-                    #[cfg(target_os = "macos")]
-                    {
-                        let library = home_dir.join("Library");
-                        let caches = library.join("Caches");
-                        let preferred = caches.join("moncontrol");
-                        if is_absent_or_valid_owned_dir(&library, uid)
-                            && is_absent_or_valid_owned_dir(&caches, uid)
-                            && fits_unix_socket_limit(&preferred)
-                        {
-                            return preferred;
-                        }
-                    }
-
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        let cache = home_dir.join(".cache");
-                        let preferred = cache.join("moncontrol");
-                        if is_absent_or_valid_owned_dir(&cache, uid) && fits_unix_socket_limit(&preferred) {
-                            return preferred;
-                        }
-                    }
-
-                    let short_fallback = home_dir.join(".moncontrol");
-                    if fits_unix_socket_limit(&short_fallback) {
-                        return short_fallback;
-                    }
-                }
-            }
-
-            PathBuf::from(format!("/tmp/moncontrol-{uid}"))
-        }
-
-        /// Return the default owner-private per-user runtime directory on Unix.
-        pub fn default_runtime_dir() -> PathBuf {
-            let uid = current_uid();
-            let home = resolve_home_dir(uid);
-            resolve_runtime_dir(
-                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-                home.as_deref().map(Path::as_os_str),
-                uid,
-            )
-        }
-
         #[cfg(test)]
         pub(crate) fn resolve_lock_path(
             xdg_runtime_dir: Option<&std::ffi::OsStr>,
@@ -1073,101 +903,11 @@ mod lock {
             resolve_runtime_dir(xdg_runtime_dir, home, uid).join("hid.lock")
         }
 
-        fn default_lock_path(uid: u32) -> PathBuf {
-            let home = resolve_home_dir(uid);
-            resolve_runtime_dir(
-                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
-                home.as_deref().map(Path::as_os_str),
-                uid,
-            )
-            .join("hid.lock")
-        }
-
-        /// Create any missing intermediate parent directories with mode `0o700` and verify
-        /// every newly created directory is a non-symlink directory owned by `uid` without
-        /// group/world write bits. Existing ancestors are left untouched.
-        fn ensure_missing_ancestors(parent: &Path, uid: u32) -> io::Result<()> {
-            let mut missing = Vec::new();
-            for ancestor in parent.ancestors() {
-                if ancestor.as_os_str().is_empty() {
-                    break;
-                }
-                match std::fs::symlink_metadata(ancestor) {
-                    Ok(_) => break,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => missing.push(ancestor),
-                    Err(e) => return Err(e),
-                }
-            }
-            for ancestor in missing.into_iter().rev() {
-                match DirBuilder::new().mode(0o700).create(ancestor) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(e) => return Err(e),
-                }
-                let meta = std::fs::symlink_metadata(ancestor)?;
-                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "HID lock ancestor path must be a directory and not a symlink",
-                    ));
-                }
-                if meta.uid() != uid {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "HID lock ancestor directory is not owned by the current user",
-                    ));
-                }
-                if meta.mode() & 0o022 != 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "HID lock ancestor directory has unsafe group/world write permissions",
-                    ));
-                }
-            }
-            Ok(())
-        }
-
-        fn ensure_private_dir(dir: &Path, uid: u32) -> io::Result<()> {
-            match DirBuilder::new().mode(0o700).create(dir) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    let Some(parent) = dir.parent() else {
-                        return Err(e);
-                    };
-                    ensure_missing_ancestors(parent, uid)?;
-                    match DirBuilder::new().mode(0o700).create(dir) {
-                        Ok(()) => {}
-                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                        Err(e) => return Err(e),
-                    }
-                }
-                Err(e) => return Err(e),
-            }
-            let meta = std::fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "HID lock directory must be a directory and not a symlink",
-                ));
-            }
-            if meta.uid() != uid {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "HID lock directory is not owned by the current user",
-                ));
-            }
-            if meta.mode() & 0o777 != 0o700 {
-                std::fs::set_permissions(dir, Permissions::from_mode(0o700))?;
-            }
-            Ok(())
-        }
-
         fn open_verified_lock_file(path: &Path, uid: u32) -> io::Result<File> {
             let parent = path
                 .parent()
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "HID lock path has no parent directory"))?;
-            ensure_private_dir(parent, uid)?;
+            prepare_directory(parent, uid, true)?;
             let file = OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -1210,7 +950,7 @@ mod lock {
 
         impl NamedLock {
             pub fn new() -> Result<Self, HidError> {
-                Self::open_at(default_lock_path(current_uid()))
+                Self::open_at(default_runtime_dir().join("hid.lock"))
             }
 
             #[cfg(test)]
@@ -1324,16 +1064,21 @@ mod tests {
         HidError, Report, WriteAck, apply_plan_with, model_for, parse_hdr_response, parse_model_response,
         poll_reminder_with,
     };
-    use moncontrol_protocol::models::mpg322ur_qd_oled_x24::codec::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
-    use moncontrol_protocol::plan::ByteChange;
-    use moncontrol_protocol::{ModelId, Plan, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError};
+    use moncontrol_protocol::framing::{PAYLOAD_LEN, VALUES_CR, VALUES_HEADER};
+    use moncontrol_protocol::framing::{STATUS_CR, STATUS_HEADER};
+    use moncontrol_protocol::{
+        ExecutablePlan, ModelId, ReminderEvent, ReminderPoll, ReminderReply, ReminderReplyError,
+    };
     use std::collections::VecDeque;
     use std::time::Duration;
 
     fn make_valid_report(brightness: u8) -> Report {
         let mut r = [0u8; PAYLOAD_LEN];
         r[..6].copy_from_slice(VALUES_HEADER);
+        r[6..VALUES_CR].fill(b'0');
+        r[71] = b'0' + moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::Mode::User.index() as u8;
         r[72] = brightness;
+        r[152..161].fill(b'0');
         r[VALUES_CR] = b'\r';
         r
     }
@@ -1343,32 +1088,30 @@ mod tests {
         for index in [0, 14, 53, 80, 43, 71, 107, 130, 132, 110, 111, 117, 124, 125, 126, 127, 128] {
             for pid in [0x3fa3, 0x3fa4] {
                 let model = model_for(0x1462, pid, 0, index).unwrap();
-                let mut plan = make_plan(b'1', b'2');
-                plan.model = model;
+                let plan = make_plan(b'1', b'2');
                 let result = apply_plan_with(model, &plan, |_| panic!("sent"), || panic!("read"), |_| panic!("wait"));
                 assert!(matches!(result, Err(HidError::Unsupported)));
             }
         }
     }
 
-    fn make_plan(from_byte: u8, to_byte: u8) -> Plan {
-        let payload = make_valid_report(to_byte);
-        let expected_values = payload;
-        Plan {
-            model: ModelId::Mpg322urQdOledX24,
-            id: "brightness",
-            value: (to_byte - 0x30) as i32,
-            change: moncontrol_protocol::plan::Change::Setting {
-                id: "brightness",
-                from: 0,
-                to: (to_byte - 0x30) as i32,
-            },
-            payload: payload.to_vec(),
-            expected_values: expected_values.to_vec(),
-            verify_mirrored: Vec::new(),
-            effects: Vec::new(),
-            wire_changes: vec![ByteChange { offset: 72, from: from_byte, to: to_byte }],
-        }
+    fn make_plan(from_byte: u8, to_byte: u8) -> ExecutablePlan {
+        let mut status = [0; PAYLOAD_LEN];
+        status[..6].copy_from_slice(STATUS_HEADER);
+        status[6..STATUS_CR].fill(b'1');
+        status[STATUS_CR] = b'\r';
+        status[26] = b'0';
+        status[115] = b'0';
+        ModelId::Mpg322urQdOledX24
+            .plan_set_with(
+                &make_valid_report(from_byte),
+                &status,
+                moncontrol_protocol::Context { hdr_active: Some(false) },
+                "brightness",
+                i32::from(to_byte - b'0'),
+                moncontrol_protocol::plan::Confirmation::None,
+            )
+            .unwrap()
     }
 
     #[test]

@@ -7,7 +7,7 @@ use moncontrol_daemon::{
 };
 use moncontrol_protocol::{
     model::ModelId,
-    plan::{Plan, Refusal},
+    plan::{ExecutablePlan, Refusal},
     reminder::{ReminderEvent, ReminderReply},
 };
 use std::{
@@ -155,7 +155,7 @@ impl HardwareTransport for Fake {
         plan_fn: F,
     ) -> Result<PlanTxOutcome, PlanTxError>
     where
-        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<Plan, Refusal>,
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
     {
         self.edit(|state| {
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -170,12 +170,12 @@ impl HardwareTransport for Fake {
                 .ok_or(PlanTxError::Hid(HidError::NotFound))?;
             let plan = plan_fn(read.info.model, &read.values, &read.status, read.hdr).map_err(PlanTxError::Refused)?;
             if plan.wire_changes.is_empty() {
-                return Ok(PlanTxOutcome::NoChange { plan, read: copy_read(read) });
+                return Ok(PlanTxOutcome::NoChange { plan: plan.into_preview(), read: copy_read(read) });
             }
             if !apply {
-                return Ok(PlanTxOutcome::DryRun { plan, read: copy_read(read) });
+                return Ok(PlanTxOutcome::DryRun { plan: plan.into_preview(), read: copy_read(read) });
             }
-            read.values = plan.expected_values.clone();
+            read.values = plan.expected_values().to_vec();
             state.writes += 1;
             if state.disconnect_after_write {
                 state.disconnect_after_write = false;
@@ -183,12 +183,12 @@ impl HardwareTransport for Fake {
                 state.devices.clear();
                 return Err(PlanTxError::PostWriteRead {
                     model: MODEL,
-                    plan: Box::new(plan),
+                    plan: Box::new(plan.into_preview()),
                     error: HidError::NotFound,
                 });
             }
             Ok(PlanTxOutcome::Applied {
-                plan,
+                plan: plan.into_preview(),
                 read: AppliedDeviceRead {
                     info: read.info.clone(),
                     values: read.values.clone(),

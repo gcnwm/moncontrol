@@ -1,10 +1,10 @@
 //! Screen Size 24.5" / 27" (values 7 / 8) on states captured from the OSD (2026-11-29).
 
 use moncontrol_protocol::catalog::Domain;
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::Payload;
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::plan::verify;
 use moncontrol_protocol::model::{MODELS, ModelId};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::Payload;
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::plan::{plan_set, verify};
-use moncontrol_protocol::plan::{Context, Plan, Refusal};
+use moncontrol_protocol::plan::{Context, ExecutablePlan, Refusal};
 use std::path::PathBuf;
 
 const MPG322UR_QD_OLED_X24: ModelId = ModelId::Mpg322urQdOledX24;
@@ -52,11 +52,11 @@ fn fps_profile() -> moncontrol_protocol::profiles::ModeProfile {
         .unwrap()
 }
 
-fn changes(plan: &Plan) -> Vec<(usize, u8, u8)> {
+fn changes(plan: &ExecutablePlan) -> Vec<(usize, u8, u8)> {
     plan.wire_changes.iter().map(|c| (c.offset, c.from, c.to)).collect()
 }
 
-fn effects(plan: &Plan) -> Vec<(&'static str, i32, i32)> {
+fn effects(plan: &ExecutablePlan) -> Vec<(&'static str, i32, i32)> {
     plan.effects.iter().map(|e| (e.id, e.from, e.to)).collect()
 }
 
@@ -65,12 +65,24 @@ fn sizes_7_and_8_write_only_offset_70_from_sync_off() {
     for (name, value, byte) in [("screensize-1to1-unavailable", 7, 0x37), ("screensize-245-restored", 8, 0x38)] {
         let (v, s) = screensize_capture(name);
         assert_eq!((v[70], v[40]), (0x30, 0x30), "{name}");
-        assert!(matches!(plan_set(&v, &s, SDR, "screen_size", value, false), Err(Refusal::NeedsConfirmation { .. })));
-        let plan = plan_set(&v, &s, SDR, "screen_size", value, true).unwrap();
+        assert!(matches!(
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+                &v,
+                &s,
+                SDR,
+                "screen_size",
+                value,
+                moncontrol_protocol::plan::Confirmation::None
+            ),
+            Err(Refusal::NeedsConfirmation { .. })
+        ));
+        let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+            .plan_set_with(&v, &s, SDR, "screen_size", value, moncontrol_protocol::plan::Confirmation::Preview)
+            .unwrap();
         assert_eq!(changes(&plan), vec![(70, 0x30, byte)], "{name}");
         assert!(plan.effects.is_empty(), "{name}: {:?}", plan.effects);
-        assert_eq!(plan.expected_values[70], byte);
-        assert!(verify(&plan, &plan.expected_values).is_empty());
+        assert_eq!(plan.expected_values()[70], byte);
+        assert!(verify(&plan, plan.expected_values()).is_empty());
     }
 }
 
@@ -78,11 +90,13 @@ fn sizes_7_and_8_write_only_offset_70_from_sync_off() {
 fn size_8_turns_adaptive_sync_off_like_gi() {
     let (v, s) = screensize_capture("screensize-27-sync-on-before");
     assert_eq!((v[70], v[40]), (0x30, 0x31));
-    let plan = plan_set(&v, &s, SDR, "screen_size", 8, true).unwrap();
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "screen_size", 8, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(effects(&plan).contains(&("adaptive_sync", 1, 0)), "{:?}", plan.effects);
     assert!(changes(&plan).contains(&(40, 0x31, 0x30)), "{:?}", plan.wire_changes);
     assert!(changes(&plan).contains(&(70, 0x30, 0x38)));
-    assert_eq!(plan.expected_values[40], 0x30);
+    assert_eq!(plan.expected_values()[40], 0x30);
 }
 
 #[test]
@@ -92,11 +106,25 @@ fn every_screen_size_option_needs_its_status_flag() {
         let mut tampered = s;
         tampered[offset] = 0x30;
         assert_eq!(
-            plan_set(&v, &tampered, SDR, "screen_size", value, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(
+                    &v,
+                    &tampered,
+                    SDR,
+                    "screen_size",
+                    value,
+                    moncontrol_protocol::plan::Confirmation::Preview
+                )
+                .unwrap_err(),
             Refusal::NotAvailable { id: "screen_size" },
             "status {offset} off, value {value}"
         );
-        assert!(plan_set(&v, &s, SDR, "screen_size", value, true).is_ok(), "value {value} with status intact");
+        assert!(
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, "screen_size", value, moncontrol_protocol::plan::Confirmation::Preview)
+                .is_ok(),
+            "value {value} with status intact"
+        );
     }
 }
 
@@ -106,7 +134,9 @@ fn pip_on_state_refuses_7_and_8() {
     for value in [7, 8] {
         // PIP clears the 24.5" / 27" option flags (status 39 / 40), so the option gate refuses.
         assert_eq!(
-            plan_set(&v, &s, SDR, "screen_size", value, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, SDR, "screen_size", value, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
             Refusal::NotAvailable { id: "screen_size" },
             "{value}"
         );
@@ -118,12 +148,19 @@ fn sizes_7_and_8_are_refused_while_hdr_is_on() {
     let (v, s) = pair("x24-hdr-on");
     for value in [7, 8] {
         assert_eq!(
-            plan_set(&v, &s, HDR, "screen_size", value, true).unwrap_err(),
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, HDR, "screen_size", value, moncontrol_protocol::plan::Confirmation::Preview)
+                .unwrap_err(),
             Refusal::NotAvailableInHdr { id: "screen_size" }
         );
     }
     for value in [0, 5] {
-        assert!(plan_set(&v, &s, HDR, "screen_size", value, true).is_ok(), "{value}");
+        assert!(
+            moncontrol_protocol::ModelId::Mpg322urQdOledX24
+                .plan_set_with(&v, &s, HDR, "screen_size", value, moncontrol_protocol::plan::Confirmation::Preview)
+                .is_ok(),
+            "{value}"
+        );
     }
 }
 
@@ -132,24 +169,40 @@ fn size_27_state_keeps_adaptive_sync_and_size_through_other_writes_and_mode_swit
     let (v, s) = screensize_capture("screensize-27-sync-on-after");
     assert_eq!((v[70], v[40]), (0x38, 0x31));
 
-    let led = plan_set(&v, &s, SDR, "power_led", 0, true).unwrap();
+    let led = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "power_led", 0, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(led.wire_changes.iter().all(|c| c.offset != 40 && c.offset != 70), "{:?}", led.wire_changes);
     assert!(led.effects.iter().all(|e| e.id != "adaptive_sync" && e.id != "screen_size"), "{:?}", led.effects);
 
-    let plan = MPG322UR_QD_OLED_X24.plan_switch_mode(&v, &s, SDR, &fps_profile(), true).unwrap();
+    let plan = MPG322UR_QD_OLED_X24
+        .plan_switch_mode_with(&v, &s, SDR, &fps_profile(), moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(plan.wire_changes.iter().all(|c| c.offset != 40 && c.offset != 70), "{:?}", plan.wire_changes);
     assert!(plan.effects.iter().all(|e| e.id != "adaptive_sync" && e.id != "screen_size"), "{:?}", plan.effects);
-    assert_eq!((plan.expected_values[40], plan.expected_values[70]), (0x31, 0x38));
+    assert_eq!((plan.expected_values()[40], plan.expected_values()[70]), (0x31, 0x38));
 }
 
 #[test]
 fn adaptive_sync_on_from_27_resets_screen_size() {
     let (v, s) = screensize_capture("screensize-27-after");
     assert_eq!((v[70], v[40]), (0x38, 0x30));
-    assert!(matches!(plan_set(&v, &s, SDR, "adaptive_sync", 1, false), Err(Refusal::NeedsConfirmation { .. })));
-    let plan = plan_set(&v, &s, SDR, "adaptive_sync", 1, true).unwrap();
+    assert!(matches!(
+        moncontrol_protocol::ModelId::Mpg322urQdOledX24.plan_set_with(
+            &v,
+            &s,
+            SDR,
+            "adaptive_sync",
+            1,
+            moncontrol_protocol::plan::Confirmation::None
+        ),
+        Err(Refusal::NeedsConfirmation { .. })
+    ));
+    let plan = moncontrol_protocol::ModelId::Mpg322urQdOledX24
+        .plan_set_with(&v, &s, SDR, "adaptive_sync", 1, moncontrol_protocol::plan::Confirmation::Preview)
+        .unwrap();
     assert!(effects(&plan).contains(&("screen_size", 8, 0)), "{:?}", plan.effects);
-    assert_eq!(plan.expected_values[70], 0x30);
+    assert_eq!(plan.expected_values()[70], 0x30);
 }
 
 /// GI 0.1.4.11's `ScreenSizeItemConverter.ScreenSizeItemList` and `ItemConvertToValue`, per model.

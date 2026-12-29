@@ -3,7 +3,7 @@
 //!
 //! Set MPG322UR_QD_OLED_X24_GOLDEN to override the default path.
 
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{
     Mode, ModeList, Payload, Profile, behavior, codec, load_state,
 };
 use serde_json::Value;

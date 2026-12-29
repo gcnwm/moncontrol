@@ -1,14 +1,6 @@
 //! `moncontrol` — safe command-line control for supported MSI monitors.
 
-mod args;
-mod backend;
-mod commands;
-mod output;
-mod probe;
-#[cfg(test)]
-mod tests;
-
-use commands::execute_auto;
+use moncontrol_cli::execute_auto;
 use std::ffi::OsString;
 use std::process::ExitCode;
 

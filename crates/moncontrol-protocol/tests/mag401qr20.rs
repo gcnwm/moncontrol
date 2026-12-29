@@ -2,10 +2,10 @@
 
 use moncontrol_protocol::catalog::{Domain, Evidence, Risk};
 use moncontrol_protocol::error::CodecError;
+use moncontrol_protocol::fixtures::mag401qr20::{MODE_KEYS, codec, load_state};
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::settings::{SETTINGS, TARGETS, wire_span};
+use moncontrol_protocol::fixtures::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
 use moncontrol_protocol::model::{ModelId, UsbId, by_gi_index, by_key, by_usb};
-use moncontrol_protocol::models::mag401qr20::{MODE_KEYS, codec, load_state};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::settings::{SETTINGS, TARGETS, wire_span};
-use moncontrol_protocol::models::mpg322ur_qd_oled_x24::{Mode, Payload, Profile};
 use moncontrol_protocol::plan::{Confirmation, Context, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::{ImportError, ModeProfile, import_gi_export};
 use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply, ReminderReplyError};
@@ -475,17 +475,52 @@ fn every_write_path_refuses() {
     let read_only = Some(Refusal::ReadOnlyModel { model: id });
     let profile = ModeProfile { model: id, mode: "user", data: serde_json::json!({}) };
     for confirm in [false, true] {
-        assert_eq!(id.plan_set(&v, &s, ctx, "brightness", 50, confirm).err(), read_only);
-        assert_eq!(id.plan_switch_mode(&v, &s, ctx, &profile, confirm).err(), read_only);
+        assert_eq!(
+            id.plan_set_with(
+                &v,
+                &s,
+                ctx,
+                "brightness",
+                50,
+                if confirm {
+                    moncontrol_protocol::plan::Confirmation::Preview
+                } else {
+                    moncontrol_protocol::plan::Confirmation::None
+                }
+            )
+            .err(),
+            read_only
+        );
+        assert_eq!(
+            id.plan_switch_mode_with(
+                &v,
+                &s,
+                ctx,
+                &profile,
+                if confirm {
+                    moncontrol_protocol::plan::Confirmation::Preview
+                } else {
+                    moncontrol_protocol::plan::Confirmation::None
+                }
+            )
+            .err(),
+            read_only
+        );
     }
-    assert_eq!(id.plan_set(&v, &s, ctx, "nope", 1, true).err(), read_only);
+    assert_eq!(
+        id.plan_set_with(&v, &s, ctx, "nope", 1, moncontrol_protocol::plan::Confirmation::Preview).err(),
+        read_only
+    );
     let reviewed = Reviewed { fingerprint: PlanFingerprint(1), from_mode: Some("eco") };
     for c in [Confirmation::None, Confirmation::Preview, Confirmation::Reviewed(reviewed)] {
         assert_eq!(id.plan_set_with(&v, &s, ctx, "brightness", 50, c).err(), read_only);
         assert_eq!(id.plan_switch_mode_with(&v, &s, ctx, &profile, c).err(), read_only);
     }
     let other_profile = ModeProfile { model: ModelId::Mpg322urQdOledX24, ..profile.clone() };
-    assert_eq!(id.plan_switch_mode(&v, &s, ctx, &other_profile, true).err(), read_only);
+    assert_eq!(
+        id.plan_switch_mode_with(&v, &s, ctx, &other_profile, moncontrol_protocol::plan::Confirmation::Preview).err(),
+        read_only
+    );
     assert!(id.protected_offsets().is_empty());
 
     // Even a valid plan from the MPG 322UR QD-OLED X24 must not pass the transport check.
@@ -498,8 +533,17 @@ fn every_write_path_refuses() {
     other_status[138] = b'\r';
     other_status[115] = b'0';
     other_status[26] = b'0';
-    let plan = ModelId::Mpg322urQdOledX24.plan_set(&other_values, &other_status, ctx, "sharpness", 2, true).unwrap();
-    for payload in [v.as_slice(), &plan.payload, &[]] {
+    let plan = ModelId::Mpg322urQdOledX24
+        .plan_set_with(
+            &other_values,
+            &other_status,
+            ctx,
+            "sharpness",
+            2,
+            moncontrol_protocol::plan::Confirmation::Preview,
+        )
+        .unwrap();
+    for payload in [v.as_slice(), plan.payload(), &[]] {
         assert_eq!(id.check_write_payload(payload), Err(CodecError::Unsupported { what: "writing" }));
     }
     assert_eq!(id.verify(&plan, &v), (0..v.len()).collect::<Vec<_>>());

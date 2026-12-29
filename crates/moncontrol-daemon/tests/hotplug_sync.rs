@@ -207,7 +207,7 @@ fn ipc_read_and_dry_run_do_not_swallow_an_osd_change() {
     host.handle().read(None).unwrap();
     assert!(rx.try_recv().is_err(), "in-process refreshes update the baseline silently");
     fake.edit(|state| state.devices.clear());
-    client.request(Request::ListDevices).unwrap();
+    client.request(Request::ListDevices {}).unwrap();
     event(&rx, |event| matches!(event, DaemonEvent::DevicesChanged(devices) if devices.is_empty()));
     assert_eq!(fake.edit(|state| state.writes), 0);
 }

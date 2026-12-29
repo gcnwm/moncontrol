@@ -113,13 +113,13 @@ Linux 安装包需在本地构建（CI 目前仅发布 macOS 与 Windows 安装�
 
 可在桌面应用的 **偏好设置 → 命令行工具（moncontrol）** 中安装 `moncontrol`，或通过 `cargo run -p moncontrol-cli -- ...` 直接运行。完整命令、参数、JSON 格式、退出码与错误类型见[命令行参考](docs/cli.zh-CN.md)。
 
-当桌面应用正在运行时，`moncontrol` 会自动通过应用内置的本地 IPC 转发命令，避免 HID 争用并实时同步界面状态；当应用未运行时，会自动回退至带跨进程锁的直连 HID 模式。
+从 0.2.0 开始，除帮助外的所有 CLI 命令（包括 `settings`）都需要先打开 MonControl。手动安装的 CLI 要与应用一起更新，应用管理的副本会自动更新。遇到 `app_not_running` 时，请打开应用，已打开则重启。Linux 默认在关闭主窗口时退出应用，常用 CLI 可以打开“关闭窗口后继续运行”。
 
 ```sh
 # 列出已连接的受支持显示器
 moncontrol list --json
 
-# 离线查看全部设置项、取值范围、风险等级与 UI 偏移量
+# 通过应用查看全部设置项、取值范围、风险等级与 UI 偏移量
 moncontrol settings --json
 
 # 读取完整状态或单个设置项
@@ -157,7 +157,9 @@ MSI Gaming Intelligence 修改几乎所有设置时都会整包重写 256 字节
 | `moncontrol-protocol` | 纯协议与安全规划层（无任何 I/O）。包含型号注册表（`ModelId`、`ModelInfo`、`MODELS`）及 `models::mpg322ur_qd_oled_x24` 的解析器、256 字节写包构建器、联动规则与安全规划器。 |
 | `moncontrol-hid` | `hidapi` 传输层：基于型号注册表发现设备、Feature Report `0x11` 帧校验、HDR 读取、写入 ACK、应用与回读校验、Panel Protect 以及跨进程互斥锁。 |
 | `moncontrol-daemon` | 独占 HID 工作线程、可选 Panel Protect 提醒状态机以及当前用户私有的本地 NDJSON IPC 服务。 |
-| `moncontrol-cli` | `moncontrol` 命令行工具；应用运行时自动走 IPC，默认 dry-run，需 `--apply` 才会写入。 |
+| `moncontrol-ipc` | 本地消息、分帧、端点解析和客户端。 |
+| `moncontrol-runtime` | HID 锁和 IPC 套接字共用的 Unix 运行目录。 |
+| `moncontrol-cli` | `moncontrol` 命令行工具；设备命令通过应用 IPC 执行，默认 dry-run，需 `--apply` 才会写入。 |
 | `moncontrol-app` | 基于 NSH 0.11.1 的跨平台桌面应用（托盘面板 + 主窗口），支持 macOS、Windows、Linux 及中英双语。 |
 
 ## 从源码构建与打包

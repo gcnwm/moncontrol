@@ -1,6 +1,6 @@
 [package]
 name = "moncontrol-protocol"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,3 +9,9 @@ description = "Pure (I/O-free) protocol models for MSI monitors controlled over 
 [dependencies]
 serde_json = "=1.0.154"
 serde = { version = "=1.0.230", features = ["derive"] }
+
+[features]
+test-fixtures = []
+
+[dev-dependencies]
+moncontrol-protocol = { path = "../moncontrol-protocol", features = ["test-fixtures"] }

@@ -1,6 +1,6 @@
 //! Safe write planning for the MPG 322UR QD-OLED X24.
 //!
-//! A [`Plan`] is computed purely from a fresh device snapshot plus the requested change.
+//! A [`ExecutablePlan`] is computed purely from a fresh device snapshot plus the requested change.
 //! It reproduces what Gaming Intelligence would send (`UpdateBehavior` → `SetLongCommand` →
 //! `SyncDataBeforeSendLongCommand`) and then applies an independent safety review on the
 //! bytes that would actually go on the wire. Nothing is sent here.
@@ -18,7 +18,7 @@ use super::settings::{self, SETTINGS, TARGETS, Target};
 use crate::catalog::{Risk, SettingView};
 use crate::error::CodecError;
 use crate::model::ModelId;
-use crate::plan::{ByteChange, Change, Context, Effect, Plan, Refusal};
+use crate::plan::{ByteChange, Change, Context, Effect, ExecutablePlan, Refusal};
 
 const MODEL: ModelId = ModelId::Mpg322urQdOledX24;
 
@@ -210,7 +210,7 @@ fn finish(
     effects: Vec<Effect>,
     wire_changes: Vec<ByteChange>,
     mirrored: bool,
-) -> Plan {
+) -> ExecutablePlan {
     let mut expected_values = *values;
     for ch in &wire_changes {
         expected_values[ch.offset] = ch.to;
@@ -218,29 +218,35 @@ fn finish(
     if mirrored {
         expected_values[HDR_BRIGHTNESS_MIRROR] = payload[HDR_BRIGHTNESS_OFFSET];
     }
-    Plan {
-        model: MODEL,
-        id,
-        value,
-        change,
-        payload: payload.to_vec(),
-        expected_values: expected_values.to_vec(),
-        verify_mirrored: if mirrored { vec![HDR_BRIGHTNESS_MIRROR] } else { Vec::new() },
-        effects,
-        wire_changes,
-    }
+    ExecutablePlan::combined(
+        crate::PlanPreview {
+            model: MODEL,
+            id,
+            value,
+            change,
+            effects,
+            wire_changes,
+            fingerprint: None,
+            from_mode: None,
+            steps: Vec::new(),
+        },
+        values,
+        payload.to_vec(),
+        expected_values.to_vec(),
+        if mirrored { vec![HDR_BRIGHTNESS_MIRROR] } else { Vec::new() },
+    )
 }
 
-/// Plan a single high-level change. `confirm_side_effects` must be true for
+/// ExecutablePlan a single high-level change. `confirm_side_effects` must be true for
 /// [`Risk::SideEffects`] settings or for any change that alters another setting.
-pub fn plan_set(
+pub(crate) fn plan_set(
     values: &Payload,
     status: &Payload,
     ctx: Context,
     id: &str,
     value: i32,
     confirm_side_effects: bool,
-) -> Result<Plan, Refusal> {
+) -> Result<ExecutablePlan, Refusal> {
     let (s, target) = settings::find(id).ok_or_else(|| Refusal::UnknownSetting { id: id.to_string() })?;
     if s.risk == Risk::Blocked {
         return Err(Refusal::Blocked { id: s.id, reason: s.notes });
@@ -357,7 +363,7 @@ fn keep_raw_globals(values: &Payload, cur: &Profile, p: &Profile, payload: &mut 
     }
 }
 
-/// Plan a picture-mode switch that also restores the stored profile of the target mode.
+/// ExecutablePlan a picture-mode switch that also restores the stored profile of the target mode.
 ///
 /// The result starts from the device's current state. From `target` it takes only the values of
 /// the mode-scoped settings ([`settings::MODE_SCOPED`], the picture settings each mode keeps;
@@ -376,13 +382,13 @@ fn keep_raw_globals(values: &Payload, cur: &Profile, p: &Profile, payload: &mut 
 /// AI Brightness Level stays byte-for-byte live in the payload, but the device may reset it
 /// when a color-space mode disables AI Brightness; [`verify`] ignores that unchanged byte then.
 /// Always requires `confirm_side_effects`, since a mode switch changes other settings.
-pub fn plan_switch_mode(
+pub(crate) fn plan_switch_mode(
     values: &Payload,
     status: &Payload,
     ctx: Context,
     target: &Profile,
     confirm_side_effects: bool,
-) -> Result<Plan, Refusal> {
+) -> Result<ExecutablePlan, Refusal> {
     let hdr = hdr_state(status, ctx)?;
     let (cur, mut modes) = load_state(values, status)?;
     if hdr && !target.mode.allowed_while_hdr() {
@@ -489,20 +495,20 @@ pub fn plan_switch_mode(
 
 /// Verify the device's post-write values report against the plan.
 /// Returns offsets whose value differs from what we expected.
-pub fn verify(plan: &Plan, after: &[u8]) -> Vec<usize> {
+pub fn verify(plan: &ExecutablePlan, after: &[u8]) -> Vec<usize> {
     // 2026-11-29 gi-srgb capture: call 14 sent Level (30) as 0x30; call 56 sent 0x76,
     // which the device ignored. We preserve the live global byte rather than copying GI's
     // reset into the write. On the color-mode path that disables AI Brightness (29), its
     // unchanged level is not under our control. A reviewed explicit change must still verify.
     // No wire change at 30 means its non-0xFF payload byte equals the starting device byte.
     let ignore_ai_level = matches!(&plan.change, Change::Mode { to: "srgb" | "adobe_rgb" | "display_p3", .. })
-        && plan.payload[29] == 0xFF
+        && plan.payload()[29] == 0xFF
         && !plan.wire_changes.iter().any(|ch| ch.offset == 30);
     (6..codec::VALUES_CR)
         .filter(|&i| !(9..=11).contains(&i))
-        .filter(|&i| (plan.payload[i] != 0xFF || plan.verify_mirrored.contains(&i)) && !is_reserved(i))
+        .filter(|&i| (plan.payload()[i] != 0xFF || plan.verify_mirrored().contains(&i)) && !is_reserved(i))
         .filter(|&i| i != 30 || !ignore_ai_level)
-        .filter(|&i| after.get(i) != plan.expected_values.get(i))
+        .filter(|&i| after.get(i) != plan.expected_values().get(i))
         .collect()
 }
 
@@ -532,7 +538,19 @@ pub(crate) fn read_snapshot(values: &Payload, status: &Payload) -> Result<crate:
                 available,
                 writable: available && s.risk != Risk::Blocked,
                 risk: s.risk,
-                domain: s.domain,
+                // GI UpdateUI_DisplayHDR also names custom curves. Keep them out of SETTINGS.
+                domain: match (s.id, v) {
+                    ("display_hdr", 3 | 4) => crate::catalog::Domain::Enum {
+                        options: &[
+                            (0, "True Black 500"),
+                            (1, "Peak 1000 nits"),
+                            (2, "EOTF Boost"),
+                            (3, "Cust. (True Black 500)"),
+                            (4, "Cust. (Peak 1000)"),
+                        ],
+                    },
+                    _ => s.domain,
+                },
                 notes: s.notes,
             }
         })
