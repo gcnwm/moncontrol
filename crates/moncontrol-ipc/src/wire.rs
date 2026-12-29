@@ -5,7 +5,6 @@
 //! daemon through `moncontrol-protocol`. Manual Panel Protect maintenance is NOT exposed
 //! over IPC — it is available only as an in-process worker command for the confirmed app UI.
 
-use moncontrol_hid::{DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply};
 use moncontrol_protocol::model::{MODELS, ModelId};
 use moncontrol_protocol::plan::{Change, Effect, Plan, PlanFingerprint, Refusal, Reviewed};
 use moncontrol_protocol::profiles::ModeProfile;
@@ -133,7 +132,7 @@ pub enum ResponseEnvelope {
     Err { protocol_version: u32, error: DaemonError },
 }
 
-/// Serializable monitor descriptor matching [`moncontrol_hid::DeviceInfo`].
+/// Serializable monitor descriptor matching `DeviceInfo`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonDeviceInfo {
     pub path: String,
@@ -142,25 +141,7 @@ pub struct DaemonDeviceInfo {
     pub model: ModelId,
 }
 
-impl From<DeviceInfo> for DaemonDeviceInfo {
-    fn from(d: DeviceInfo) -> Self {
-        Self { path: d.path, serial: d.serial, product: d.product, model: d.model }
-    }
-}
-
-impl From<&DeviceInfo> for DaemonDeviceInfo {
-    fn from(d: &DeviceInfo) -> Self {
-        Self { path: d.path.clone(), serial: d.serial.clone(), product: d.product.clone(), model: d.model }
-    }
-}
-
-impl From<DaemonDeviceInfo> for DeviceInfo {
-    fn from(d: DaemonDeviceInfo) -> Self {
-        Self { path: d.path, serial: d.serial, product: d.product, model: d.model }
-    }
-}
-
-/// Serializable [`moncontrol_hid::ProbeCandidate`].
+/// Serializable `ProbeCandidate`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonProbeCandidate {
     pub path: String,
@@ -171,21 +152,7 @@ pub struct DaemonProbeCandidate {
     pub msi: bool,
 }
 
-impl From<ProbeCandidate> for DaemonProbeCandidate {
-    fn from(c: ProbeCandidate) -> Self {
-        let ProbeCandidate { path, product, vendor_id, product_id, interface, msi } = c;
-        Self { path, product, vendor_id, product_id, interface, msi }
-    }
-}
-
-impl From<DaemonProbeCandidate> for ProbeCandidate {
-    fn from(c: DaemonProbeCandidate) -> Self {
-        let DaemonProbeCandidate { path, product, vendor_id, product_id, interface, msi } = c;
-        Self { path, product, vendor_id, product_id, interface, msi }
-    }
-}
-
-/// Serializable [`moncontrol_hid::ProbeBatch`].
+/// Serializable `ProbeBatch`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonProbeBatch {
     pub model_index: Option<u8>,
@@ -193,28 +160,6 @@ pub struct DaemonProbeBatch {
     /// `CommandType` and raw answer, empty when none arrived.
     pub replies: Vec<(u16, Vec<u8>)>,
     pub elapsed_ms: u64,
-}
-
-impl From<ProbeBatch> for DaemonProbeBatch {
-    fn from(b: ProbeBatch) -> Self {
-        Self {
-            model_index: b.model_index,
-            uart_version: b.uart_version,
-            replies: b.replies.into_iter().map(|r| (r.id, r.raw)).collect(),
-            elapsed_ms: b.elapsed.as_millis() as u64,
-        }
-    }
-}
-
-impl From<DaemonProbeBatch> for ProbeBatch {
-    fn from(b: DaemonProbeBatch) -> Self {
-        Self {
-            model_index: b.model_index,
-            uart_version: b.uart_version,
-            replies: b.replies.into_iter().map(|(id, raw)| ProbeReply { id, raw }).collect(),
-            elapsed: std::time::Duration::from_millis(b.elapsed_ms),
-        }
-    }
 }
 
 /// Full stable device snapshot returned by `ReadDevice` and post-write events.
@@ -304,24 +249,6 @@ pub enum DaemonError {
     },
 }
 
-impl DaemonError {
-    /// Convert a [`HidError`] encountered outside `execute_plan_tx` (where `PostWriteRead` is
-    /// handled directly with the active [`Plan`]).
-    pub fn from_hid(err: HidError) -> Self {
-        let message = err.to_string();
-        match err {
-            HidError::NotFound => DaemonError::NotFound { message },
-            HidError::Busy => DaemonError::Busy { message },
-            HidError::Timeout { .. } => DaemonError::Timeout { message },
-            HidError::BadResponse { .. } => DaemonError::BadResponse { message },
-            HidError::Unsupported => DaemonError::Unsupported { message },
-            HidError::ModelMismatch | HidError::UnknownModel { .. } => DaemonError::ModelMismatch { message },
-            HidError::InvalidReminderReply(_) => DaemonError::InvalidReply { message },
-            HidError::Hid(_) | HidError::PostWriteRead(_) => DaemonError::Hid { message },
-        }
-    }
-}
-
 impl fmt::Display for DaemonError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -361,7 +288,7 @@ impl From<Refusal> for DaemonError {
 
 /// Minimal header used to inspect `protocol_version` before decoding version-specific payloads.
 #[derive(Debug, Deserialize)]
-pub(crate) struct VersionHeader {
+pub struct VersionHeader {
     pub protocol_version: u32,
 }
 

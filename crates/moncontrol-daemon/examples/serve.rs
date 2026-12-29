@@ -1,6 +1,6 @@
 //! Development host for testing a checkout with the CLI. Never packaged.
-use moncontrol_daemon::ipc::{IpcClient, IpcConnectError, IpcEndpoint, endpoint_override, installed_endpoint};
 use moncontrol_daemon::{DaemonConfig, DaemonHost, HidTransport};
+use moncontrol_ipc::{IpcClient, IpcConnectError, IpcEndpoint, endpoint_override, installed_endpoint};
 use std::error::Error;
 
 fn check_endpoint(endpoint: &IpcEndpoint, installed: &IpcEndpoint) -> Result<(), Box<dyn Error>> {

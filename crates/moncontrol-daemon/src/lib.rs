@@ -7,13 +7,15 @@
 //! * The opt-in Panel Protect reminder state machine (disabled by default; zero polling
 //!   until explicitly enabled; bound to the opened device handle; bounded freshness TTL;
 //!   atomic single-use reply dispatch).
-//! * A local, owner-private NDJSON IPC server and client ([`ipc`]) with explicit protocol
+//! * A local, owner-private NDJSON IPC server ([`ipc`]) with explicit protocol
 //!   version checking, peer credential verification, and zero raw-byte write paths.
 
+mod conversion;
 pub mod ipc;
 pub mod service;
 pub mod transport;
-pub mod wire;
+pub use conversion::{decode_batch, decode_candidate};
+pub use moncontrol_ipc::wire;
 
 pub use ipc::{
     ENV_IPC_ENDPOINT, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError, default_endpoint,
@@ -231,7 +233,7 @@ impl DaemonHandle {
     /// Devices [`probe`](Self::probe) accepts, including monitors no model supports.
     pub fn probe_candidates(&self) -> Result<Vec<ProbeCandidate>, DaemonError> {
         match self.sender.send_request(Request::ProbeCandidates)? {
-            Response::ProbeCandidates { candidates } => Ok(candidates.into_iter().map(Into::into).collect()),
+            Response::ProbeCandidates { candidates } => Ok(candidates.into_iter().map(decode_candidate).collect()),
             other => Err(DaemonError::BadResponse {
                 message: format!("unexpected daemon response to ProbeCandidates: {other:?}"),
             }),
@@ -241,7 +243,7 @@ impl DaemonHandle {
     /// Read one batch of a probe ([`ProbeReport::next_batch`]).
     pub fn probe(&self, path: &str, ids: &[u16], pause: bool) -> Result<ProbeBatch, DaemonError> {
         match self.sender.send_request(Request::Probe { path: path.to_owned(), ids: ids.to_vec(), pause })? {
-            Response::Probed { batch } => Ok(batch.into()),
+            Response::Probed { batch } => Ok(decode_batch(batch)),
             other => {
                 Err(DaemonError::BadResponse { message: format!("unexpected daemon response to Probe: {other:?}") })
             }

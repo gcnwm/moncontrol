@@ -1,8 +1,8 @@
 //! Output rendering (JSON contract and human-readable text) and error taxonomy.
 
 use crate::args::{HELP_TEXT, ParseError, USAGE_LINE};
-use moncontrol_daemon::DaemonDeviceInfo as DeviceInfo;
-use moncontrol_daemon::{DaemonError, IpcClientError};
+use moncontrol_ipc::DaemonDeviceInfo as DeviceInfo;
+use moncontrol_ipc::{DaemonError, IpcClientError};
 use moncontrol_protocol::catalog::{Domain, Risk, SettingInfo};
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::{MODELS, ModelId};

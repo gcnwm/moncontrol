@@ -35,8 +35,15 @@ fn crate_dir(name: &str) -> PathBuf {
     root().join("crates").join(name)
 }
 
-const CRATES: [&str; 5] =
-    ["moncontrol-protocol", "moncontrol-hid", "moncontrol-daemon", "moncontrol-cli", "moncontrol-app"];
+const CRATES: [&str; 7] = [
+    "moncontrol-protocol",
+    "moncontrol-hid",
+    "moncontrol-ipc",
+    "moncontrol-runtime",
+    "moncontrol-daemon",
+    "moncontrol-cli",
+    "moncontrol-app",
+];
 
 /// Lines of code, with `//` comments (including doc comments) removed.
 fn code_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
@@ -119,7 +126,7 @@ fn protocol_crate_does_no_io() {
 fn only_hid_reaches_into_model_internals() {
     // CLI, daemon and app go through `ModelId` methods; only the HID transport needs the codec framing.
     let mut bad = Vec::new();
-    for krate in ["moncontrol-cli", "moncontrol-daemon", "moncontrol-app"] {
+    for krate in ["moncontrol-cli", "moncontrol-ipc", "moncontrol-daemon", "moncontrol-app"] {
         for f in rust_files(&crate_dir(krate).join("src")) {
             for (n, line) in code_lines(&read(&f)) {
                 // With `::`: the bare name is also the model's key.
@@ -257,14 +264,15 @@ fn monitors_go_by_their_full_name() {
 }
 
 #[test]
-fn app_has_no_direct_hid_dependency() {
-    let deps = versioned_deps(&read(&crate_dir("moncontrol-app").join("Cargo.toml")));
-    let manifest = read(&crate_dir("moncontrol-app").join("Cargo.toml"));
-    assert!(
-        !manifest.lines().any(|l| l.trim_start().starts_with("moncontrol-hid"))
-            && deps.iter().all(|(_, n, _)| n != "hidapi"),
-        "moncontrol-app reaches the monitor only through moncontrol-daemon's DaemonHost (planners, never raw bytes)"
-    );
+fn only_the_daemon_depends_on_hid_for_device_access() {
+    for krate in ["moncontrol-app", "moncontrol-cli", "moncontrol-ipc", "moncontrol-runtime"] {
+        let manifest = read(&crate_dir(krate).join("Cargo.toml"));
+        assert!(
+            !manifest.lines().any(|l| l.trim_start().starts_with("moncontrol-hid"))
+                && versioned_deps(&manifest).iter().all(|(_, n, _)| n != "hidapi"),
+            "{krate} must leave device access to the daemon"
+        );
+    }
 }
 
 #[test]

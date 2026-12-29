@@ -574,7 +574,7 @@ impl<T: HardwareTransport> WorkerState<T> {
         expected_serial: Option<&str>,
         emit_changes: bool,
     ) -> Result<DeviceInfo, DaemonError> {
-        let devices = self.transport.list().map_err(DaemonError::from_hid)?;
+        let devices = self.transport.list().map_err(crate::conversion::from_hid)?;
         self.reconcile_topology(&devices, emit_changes);
         let selected = match requested_path {
             Some(path) => devices.into_iter().find(|d| d.path == path).ok_or_else(|| DaemonError::NotFound {
@@ -587,7 +587,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                 1 => devices.into_iter().next().expect("single device"),
                 _ => {
                     return Err(DaemonError::MultipleDevices {
-                        devices: devices.into_iter().map(DaemonDeviceInfo::from).collect(),
+                        devices: devices.into_iter().map(crate::conversion::device_info).collect(),
                     });
                 }
             },
@@ -616,7 +616,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                 message: format!("model {} does not support Panel Protect", selected.model.info().key),
             });
         }
-        self.transport.panel_protect_short(&selected.path, expected_serial).map_err(DaemonError::from_hid)
+        self.transport.panel_protect_short(&selected.path, expected_serial).map_err(crate::conversion::from_hid)
     }
 
     fn handle_request(
@@ -639,27 +639,29 @@ impl<T: HardwareTransport> WorkerState<T> {
         match req {
             Request::Ping | Request::Activate => unreachable!("handled above"),
             Request::ListDevices => {
-                let mut devices = self.transport.list().map_err(DaemonError::from_hid)?;
+                let mut devices = self.transport.list().map_err(crate::conversion::from_hid)?;
                 self.identify(&mut devices, deadline);
                 self.reconcile_topology(&devices, emit_changes);
-                let devices = devices.into_iter().map(DaemonDeviceInfo::from).collect();
+                let devices = devices.into_iter().map(crate::conversion::device_info).collect();
                 Ok(Response::Devices { devices })
             }
             Request::ReadDevice { path } => {
                 let selected = self.select_device(path.as_deref(), None, emit_changes)?;
-                let raw = self.transport.read_device(&selected.path).map_err(DaemonError::from_hid)?;
+                let raw = self.transport.read_device(&selected.path).map_err(crate::conversion::from_hid)?;
                 let read = device_read_from_raw(raw);
                 self.observe(&read, emit_changes);
                 Ok(Response::DeviceRead { read })
             }
             Request::ReadReports { path } => {
                 let selected = self.select_device(path.as_deref(), None, emit_changes)?;
-                let raw = self.transport.read_reports(&selected.path).map_err(DaemonError::from_hid)?;
+                let raw = self.transport.read_reports(&selected.path).map_err(crate::conversion::from_hid)?;
                 Ok(Response::Reports { model: raw.info.model, values: raw.values, status: raw.status })
             }
             Request::ProbeCandidates => {
-                let candidates = self.transport.probe_candidates().map_err(DaemonError::from_hid)?;
-                Ok(Response::ProbeCandidates { candidates: candidates.into_iter().map(Into::into).collect() })
+                let candidates = self.transport.probe_candidates().map_err(crate::conversion::from_hid)?;
+                Ok(Response::ProbeCandidates {
+                    candidates: candidates.into_iter().map(crate::conversion::encode_candidate).collect(),
+                })
             }
             Request::Probe { path, ids, pause } => {
                 if ids.is_empty() || ids.len() > PROBE_BATCH || ids.iter().any(|&id| short::by_id(id).is_none()) {
@@ -667,8 +669,8 @@ impl<T: HardwareTransport> WorkerState<T> {
                         message: format!("a probe reads 1 to {PROBE_BATCH} commands from the read list"),
                     });
                 }
-                let batch = self.transport.probe(&path, &ids, pause).map_err(DaemonError::from_hid)?;
-                Ok(Response::Probed { batch: batch.into() })
+                let batch = self.transport.probe(&path, &ids, pause).map_err(crate::conversion::from_hid)?;
+                Ok(Response::Probed { batch: crate::conversion::encode_batch(batch) })
             }
             Request::PlanSet { path, expected_serial, id, value, confirm, reviewed, apply } => {
                 let confirmation = confirmation_for(confirm, reviewed.as_ref(), apply)?;
@@ -768,7 +770,7 @@ impl<T: HardwareTransport> WorkerState<T> {
             Err(PlanTxError::DeadlineExceeded) => {
                 Err(DaemonError::Timeout { message: "request deadline expired before sending write".into() })
             }
-            Err(PlanTxError::Hid(err)) => Err(DaemonError::from_hid(err)),
+            Err(PlanTxError::Hid(err)) => Err(crate::conversion::from_hid(err)),
         }
     }
 
@@ -816,7 +818,7 @@ impl<T: HardwareTransport> WorkerState<T> {
 
     fn reconcile_topology(&mut self, devices: &[DeviceInfo], emit_changes: bool) -> bool {
         self.clear_disconnected_pending(devices);
-        let mut canonical: Vec<_> = devices.iter().cloned().map(DaemonDeviceInfo::from).collect();
+        let mut canonical: Vec<_> = devices.iter().cloned().map(crate::conversion::device_info).collect();
         canonical
             .sort_by(|a, b| (&a.path, &a.serial, a.model.info().key).cmp(&(&b.path, &b.serial, b.model.info().key)));
         let had_baseline = self.known_devices.is_some();
@@ -1045,7 +1047,7 @@ impl<T: HardwareTransport> WorkerState<T> {
             });
         };
 
-        let devices = self.transport.list().map_err(DaemonError::from_hid)?;
+        let devices = self.transport.list().map_err(crate::conversion::from_hid)?;
         let still_connected = devices
             .iter()
             .any(|d| d.path == pending.device_path && d.serial == pending.serial && d.model == pending.model);
@@ -1091,7 +1093,7 @@ impl<T: HardwareTransport> WorkerState<T> {
                     ReminderClearReason::Dismissed
                 };
                 self.emit(DaemonEvent::ReminderCleared { id: active.reminder.id, reason });
-                Err(DaemonError::from_hid(err))
+                Err(crate::conversion::from_hid(err))
             }
         }
     }

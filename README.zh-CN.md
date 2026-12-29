@@ -157,6 +157,8 @@ MSI Gaming Intelligence 修改几乎所有设置时都会整包重写 256 字节
 | `moncontrol-protocol` | 纯协议与安全规划层（无任何 I/O）。包含型号注册表（`ModelId`、`ModelInfo`、`MODELS`）及 `models::mpg322ur_qd_oled_x24` 的解析器、256 字节写包构建器、联动规则与安全规划器。 |
 | `moncontrol-hid` | `hidapi` 传输层：基于型号注册表发现设备、Feature Report `0x11` 帧校验、HDR 读取、写入 ACK、应用与回读校验、Panel Protect 以及跨进程互斥锁。 |
 | `moncontrol-daemon` | 独占 HID 工作线程、可选 Panel Protect 提醒状态机以及当前用户私有的本地 NDJSON IPC 服务。 |
+| `moncontrol-ipc` | 本地消息、分帧、端点解析和客户端。 |
+| `moncontrol-runtime` | HID 锁和 IPC 套接字共用的 Unix 运行目录。 |
 | `moncontrol-cli` | `moncontrol` 命令行工具；设备命令通过应用 IPC 执行，默认 dry-run，需 `--apply` 才会写入。 |
 | `moncontrol-app` | 基于 NSH 0.11.1 的跨平台桌面应用（托盘面板 + 主窗口），支持 macOS、Windows、Linux 及中英双语。 |
 

@@ -14,11 +14,8 @@ fn device_command_requires_a_listening_app() {
     let endpoint = format!("/tmp/mc-absent-{}.sock", std::process::id());
     #[cfg(windows)]
     let endpoint = format!(r"\\.\pipe\mc-absent-{}", std::process::id());
-    let out = Command::new(bin())
-        .env(moncontrol_daemon::ENV_IPC_ENDPOINT, endpoint)
-        .args(["list", "--json"])
-        .output()
-        .unwrap();
+    let out =
+        Command::new(bin()).env(moncontrol_ipc::ENV_IPC_ENDPOINT, endpoint).args(["list", "--json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stderr.is_empty());
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();

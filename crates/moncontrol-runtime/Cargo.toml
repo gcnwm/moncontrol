@@ -1,0 +1,10 @@
+[package]
+name = "moncontrol-runtime"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Owner-private Unix runtime paths for MonControl"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"

@@ -159,6 +159,8 @@ MSI Gaming Intelligence changes almost every setting by rewriting the entire 256
 | `moncontrol-protocol` | Pure protocol models (no I/O). Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::mpg322ur_qd_oled_x24` holds the MPG 322UR QD-OLED X24 parsers, 256-byte combined write builder, interlock rules, and safety planner. |
 | `moncontrol-hid` | `hidapi` transport: discovery through the model registry, Feature report `0x11` exchange with header matching, HDR read, write ACK, apply + verify, Panel Protect, and cross-process locking (`USB_HID` mutex on Windows; per-user lock on macOS/Linux). |
 | `moncontrol-daemon` | Single dedicated HID worker thread, opt-in Panel Protect reminder state machine, and owner-private local NDJSON IPC server. |
+| `moncontrol-ipc` | Local messages, framing, endpoint discovery and client. |
+| `moncontrol-runtime` | Shared Unix runtime directory for the HID lock and IPC socket. |
 | `moncontrol-cli` | `moncontrol` command-line tool. Uses app IPC for device commands, dry-run unless `--apply`. |
 | `moncontrol-app` | NSH 0.11.1 desktop app: tray panel and main window (Overview, OSD categories, Modes & GI import, Preferences). macOS, Windows, Linux; English and Chinese. |
 

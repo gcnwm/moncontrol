@@ -49,6 +49,8 @@ crates/
     src/models/mpg322ur_qd_oled_x24/
                                 MSI MPG 322UR QD-OLED X24: codec, fields, behavior, settings, planner, reminder.
   moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
+  moncontrol-runtime/           Shared Unix runtime directory and ownership checks.
+  moncontrol-ipc/               Wire messages, framing, endpoint resolution and client.
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
   moncontrol-cli/               `moncontrol` binary. Device commands require app IPC; dry-run unless --apply.
   moncontrol-app/               NSH tray + main window app hosting `moncontrol-daemon`.
@@ -63,6 +65,8 @@ research/                       (gitignored, private) RE artefacts, golden vecto
 | --- | --- | --- | --- |
 | `moncontrol-protocol` | No | No | Fully — golden, safety, model, profiles, reminder tests. |
 | `moncontrol-hid` | Yes | Yes | Lock unit tests offline; live HID calls need the monitor. |
+| `moncontrol-runtime` | Yes | No | Unix directory validation tests via HID and daemon. |
+| `moncontrol-ipc` | Yes | No | Wire round trips and simulated connections. |
 | `moncontrol-daemon` | Yes | Optional | Fully — IPC, planner, and reminder state-machine tests with `FakeTransport`. |
 | `moncontrol-cli` | Yes | Optional | Parser and IPC tests with simulated transport; live cmds need device. |
 | `moncontrol-app` | Yes | No (via daemon) | Headless flows, reminder/notification, and CLI installer tests (`tests/app.rs`). |

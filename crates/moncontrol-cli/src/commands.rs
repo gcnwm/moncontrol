@@ -6,8 +6,8 @@ use crate::output::{
     render_error, render_help, render_verification_mismatch, render_verification_read_failed_message, rerun_command,
 };
 use crate::probe::{run_probe, select_candidate};
-use moncontrol_daemon::DaemonDeviceInfo as DeviceInfo;
-use moncontrol_daemon::{
+use moncontrol_ipc::DaemonDeviceInfo as DeviceInfo;
+use moncontrol_ipc::{
     DaemonError, DaemonPlanOutcome, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, PlanExecResult, Request,
     Response, WireReviewed, default_endpoint,
 };
@@ -400,7 +400,7 @@ fn daemon_list(client: &mut IpcClient) -> Result<Vec<DeviceInfo>, CliError> {
     }
 }
 
-fn daemon_read(client: &mut IpcClient, device: Option<&str>) -> Result<moncontrol_daemon::DaemonDeviceRead, CliError> {
+fn daemon_read(client: &mut IpcClient, device: Option<&str>) -> Result<moncontrol_ipc::DaemonDeviceRead, CliError> {
     match client.request(Request::ReadDevice { path: device.map(str::to_owned) }).map_err(CliError::from_ipc_client)? {
         Response::DeviceRead { read } => Ok(read),
         other => Err(CliError::from_daemon(DaemonError::BadResponse {
@@ -430,14 +430,16 @@ fn daemon_probe(
         })
     };
     let candidates = match client.request(Request::ProbeCandidates).map_err(CliError::from_ipc_client)? {
-        Response::ProbeCandidates { candidates } => candidates.into_iter().map(Into::into).collect(),
+        Response::ProbeCandidates { candidates } => {
+            candidates.into_iter().map(moncontrol_daemon::decode_candidate).collect()
+        }
         other => return Err(unexpected(other)),
     };
     let chosen = select_candidate(candidates, device)?;
     run_probe(&chosen, pause, json_mode, |ids| {
         let request = Request::Probe { path: chosen.path.clone(), ids: ids.to_vec(), pause };
         match client.request(request).map_err(CliError::from_ipc_client)? {
-            Response::Probed { batch } => Ok(batch.into()),
+            Response::Probed { batch } => Ok(moncontrol_daemon::decode_batch(batch)),
             other => Err(unexpected(other)),
         }
     })

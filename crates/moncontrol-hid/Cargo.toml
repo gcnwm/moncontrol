@@ -11,6 +11,7 @@ moncontrol-protocol = { path = "../moncontrol-protocol" }
 hidapi = { version = "=2.6.7", default-features = false, features = ["linux-static-hidraw"] }
 
 [target.'cfg(unix)'.dependencies]
+moncontrol-runtime = { path = "../moncontrol-runtime" }
 libc = "=0.2.191"
 
 [target.'cfg(windows)'.dependencies]
