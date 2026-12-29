@@ -19,7 +19,8 @@ pub use ipc::{
     ENV_IPC_ENDPOINT, IpcClient, IpcClientError, IpcConnectError, IpcEndpoint, IpcStartError, default_endpoint,
 };
 pub use moncontrol_hid::{
-    DeviceInfo, HidError, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport, ReminderReplyOutcome,
+    Applied, DeviceInfo, HidError, PROBE_BATCH, ProbeAnswer, ProbeBatch, ProbeCandidate, ProbeReply, ProbeReport,
+    ReminderReplyOutcome,
 };
 pub use service::{DaemonEvent, PendingReminder, ReminderClearReason, WatchMode};
 pub use transport::{

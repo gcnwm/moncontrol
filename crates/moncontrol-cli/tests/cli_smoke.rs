@@ -9,6 +9,23 @@ fn bin() -> &'static str {
 }
 
 #[test]
+fn device_command_requires_a_listening_app() {
+    #[cfg(unix)]
+    let endpoint = format!("/tmp/mc-absent-{}.sock", std::process::id());
+    #[cfg(windows)]
+    let endpoint = format!(r"\\.\pipe\mc-absent-{}", std::process::id());
+    let out = Command::new(bin())
+        .env(moncontrol_daemon::ENV_IPC_ENDPOINT, endpoint)
+        .args(["list", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["error"]["kind"], "app_not_running");
+}
+
+#[test]
 fn offline_settings_json() {
     let out = Command::new(bin())
         .args(["settings", "--model", "mpg322ur_qd_oled_x24", "--json"])

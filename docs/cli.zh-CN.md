@@ -102,7 +102,7 @@ moncontrol --help [--json]
 
 1. `moncontrol` 会优先连接正在运行的桌面应用内置的本地 IPC 服务（协议 v17，仅限当前用户访问的 NDJSON Unix 域套接字或 Windows 命名管道）。需要时可通过环境变量 `MONCONTROL_IPC_ENDPOINT` 覆盖端点。
 2. 经由应用转发时，请求由应用唯一的 HID 工作线程执行，避免设备争用，并在写入后立即刷新应用界面。
-3. 仅当未检测到运行中的守护进程时，`moncontrol` 才会回退到带跨进程锁的直连 HID 模式（Windows 使用 `Local\MonControl_HID` 与 `USB_HID` 互斥锁；macOS 和 Linux 使用 `hid.lock`）。
+3. 设备命令需要 MonControl 应用运行。遇到 `app_not_running` 时，请打开应用，已打开则重启。Linux 默认在关闭主窗口时退出应用，常用 CLI 可以打开“关闭窗口后继续运行”。
 4. 如果正在运行的桌面应用使用不同的 IPC 协议版本，`moncontrol` 会报 `daemon_version_mismatch` 而不是绕过应用直连。请在桌面应用的**偏好设置 → 命令行工具（moncontrol）**中更新 CLI。
 
 ## JSON 输出格式
@@ -312,7 +312,8 @@ moncontrol --help [--json]
 | `timeout` | `1` | 等待显示器回复超时。 |
 | `bad_response` | `1` | 收到异常或格式错误的 HID 回复。 |
 | `model_mismatch` | `1` | 连接的显示器型号不符（通过守护进程检测到未注册型号编号时也返回此项）。 |
-| `unknown_model` | `1` / `2` | 退出码 `1`：直连 HID 检测到尚未支持的型号编号；退出码 `2`：`settings --model` 指定了未知型号键名。 |
+| `unknown_model` | `2` | `settings --model` 指定了未知型号键名。 |
+| `app_not_running` | `1` | 端点没有服务，请打开或重启 MonControl。 |
 | `unsupported` | `1` | 当前型号不支持该操作。 |
 | `hid_error` | `1` | 底层 `hidapi` 错误。 |
 | `codec_error` | `1` | 报告解码错误。 |

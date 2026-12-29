@@ -1,7 +1,6 @@
-use crate::backend::{CliBackend, CliMonitor, CliMonitorTx};
-use crate::commands::{execute, load_mode_profile};
-use crate::output::{CliError, CommandOutcome, render_error};
-use moncontrol_hid::{Applied, DeviceInfo, HidError, PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply};
+use crate::commands::load_mode_profile;
+use crate::output::CommandOutcome;
+use moncontrol_daemon::{Applied, DeviceInfo, HidError, PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply};
 use moncontrol_protocol::model::ModelId;
 use moncontrol_protocol::plan::Plan;
 use moncontrol_protocol::short::READS;
@@ -201,16 +200,14 @@ impl FakeCliBackend {
     }
 }
 
-impl CliBackend for FakeCliBackend {
-    type Monitor = FakeCliMonitor;
-
+impl FakeCliBackend {
     fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
         let mut st = self.state.lock().unwrap();
         st.calls.list_calls += 1;
         Ok(st.order.iter().map(|p| st.devices[p].info.clone()).collect())
     }
 
-    fn open(&self, path: &str) -> Result<Self::Monitor, HidError> {
+    fn open(&self, path: &str) -> Result<FakeCliMonitor, HidError> {
         let mut st = self.state.lock().unwrap();
         st.calls.open_calls += 1;
         st.calls.opened_paths.push(path.to_owned());
@@ -242,27 +239,7 @@ impl CliBackend for FakeCliBackend {
     }
 }
 
-struct FakeCliMonitorTx<'a>(&'a FakeCliMonitor);
-
-impl CliMonitorTx for FakeCliMonitorTx<'_> {
-    fn model(&self) -> ModelId {
-        self.0.model()
-    }
-
-    fn read_stable(&self) -> Result<(Vec<u8>, Vec<u8>), HidError> {
-        self.0.read_stable()
-    }
-
-    fn read_hdr(&self) -> Result<bool, HidError> {
-        self.0.read_hdr()
-    }
-
-    fn apply(&self, plan: &Plan) -> Result<Applied, HidError> {
-        self.0.apply(plan)
-    }
-}
-
-impl CliMonitor for FakeCliMonitor {
+impl FakeCliMonitor {
     fn model(&self) -> ModelId {
         self.model
     }
@@ -310,15 +287,16 @@ impl CliMonitor for FakeCliMonitor {
         Ok(Applied { values: after_values, status: dev.status.clone(), mismatched })
     }
 
-    fn transaction<R>(&self, f: impl FnOnce(&dyn CliMonitorTx) -> Result<R, HidError>) -> Result<R, HidError> {
+    fn transaction<R>(&self, f: impl FnOnce(&Self) -> Result<R, HidError>) -> Result<R, HidError> {
         {
             let mut st = self.state.lock().unwrap();
             st.calls.tx_calls += 1;
         }
-        f(&FakeCliMonitorTx(self))
+        f(self)
     }
 }
 
+use ipc_routing_tests::execute;
 fn run(backend: &FakeCliBackend, argv: &[&str]) -> CommandOutcome {
     let args: Vec<OsString> = argv.iter().map(OsString::from).collect();
     execute(&args, backend)
@@ -948,7 +926,7 @@ fn device_selection_multiple_single_and_missing() {
 }
 
 #[test]
-fn short_color_channels_are_read_only_in_the_direct_cli() {
+fn short_color_channels_are_read_only_over_ipc() {
     let backend = FakeCliBackend::short_monitor(moncontrol_protocol::short_models::ShortModel::Mpg242rx60n);
     let result = run(&backend, &["get", "saturation_g", "--json"]);
     assert_eq!(parse_single_json(&result)["setting"]["value"], 2);
@@ -1196,13 +1174,6 @@ fn set_brightness_69_apply_post_write_read_exits_4_and_never_resends() {
     assert!(human.stdout.contains("plan: Brightness: 70 -> 69"), "{}", human.stdout);
     assert!(human.stderr.contains("write was sent, but post-write read-back failed"));
     assert_eq!(backend.calls().5, 2, "must apply once per command and never resend");
-
-    // Also verify CliError::from_hid maps PostWriteRead cleanly outside run_plan.
-    let err = CliError::from_hid(HidError::PostWriteRead(Box::new(HidError::Timeout { what: "a stable snapshot" })));
-    let rendered = render_error(err, true);
-    assert_eq!(rendered.code, 4);
-    let vr = parse_single_json(&rendered);
-    assert_eq!(vr["error"]["kind"], "verification_read_failed");
 }
 
 #[test]
@@ -1430,8 +1401,9 @@ mod ipc_routing_tests {
 
         fn read_device(&self, path: &str) -> Result<RawDeviceRead, HidError> {
             let devices = self.backend.list()?;
-            let info = devices.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound)?;
+            let mut info = devices.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound)?;
             let mon = self.backend.open(path)?;
+            info.model = mon.model();
             let (values, status) = mon.read_stable()?;
             let hdr = if let ModelId::Short(m) = mon.model() { m.hdr(&values) } else { Some(mon.read_hdr()?) };
             Ok(RawDeviceRead { info, values, status, hdr })
@@ -1439,8 +1411,9 @@ mod ipc_routing_tests {
 
         fn read_reports(&self, path: &str) -> Result<RawReportsRead, HidError> {
             let devices = self.backend.list()?;
-            let info = devices.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound)?;
+            let mut info = devices.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound)?;
             let mon = self.backend.open(path)?;
+            info.model = mon.model();
             let (values, status) = mon.read_stable()?;
             Ok(RawReportsRead { info, values, status })
         }
@@ -1544,18 +1517,21 @@ mod ipc_routing_tests {
         }
     }
 
-    fn run_ep(endpoint: &IpcEndpoint, fallback: &FakeCliBackend, argv: &[&str]) -> CommandOutcome {
-        let args: Vec<OsString> = argv.iter().map(OsString::from).collect();
-        execute_with_endpoint(&args, endpoint, fallback)
+    pub(super) fn execute(args: &[OsString], backend: &FakeCliBackend) -> CommandOutcome {
+        let tmp = TempCliEndpoint::new("cli");
+        let host = DaemonHost::start(
+            DaemonConfig { endpoint: Some(tmp.endpoint.clone()), ..Default::default() },
+            CliFakeTransport { backend: backend.clone() },
+            |_| {},
+        )
+        .unwrap();
+        let outcome = execute_with_endpoint(args, &tmp.endpoint);
+        host.shutdown();
+        outcome
     }
 
-    fn assert_fallback_untouched(fallback: &FakeCliBackend) {
-        let (lists, opens, _, reads, hdrs, applies) = fallback.calls();
-        assert_eq!(
-            (lists, opens, reads, hdrs, applies),
-            (0, 0, 0, 0, 0),
-            "fallback HID backend must not be touched when daemon is live"
-        );
+    fn run_ep(endpoint: &IpcEndpoint, argv: &[&str]) -> CommandOutcome {
+        execute_with_endpoint(&argv.iter().map(OsString::from).collect::<Vec<_>>(), endpoint)
     }
 
     #[test]
@@ -1564,7 +1540,6 @@ mod ipc_routing_tests {
         for m in [ShortModel::Mpg271qrx, ShortModel::Mpg274urfQd, ShortModel::Mpg341cqr] {
             let tmp = TempCliEndpoint::new("short");
             let backend = FakeCliBackend::short_monitor(m);
-            let fallback = FakeCliBackend::empty();
             let host = DaemonHost::start(
                 DaemonConfig { endpoint: Some(tmp.endpoint.clone()), enable_ipc: true, ..Default::default() },
                 CliFakeTransport { backend: backend.clone() },
@@ -1578,18 +1553,13 @@ mod ipc_routing_tests {
                 &["dump", "--json"],
                 &["set", "brightness", "65", "--apply", "--json"],
             ] {
-                let direct = run(&backend, args);
-                let ipc = run_ep(&tmp.endpoint, &fallback, args);
-                assert_eq!(direct.code, ipc.code, "{}", ipc.stdout);
+                let ipc = run_ep(&tmp.endpoint, args);
                 if args[0] == "set" {
-                    assert_ne!(direct.code, 0);
-                    for result in [direct, ipc] {
-                        assert!(result.stdout.contains("read_only_model"), "{}", result.stdout);
-                    }
+                    assert_ne!(ipc.code, 0);
+                    assert!(ipc.stdout.contains("read_only_model"), "{}", ipc.stdout);
                 } else {
-                    assert_eq!(direct.code, 0, "{}", direct.stdout);
-                    let json = parse_single_json(&direct);
-                    assert_eq!(json, parse_single_json(&ipc));
+                    assert_eq!(ipc.code, 0, "{}", ipc.stdout);
+                    let json = parse_single_json(&ipc);
                     match args[0] {
                         "show" => {
                             assert_eq!(
@@ -1606,16 +1576,14 @@ mod ipc_routing_tests {
                 }
             }
             assert_eq!(backend.calls().5, 0);
-            assert_fallback_untouched(&fallback);
             host.shutdown();
         }
     }
 
     #[test]
-    fn ipc_list_show_get_dump_set_mode_match_direct_contracts() {
+    fn ipc_list_show_get_dump_set_mode_preserve_contracts() {
         let tmp = TempCliEndpoint::new("full");
         let daemon_backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
-        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let (ev_tx, ev_rx) = mpsc::channel();
 
         let host = DaemonHost::start(
@@ -1632,8 +1600,27 @@ mod ipc_routing_tests {
         )
         .expect("start daemon");
 
+        // Keep raw HID captures out of the public v17 output samples.
+        let samples: Vec<Value> = serde_json::from_str(include_str!("../tests/ipc-v17.json")).unwrap();
+        let gi = gi_export_path();
+        let (values, status) = {
+            let state = daemon_backend.state.lock().unwrap();
+            let device = &state.devices[&state.order[0]];
+            use crate::commands::hex_upper as hex;
+            (hex(&device.values), hex(&device.status))
+        };
+        for sample in samples {
+            let command = sample["command"].as_str().unwrap();
+            let args: Vec<_> =
+                command.split_whitespace().map(|arg| if arg == "<gi>" { gi.as_str() } else { arg }).collect();
+            let out = run_ep(&tmp.endpoint, &args);
+            let stdout = sample["stdout"].as_str().unwrap().replace("<values>", &values).replace("<status>", &status);
+            assert_eq!(out.code, sample["code"].as_u64().unwrap() as u8, "{command}");
+            assert_eq!(out.stdout, stdout, "{command}");
+            assert_eq!(out.stderr, sample["stderr"].as_str().unwrap(), "{command}");
+        }
         // list --json
-        let list_out = run_ep(&tmp.endpoint, &fallback, &["list", "--json"]);
+        let list_out = run_ep(&tmp.endpoint, &["list", "--json"]);
         assert_eq!(list_out.code, 0);
         let vl = parse_single_json(&list_out);
         assert_eq!(vl["devices"].as_array().unwrap().len(), 1);
@@ -1641,7 +1628,7 @@ mod ipc_routing_tests {
         assert_eq!(vl["devices"][0]["model"], "mpg322ur_qd_oled_x24");
 
         // show --json
-        let show_out = run_ep(&tmp.endpoint, &fallback, &["show", "--json"]);
+        let show_out = run_ep(&tmp.endpoint, &["show", "--json"]);
         assert_eq!(show_out.code, 0);
         let vs = parse_single_json(&show_out);
         assert_eq!(vs["model"], "mpg322ur_qd_oled_x24");
@@ -1649,49 +1636,49 @@ mod ipc_routing_tests {
         assert_eq!(vs["snapshot"]["mode"], "user");
 
         // get --json (valid + unknown_setting exit 2)
-        let get_out = run_ep(&tmp.endpoint, &fallback, &["get", "brightness", "--json"]);
+        let get_out = run_ep(&tmp.endpoint, &["get", "brightness", "--json"]);
         assert_eq!(get_out.code, 0);
         let vg = parse_single_json(&get_out);
         assert_eq!(vg["setting"]["value"], 70);
 
-        let get_bad = run_ep(&tmp.endpoint, &fallback, &["get", "nope", "--json"]);
+        let get_bad = run_ep(&tmp.endpoint, &["get", "nope", "--json"]);
         assert_eq!(get_bad.code, 2);
         let vgb = parse_single_json(&get_bad);
         assert_eq!(vgb["error"]["kind"], "unknown_setting");
 
         // probe: the same report as without the app, though no model supports this monitor
-        let direct = unsupported_monitor();
+        let unsupported = unsupported_monitor();
         {
-            let source = direct.state.lock().unwrap();
+            let source = unsupported.state.lock().unwrap();
             let mut st = daemon_backend.state.lock().unwrap();
             st.candidates = source.candidates.clone();
             st.probe_replies = source.probe_replies.clone();
         }
-        let probe_out = run_ep(&tmp.endpoint, &fallback, &["probe", "--json"]);
+        let probe_out = run_ep(&tmp.endpoint, &["probe", "--json"]);
         assert_eq!(probe_out.code, 0);
-        assert_eq!(parse_single_json(&probe_out), parse_single_json(&run(&direct, &["probe", "--json"])));
+        assert_eq!(parse_single_json(&probe_out), parse_single_json(&run(&unsupported, &["probe", "--json"])));
 
         // dump --json
-        let dump_out = run_ep(&tmp.endpoint, &fallback, &["dump", "--json"]);
+        let dump_out = run_ep(&tmp.endpoint, &["dump", "--json"]);
         assert_eq!(dump_out.code, 0);
         let vd = parse_single_json(&dump_out);
         assert_eq!(vd["values"].as_str().unwrap().len(), 512);
         assert_eq!(vd["status"].as_str().unwrap().len(), 512);
 
         // set dry-run (0 applies) + unknown_setting (exit 2 matching `get`)
-        let set_bad = run_ep(&tmp.endpoint, &fallback, &["set", "nope", "1", "--json"]);
+        let set_bad = run_ep(&tmp.endpoint, &["set", "nope", "1", "--json"]);
         assert_eq!(set_bad.code, 2);
         let vsb = parse_single_json(&set_bad);
         assert_eq!(vsb["error"]["kind"], "unknown_setting");
         assert_eq!(vsb["error"]["message"], vgb["error"]["message"]);
 
-        let dry = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "69", "--json"]);
+        let dry = run_ep(&tmp.endpoint, &["set", "brightness", "69", "--json"]);
         assert_eq!(dry.code, 0);
         assert_eq!(parse_single_json(&dry)["result"], "dry_run");
         assert_eq!(daemon_backend.calls().5, 0);
 
         // set refusal exit 3
-        let ref_out = run_ep(&tmp.endpoint, &fallback, &["set", "mprt", "1", "--json"]);
+        let ref_out = run_ep(&tmp.endpoint, &["set", "mprt", "1", "--json"]);
         assert_eq!(ref_out.code, 3);
         let vr = parse_single_json(&ref_out);
         assert_eq!(vr["error"]["kind"], "refusal");
@@ -1700,7 +1687,7 @@ mod ipc_routing_tests {
         assert_eq!(daemon_backend.calls().5, 0);
 
         // A bare --confirm on an apply is refused by the daemon: nothing is sent.
-        let bare_set = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "69", "--confirm", "--apply", "--json"]);
+        let bare_set = run_ep(&tmp.endpoint, &["set", "brightness", "69", "--confirm", "--apply", "--json"]);
         assert_eq!(bare_set.code, 3);
         let vbare = parse_single_json(&bare_set);
         assert_eq!(vbare["error"]["refusal"]["code"], "unreviewed_confirm");
@@ -1708,7 +1695,7 @@ mod ipc_routing_tests {
         assert_eq!(daemon_backend.calls().5, 0);
 
         // set --apply verified exit 0 + DeviceUpdated emitted
-        let applied = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "69", "--apply", "--json"]);
+        let applied = run_ep(&tmp.endpoint, &["set", "brightness", "69", "--apply", "--json"]);
         assert_eq!(applied.code, 0);
         assert_eq!(parse_single_json(&applied)["result"], "verified");
         assert_eq!(daemon_backend.calls().5, 1);
@@ -1716,7 +1703,7 @@ mod ipc_routing_tests {
 
         // set mismatch -> exit 4
         daemon_backend.set_mismatch_offsets("/fake/mpg322ur_qd_oled_x24-0", vec![72]);
-        let mm = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "68", "--apply", "--json"]);
+        let mm = run_ep(&tmp.endpoint, &["set", "brightness", "68", "--apply", "--json"]);
         assert_eq!(mm.code, 4);
         let vmm = parse_single_json(&mm);
         assert_eq!(vmm["result"], "unverified");
@@ -1728,7 +1715,7 @@ mod ipc_routing_tests {
         // set PostWriteRead -> exit 4 verification_read_failed
         daemon_backend.set_mismatch_offsets("/fake/mpg322ur_qd_oled_x24-0", Vec::new());
         daemon_backend.set_fail_apply_post_write_read("/fake/mpg322ur_qd_oled_x24-0", true);
-        let pwr = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "68", "--apply", "--json"]);
+        let pwr = run_ep(&tmp.endpoint, &["set", "brightness", "68", "--apply", "--json"]);
         assert_eq!(pwr.code, 4);
         let vpwr = parse_single_json(&pwr);
         assert_eq!(vpwr["result"], "unverified");
@@ -1740,13 +1727,13 @@ mod ipc_routing_tests {
         // mode dry-run & apply
         daemon_backend.set_fail_apply_post_write_read("/fake/mpg322ur_qd_oled_x24-0", false);
         let gi = gi_export_path();
-        let mode_ref = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--json"]);
+        let mode_ref = run_ep(&tmp.endpoint, &["mode", "fps", "--gi", &gi, "--json"]);
         assert_eq!(mode_ref.code, 3);
         let vmode_ref = parse_single_json(&mode_ref);
         assert_eq!(vmode_ref["error"]["refusal"]["code"], "needs_confirmation");
         let mode_fp = vmode_ref["error"]["fingerprint"].as_str().unwrap().to_owned();
 
-        let mode_dry = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]);
+        let mode_dry = run_ep(&tmp.endpoint, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]);
         assert_eq!(mode_dry.code, 0);
         let vmode_dry = parse_single_json(&mode_dry);
         assert_eq!(vmode_dry["result"], "dry_run");
@@ -1755,7 +1742,7 @@ mod ipc_routing_tests {
         assert_eq!(vmode_dry["change"], serde_json::json!({ "kind": "mode", "from": "user", "to": "fps" }));
         assert_eq!(daemon_backend.calls().5, 3);
 
-        let mode_dry_human = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--confirm"]);
+        let mode_dry_human = run_ep(&tmp.endpoint, &["mode", "fps", "--gi", &gi, "--confirm"]);
         assert_eq!(mode_dry_human.code, 0);
         assert!(
             mode_dry_human.stdout.contains(&format!("re-run with --confirm-plan {mode_fp} --from-mode user --apply")),
@@ -1764,7 +1751,7 @@ mod ipc_routing_tests {
         );
 
         // A bare --confirm on an apply is refused: nothing is sent.
-        let bare = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &gi, "--confirm", "--apply", "--json"]);
+        let bare = run_ep(&tmp.endpoint, &["mode", "fps", "--gi", &gi, "--confirm", "--apply", "--json"]);
         assert_eq!(bare.code, 3);
         assert_eq!(parse_single_json(&bare)["error"]["refusal"]["code"], "unreviewed_confirm");
         assert_eq!(daemon_backend.calls().5, 3);
@@ -1772,7 +1759,6 @@ mod ipc_routing_tests {
         // A reviewed plan from another starting mode is refused over IPC too.
         let wrong_mode = run_ep(
             &tmp.endpoint,
-            &fallback,
             &["mode", "fps", "--gi", &gi, "--confirm-plan", &mode_fp, "--from-mode", "rts", "--apply", "--json"],
         );
         assert_eq!(wrong_mode.code, 3);
@@ -1781,7 +1767,6 @@ mod ipc_routing_tests {
 
         let mode_apply = run_ep(
             &tmp.endpoint,
-            &fallback,
             &["mode", "fps", "--gi", &gi, "--confirm-plan", &mode_fp, "--from-mode", "user", "--apply", "--json"],
         );
         assert_eq!(mode_apply.code, 0);
@@ -1789,7 +1774,6 @@ mod ipc_routing_tests {
         assert_eq!(daemon_backend.calls().5, 4);
         assert!(matches!(ev_rx.recv_timeout(Duration::from_secs(1)).unwrap(), DaemonEvent::DeviceUpdated(_)));
 
-        assert_fallback_untouched(&fallback);
         host.shutdown();
     }
 
@@ -1819,39 +1803,52 @@ mod ipc_routing_tests {
             stream.flush().unwrap();
         });
 
-        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
-        let res = run_ep(&tmp.endpoint, &fallback, &["list", "--json"]);
+        let res = run_ep(&tmp.endpoint, &["list", "--json"]);
         server.join().unwrap();
 
         assert_eq!(res.code, 1);
         let v = parse_single_json(&res);
         assert_eq!(v["error"]["kind"], "daemon_version_mismatch");
         assert!(v["error"]["message"].as_str().unwrap().contains("MonControl Preferences"), "{v}");
-        assert_fallback_untouched(&fallback);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_endpoint_is_a_connection_error() {
+        let tmp = TempCliEndpoint::new("invalid");
+        std::fs::create_dir(&tmp.dir).unwrap();
+        let IpcEndpoint::UnixSocket(path) = &tmp.endpoint;
+        std::fs::write(path, []).unwrap();
+        let out = run_ep(&tmp.endpoint, &["list", "--json"]);
+        assert_eq!(out.code, 1);
+        assert_eq!(parse_single_json(&out)["error"]["kind"], "daemon_error");
     }
 
     #[test]
-    fn ipc_not_running_falls_back_to_direct_backend_and_offline_commands_never_connect() {
+    fn missing_app_only_blocks_device_commands() {
         let tmp = TempCliEndpoint::new("absent");
-        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
-
-        // Offline commands (`--help`, `settings`) touch neither IPC nor fallback backend.
-        let help = run_ep(&tmp.endpoint, &fallback, &["--help", "--json"]);
-        assert_eq!(help.code, 0);
-        let settings = run_ep(&tmp.endpoint, &fallback, &["settings", "--json"]);
-        assert_eq!(settings.code, 0);
-        assert_fallback_untouched(&fallback);
-
-        // Device commands fall back cleanly to direct HID when daemon is not running.
-        let list_out = run_ep(&tmp.endpoint, &fallback, &["list", "--json"]);
-        assert_eq!(list_out.code, 0);
-        assert_eq!(parse_single_json(&list_out)["devices"].as_array().unwrap().len(), 1);
-        let dry = run_ep(&tmp.endpoint, &fallback, &["set", "brightness", "69", "--json"]);
-        assert_eq!(dry.code, 0);
-        assert_eq!(parse_single_json(&dry)["result"], "dry_run");
-        assert!(fallback.calls().0 >= 2, "expected direct fallback calls");
-        assert_eq!(fallback.calls().5, 0);
-        assert_eq!(fallback.tx_calls(), 1, "direct set must execute inside Monitor::transaction");
+        for argv in [&["--help"][..], &["settings"]] {
+            assert_eq!(run_ep(&tmp.endpoint, argv).code, 0);
+        }
+        let gi = gi_export_path();
+        for argv in [
+            &["list"][..],
+            &["show"],
+            &["dump"],
+            &["probe"],
+            &["get", "brightness"],
+            &["set", "brightness", "69", "--apply"],
+            &["mode", "fps", "--gi", &gi],
+        ] {
+            let human = run_ep(&tmp.endpoint, argv);
+            assert_eq!(human.code, 1);
+            assert!(human.stderr.contains("Open MonControl") && human.stderr.contains("restart"));
+            let mut args = argv.to_vec();
+            args.push("--json");
+            let out = run_ep(&tmp.endpoint, &args);
+            assert_eq!(out.code, 1);
+            assert_eq!(parse_single_json(&out)["error"]["kind"], "app_not_running");
+        }
     }
 
     #[test]
@@ -1859,7 +1856,6 @@ mod ipc_routing_tests {
         let tmp = TempCliEndpoint::new("dumphdr");
         let daemon_backend = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         daemon_backend.set_fail_hdr("/fake/mpg322ur_qd_oled_x24-0", true);
-        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
 
         let host = DaemonHost::start(
             DaemonConfig {
@@ -1874,18 +1870,17 @@ mod ipc_routing_tests {
         .expect("start daemon");
 
         // `show` needs HDR so it fails with timeout.
-        let show = run_ep(&tmp.endpoint, &fallback, &["show", "--json"]);
+        let show = run_ep(&tmp.endpoint, &["show", "--json"]);
         assert_eq!(show.code, 1);
         assert_eq!(parse_single_json(&show)["error"]["kind"], "timeout");
 
         // `dump` uses ReadReports (values+status only) and succeeds even with broken HDR.
-        let dump = run_ep(&tmp.endpoint, &fallback, &["dump", "--json"]);
+        let dump = run_ep(&tmp.endpoint, &["dump", "--json"]);
         assert_eq!(dump.code, 0);
         let vd = parse_single_json(&dump);
         assert_eq!(vd["model"], "mpg322ur_qd_oled_x24");
         assert_eq!(vd["values"].as_str().unwrap().len(), 512);
         assert_eq!(vd["status"].as_str().unwrap().len(), 512);
-        assert_fallback_untouched(&fallback);
 
         host.shutdown();
     }
@@ -1900,7 +1895,6 @@ mod ipc_routing_tests {
         // 1. Live daemon with ZERO connected monitors: input errors must NOT be masked by `not_found`.
         let tmp = TempCliEndpoint::new("modeval");
         let daemon_backend = FakeCliBackend::empty();
-        let fallback = FakeCliBackend::empty();
         let host = DaemonHost::start(
             DaemonConfig {
                 endpoint: Some(tmp.endpoint.clone()),
@@ -1913,33 +1907,31 @@ mod ipc_routing_tests {
         )
         .expect("start daemon");
 
-        let bad_mode = run_ep(&tmp.endpoint, &fallback, &["mode", "nope", "--gi", &gi, "--json"]);
+        let bad_mode = run_ep(&tmp.endpoint, &["mode", "nope", "--gi", &gi, "--json"]);
         assert_eq!(bad_mode.code, 2);
         assert_eq!(parse_single_json(&bad_mode)["error"]["kind"], "unknown_mode");
 
-        let missing_file =
-            run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", "/nonexistent/gi_export.txt", "--json"]);
+        let missing_file = run_ep(&tmp.endpoint, &["mode", "fps", "--gi", "/nonexistent/gi_export.txt", "--json"]);
         assert_eq!(missing_file.code, 1);
         assert_eq!(parse_single_json(&missing_file)["error"]["kind"], "io_error");
 
-        let bad_json = run_ep(&tmp.endpoint, &fallback, &["mode", "fps", "--gi", &bad_gi, "--json"]);
+        let bad_json = run_ep(&tmp.endpoint, &["mode", "fps", "--gi", &bad_gi, "--json"]);
         assert_eq!(bad_json.code, 1);
         assert_eq!(parse_single_json(&bad_json)["error"]["kind"], "invalid_gi_export");
 
-        // Neither daemon transport nor fallback HID backend was touched at all.
+        // Local errors must precede device access.
         assert_eq!(daemon_backend.calls().0, 0);
         assert_eq!(daemon_backend.calls().1, 0);
-        assert_fallback_untouched(&fallback);
         host.shutdown();
 
-        // 2. Direct fallback with ZERO devices also reports local validation errors first.
+        // 2. A service with zero devices also reports local validation errors first.
         let empty = FakeCliBackend::empty();
-        let direct_bad_mode = run(&empty, &["mode", "nope", "--gi", &gi, "--json"]);
-        assert_eq!(direct_bad_mode.code, 2);
-        assert_eq!(parse_single_json(&direct_bad_mode)["error"]["kind"], "unknown_mode");
+        let bad_mode_without_device = run(&empty, &["mode", "nope", "--gi", &gi, "--json"]);
+        assert_eq!(bad_mode_without_device.code, 2);
+        assert_eq!(parse_single_json(&bad_mode_without_device)["error"]["kind"], "unknown_mode");
         assert_eq!(empty.calls().0, 0);
 
-        // 3. Direct mode apply runs inside Monitor::transaction.
+        // 3. Mode apply runs inside Monitor::transaction.
         let single = FakeCliBackend::single_mpg322ur_qd_oled_x24();
         let fp = parse_single_json(&run(&single, &["mode", "fps", "--gi", &gi, "--confirm", "--json"]))["fingerprint"]
             .as_str()
@@ -1981,13 +1973,11 @@ mod ipc_routing_tests {
             stream.flush().unwrap();
         });
 
-        let fallback = FakeCliBackend::single_mpg322ur_qd_oled_x24();
-        let res = run_ep(&tmp.endpoint, &fallback, &["list", "--json"]);
+        let res = run_ep(&tmp.endpoint, &["list", "--json"]);
         server.join().unwrap();
 
         assert_eq!(res.code, 1);
         assert_eq!(parse_single_json(&res)["error"]["kind"], "daemon_version_mismatch");
-        assert_fallback_untouched(&fallback);
     }
 }
 

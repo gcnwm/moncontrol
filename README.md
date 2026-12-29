@@ -115,7 +115,7 @@ Linux packages are built locally (CI currently publishes macOS and Windows binar
 
 Install `moncontrol` from **Preferences → Command-line tool (moncontrol)** in the desktop app, or run it from source with `cargo run -p moncontrol-cli -- ...`. See the [CLI Reference](docs/cli.md) for all commands, flags, JSON schemas, exit codes, and error kinds.
 
-When the desktop app is running, `moncontrol` automatically routes commands through the app's local IPC so the UI stays in sync and HID access is never contested. When the app is closed, it falls back transparently to direct HID access with cross-process locking.
+Device commands require the MonControl app. If the CLI reports `app_not_running`, open MonControl or restart it if it is already running. On Linux, closing the main window quits the app by default. Enable the preference to keep it running after the window closes to continue using the CLI.
 
 ```sh
 # Discover connected supported monitors
@@ -159,7 +159,7 @@ MSI Gaming Intelligence changes almost every setting by rewriting the entire 256
 | `moncontrol-protocol` | Pure protocol models (no I/O). Model registry (`ModelId`, `ModelInfo`, `MODELS`) and model-independent planning; `models::mpg322ur_qd_oled_x24` holds the MPG 322UR QD-OLED X24 parsers, 256-byte combined write builder, interlock rules, and safety planner. |
 | `moncontrol-hid` | `hidapi` transport: discovery through the model registry, Feature report `0x11` exchange with header matching, HDR read, write ACK, apply + verify, Panel Protect, and cross-process locking (`USB_HID` mutex on Windows; per-user lock on macOS/Linux). |
 | `moncontrol-daemon` | Single dedicated HID worker thread, opt-in Panel Protect reminder state machine, and owner-private local NDJSON IPC server. |
-| `moncontrol-cli` | `moncontrol` command-line tool. Routes via app IPC when running; dry-run unless `--apply`. |
+| `moncontrol-cli` | `moncontrol` command-line tool. Uses app IPC for device commands, dry-run unless `--apply`. |
 | `moncontrol-app` | NSH 0.11.1 desktop app: tray panel and main window (Overview, OSD categories, Modes & GI import, Preferences). macOS, Windows, Linux; English and Chinese. |
 
 ## Building & Packaging

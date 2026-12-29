@@ -102,7 +102,7 @@ For device commands:
 
 1. `moncontrol` first connects to the running desktop app's local IPC server (protocol v17, owner-private NDJSON over a Unix domain socket or Windows Named Pipe). Override the endpoint with `MONCONTROL_IPC_ENDPOINT` if needed.
 2. When routed through the app, the app's single HID worker thread handles the request so HID access is never contested and the UI updates immediately after writes.
-3. Only when no daemon is running does `moncontrol` fall back to direct HID access under a cross-process lock (`Local\MonControl_HID` + `USB_HID` on Windows; `hid.lock` on macOS and Linux).
+3. Device commands require the MonControl app. If the CLI reports `app_not_running`, open MonControl or restart it if it is already running. On Linux, closing the main window quits the app by default. Enable the preference to keep it running after the window closes to continue using the CLI.
 4. If the running app uses a different IPC protocol version, `moncontrol` fails with `daemon_version_mismatch` rather than bypassing the app. Update the CLI from **Preferences → Command-line tool (moncontrol)**.
 
 ## JSON Output Shapes
@@ -312,7 +312,8 @@ Protocol refusal (exit `3`):
 | `timeout` | `1` | Timed out waiting for a monitor reply. |
 | `bad_response` | `1` | Unexpected or malformed HID reply. |
 | `model_mismatch` | `1` | Connected monitor does not match the expected model (also returned by the daemon when a monitor reports an unregistered model index). |
-| `unknown_model` | `1` / `2` | Exit `1`: direct HID opened a monitor whose reported model index is not supported yet. Exit `2`: unknown `--model` key on `settings`. |
+| `unknown_model` | `2` | Unknown model key for `settings --model`. |
+| `app_not_running` | `1` | No service is listening. Open or restart MonControl. |
 | `unsupported` | `1` | Connected model does not support the requested operation. |
 | `hid_error` | `1` | Low-level `hidapi` error. |
 | `codec_error` | `1` | Report decoding error. |

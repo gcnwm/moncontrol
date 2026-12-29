@@ -1,7 +1,6 @@
 //! `moncontrol` — safe command-line control for supported MSI monitors.
 
 mod args;
-mod backend;
 mod commands;
 mod output;
 mod probe;

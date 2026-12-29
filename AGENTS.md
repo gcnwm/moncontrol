@@ -50,7 +50,7 @@ crates/
                                 MSI MPG 322UR QD-OLED X24: codec, fields, behavior, settings, planner, reminder.
   moncontrol-hid/               hidapi transport + cross-process lock + reminder poll/reply.
   moncontrol-daemon/            Single HID worker thread, opt-in reminder state machine, local IPC.
-  moncontrol-cli/               `moncontrol` binary. Routes via App IPC when running; dry-run unless --apply.
+  moncontrol-cli/               `moncontrol` binary. Device commands require app IPC; dry-run unless --apply.
   moncontrol-app/               NSH tray + main window app hosting `moncontrol-daemon`.
     src/diagnostics.rs          The diagnostic report: user-made, redacted, never sent by the app.
 skills/                         Shipped MonControl agent skill.
@@ -64,7 +64,7 @@ research/                       (gitignored, private) RE artefacts, golden vecto
 | `moncontrol-protocol` | No | No | Fully — golden, safety, model, profiles, reminder tests. |
 | `moncontrol-hid` | Yes | Yes | Lock unit tests offline; live HID calls need the monitor. |
 | `moncontrol-daemon` | Yes | Optional | Fully — IPC, planner, and reminder state-machine tests with `FakeTransport`. |
-| `moncontrol-cli` | Yes | Optional | Parser, direct fake-backend, and real-IPC tests offline; live cmds need device. |
+| `moncontrol-cli` | Yes | Optional | Parser and IPC tests with simulated transport; live cmds need device. |
 | `moncontrol-app` | Yes | No (via daemon) | Headless flows, reminder/notification, and CLI installer tests (`tests/app.rs`). |
 
 `moncontrol-protocol` is the safety core. Everything else only calls `ModelId` methods: the planners
@@ -241,7 +241,7 @@ not built in CI and have no OTA; `package.sh` still packages them locally.
   fails, run both platforms. Cargo cache restores stay within the same Rust toolchain version.
   Because CI has no `research/`, it runs
   `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `nsh check`, and the
-  research-free offline test suites (`--workspace --lib`, `moncontrol-app`'s `app`,
+  research-free offline test suites (`--workspace --lib`, the development host example and CLI smoke tests, `moncontrol-app`'s `app`,
   `single_instance`, and `packaging`, and `moncontrol-protocol`'s `repo_rules`, read-only model
   suites and short-command tests except the private UART extraction comparison). The full
   `scripts/verify.sh` / `cargo test --workspace` stays a local check before merging.

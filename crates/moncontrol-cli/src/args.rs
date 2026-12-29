@@ -39,6 +39,7 @@ OPTIONS:
   -h, --help        Show this help message
 
 NOTES:
+  Open MonControl before running device commands. Help and settings work offline.
   `probe` reads any MSI monitor, supported or not, and prints a report to paste into a
   GitHub issue. It changes nothing and leaves out serial numbers.
   Writes default to dry-run; --apply is required to send changes to the monitor.";

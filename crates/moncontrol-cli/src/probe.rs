@@ -3,7 +3,8 @@
 //! The report is meant for a public issue, so it has no HID path, serial number or EDID.
 
 use crate::output::{CliError, CommandOutcome};
-use moncontrol_hid::{DeviceInfo, ProbeAnswer, ProbeBatch, ProbeCandidate, ProbeReport};
+use moncontrol_daemon::DaemonDeviceInfo as DeviceInfo;
+use moncontrol_daemon::{ProbeAnswer, ProbeBatch, ProbeCandidate, ProbeReport};
 use moncontrol_protocol::model::by_usb;
 use moncontrol_protocol::short::ShortValue;
 use serde_json::{Value, json};

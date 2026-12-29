@@ -7,7 +7,7 @@ description: Read, inspect, preview, and safely change supported MSI monitor set
 
 Always pass `--json` to `moncontrol` commands so both successes and errors emit strictly one JSON object on stdout.
 
-When the MonControl desktop app is running, `moncontrol` automatically routes device commands through the app's local daemon IPC (avoiding HID contention with background Panel Protect reminder polling and refreshing the app UI after writes). When the app is closed, `moncontrol` falls back transparently to direct HID access under cross-process locking. `settings` and `--help` always run completely offline.
+Device commands require the MonControl app. If the CLI reports `app_not_running`, open MonControl or restart it if it is already running. On Linux, closing the main window quits the app by default. Enable the preference to keep it running after the window closes to continue using the CLI. `settings` and `--help` work offline.
 
 ## 1. Discovery & Device Selection
 
@@ -43,7 +43,7 @@ When the MonControl desktop app is running, `moncontrol` automatically routes de
   ```sh
   moncontrol show --json
   ```
-- Report a monitor MonControl doesn't support yet (`error.kind` is `unknown_model`, or `model_mismatch` with a message that says so while the app is running), for a GitHub issue. It only reads, takes up to a minute, and leaves out serial numbers (pass `--fast` to skip the 100 ms per-read pause, or `--json` for structured output):
+- Report a monitor MonControl doesn't support yet (`error.kind` is `model_mismatch` with a message that says so), for a GitHub issue. It only reads, takes up to a minute, and leaves out serial numbers (pass `--fast` to skip the 100 ms per-read pause, or `--json` for structured output):
   ```sh
   moncontrol probe
   ```
@@ -73,7 +73,7 @@ Never include `--apply` when reading or previewing settings.
 | Exit Code | Meaning | Action |
 | --- | --- | --- |
 | `0` | Success (`read`, `dry_run`, `no_change`, or `--apply` `verified`) | Report result to the user. |
-| `1` | Device, HID, daemon/IPC, file I/O, or GI export error (`not_found`, `busy`, `timeout`, `bad_response`, `model_mismatch`, `unknown_model`, `unsupported`, `hid_error`, `codec_error`, `daemon_version_mismatch`, `daemon_error`, `stale_reminder`, `invalid_reminder_reply`, `io_error`, `invalid_gi_export`) | Report `error.kind` and `error.message`; on `daemon_version_mismatch`, tell the user to reinstall/update the CLI from MonControl Preferences; on `unknown_model`, the monitor reports an MSI model MonControl does not support yet, so do not retry; if `daemon_error` occurs because the IPC connection dropped during `--apply`, monitor state is uncertain so run `moncontrol show` before doing anything else; never assume a write succeeded or resend blindly. |
+| `1` | Device, HID, daemon/IPC, file I/O, or GI export error (`not_found`, `busy`, `timeout`, `bad_response`, `model_mismatch`, `app_not_running`, `unsupported`, `hid_error`, `codec_error`, `daemon_version_mismatch`, `daemon_error`, `stale_reminder`, `invalid_reminder_reply`, `io_error`, `invalid_gi_export`) | Report `error.kind` and `error.message`; on `daemon_version_mismatch`, tell the user to reinstall/update the CLI from MonControl Preferences; on `app_not_running`, ask the user to open or restart MonControl; if `daemon_error` occurs because the IPC connection dropped during `--apply`, monitor state is uncertain so run `moncontrol show` before doing anything else; never assume a write succeeded or resend blindly. |
 | `2` | Usage error, unknown model/mode/setting (`usage`, `unknown_model`, `unknown_mode`, `unknown_setting`), `missing_mode`, `wrong_model` (GI export mismatch), or `multiple_devices` | Fix command arguments or ask user which `--device` path to use. |
 | `3` | Protocol safety refusal (`error.kind == "refusal"`) | For `needs_confirmation`, present `error.change` and `error.effects` and ask the user before re-running with `--confirm-plan <error.fingerprint> --from-mode <error.from_mode> --apply`. For `plan_changed`, nothing was sent: show the new `error.change` and `error.effects` and ask again. For `mode_changed`, `starting_mode_unknown`, `unreviewed_confirm` and other refusals, report and stop. |
 | `4` | Write sent over HID, post-write verification failed (`result == "unverified"`): either post-write value mismatch (`error.kind == "verification_mismatch"`, `mismatched` non-empty) or post-write read-back failure (`error.kind == "verification_read_failed"`, `mismatched == []`) | **STOP immediately. Do NOT resend.** Report `error.kind`, `error.message`, any `mismatched` payload offsets, and `plan` details to the user. |

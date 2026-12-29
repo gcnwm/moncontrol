@@ -1891,7 +1891,6 @@ name = "moncontrol-cli"
 version = "0.1.0"
 dependencies = [
  "moncontrol-daemon",
- "moncontrol-hid",
  "moncontrol-protocol",
  "serde_json",
 ]

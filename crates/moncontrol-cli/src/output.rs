@@ -1,8 +1,8 @@
 //! Output rendering (JSON contract and human-readable text) and error taxonomy.
 
 use crate::args::{HELP_TEXT, ParseError, USAGE_LINE};
+use moncontrol_daemon::DaemonDeviceInfo as DeviceInfo;
 use moncontrol_daemon::{DaemonError, IpcClientError};
-use moncontrol_hid::{DeviceInfo, HidError};
 use moncontrol_protocol::catalog::{Domain, Risk, SettingInfo};
 use moncontrol_protocol::error::CodecError;
 use moncontrol_protocol::model::{MODELS, ModelId};
@@ -41,34 +41,13 @@ impl CliError {
         Self::Refusal { refusal, model: None }
     }
 
-    pub fn refusal_for(model: ModelId, refusal: Refusal) -> Self {
-        Self::Refusal { refusal, model: Some(model) }
-    }
     pub fn from_parse(err: ParseError) -> Self {
         Self::Simple { code: 2, kind: err.kind, message: err.message, show_usage: err.kind == "usage" }
     }
 
-    pub fn from_hid(err: HidError) -> Self {
-        let (code, kind) = match err {
-            HidError::NotFound => (1, "not_found"),
-            HidError::Busy => (1, "busy"),
-            HidError::Timeout { .. } => (1, "timeout"),
-            HidError::BadResponse { .. } => (1, "bad_response"),
-            HidError::ModelMismatch => (1, "model_mismatch"),
-            HidError::Unsupported => (1, "unsupported"),
-            HidError::UnknownModel { .. } => (1, "unknown_model"),
-            HidError::Hid(_) => (1, "hid_error"),
-            HidError::PostWriteRead(_) => (4, "verification_read_failed"),
-            HidError::InvalidReminderReply(_) => (1, "invalid_reminder_reply"),
-        };
-        Self::Simple { code, kind, message: err.to_string(), show_usage: false }
-    }
-
     pub fn from_daemon(err: DaemonError) -> Self {
         match err {
-            DaemonError::MultipleDevices { devices } => {
-                Self::MultipleDevices { devices: devices.into_iter().map(DeviceInfo::from).collect() }
-            }
+            DaemonError::MultipleDevices { devices } => Self::MultipleDevices { devices },
             DaemonError::Refused(refusal) => Self::refusal(refusal),
             DaemonError::VersionMismatch { .. } => {
                 Self::Simple { code: 1, kind: "daemon_version_mismatch", message: err.to_string(), show_usage: false }
@@ -481,16 +460,6 @@ pub fn render_verification_mismatch(
 ) -> CommandOutcome {
     let msg = format!("device state differs from plan at payload offsets {mismatched:?}");
     render_unverified(model, plan, mismatched, "verification_mismatch", msg, human_plan, json_mode)
-}
-
-pub fn render_verification_read_failed(
-    model: ModelId,
-    plan: Plan,
-    err: &HidError,
-    human_plan: String,
-    json_mode: bool,
-) -> CommandOutcome {
-    render_verification_read_failed_message(model, plan, err.to_string(), human_plan, json_mode)
 }
 
 pub fn render_verification_read_failed_message(
