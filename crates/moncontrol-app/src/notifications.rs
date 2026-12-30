@@ -71,7 +71,8 @@ pub async fn next_press() -> Option<String> {
     if let Some(n) = custom_notifier() {
         return blocking(move || n.next_press()).await.ok().flatten();
     }
-    Some(next_notification_press().await)
+    // Reminders have no action buttons. A press only opens the confirmation dialog.
+    Some(next_notification_press().await.id)
 }
 
 /// Notify any injected test notifier that the app is quitting so its listener unblocks.

@@ -162,14 +162,14 @@ MSI Gaming Intelligence 修改几乎所有设置时都会整包重写 256 字节
 | `moncontrol-ipc` | 本地消息、分帧、端点解析和客户端。 |
 | `moncontrol-runtime` | HID 锁和 IPC 套接字共用的 Unix 运行目录。 |
 | `moncontrol-cli` | `moncontrol` 命令行工具；设备命令通过应用 IPC 执行，默认 dry-run，需 `--apply` 才会写入。 |
-| `moncontrol-app` | 基于 NSH 0.11.1 的跨平台桌面应用（托盘面板 + 主窗口），支持 macOS、Windows、Linux 及中英双语。 |
+| `moncontrol-app` | 基于 NSH 0.12.0 的跨平台桌面应用（托盘面板 + 主窗口），支持 macOS、Windows、Linux 及中英双语。 |
 
 ## 从源码构建与打包
 
 ### 环境要求
 
 - **Rust** `1.100`（edition 2024）
-- **NSH CLI** `0.11.1`（用于 `nsh check`、`nsh run` 与 `nsh package`）
+- **NSH CLI** `0.12.0`（用于 `nsh check`、`nsh run` 与 `nsh package`）
 - **Linux**：GTK 4.14+（Ubuntu 22.04 自带的 GTK 4.6 版本过旧）以及用于生成 AppImage 的 `appimagetool`
 - **Windows**：Inno Setup 6（`iscc.exe`，用于构建 `.exe` 安装包）
 
