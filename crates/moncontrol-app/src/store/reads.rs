@@ -59,6 +59,10 @@ impl Store {
             let shown = win.state().is_none_or(|state| state.visible);
             // Only the window state drives this effect, not the shared visibility set.
             untracked(|| {
+                // Signal::update always notifies, even on a resize with unchanged visibility.
+                if visible.with(|windows| windows.contains(id)) == shown {
+                    return;
+                }
                 visible.update(|windows| {
                     if shown {
                         windows.insert(id);
@@ -69,9 +73,10 @@ impl Store {
             });
         });
         cleanup(move || {
-            // NSH 0.11.1 keeps Signal::is_live private; try_get is its public liveness guard.
-            if let Some(mut windows) = visible.try_get() {
-                windows.remove(id);
+            // The signal may already be disposed when the window owner is cleaned up.
+            if let Some(mut windows) = visible.try_get()
+                && windows.remove(id)
+            {
                 visible.try_set(windows);
             }
         });

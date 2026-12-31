@@ -164,14 +164,14 @@ MSI Gaming Intelligence changes almost every setting by rewriting the entire 256
 | `moncontrol-ipc` | Local messages, framing, endpoint discovery and client. |
 | `moncontrol-runtime` | Shared Unix runtime directory for the HID lock and IPC socket. |
 | `moncontrol-cli` | `moncontrol` command-line tool. Uses app IPC for device commands, dry-run unless `--apply`. |
-| `moncontrol-app` | NSH 0.11.1 desktop app: tray panel and main window (Overview, OSD categories, Modes & GI import, Preferences). macOS, Windows, Linux; English and Chinese. |
+| `moncontrol-app` | NSH 0.12.0 desktop app: tray panel and main window (Overview, OSD categories, Modes & GI import, Preferences). macOS, Windows, Linux; English and Chinese. |
 
 ## Building & Packaging
 
 ### Prerequisites
 
 - **Rust** `1.100` (edition 2024)
-- **NSH CLI** `0.11.1` (for `nsh check`, `nsh run`, and `nsh package`)
+- **NSH CLI** `0.12.0` (for `nsh check`, `nsh run`, and `nsh package`)
 - **Linux**: GTK 4.14+ (Ubuntu 22.04's system GTK 4.6 is too old) and `appimagetool` for AppImage packaging
 - **Windows**: Inno Setup 6 (`iscc.exe`) for `.exe` installers
 

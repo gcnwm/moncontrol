@@ -180,7 +180,7 @@ Run `scripts/package.sh <macos|linux>` on the target OS. Windows uses the native
 `scripts/package.sh windows` delegates to it. `--dry-run` (`-DryRun` in PowerShell)
 prints operations without requiring target tools or writing output artifacts.
 Outputs and SHA-256 checksums go to `dist/` (`--out DIR` / `-Out DIR` overrides it).
-The scripts build the CLI and use NSH 0.11.1's `nsh package`; their only executable
+The scripts build the CLI and use NSH 0.12.0's `nsh package`; their only executable
 smoke test is the offline `--help` command. They never launch the app,
 install anything, or touch monitor hardware.
 
