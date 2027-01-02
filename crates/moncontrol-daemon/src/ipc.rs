@@ -980,69 +980,8 @@ mod tests {
     fn unix_ipc_server_starts_and_connects_in_home_cache_fallback_with_0700() {
         use crate::DaemonConfig;
         use crate::service::ServiceWorker;
-        use crate::transport::{HardwareTransport, PlanTxError, PlanTxOutcome, RawDeviceRead, RawReportsRead};
-        use moncontrol_hid::{DeviceInfo, HidError, ReminderReplyOutcome};
-        use moncontrol_protocol::model::ModelId;
-        use moncontrol_protocol::plan::{ExecutablePlan, Refusal};
-        use moncontrol_protocol::reminder::{ReminderEvent, ReminderReply};
+        use crate::transport::StubTransport;
         use std::os::unix::fs::MetadataExt;
-
-        struct StubTransport;
-
-        impl HardwareTransport for StubTransport {
-            type ReminderHandle = ();
-
-            fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
-                Ok(Vec::new())
-            }
-
-            fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
-                Ok(device.model)
-            }
-
-            fn read_device(&self, _path: &str) -> Result<RawDeviceRead, HidError> {
-                Err(HidError::Unsupported)
-            }
-
-            fn read_reports(&self, _path: &str) -> Result<RawReportsRead, HidError> {
-                Err(HidError::Unsupported)
-            }
-
-            fn execute_plan_tx<F>(
-                &self,
-                _path: &str,
-                _expected_serial: Option<&str>,
-                _apply: bool,
-                _deadline: Option<Instant>,
-                _plan_fn: F,
-            ) -> Result<PlanTxOutcome, PlanTxError>
-            where
-                F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
-            {
-                Err(PlanTxError::Hid(HidError::Unsupported))
-            }
-
-            fn panel_protect_short(
-                &self,
-                _path: &str,
-                _expected_serial: Option<&str>,
-            ) -> Result<Option<Vec<u8>>, HidError> {
-                Err(HidError::Unsupported)
-            }
-
-            fn poll_reminder(&self, _path: &str) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
-                Err(HidError::Unsupported)
-            }
-
-            fn send_reminder_reply_on(
-                &self,
-                _handle: Self::ReminderHandle,
-                _event: ReminderEvent,
-                _reply: ReminderReply,
-            ) -> Result<ReminderReplyOutcome, HidError> {
-                Err(HidError::Unsupported)
-            }
-        }
 
         let uid = unix_impl::current_uid();
         let home = PathBuf::from(format!("/tmp/mc-ipc-home-{}", std::process::id()));
@@ -1055,7 +994,7 @@ mod tests {
         let endpoint = IpcEndpoint::unix_socket(&socket_path);
 
         let (mut worker, sender) =
-            ServiceWorker::spawn(StubTransport, &DaemonConfig::default(), |_| {}).expect("spawn stub worker");
+            ServiceWorker::spawn(StubTransport::new(), &DaemonConfig::default(), |_| {}).expect("spawn stub worker");
         let mut server =
             IpcServer::start(endpoint.clone(), sender).expect("start IPC server in nested home cache fallback");
 

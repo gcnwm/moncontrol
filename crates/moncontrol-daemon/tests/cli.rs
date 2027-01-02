@@ -1,3 +1,5 @@
+mod support;
+
 use moncontrol_cli::CommandOutcome;
 use moncontrol_daemon::{Applied, DeviceInfo, HidError, PROBE_BATCH, ProbeBatch, ProbeCandidate, ProbeReply};
 use moncontrol_protocol::model::ModelId;
@@ -1339,8 +1341,8 @@ mod ipc_routing_tests {
     use super::*;
     use moncontrol_cli::execute_with_endpoint;
     use moncontrol_daemon::{
-        AppliedDeviceRead, DaemonConfig, DaemonEvent, DaemonHost, HardwareTransport, IpcEndpoint, PlanTxError,
-        PlanTxOutcome, RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
+        DaemonConfig, DaemonEvent, DaemonHost, HardwareTransport, IpcEndpoint, PlanTxError, PlanTxOutcome,
+        RawDeviceRead, RawReportsRead, ReminderReplyOutcome,
     };
     #[cfg(unix)]
     use moncontrol_daemon::{PROTOCOL_VERSION, RemoteError, ResponseEnvelope};
@@ -1440,62 +1442,51 @@ mod ipc_routing_tests {
         where
             F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
         {
-            if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Err(PlanTxError::DeadlineExceeded);
-            }
-            let devices = self.backend.list().map_err(PlanTxError::Hid)?;
-            let info = devices.into_iter().find(|d| d.path == path).ok_or(PlanTxError::Hid(HidError::NotFound))?;
-            if let Some(exp) = expected_serial
-                && info.serial.as_deref() != Some(exp)
-            {
-                return Err(PlanTxError::Hid(HidError::NotFound));
-            }
-            let mon = self.backend.open(path).map_err(PlanTxError::Hid)?;
-            mon.transaction(|tx| -> Result<Result<PlanTxOutcome, PlanTxError>, HidError> {
-                let (values, status) = tx.read_stable()?;
-                let hdr = match tx.read_hdr() {
-                    Ok(h) => Some(h),
-                    Err(HidError::BadResponse { what: "HDR", .. }) => None,
-                    Err(e) => return Err(e),
-                };
-                let plan = match plan_fn(tx.model(), &values, &status, hdr) {
-                    Ok(p) => p,
-                    Err(r) => return Ok(Err(PlanTxError::Refused(r))),
-                };
-                let pre_read = RawDeviceRead { info: info.clone(), values, status, hdr };
-                if plan.wire_changes.is_empty() {
-                    return Ok(Ok(PlanTxOutcome::NoChange { plan: plan.into_preview(), read: pre_read }));
-                }
-                if !apply {
-                    return Ok(Ok(PlanTxOutcome::DryRun { plan: plan.into_preview(), read: pre_read }));
-                }
-                if deadline.is_some_and(|d| Instant::now() >= d) {
-                    return Ok(Err(PlanTxError::DeadlineExceeded));
-                }
-                let applied = match tx.apply(&plan) {
-                    Ok(a) => a,
-                    Err(err @ HidError::PostWriteRead(_)) => {
-                        return Ok(Err(PlanTxError::PostWriteRead {
+            let mut opened = None;
+            super::support::execute_plan_tx(
+                &mut opened,
+                super::support::PlanTxParams { expected_serial, apply, deadline },
+                |_| self.backend.list()?.into_iter().find(|d| d.path == path).ok_or(HidError::NotFound),
+                |opened, info| {
+                    let mon = self.backend.open(path)?;
+                    let pre = mon.transaction(|tx| {
+                        let (values, status) = tx.read_stable()?;
+                        let hdr = match tx.read_hdr() {
+                            Ok(h) => Some(h),
+                            Err(HidError::BadResponse { what: "HDR", .. }) => None,
+                            Err(e) => return Err(e),
+                        };
+                        Ok(super::support::PlanTxPreRead {
+                            info,
                             model: tx.model(),
-                            plan: Box::new(plan.into_preview()),
-                            error: err,
-                        }));
-                    }
-                    Err(err) => return Err(err),
-                };
-                let post_hdr = tx.read_hdr().ok();
-                Ok(Ok(PlanTxOutcome::Applied {
-                    plan: plan.into_preview(),
-                    read: AppliedDeviceRead {
-                        info,
+                            values,
+                            status,
+                            read_hdr: hdr,
+                            plan_hdr: hdr,
+                        })
+                    })?;
+                    *opened = Some(mon);
+                    Ok(pre)
+                },
+                plan_fn,
+                |opened, plan| {
+                    let mon = opened.as_ref().expect("opened monitor");
+                    let applied = match mon.apply(plan) {
+                        Ok(a) => a,
+                        Err(err @ HidError::PostWriteRead(_)) => {
+                            return Err(super::support::PlanTxApplyError::PostWriteRead(err));
+                        }
+                        Err(err) => return Err(super::support::PlanTxApplyError::Hid(err)),
+                    };
+                    let hdr = mon.read_hdr().ok();
+                    Ok(super::support::PlanTxApplied {
                         values: applied.values,
                         status: applied.status,
-                        hdr: post_hdr,
+                        hdr,
                         mismatched: applied.mismatched,
-                    },
-                }))
-            })
-            .map_err(PlanTxError::Hid)?
+                    })
+                },
+            )
         }
 
         fn panel_protect_short(

@@ -1239,7 +1239,7 @@ fn now_unix_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transport::{PlanTxError, PlanTxOutcome, RawReportsRead};
+    use crate::transport::{PlanTxError, StubTransport};
     use std::sync::atomic::AtomicUsize;
 
     #[test]
@@ -1261,85 +1261,28 @@ mod tests {
         }
     }
 
-    struct BlockingListTransport {
-        started_tx: mpsc::Sender<()>,
-        release_rx: std::sync::Mutex<mpsc::Receiver<()>>,
-        plan_calls: Arc<AtomicUsize>,
-    }
-
-    impl HardwareTransport for BlockingListTransport {
-        type ReminderHandle = ();
-
-        fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
-            let _ = self.started_tx.send(());
-            let _ = self.release_rx.lock().unwrap().recv_timeout(Duration::from_secs(2));
-            Ok(vec![DeviceInfo {
-                path: "/fake/mpg322ur_qd_oled_x24-0".into(),
-                serial: Some("SN001".into()),
-                product: None,
-                model: ModelId::Mpg322urQdOledX24,
-            }])
-        }
-
-        fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
-            Ok(device.model)
-        }
-
-        fn read_device(&self, _path: &str) -> Result<RawDeviceRead, HidError> {
-            Err(HidError::Unsupported)
-        }
-
-        fn read_reports(&self, _path: &str) -> Result<RawReportsRead, HidError> {
-            Err(HidError::Unsupported)
-        }
-
-        fn execute_plan_tx<F>(
-            &self,
-            _path: &str,
-            _expected_serial: Option<&str>,
-            _apply: bool,
-            _deadline: Option<Instant>,
-            _plan_fn: F,
-        ) -> Result<PlanTxOutcome, PlanTxError>
-        where
-            F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
-        {
-            self.plan_calls.fetch_add(1, Ordering::SeqCst);
-            Err(PlanTxError::Hid(HidError::Unsupported))
-        }
-
-        fn panel_protect_short(
-            &self,
-            _path: &str,
-            _expected_serial: Option<&str>,
-        ) -> Result<Option<Vec<u8>>, HidError> {
-            Err(HidError::Unsupported)
-        }
-
-        fn poll_reminder(&self, _path: &str) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
-            Err(HidError::Unsupported)
-        }
-
-        fn send_reminder_reply_on(
-            &self,
-            _handle: Self::ReminderHandle,
-            _event: ReminderEvent,
-            _reply: ReminderReply,
-        ) -> Result<ReminderReplyOutcome, HidError> {
-            Err(HidError::Unsupported)
-        }
-    }
-
     #[test]
     fn queued_apply_request_rejected_after_deadline_with_zero_writes() {
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = std::sync::Mutex::new(release_rx);
         let plan_calls = Arc::new(AtomicUsize::new(0));
-        let transport = BlockingListTransport {
-            started_tx,
-            release_rx: std::sync::Mutex::new(release_rx),
-            plan_calls: Arc::clone(&plan_calls),
-        };
+        let plan_calls_hook = Arc::clone(&plan_calls);
+        let transport = StubTransport::new()
+            .with_list(move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(2));
+                Ok(vec![DeviceInfo {
+                    path: "/fake/mpg322ur_qd_oled_x24-0".into(),
+                    serial: Some("SN001".into()),
+                    product: None,
+                    model: ModelId::Mpg322urQdOledX24,
+                }])
+            })
+            .with_execute_plan_tx(move |_, _, _, _| {
+                plan_calls_hook.fetch_add(1, Ordering::SeqCst);
+                Err(PlanTxError::Hid(HidError::Unsupported))
+            });
         let (mut worker, sender) = ServiceWorker::spawn(
             transport,
             &DaemonConfig { poll_interval: Duration::from_secs(60), ..DaemonConfig::default() },
