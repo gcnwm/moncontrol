@@ -543,6 +543,100 @@ impl HardwareTransport for HidTransport {
 }
 
 #[cfg(test)]
+type StubListHook = Box<dyn Fn() -> Result<Vec<DeviceInfo>, HidError> + Send>;
+#[cfg(test)]
+type StubExecutePlanTxHook =
+    Box<dyn Fn(&str, Option<&str>, bool, Option<Instant>) -> Result<PlanTxOutcome, PlanTxError> + Send>;
+
+#[cfg(test)]
+pub(crate) struct StubTransport {
+    list_fn: StubListHook,
+    execute_plan_tx_fn: StubExecutePlanTxHook,
+}
+
+#[cfg(test)]
+impl Default for StubTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+impl StubTransport {
+    pub(crate) fn new() -> Self {
+        Self {
+            list_fn: Box::new(|| Ok(Vec::new())),
+            execute_plan_tx_fn: Box::new(|_, _, _, _| Err(PlanTxError::Hid(HidError::Unsupported))),
+        }
+    }
+
+    pub(crate) fn with_list(mut self, f: impl Fn() -> Result<Vec<DeviceInfo>, HidError> + Send + 'static) -> Self {
+        self.list_fn = Box::new(f);
+        self
+    }
+
+    pub(crate) fn with_execute_plan_tx(
+        mut self,
+        f: impl Fn(&str, Option<&str>, bool, Option<Instant>) -> Result<PlanTxOutcome, PlanTxError> + Send + 'static,
+    ) -> Self {
+        self.execute_plan_tx_fn = Box::new(f);
+        self
+    }
+}
+
+#[cfg(test)]
+impl HardwareTransport for StubTransport {
+    type ReminderHandle = ();
+
+    fn list(&self) -> Result<Vec<DeviceInfo>, HidError> {
+        (self.list_fn)()
+    }
+
+    fn identify(&self, device: &DeviceInfo) -> Result<ModelId, HidError> {
+        Ok(device.model)
+    }
+
+    fn read_device(&self, _path: &str) -> Result<RawDeviceRead, HidError> {
+        Err(HidError::Unsupported)
+    }
+
+    fn read_reports(&self, _path: &str) -> Result<RawReportsRead, HidError> {
+        Err(HidError::Unsupported)
+    }
+
+    fn execute_plan_tx<F>(
+        &self,
+        path: &str,
+        expected_serial: Option<&str>,
+        apply: bool,
+        deadline: Option<Instant>,
+        _plan_fn: F,
+    ) -> Result<PlanTxOutcome, PlanTxError>
+    where
+        F: FnOnce(ModelId, &[u8], &[u8], Option<bool>) -> Result<ExecutablePlan, Refusal>,
+    {
+        (self.execute_plan_tx_fn)(path, expected_serial, apply, deadline)
+    }
+
+    fn panel_protect_short(&self, _path: &str, _expected_serial: Option<&str>) -> Result<Option<Vec<u8>>, HidError> {
+        Err(HidError::Unsupported)
+    }
+
+    fn poll_reminder(&self, _path: &str) -> Result<(Vec<u8>, Self::ReminderHandle), HidError> {
+        Err(HidError::Unsupported)
+    }
+
+    fn send_reminder_reply_on(
+        &self,
+        _handle: Self::ReminderHandle,
+        _event: ReminderEvent,
+        _reply: ReminderReply,
+    ) -> Result<ReminderReplyOutcome, HidError> {
+        Err(HidError::Unsupported)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
