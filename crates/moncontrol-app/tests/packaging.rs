@@ -196,6 +196,58 @@ mod release {
         assert!(log.contains(&format!("/MonControl-{version}-macos-")), "{log}");
     }
 
+    #[test]
+    fn notarized_packages_are_checked_before_the_update_archive() {
+        let notary = ["--notarize", "--notary-profile", "p", "--notary-keychain", "/k"];
+        let out = package(&[&["--sign-identity", "ID"][..], &notary].concat());
+        let log = text(&out);
+        assert!(out.status.success(), "{log}");
+        let at = |what: &str| log.find(what).unwrap_or_else(|| panic!("no `{what}` in {log}"));
+        assert!(log.contains("--options runtime --timestamp --sign ID"), "{log}");
+        assert!(log.contains("--keychain-profile p --keychain /k --wait"), "{log}");
+        assert!(at("notarytool submit") < at("stapler staple"));
+        assert!(at("stapler validate") < at("spctl --assess") && at("spctl --assess") < at("tar -C"));
+        // Never notarize an ad-hoc signature, and never ignore a notary option.
+        for args in [&notary[..], &["--notary-keychain", "/k"], &["--sign-identity", "ID", "--notarize"]] {
+            let out = package(args);
+            assert!(!out.status.success(), "{args:?} must be refused: {}", text(&out));
+        }
+    }
+
+    /// Only the paths that stop before touching a keychain.
+    #[test]
+    fn signing_secrets_are_all_or_nothing_and_a_stable_release_needs_them() {
+        const SECRETS: [&str; 5] = [
+            "MACOS_CERTIFICATE_P12",
+            "MACOS_CERTIFICATE_PASSWORD",
+            "MACOS_NOTARY_KEY",
+            "MACOS_NOTARY_KEY_ID",
+            "MACOS_NOTARY_ISSUER_ID",
+        ];
+        let run = |channel: &str, set: &[&str], actions: &str| {
+            let mut command = Command::new("bash");
+            command.arg(root().join("scripts/macos-signing-keychain.sh")).arg(channel);
+            command.env("GITHUB_ACTIONS", actions).env("RUNNER_TEMP", std::env::temp_dir());
+            for name in SECRETS {
+                command.env(name, if set.contains(&name) { "x" } else { "" });
+            }
+            command.output().unwrap()
+        };
+        let out = run("dev", &[], "true");
+        assert!(out.status.success() && out.stdout.is_empty(), "{}", text(&out));
+        assert!(!run("stable", &[], "true").status.success(), "a stable release must be signed");
+        for missing in SECRETS {
+            let set: Vec<_> = SECRETS.into_iter().filter(|name| *name != missing).collect();
+            let out = run("dev", &set, "true");
+            assert!(!out.status.success() && text(&out).contains(missing), "{}", text(&out));
+        }
+        assert!(!run("dev", &[], "").status.success(), "it must not touch a developer's keychains");
+        let workflow = include_str!("../../../.github/workflows/release.yml");
+        for name in SECRETS {
+            assert!(workflow.contains(&format!("{name}: ${{{{ secrets.{name} }}}}")), "release.yml must pass {name}");
+        }
+    }
+
     /// CI runs the scripts directly, so git must record them as executable (checkouts with
     /// `core.fileMode=false` don't record a `chmod`).
     #[test]
